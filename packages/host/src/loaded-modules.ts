@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync } from 'node:fs'
 import { resolve, relative, isAbsolute } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { HostApplicationFactory } from './node-application'
+import type { NodeApplication } from './node-application'
 import { installedPackageFacts, type InstalledPackageFacts } from './shared-packages'
 import {
 	loadNativeHostServiceControls,
@@ -43,19 +43,46 @@ export function recordLoadedPluginModule(
 	)
 }
 
-export function readLoadedPluginModule(plugin: PluginConstructor) {
+export function readLoadedPluginModule(
+	plugin: PluginConstructor,
+):
+	| Readonly<{ module: string; package: InstalledPackageFacts; control: PluginControlMetadata }>
+	| undefined {
 	return owners.get(plugin)
+}
+
+type ViteAssembly = Readonly<{
+	assemble: (
+		plugins: readonly PluginConstructor[],
+		...args: Parameters<NodeApplication>
+	) => ReturnType<NodeApplication>
+	plugins: readonly PluginConstructor[]
+}>
+const assemblies = new WeakMap<NodeApplication, ViteAssembly>()
+
+/** Generated development entries bind the selected constructors to an independent factory. */
+export function bindViteApplication(
+	assemble: ViteAssembly['assemble'],
+	plugins: readonly PluginConstructor[],
+): NodeApplication {
+	const factory = assemble.bind(undefined, Object.freeze(plugins))
+	assemblies.set(factory, { assemble, plugins })
+	return factory
+}
+
+export function readViteAssembly(factory: NodeApplication): ViteAssembly | undefined {
+	return assemblies.get(factory)
 }
 
 type LoadedApplication = {
 	module: string
 	controlManifest?: string
-	controls: Map<PluginConstructor, PluginControlMetadata>
+	controls: WeakMap<PluginConstructor, PluginControlMetadata>
 }
-const applications = new WeakMap<HostApplicationFactory, LoadedApplication>()
+const applications = new WeakMap<NodeApplication, LoadedApplication>()
 /** @internal Generated modules entry records its own output; no paths are inferred from source identity. */
 export function recordLoadedHostApplication(
-	factory: HostApplicationFactory,
+	factory: NodeApplication,
 	moduleURL: string,
 	options?: Readonly<{ controlManifest?: string }>,
 ): void {
@@ -69,25 +96,23 @@ export function recordLoadedHostApplication(
 	applications.set(factory, {
 		module,
 		controlManifest: options?.controlManifest,
-		controls: new Map(),
+		controls: new WeakMap(),
 	})
 }
 /** @internal Exact compiled factory location; source factories have no loaded output owner. */
-export function readLoadedHostApplicationModule(
-	factory: HostApplicationFactory,
-): string | undefined {
+export function readLoadedHostApplicationModule(factory: NodeApplication): string | undefined {
 	return applications.get(factory)?.module
 }
 
 /** Exact constructor selected by this evaluated generated application. */
 export function readLoadedApplicationControl(
-	factory: HostApplicationFactory,
+	factory: NodeApplication,
 	plugin: PluginConstructor,
 ): PluginControlMetadata | undefined {
 	return applications.get(factory)?.controls.get(plugin)
 }
 export function recordLoadedApplicationPlugins(
-	factory: HostApplicationFactory,
+	factory: NodeApplication,
 	plugins: readonly PluginConstructor[],
 ): void {
 	const application = applications.get(factory)
@@ -156,7 +181,7 @@ export function recordLoadedApplicationPlugins(
 
 /** Accept installed services from this exact generated factory's recorded output owner. */
 export async function loadLoadedApplicationServiceControls(
-	factory: HostApplicationFactory,
+	factory: NodeApplication,
 	ctx: import('@pluxel/core').RootContext,
 	root: string,
 ): Promise<void> {

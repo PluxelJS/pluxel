@@ -114,10 +114,8 @@ export type WorkbenchOpenableIdentity =
 	| WorkbenchContentIdentity
 	| WorkbenchAttachmentPlacementIdentity
 
-export type WorkbenchFederationDescriptorIdentity = WorkbenchDeclarationIdentity
-
 export type WorkbenchFederationProducerEntry = Readonly<{
-	descriptor: WorkbenchFederationDescriptorIdentity
+	descriptor: WorkbenchDeclarationIdentity
 	expose: `./views/${string}`
 	bridgeEntryPath: string
 }>
@@ -138,11 +136,11 @@ export type WorkbenchFederationProducerPlan = Readonly<{
 	entries: readonly WorkbenchFederationProducerEntry[]
 }>
 
-export type CreateWorkbenchFederationProducerPlanInput = Readonly<{
+export type WorkbenchFederationProducerPlanInput = Readonly<{
 	definition: PluginDefinitionAddress
 	buildRevision: string
 	entries: readonly Readonly<{
-		descriptor: WorkbenchFederationDescriptorIdentity
+		descriptor: WorkbenchDeclarationIdentity
 		bridgeEntryPath: string
 	}>[]
 }>
@@ -299,7 +297,7 @@ export function workbenchOpenableIdentityEqual(
 }
 
 export function createWorkbenchFederationProducerPlan(
-	input: CreateWorkbenchFederationProducerPlanInput,
+	input: WorkbenchFederationProducerPlanInput,
 ): WorkbenchFederationProducerPlan {
 	const record = readExactRecord(input, 'producer plan input', [
 		'definition',
@@ -320,7 +318,7 @@ export function createWorkbenchFederationProducerPlan(
 			'bridgeEntryPath',
 		])
 		const descriptor = readDescriptor(
-			entryRecord.descriptor as WorkbenchFederationDescriptorIdentity,
+			entryRecord.descriptor as WorkbenchDeclarationIdentity,
 			definition,
 			index,
 		)
@@ -375,7 +373,7 @@ export function parseWorkbenchFederationProducerPlan(
 			'bridgeEntryPath',
 		])
 		return {
-			descriptor: item.descriptor as WorkbenchFederationDescriptorIdentity,
+			descriptor: item.descriptor as WorkbenchDeclarationIdentity,
 			bridgeEntryPath: item.bridgeEntryPath as string,
 			expose: item.expose,
 		}
@@ -745,10 +743,10 @@ function normalizeWorkbenchFederationAssetPath(input: unknown): string | null {
 }
 
 function readDescriptor(
-	input: WorkbenchFederationDescriptorIdentity,
+	input: WorkbenchDeclarationIdentity,
 	definition: PluginDefinitionAddress,
 	index: number,
-): WorkbenchFederationDescriptorIdentity {
+): WorkbenchDeclarationIdentity {
 	const descriptor = parseWorkbenchDeclarationIdentity(input)
 	const owner = descriptor.owner
 	if (!pluginDefinitionAddressEqual(owner, definition)) {

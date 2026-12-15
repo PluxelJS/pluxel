@@ -4,7 +4,7 @@ import { assertWorkbenchApplicationRuntime } from '@pluxel/host/internal/shared-
 import { installOwnerViewService, installRootService } from '@pluxel/core/host'
 import type { Context } from '@pluxel/core'
 import { isPluginGenerationContext, resolveContextService } from '@pluxel/core/internal'
-import type { WorkbenchInstallOptions, WorkbenchBackend } from './services/workbench'
+import type { WorkbenchServiceOptions, WorkbenchBackend } from './services/workbench'
 import type {
 	AnyWorkbenchDefinition,
 	PluginWorkbench,
@@ -15,8 +15,8 @@ import { readWorkbenchShortcuts } from './workbench/shortcuts'
 
 /** @internal Runtime tests and trusted assemblies may supply the backend implementation. */
 export function createWorkbenchService(
-	options: WorkbenchInstallOptions,
-	createBackend: (root: Context, options: WorkbenchInstallOptions) => WorkbenchBackend,
+	options: WorkbenchServiceOptions,
+	createBackend: (root: Context, options: WorkbenchServiceOptions) => WorkbenchBackend,
 ): HostService {
 	const snapshot = Object.freeze({
 		...options,

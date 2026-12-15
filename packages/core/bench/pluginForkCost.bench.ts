@@ -33,7 +33,6 @@ const definition = Object.freeze({
 let constructedGenerations = 0
 
 // The benchmark uses imperative lowering because Node's strip-only runner cannot parse decorators.
-// oxlint-disable-next-line pluxel/plugin-base-class-requires-plugin-registration
 class ForkCostProviderV1 extends BasePlugin {
 	readonly ownedState = new Uint8Array(providerStateBytes)
 
@@ -43,7 +42,6 @@ class ForkCostProviderV1 extends BasePlugin {
 	}
 }
 
-// oxlint-disable-next-line pluxel/plugin-base-class-requires-plugin-registration
 class ForkCostProviderV2 extends BasePlugin {
 	readonly ownedState = new Uint8Array(providerStateBytes)
 
@@ -139,7 +137,7 @@ type DefinitionInternals = {
 	pendingDefinitions: Map<unknown, unknown>
 	pendingNodes: Map<unknown, unknown>
 	draft: {
-		preview(): {
+		build(): {
 			ok: boolean
 			val?: { graph: { slotCount(): number; activeCount(): number } }
 		}
@@ -175,7 +173,7 @@ async function prepareAndCommitForks(
 		for (const address of addresses) update.materializeNode(address, candidateV1)
 		update.prepare()
 	})
-	const preview = internals.draft.preview()
+	const preview = internals.draft.build()
 	if (!preview.ok || !preview.val) throw new Error('Prepared fork graph preview is unavailable')
 	const preparedDefinitions = internals.pendingDefinitions.size
 	const preparedNodes = internals.pendingNodes.size
@@ -322,7 +320,7 @@ async function runHost(
 
 	const replaceMs = await elapsedAsyncMs(async () => {
 		const update = registry.beginUpdate({ reason: `fork-cost-replace-${forks}` })
-		update.replaceDefinition(definition, candidateV2, { cascadeDependents: false })
+		update.replaceDefinition(definition, candidateV2)
 		requireOk(await update.commit())
 	})
 	if (generationContexts !== forks * 2) {
@@ -427,7 +425,7 @@ async function fixedFamilyReplacement(background: number) {
 		const candidate = iteration % 2 === 0 ? candidateV2 : candidateV1
 		const elapsed = await elapsedAsyncMs(async () => {
 			const update = registry.beginUpdate({ reason: `fixed-family-replace-${background}` })
-			update.replaceDefinition(definition, candidate, { cascadeDependents: false })
+			update.replaceDefinition(definition, candidate)
 			requireOk(await update.commit())
 		})
 		if (iteration > 0) samples.push(elapsed)
@@ -517,7 +515,7 @@ console.log(
 	'ArrayBuffers delta is measured independently; provider nominal bytes are the exact configured Uint8Array payload and are not subtracted from heap to fabricate a Context/effects estimate.',
 )
 console.log(
-	'Dependent-closure cost is covered by the lifecycle HMR probe plus PluginService cost-model assertions; this probe isolates definition-family k replacement with cascadeDependents=false.',
+	'Dependent-closure cost is covered by the lifecycle HMR probe plus PluginService cost-model assertions; this probe isolates replacement of a definition family without dependents.',
 )
 console.log(
 	JSON.stringify(

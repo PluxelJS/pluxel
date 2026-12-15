@@ -1,8 +1,10 @@
+import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parse } from 'yaml'
+import { packLocalPackages } from '../../../scripts/pack-local-packages.mjs'
 import {
 	isPublishablePackage,
 	publishPackageClosure,
@@ -26,17 +28,20 @@ try {
 		mkdir(scaffoldRoot, { recursive: true }),
 	])
 	const publishPackages = publishPackageClosure(repositoryPackages, publishRoots)
-	// Multi-package filters add package ordering, which cycles across the framework's dev links.
-	for (const name of publishRoots) {
-		await runVp(['run', '--concurrency-limit=2', `${name}#compile`], repositoryRoot)
+	if (!process.env.PLUXEL_RELEASE_TARBALL_DIR) {
+		// Multi-package filters add package ordering, which cycles across the framework's dev links.
+		for (const name of publishRoots) {
+			await runVp(['run', '--concurrency-limit=2', `${name}#compile`], repositoryRoot)
+		}
 	}
 
-	const overrides: Record<string, string> = {}
-	for (const item of publishPackages) {
-		const tarball = resolve(tarballRoot, `${item.manifest.name.replaceAll(/[@/]/g, '-')}.tgz`)
-		await runVpCapture(['pm', 'pack', '--out', tarball], item.packageRoot)
-		overrides[item.manifest.name] = `file:${tarball}`
-	}
+	const packed = await packLocalPackages(
+		publishPackages.map((item) => item.manifest.name),
+		{ outDir: tarballRoot, includeClosure: false, concurrency: 4 },
+	)
+	const overrides: Record<string, string> = Object.fromEntries(
+		packed.map((item) => [item.name, `file:${item.tarball}`]),
+	)
 
 	const cliTarball = overrides['@pluxel/cli']
 	if (!cliTarball) throw new Error('Local publish closure did not include @pluxel/cli')
@@ -62,7 +67,9 @@ try {
 	await runVp(['fmt', '--write', 'pnpm-workspace.yaml'], pluginRoot)
 	await runVp(['exec', 'pluxel', 'workspace', 'setup'], pluginRoot)
 	await runVp(['run', 'verify'], pluginRoot, { CI: '1' })
+	await verifyPluginLintPreflightAndFix(pluginRoot)
 	await verifyStandalonePluginPack(pluginRoot)
+	await verifyCoreOnlyConsumer(overrides)
 } finally {
 	if (process.env.PLUXEL_KEEP_TEMPLATE_SMOKE) {
 		console.info(`CLI plugin smoke workspace kept at ${temporaryRoot}`)
@@ -128,11 +135,39 @@ async function assertGeneratedFrameworkVersions(root: string): Promise<void> {
 	}
 }
 
+async function verifyPluginLintPreflightAndFix(plugin: string): Promise<void> {
+	const entry = join(plugin, 'src/orders.ts')
+	const source = await readFile(entry, 'utf8')
+	const broken = source.replace(/^@Plugin\(\)\r?\n/m, '')
+	assert.notEqual(broken, source)
+	await writeFile(entry, broken)
+	await mkdir(join(plugin, 'dist'), { recursive: true })
+	const previousOutput = join(plugin, 'dist/previous.txt')
+	await writeFile(previousOutput, 'previous build')
+
+	const missingMarker = /pluxel\/plugin-base-class-requires-plugin-registration/
+	await assert.rejects(runVpCapture(['pack'], plugin), missingMarker)
+	assert.equal(await readFile(previousOutput, 'utf8'), 'previous build')
+	await runVp(['exec', 'pluxel', 'lint', '--fix'], plugin)
+	assert.match(await readFile(entry, 'utf8'), /^@Plugin\(\)/m)
+	await runVp(['run', 'check'], plugin)
+	await runVp(['pack'], plugin)
+	await access(join(plugin, 'dist/index.mjs'))
+}
+
 async function verifyStandalonePluginPack(root: string): Promise<void> {
 	const output = await runVpCapture(['pm', 'pack', '--json', '--', '--dry-run'], root)
 	const manifest = JSON.parse(output) as { files?: Array<{ path?: string }> }
 	const files = (manifest.files ?? []).map((file) => file.path).filter(Boolean) as string[]
-	for (const required of ['dist/index.mjs', 'dist/index.d.mts', 'package.json', 'README.md']) {
+	for (const required of [
+		'dist/index.mjs',
+		'dist/index.d.mts',
+		'dist/control/index.mjs',
+		'dist/control/index.d.mts',
+		'dist/control/manifest.json',
+		'package.json',
+		'README.md',
+	]) {
 		if (!files.includes(required)) throw new Error(`Standalone plugin pack is missing ${required}`)
 	}
 	const unexpected = files.filter(
@@ -141,6 +176,66 @@ async function verifyStandalonePluginPack(root: string): Promise<void> {
 	if (unexpected.length > 0) {
 		throw new Error(`Standalone plugin pack contains development files: ${unexpected.join(', ')}`)
 	}
+}
+
+async function verifyCoreOnlyConsumer(overrides: Record<string, string>): Promise<void> {
+	const root = join(temporaryRoot, 'consumer')
+	const pluginTarball = join(tarballRoot, 'orders.tgz')
+	const { name } = JSON.parse(await readFile(join(pluginRoot, 'package.json'), 'utf8'))
+	await runVpCapture(['pm', 'pack', '--out', pluginTarball], pluginRoot)
+	await mkdir(root)
+	await writeFile(
+		join(root, 'package.json'),
+		JSON.stringify({
+			private: true,
+			type: 'module',
+			packageManager: repositoryManifest.packageManager,
+			dependencies: { '@pluxel/core': overrides['@pluxel/core'], [name]: `file:${pluginTarball}` },
+		}),
+	)
+	await writeFile(join(root, 'pnpm-workspace.yaml'), 'packages: [.]\n')
+	await appendOverrides(join(root, 'pnpm-workspace.yaml'), overrides)
+	await runVp(['install', '--prod', '--no-frozen-lockfile'], root)
+	const entry = JSON.stringify(`${name}/control`)
+	await writeFile(
+		join(root, 'consumer.mjs'),
+		`import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { OrdersPlugin } from ${entry}
+import { readPluginNodeAddressEvidence } from '@pluxel/core/internal/plugin-address-evidence'
+const require = createRequire(import.meta.resolve(${entry}))
+assert.throws(() => require.resolve('@pluxel/host/package.json'), { code: 'MODULE_NOT_FOUND' })
+assert.equal(OrdersPlugin.address().exportName, 'OrdersPlugin')
+assert.equal(OrdersPlugin.nodeAddress().variant, 'default')
+const fork = OrdersPlugin.nodeAddress('sample')
+assert.equal(fork.forkId, 'sample')
+assert.equal(readPluginNodeAddressEvidence(fork).kind, 'control')
+`,
+	)
+	await runProcess(process.execPath, ['consumer.mjs'], root)
+	await writeFile(
+		join(root, 'consumer.mts'),
+		`import { OrdersPlugin, type OrdersPluginInstance } from ${entry}
+export const fork: 'fork' = OrdersPlugin.nodeAddress('sample').variant
+export const message = (plugin: OrdersPluginInstance): string => plugin.message()
+// @ts-expect-error Only string fork IDs are accepted by the generated descriptor.
+OrdersPlugin.nodeAddress(1)
+`,
+	)
+	await writeFile(
+		join(root, 'tsconfig.json'),
+		JSON.stringify({
+			compilerOptions: {
+				strict: true,
+				noEmit: true,
+				module: 'NodeNext',
+				target: 'ES2022',
+				skipLibCheck: true,
+			},
+			files: ['consumer.mts'],
+		}),
+	)
+	await runVp(['exec', 'tsc', '--project', join(root, 'tsconfig.json')], repositoryRoot)
 }
 
 async function runVp(
@@ -180,7 +275,7 @@ async function runProcess(
 	await new Promise<void>((accept, reject) => {
 		const child = spawn(command, args, {
 			cwd,
-			stdio: 'inherit',
+			stdio: ['ignore', 'inherit', 'inherit'],
 			env: { ...process.env, ...environment },
 		})
 		child.once('error', reject)

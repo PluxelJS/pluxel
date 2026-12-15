@@ -12,6 +12,7 @@ export type InspectionPackage = Readonly<{
 }>
 
 export class InspectionWorkspaceError extends Error {
+	override readonly name = 'InspectionWorkspaceError'
 	constructor(
 		readonly code:
 			| 'invalid_input'
@@ -23,7 +24,6 @@ export class InspectionWorkspaceError extends Error {
 		options?: ErrorOptions,
 	) {
 		super(message, options)
-		this.name = 'InspectionWorkspaceError'
 	}
 }
 
@@ -195,6 +195,12 @@ export async function discoverPackages(
 	return result
 }
 
+export function isInspectionPackageName(input: unknown): input is string {
+	return (
+		typeof input === 'string' && /^(?:@[a-zA-Z0-9_.-]+\/)?[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(input)
+	)
+}
+
 /** Resolves installed package roots without loading an entry or requiring a package.json export. */
 export async function resolveInspectionPackage(
 	root: string,
@@ -203,7 +209,7 @@ export async function resolveInspectionPackage(
 	options: DiscoveryOptions = {},
 ): Promise<InspectionPackage> {
 	checkSignal(options)
-	if (!/^(?:@[a-zA-Z0-9_.-]+\/)?[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(packageName)) {
+	if (!isInspectionPackageName(packageName)) {
 		throw new InspectionWorkspaceError('invalid_input', `Expected a package name: ${packageName}`)
 	}
 	const matches = packages.filter((item) => item.manifest.name === packageName)

@@ -1,6 +1,9 @@
+import { lstatSync, statSync } from 'node:fs'
 import { readFile, readdir } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
-import { parseSync } from 'vite'
+import { declaresConcretePlugin } from '../packages/rolldown/src/compiler/plugin-ast.ts'
+import { scanPackageViteConfig } from '../packages/rolldown/src/config/vite-config-scan.ts'
+import { parseSync, Visitor } from 'vite'
 import { parse } from 'yaml'
 
 import {
@@ -30,7 +33,7 @@ const publishedDependencyFields = ['dependencies', 'optionalDependencies', 'peer
 const foundationDependencies = new Map([
 	['@pluxel/context', new Set()],
 	['@pluxel/core', new Set()],
-	['@pluxel/commands', new Set()],
+	['@pluxel/commands', new Set(['@pluxel/core'])],
 	['@pluxel/host', new Set(['@pluxel/core', 'valibot-form'])],
 	['@pluxel/host-vite', new Set(['@pluxel/core', '@pluxel/host', '@pluxel/rolldown'])],
 ])
@@ -61,7 +64,7 @@ const miseConfig = await readFile(resolve(root, 'mise.toml'), 'utf8')
 const pnpmLock = await readFile(resolve(root, 'pnpm-lock.yaml'), 'utf8')
 
 for (const [tool, requiredMajor] of [
-	['node', 24],
+	['node', 26],
 	['pnpm', 11],
 	['"github:voidzero-dev/vite-plus"', 1],
 	['hk', 2],
@@ -140,11 +143,12 @@ const workspacePatterns = new Set(workspace.packages)
 for (const pattern of ['packages/*', 'plugins/*', 'plugins/*/*']) {
 	if (!workspacePatterns.has(pattern)) errors.push(`workspace is missing ${pattern}`)
 }
-if ((await isDirectory(resolve(root, 'apps'))) && !workspacePatterns.has('apps/*')) {
-	errors.push('workspace is missing apps/*')
-}
-if (await isDirectory(resolve(root, 'projects'))) {
-	if (!workspacePatterns.has('projects/*')) errors.push('workspace is missing projects/*')
+for (const container of ['apps', 'projects']) {
+	if (
+		lstatSync(resolve(root, container), { throwIfNoEntry: false })?.isDirectory() &&
+		!workspacePatterns.has(`${container}/*`)
+	)
+		errors.push(`workspace is missing ${container}/*`)
 }
 
 const catalogSpecifiers = new Map()
@@ -373,35 +377,39 @@ for (const { packageRoot, manifestPath, directory, kind, manifest } of packageMa
 	}
 }
 
-const workspaceSources = await Promise.all(
-	packageManifests
-		.filter(({ kind }) => kind === 'package' || kind === 'plugin' || kind === 'project')
-		.map(async ({ packageRoot, kind, manifest }) => ({
-			packageRoot,
-			kind,
-			manifest,
-			sources: await sourceContents(resolve(packageRoot, 'src')),
-		})),
-)
-for (const { packageRoot, kind, manifest, sources } of workspaceSources) {
-	if (
-		kind === 'package' &&
-		sources.some(({ source }) => /^\s*@Plugin\s*\(/m.test(source)) &&
-		!manifest.exports?.['./plugins']
-	) {
-		errors.push(
-			`${relative(packageRoot)} declares a concrete @Plugin; expose companion Plugins through ./plugins or move the independently distributed Plugin to plugins/`,
-		)
-	}
-	// Parse each source once with the existing Vite toolchain. Generated module text
-	// inside strings/templates is not an actual package dependency.
+for (const { packageRoot, kind, manifest } of packageManifests) {
+	if (kind !== 'package' && kind !== 'plugin' && kind !== 'project') continue
+	const sourceRoot = resolve(packageRoot, 'src')
+	if (!statSync(sourceRoot, { throwIfNoEntry: false })) continue
 	const declaredDependencies =
 		kind === 'project'
 			? new Set(dependencyFields.flatMap((field) => Object.keys(manifest[field] ?? {})))
 			: publishedDependencies.get(manifest.name)
-	for (const { path, source } of sources) {
-		const specifiers = sourceImports(path, source)
-		for (const specifier of new Set(specifiers)) {
+	for (const entry of await readdir(sourceRoot, { recursive: true, withFileTypes: true })) {
+		if (
+			entry.isDirectory() ||
+			!/\.[cm]?[jt]sx?$/.test(entry.name) ||
+			/\.(?:test|spec|typecheck|type-probes)\.[cm]?[jt]sx?$/.test(entry.name)
+		)
+			continue
+		const path = resolve(entry.parentPath, entry.name)
+		const parsed = parseSync(path, await readFile(path, 'utf8'))
+		if (parsed.errors.length > 0) {
+			errors.push(
+				`${relative(path)}: source scan failed: ${parsed.errors.map((error) => error.message).join('; ')}`,
+			)
+			continue
+		}
+		if (
+			kind === 'package' &&
+			!manifest.exports?.['./plugins'] &&
+			declaresConcretePlugin(parsed.program)
+		) {
+			errors.push(
+				`${relative(path)} declares a concrete @Plugin; expose companion Plugins through ./plugins or move the independently distributed Plugin to plugins/`,
+			)
+		}
+		for (const specifier of sourceImports(parsed.program)) {
 			checkServiceCompositionBoundary(manifest.name, path, specifier)
 			const name = packageName(specifier)
 			if (name === manifest.name || !workspaceNames.has(name)) continue
@@ -418,6 +426,27 @@ for (const { packageRoot, kind, manifest, sources } of workspaceSources) {
 			)
 		}
 	}
+}
+
+// Vite+ task discovery evaluates every workspace vite.config.ts before any compile task runs.
+// Reject static runtime imports of built workspace packages, non-array pack.plugins, and missing prepare-i18n.
+const builtWorkspaceNames = new Set(
+	repositoryPackages
+		.filter(({ kind, manifest }) => kind !== 'root' && typeof manifest.scripts?.build === 'string')
+		.map(({ manifest }) => manifest.name),
+)
+for (const { kind, packageRoot, manifest } of repositoryPackages) {
+	errors.push(
+		...(await scanPackageViteConfig({
+			root,
+			dir: packageRoot,
+			isRoot: kind === 'root',
+			manifest,
+			builtWorkspaceNames,
+			parseSync,
+			checkDirectDeps: false,
+		})),
+	)
 }
 
 if (errors.length > 0) {
@@ -478,83 +507,19 @@ function checkServiceCompositionBoundary(consumerPackage, importer, specifier) {
 	}
 }
 
-function sourceImports(path, source) {
-	const parsed = parseSync(path, source)
-	if (parsed.errors.length > 0) {
-		errors.push(
-			`${relative(path)}: dependency scan failed: ${parsed.errors.map((error) => error.message).join('; ')}`,
-		)
-		return []
+function sourceImports(program) {
+	const imports = new Set()
+	function add({ source }) {
+		if (typeof source?.value === 'string') imports.add(source.value)
 	}
-	const imports = []
-	const pending = [parsed.program]
-	while (pending.length > 0) {
-		const node = pending.pop()
-		if (
-			[
-				'ImportDeclaration',
-				'ExportNamedDeclaration',
-				'ExportAllDeclaration',
-				'ImportExpression',
-				'TSImportType',
-			].includes(node.type) &&
-			typeof node.source?.value === 'string'
-		)
-			imports.push(node.source.value)
-		for (const value of Object.values(node)) {
-			if (Array.isArray(value)) {
-				for (const child of value) if (typeof child?.type === 'string') pending.push(child)
-			} else if (typeof value?.type === 'string') pending.push(value)
-		}
-	}
+	new Visitor({
+		ImportDeclaration: add,
+		ExportNamedDeclaration: add,
+		ExportAllDeclaration: add,
+		ImportExpression: add,
+		TSImportType: add,
+	}).visit(program)
 	return imports
-}
-
-async function childDirectories(directory) {
-	try {
-		const entries = await readdir(directory, { withFileTypes: true })
-		return entries
-			.filter((entry) => entry.isDirectory())
-			.map((entry) => resolve(directory, entry.name))
-	} catch (error) {
-		if (error?.code === 'ENOENT') return []
-		throw error
-	}
-}
-
-async function sourceContents(directory) {
-	const entries = await childDirectoriesAndFiles(directory)
-	const fragments = await Promise.all(
-		entries.map(async (entry) => {
-			if (entry.kind === 'directory') return sourceContents(entry.path)
-			if (
-				/\.[cm]?[jt]sx?$/.test(entry.path) &&
-				!/\.(?:test|spec|typecheck|type-probes)\.[cm]?[jt]sx?$/.test(entry.path)
-			) {
-				return [{ path: entry.path, source: await readFile(entry.path, 'utf8') }]
-			}
-			return []
-		}),
-	)
-	return fragments.flat()
-}
-
-async function childDirectoriesAndFiles(directory) {
-	try {
-		const entries = await readdir(directory, { withFileTypes: true })
-		return entries.map((entry) => ({
-			kind: entry.isDirectory() ? 'directory' : 'file',
-			path: resolve(directory, entry.name),
-		}))
-	} catch (error) {
-		if (error?.code === 'ENOENT') return []
-		throw error
-	}
-}
-
-async function isDirectory(path) {
-	const siblings = await childDirectories(resolve(path, '..'))
-	return siblings.includes(path)
 }
 
 async function readOptionalFile(path) {

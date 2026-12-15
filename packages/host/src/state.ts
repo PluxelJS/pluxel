@@ -1,18 +1,16 @@
 import {
+	parsePluginDefinitionAddress,
+	parsePluginNodeAddress,
 	pluginDefinitionIndexKey,
 	pluginNodeIndexKey,
 	type PluginDefinitionAddress,
 	type PluginForkNodeAddress,
 	type PluginNodeAddress,
 } from '@pluxel/core'
-import {
-	freezeTrustedHostStateSnapshot,
-	type HostDependencyOverrideState,
-	type HostProviderDefaultState,
-	type HostStateSnapshot,
-} from './policy'
+import type { HostGraphPolicySnapshot } from './policy'
+import { nodePolicyKey } from './policy-input'
 
-export type HostStatePatchOperation =
+export type HostGraphPolicyPatchOperation =
 	| Readonly<{ type: 'set-auto-start'; node: PluginNodeAddress; autoStart: boolean }>
 	| Readonly<{
 			type: 'ensure-fork'
@@ -35,164 +33,96 @@ export type HostStatePatchOperation =
 	  }>
 	| Readonly<{ type: 'remove-node-policy'; node: PluginNodeAddress }>
 
-export type HostStatePatch = Readonly<{
-	operations: readonly HostStatePatchOperation[]
+export type HostGraphPolicyPatch = Readonly<{
+	operations: readonly HostGraphPolicyPatchOperation[]
 }>
 
-export const EMPTY_HOST_STATE_PATCH: HostStatePatch = Object.freeze({
-	operations: Object.freeze([]),
-})
-
-export function hostStatePatch(...operations: readonly HostStatePatchOperation[]): HostStatePatch {
+export function hostGraphPolicyPatch(
+	...operations: readonly HostGraphPolicyPatchOperation[]
+): HostGraphPolicyPatch {
 	return Object.freeze({ operations: Object.freeze([...operations]) })
 }
 
-export function appendHostStatePatch(
-	left: HostStatePatch | undefined,
-	right: HostStatePatch | undefined,
-): HostStatePatch | undefined {
-	if (!left || left.operations.length === 0) return right
-	if (!right || right.operations.length === 0) return left
-	return hostStatePatch(...left.operations, ...right.operations)
+// HostPolicyValues and the graph snapshot share these canonical columns.
+const canonicalColumns = new WeakMap<readonly unknown[], keyof HostGraphPolicySnapshot>()
+
+function publishColumn<T>(field: keyof HostGraphPolicySnapshot, values: T[]): readonly T[] {
+	canonicalColumns.set(values, field)
+	return Object.freeze(values)
 }
 
-export function applyHostStatePatch(
-	state: HostStateSnapshot,
-	patch: HostStatePatch | undefined,
-): HostStateSnapshot {
-	if (!patch || patch.operations.length === 0) return state
-
-	const autoStart = new Map(state.autoStart.map((node) => [pluginNodeIndexKey(node), node]))
-	const forks = new Map(state.forks.map((node) => [pluginNodeIndexKey(node), node]))
-	const providerDefaults = new Map(
-		state.providerDefaults.map((entry) => [pluginDefinitionIndexKey(entry.token), entry]),
-	)
-	const dependencyOverrides = new Map(
-		state.dependencyOverrides.map((entry) => [overrideKey(entry), entry]),
-	)
-	const overrideKeysByConsumer = new Map<string, Set<string>>()
-	for (const entry of state.dependencyOverrides) {
-		addIndex(overrideKeysByConsumer, pluginNodeIndexKey(entry.consumerAddress), overrideKey(entry))
-	}
-	const deleteOverride = (key: string): void => {
-		const previous = dependencyOverrides.get(key)
-		if (!previous) return
-		dependencyOverrides.delete(key)
-		deleteIndex(overrideKeysByConsumer, pluginNodeIndexKey(previous.consumerAddress), key)
-	}
-
-	for (const operation of patch.operations) {
-		switch (operation.type) {
-			case 'set-auto-start': {
-				const key = pluginNodeIndexKey(operation.node)
-				if (operation.autoStart) autoStart.set(key, operation.node)
-				else autoStart.delete(key)
-				break
-			}
-			case 'ensure-fork': {
-				const { node } = operation
-				forks.set(pluginNodeIndexKey(node), node)
-				break
-			}
-			case 'remove-fork': {
-				forks.delete(pluginNodeIndexKey(operation.node))
-				break
-			}
-			case 'set-provider-default': {
-				const key = pluginDefinitionIndexKey(operation.token)
-				if (operation.provider) {
-					providerDefaults.set(key, {
-						token: operation.token,
-						provider: operation.provider,
-					})
-				} else {
-					providerDefaults.delete(key)
-				}
-				break
-			}
-			case 'set-dependency-override': {
-				const key = overrideKey({
-					consumerAddress: operation.consumer,
-					requirementAddress: operation.requirement,
-				})
-				if (operation.provider) {
-					const next = {
-						consumerAddress: operation.consumer,
-						requirementAddress: operation.requirement,
-						providerAddress: operation.provider,
-					}
-					dependencyOverrides.set(key, next)
-					addIndex(overrideKeysByConsumer, pluginNodeIndexKey(operation.consumer), key)
-				} else {
-					deleteOverride(key)
-				}
-				break
-			}
-			case 'remove-node-policy': {
-				const nodeKey = pluginNodeIndexKey(operation.node)
-				autoStart.delete(nodeKey)
-				for (const key of overrideKeysByConsumer.get(nodeKey) ?? []) {
-					deleteOverride(key)
-				}
-				break
-			}
-		}
-	}
-
-	return freezeTrustedHostStateSnapshot({
-		autoStart: [...autoStart.values()],
-		forks: [...forks.values()],
-		providerDefaults: [...providerDefaults.values()],
-		dependencyOverrides: [...dependencyOverrides.values()],
+function freezeColumn<T>(
+	field: keyof HostGraphPolicySnapshot,
+	values: readonly T[],
+	freeze: (value: T) => T,
+	keyOf: (value: T) => string,
+): readonly T[] {
+	if (canonicalColumns.get(values) === field) return values
+	const keyed = Array.from(values, (value) => {
+		const item = freeze(value)
+		return { item, key: keyOf(item) }
 	})
-}
-
-export function hostStateEqual(left: HostStateSnapshot, right: HostStateSnapshot): boolean {
-	return (
-		orderedKeysEqual(
-			left.autoStart.map(pluginNodeIndexKey),
-			right.autoStart.map(pluginNodeIndexKey),
-		) &&
-		orderedKeysEqual(left.forks.map(pluginNodeIndexKey), right.forks.map(pluginNodeIndexKey)) &&
-		orderedKeysEqual(
-			left.providerDefaults.map(providerKey),
-			right.providerDefaults.map(providerKey),
-		) &&
-		orderedKeysEqual(
-			left.dependencyOverrides.map(dependencyKey),
-			right.dependencyOverrides.map(dependencyKey),
-		)
+	keyed.sort((a, b) => (a.key === b.key ? 0 : a.key < b.key ? -1 : 1))
+	return publishColumn(
+		field,
+		keyed.map(({ item }) => item),
 	)
 }
 
-function overrideKey(
-	entry: Pick<HostDependencyOverrideState, 'consumerAddress' | 'requirementAddress'>,
-): string {
-	return `${pluginNodeIndexKey(entry.consumerAddress)}:${pluginDefinitionIndexKey(entry.requirementAddress)}`
+function captureOnce<T extends object>(capture: (value: T) => T) {
+	const memo = new Map<T, T>()
+	return (value: T): T => {
+		const cached = memo.get(value)
+		if (cached) return cached
+		const frozen = capture(value)
+		memo.set(value, frozen)
+		return frozen
+	}
 }
 
-function providerKey(entry: HostProviderDefaultState): string {
-	return `${pluginDefinitionIndexKey(entry.token)}:${pluginNodeIndexKey(entry.provider)}`
-}
-
-function dependencyKey(entry: HostDependencyOverrideState): string {
-	return `${overrideKey(entry)}:${pluginNodeIndexKey(entry.providerAddress)}`
-}
-
-function orderedKeysEqual(left: readonly string[], right: readonly string[]): boolean {
-	if (left.length !== right.length) return false
-	return left.every((value, index) => value === right[index])
-}
-
-function addIndex(index: Map<string, Set<string>>, address: string, key: string): void {
-	const keys = index.get(address) ?? new Set<string>()
-	keys.add(key)
-	index.set(address, keys)
-}
-
-function deleteIndex(index: Map<string, Set<string>>, address: string, key: string): void {
-	const keys = index.get(address)
-	if (!keys) return
-	keys.delete(key)
-	if (keys.size === 0) index.delete(address)
+/** @internal Canonicalize admitted policy. Only Core owns frozen address identities and index keys. */
+export function freezeTrustedHostGraphPolicy(
+	draft: HostGraphPolicySnapshot,
+): HostGraphPolicySnapshot {
+	const definitionOf = captureOnce<PluginDefinitionAddress>(parsePluginDefinitionAddress)
+	const nodeOf = captureOnce<PluginNodeAddress>((node) => {
+		const definition = definitionOf(node.definition)
+		if (definition === node.definition || !Object.hasOwn(node, 'definition'))
+			return parsePluginNodeAddress(node)
+		return parsePluginNodeAddress({ ...node, definition })
+	})
+	return Object.freeze({
+		autoStart: freezeColumn('autoStart', draft.autoStart, nodeOf, pluginNodeIndexKey),
+		forks: freezeColumn(
+			'forks',
+			draft.forks,
+			(node) => {
+				const fork = nodeOf(node)
+				if (fork.variant !== 'fork') throw new TypeError('[host] policy.forks requires a fork node')
+				return fork
+			},
+			pluginNodeIndexKey,
+		),
+		providerDefaults: freezeColumn(
+			'providerDefaults',
+			draft.providerDefaults,
+			({ token, provider }) =>
+				Object.freeze({
+					token: definitionOf(token),
+					provider: nodeOf(provider),
+				}),
+			({ token }) => pluginDefinitionIndexKey(token),
+		),
+		dependencyOverrides: freezeColumn(
+			'dependencyOverrides',
+			draft.dependencyOverrides,
+			({ consumer, requirement, provider }) =>
+				Object.freeze({
+					consumer: nodeOf(consumer),
+					requirement: definitionOf(requirement),
+					provider: nodeOf(provider),
+				}),
+			nodePolicyKey,
+		),
+	})
 }

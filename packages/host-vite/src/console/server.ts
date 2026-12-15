@@ -19,9 +19,8 @@ import { openScriptSocketSession } from '@pluxel/host/internal/agent/socket'
 import {
 	createScriptControlTarget,
 	type ScriptConnectionTarget,
-	type ScriptControlResponse,
-	type ScriptControlTarget,
 } from '@pluxel/host/internal/agent/transport'
+import type { ScriptControlResponse, ScriptControlTarget } from '@pluxel/host/script-control'
 import type { ProjectScriptInstance } from './discovery'
 import { sourceHash } from './source'
 

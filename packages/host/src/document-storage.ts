@@ -1,7 +1,26 @@
-import type { RootContext, HostDocumentStorage } from '@pluxel/core'
+import type { RootContext } from '@pluxel/core'
+import type { HostDocumentStorage } from '@pluxel/core/host'
 import { requireHostDocumentRetention, requireHostDocuments } from '@pluxel/core/internal'
 import type { HostPersistenceRetention } from './persistence'
-export type { HostDocumentStorage } from '@pluxel/core'
+
+/** The baseline changed or another cooperating writer is publishing a deployment file. */
+export class DeploymentRevisionConflict extends Error {
+	override readonly name = 'DeploymentRevisionConflict'
+	readonly code = 'revision_conflict' as const
+	constructor(
+		readonly revision?: string,
+		message = 'Deployment document changed; reload pluxel.yaml before editing',
+		options?: ErrorOptions,
+	) {
+		super(message, options)
+	}
+}
+
+/** An edit was rejected before the storage writer was called. */
+export class DeploymentEditError extends TypeError {
+	override readonly name = 'DeploymentEditError'
+	readonly code = 'deployment_edit_rejected'
+}
 
 export type HostDocumentOptions = Readonly<{
 	readOnly?: boolean
@@ -35,14 +54,13 @@ function assertHostDocumentOptions(options: HostDocumentOptions, label: string):
 export function resolveHostStoreStorage(
 	options: false | HostDocumentOptions | undefined,
 	root: RootContext,
-	namespace: 'config' | 'state',
 ): ResolvedHostStoreStorageOptions {
 	if (options === false) return Object.freeze({ readOnly: false, retention: 'session' })
 	if (options?.storage === undefined)
 		return Object.freeze({
-			storage: requireHostDocuments(root, namespace),
+			storage: requireHostDocuments(root, 'deployment'),
 			readOnly: options?.readOnly ?? false,
-			retention: requireHostDocumentRetention(root, namespace),
+			retention: requireHostDocumentRetention(root, 'deployment'),
 		})
 	const storage = options.storage(root)
 	assertDocumentStorage(storage)

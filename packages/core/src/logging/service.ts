@@ -11,7 +11,7 @@ import type { PluginLogPolicyStore } from './policy'
 import { assertRuntimeLoggingOptions } from './validation'
 import { createPluginLogPolicyStore } from './storage'
 
-export type LoggingOptions = Readonly<
+export type RuntimeLoggingHostOptions = Readonly<
 	RuntimeLoggingOptions & {
 		/** Borrow a policy store instead of Core documents. This factory performs no IO. */
 		policyStore?: (root: RootContext) => PluginLogPolicyStore
@@ -21,10 +21,12 @@ export type LoggingOptions = Readonly<
 const bindings = new WeakMap<RuntimeLoggingManager, { root: RootContext; unbind(): void }>()
 
 /** @internal Validate only Pluxel's independent options, never the upstream Config schema. */
-export function assertLoggingOptions(options: unknown): asserts options is LoggingOptions {
+export function assertRuntimeLoggingHostOptions(
+	options: unknown,
+): asserts options is RuntimeLoggingHostOptions {
 	if (!options || typeof options !== 'object' || Array.isArray(options))
 		throw new TypeError('[core.logtape] options must be an object')
-	const { policyStore, ...runtimeOptions } = options as LoggingOptions
+	const { policyStore, ...runtimeOptions } = options as RuntimeLoggingHostOptions
 	assertRuntimeLoggingOptions(runtimeOptions)
 	if (policyStore !== undefined && typeof policyStore !== 'function')
 		throw new TypeError('[core.logtape] policyStore must be a synchronous root factory')
@@ -34,9 +36,9 @@ export function assertLoggingOptions(options: unknown): asserts options is Loggi
 export async function prepareContextRuntimeLogging(
 	root: RootContext,
 	manager: RuntimeLoggingManager,
-	options: LoggingOptions = {},
+	options: RuntimeLoggingHostOptions = {},
 ): Promise<void> {
-	assertLoggingOptions(options)
+	assertRuntimeLoggingHostOptions(options)
 	if (bindings.has(manager)) throw new Error('Context logging is already prepared')
 	try {
 		const store = options.policyStore

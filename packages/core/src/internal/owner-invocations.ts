@@ -1,4 +1,5 @@
 import type { Context } from '../context/Context'
+import { contextState, type ContextState } from '../context/context-state'
 
 export type OwnerInvocationLease = {
 	readonly signal: AbortSignal
@@ -11,21 +12,36 @@ export type OwnerInvocationLease = {
  */
 export type OwnerInvocationAdmission = OwnerInvocationGate
 
+export type OwnerInvocationLifetime = {
+	readonly signal: AbortSignal
+	readonly closed: boolean
+}
+
 /** Internal admission token for calls initiated by one consumer generation. */
 export type ConsumerInvocationAdmission = OwnerInvocationGate
 
 class OwnerInvocationGate {
-	private readonly lifetime = new AbortController()
+	#controller: AbortController | undefined
+	readonly #signal: AbortSignal
 	private active = 0
-	private idle?: Deferred<void>
+	private idle?: PromiseWithResolvers<void>
+
+	constructor() {
+		this.#controller = new AbortController()
+		this.#signal = this.#controller.signal
+	}
 
 	/** The owner lifetime signal is shared by every admission on this gate. */
 	get signal(): AbortSignal {
-		return this.lifetime.signal
+		return this.#signal
+	}
+
+	get closed(): boolean {
+		return this.#controller === undefined
 	}
 
 	assertOpen(callSignal?: AbortSignal): void {
-		if (this.lifetime.signal.aborted) throw abortReason(this.lifetime.signal)
+		if (this.closed) throw abortReason(this.#signal)
 		if (callSignal?.aborted) throw abortReason(callSignal)
 	}
 
@@ -51,42 +67,28 @@ class OwnerInvocationGate {
 
 		this.active += 1
 		const signal = callSignal
-			? callSignal === this.lifetime.signal
+			? callSignal === this.#signal
 				? callSignal
-				: AbortSignal.any([callSignal, this.lifetime.signal])
-			: this.lifetime.signal
+				: AbortSignal.any([callSignal, this.#signal])
+			: this.#signal
 		return new OwnerInvocationLeaseImpl(signal, this)
 	}
 
 	close(reason?: unknown): void | Promise<void> {
-		if (!this.lifetime.signal.aborted) {
-			this.lifetime.abort(reason === undefined ? new Error('Plugin owner stopped') : reason)
+		const controller = this.#controller
+		if (controller) {
+			// Abort listeners can reenter admission before abort() returns.
+			this.#controller = undefined
+			controller.abort(reason === undefined ? new Error('Plugin owner stopped') : reason)
 		}
 		return this.waitForIdle()
 	}
 
 	waitForIdle(): void | Promise<void> {
 		if (this.active === 0) return
-		this.idle ??= createDeferred<void>()
+		this.idle ??= Promise.withResolvers<void>()
 		return this.idle.promise
 	}
-}
-
-type Deferred<T> = Readonly<{
-	promise: Promise<T>
-	resolve(value: T | PromiseLike<T>): void
-}>
-
-/**
- * The drain gate only creates this deferred once an owner is closing with active calls.
- * Keep it local instead of requiring a newer ambient Promise lib in every consumer's typecheck.
- */
-function createDeferred<T>(): Deferred<T> {
-	let resolve!: (value: T | PromiseLike<T>) => void
-	const promise = new Promise<T>((resolvePromise) => {
-		resolve = resolvePromise
-	})
-	return Object.freeze({ promise, resolve })
 }
 
 class OwnerInvocationLeaseImpl implements OwnerInvocationLease {
@@ -104,32 +106,17 @@ class OwnerInvocationLeaseImpl implements OwnerInvocationLease {
 	}
 }
 
-const ownerInvocations = new WeakMap<Context, OwnerInvocationGate>()
-const closedOwners = new WeakMap<Context, unknown>()
-const consumerInvocations = new WeakMap<Context, OwnerInvocationGate>()
-const closedConsumers = new WeakMap<Context, unknown>()
 const DEFAULT_CLOSE_REASON = Symbol('default owner invocation close reason')
-const DEFAULT_CONSUMER_CLOSE_REASON = Symbol('default consumer invocation close reason')
 
-function assertOwnerNotClosed(owner: Context): void {
-	const gate = ownerInvocations.get(owner)
-	if (gate) {
-		gate.assertOpen()
-		return
-	}
-	const closedReason = closedOwners.get(owner)
-	if (closedReason !== undefined) {
-		throw closedReason === DEFAULT_CLOSE_REASON ? new Error('Plugin owner stopped') : closedReason
-	}
+function assertNotClosed(reason: unknown): void {
+	if (reason !== undefined)
+		throw reason === DEFAULT_CLOSE_REASON ? new Error('Plugin owner stopped') : reason
 }
 
 function requireOwnerInvocationGate(owner: Context): OwnerInvocationGate {
-	let gate = ownerInvocations.get(owner)
-	if (gate) return gate
-	assertOwnerNotClosed(owner)
-	gate = new OwnerInvocationGate()
-	ownerInvocations.set(owner, gate)
-	return gate
+	const state = contextState(owner)
+	assertNotClosed(state.ownerCloseReason)
+	return (state.ownerGate ??= new OwnerInvocationGate())
 }
 
 /** The signal used for work admitted through this owner, even before the first call. */
@@ -137,14 +124,38 @@ export function ownerInvocationSignal(owner: Context): AbortSignal {
 	return requireOwnerInvocationGate(owner).signal
 }
 
+/** A first access after withdrawal must not create a new lifetime for the stopped owner. */
+export function openOwnerInvocationSignal(owner: Context): AbortSignal | undefined {
+	if (contextState(owner).ownerCloseReason !== undefined) return undefined
+	const gate = requireOwnerInvocationGate(owner)
+	return gate.closed ? undefined : gate.signal
+}
+
+/** Observe generation closure synchronously without taking a drain lease. */
+export function ownerInvocationLifetime(owner: Context): OwnerInvocationLifetime {
+	return requireOwnerInvocationGate(owner)
+}
+
+/** @internal Reject stale access without retaining a drain lease. */
+export function assertOwnerStateOpen(state: ContextState): void {
+	assertNotClosed(state.ownerCloseReason)
+	state.ownerGate?.assertOpen()
+}
+
 /** @internal Reject stale access without retaining a drain lease. */
 export function assertOwnerInvocationOpen(owner: Context): void {
-	assertOwnerNotClosed(owner)
+	assertOwnerStateOpen(contextState(owner))
+}
+
+/** @internal Admit one owner call without allocating a per-call lease object. */
+export function admitOwnerState(state: ContextState): OwnerInvocationAdmission {
+	assertNotClosed(state.ownerCloseReason)
+	return (state.ownerGate ??= new OwnerInvocationGate()).admit()
 }
 
 /** @internal Admit one owner call without allocating a per-call lease object. */
 export function admitOwnerInvocation(owner: Context): OwnerInvocationAdmission {
-	return requireOwnerInvocationGate(owner).admit()
+	return admitOwnerState(contextState(owner))
 }
 
 /** @internal Release one admission obtained from `admitOwnerInvocation`. */
@@ -152,7 +163,11 @@ export function releaseOwnerInvocation(admission: OwnerInvocationAdmission): voi
 	admission.release()
 }
 
-/** @internal Enter one owner generation call boundary. */
+/**
+ * Admit work for the lifetime of this owner generation. A stopped owner or
+ * cancelled caller rejects admission synchronously. Forward the lease signal to
+ * the work and dispose in a finally block so owner shutdown can finish draining.
+ */
 export function enterOwnerInvocation(
 	owner: Context,
 	callSignal?: AbortSignal,
@@ -162,42 +177,31 @@ export function enterOwnerInvocation(
 
 /** @internal Stop admission, cancel active calls, and wait until their leases are released. */
 export function closeOwnerInvocations(owner: Context, reason?: unknown): void | Promise<void> {
-	const gate = ownerInvocations.get(owner)
-	if (gate) return gate.close(reason)
-	closedOwners.set(owner, reason === undefined ? DEFAULT_CLOSE_REASON : reason)
+	const state = contextState(owner)
+	if (state.ownerGate) return state.ownerGate.close(reason)
+	state.ownerCloseReason = reason === undefined ? DEFAULT_CLOSE_REASON : reason
 }
 
-function assertConsumerNotClosed(consumer: Context): void {
-	const gate = consumerInvocations.get(consumer)
-	if (gate) {
-		gate.assertOpen()
-		return
-	}
-	const closedReason = closedConsumers.get(consumer)
-	if (closedReason !== undefined) {
-		throw closedReason === DEFAULT_CONSUMER_CLOSE_REASON
-			? new Error('Plugin owner stopped')
-			: closedReason
-	}
-}
-
-function requireConsumerInvocationGate(consumer: Context): OwnerInvocationGate {
-	let gate = consumerInvocations.get(consumer)
-	if (gate) return gate
-	assertConsumerNotClosed(consumer)
-	gate = new OwnerInvocationGate()
-	consumerInvocations.set(consumer, gate)
-	return gate
+/** @internal Reject a dependency facade retained past its consumer generation. */
+export function assertConsumerStateOpen(state: ContextState): void {
+	assertNotClosed(state.consumerCloseReason)
+	state.consumerGate?.assertOpen()
 }
 
 /** @internal Reject a dependency facade retained past its consumer generation. */
 export function assertConsumerInvocationOpen(consumer: Context): void {
-	assertConsumerNotClosed(consumer)
+	assertConsumerStateOpen(contextState(consumer))
+}
+
+/** @internal Track a dependency call initiated by one consumer generation. */
+export function admitConsumerState(state: ContextState): ConsumerInvocationAdmission {
+	assertNotClosed(state.consumerCloseReason)
+	return (state.consumerGate ??= new OwnerInvocationGate()).admit()
 }
 
 /** @internal Track a dependency call initiated by one consumer generation. */
 export function admitConsumerInvocation(consumer: Context): ConsumerInvocationAdmission {
-	return requireConsumerInvocationGate(consumer).admit()
+	return admitConsumerState(contextState(consumer))
 }
 
 /** @internal Release one consumer admission. */
@@ -207,7 +211,7 @@ export function releaseConsumerInvocation(admission: ConsumerInvocationAdmission
 
 /** Drain work started before cancellation while leaving the provider usable by cleanup. */
 export function waitConsumerInvocations(consumer: Context): void | Promise<void> {
-	return consumerInvocations.get(consumer)?.waitForIdle()
+	return contextState(consumer).consumerGate?.waitForIdle()
 }
 
 /** @internal Invalidate outgoing dependency facades after generation cleanup and drain calls. */
@@ -215,9 +219,10 @@ export function closeConsumerInvocations(
 	consumer: Context,
 	reason?: unknown,
 ): void | Promise<void> {
-	const gate = consumerInvocations.get(consumer)
-	if (gate) return gate.close(reason ?? new Error('Plugin owner stopped'))
-	closedConsumers.set(consumer, reason === undefined ? DEFAULT_CONSUMER_CLOSE_REASON : reason)
+	const state = contextState(consumer)
+	if (state.consumerGate)
+		return state.consumerGate.close(reason ?? new Error('Plugin owner stopped'))
+	state.consumerCloseReason = reason === undefined ? DEFAULT_CLOSE_REASON : reason
 }
 
 function abortReason(signal: AbortSignal): unknown {

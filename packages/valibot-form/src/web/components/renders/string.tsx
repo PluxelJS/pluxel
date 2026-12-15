@@ -1,4 +1,5 @@
 import { TextInput, Textarea } from '@mantine/core'
+import type { ReactElement } from 'react'
 import { FieldChrome } from '../chrome/FieldChrome'
 import { cleanProps } from '../../utils/propHelpers'
 import {
@@ -8,7 +9,7 @@ import {
 	triggerFormEvents,
 } from './types'
 
-export function StringField(props: ScalarRendererProps<'string'>) {
+export function StringField(props: ScalarRendererProps<'string'>): ReactElement {
 	const { node, errors, inputProps, value } = props
 	const info = node
 	const { control, placeholder, minLength, maxLength, rows = 3 } = info

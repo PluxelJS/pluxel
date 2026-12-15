@@ -1,8 +1,13 @@
 import { mkdtemp, mkdir, readFile, writeFile, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { planCatalogSync, applyCatalogSync } from '../src/sync'
+
+vi.mock('node:fs/promises', async (original) => {
+  const fs = await original<typeof import('node:fs/promises')>()
+  return { ...fs, readFile: vi.fn(fs.readFile) }
+})
 
 const roots: string[] = []
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))) })
@@ -20,7 +25,9 @@ it('plans without writes, preserves fields and peer contracts, then applies once
   const plan = await planCatalogSync({ root, versions: { foo: '^2.0.0' } })
   expect(plan.conflicts).toEqual([])
   expect(await readFile(join(root, 'package.json'), 'utf8')).toBe(before)
-  await applyCatalogSync(plan)
+  const applying = applyCatalogSync(plan)
+  await expect(applyCatalogSync(plan)).rejects.toThrow('already applied')
+  await applying
   expect(await readFile(join(root, 'package.json'), 'utf8')).toBe(before)
   const pkg = await manifest(root)
   expect(pkg.dependencies).toEqual({ foo: 'catalog:prod' })
@@ -132,4 +139,37 @@ it('counts catalog references in fields excluded from migration', async () => {
   expect(plan.conflicts.join('\n')).toContain('Shared peer catalog')
   expect(plan.conflicts.join('\n')).toContain('unresolved missing catalog:prod')
   await expect(applyCatalogSync(plan)).rejects.toThrow('Shared peer catalog')
+})
+
+it.each(['edit', 'add'])('rejects a member %s during planning, before writing any catalog', async (operation) => {
+  const root = await fixture({})
+  const dir = join(root, 'packages/member')
+  await mkdir(dir, { recursive: true })
+  const member = join(dir, 'package.json')
+  await writeFile(member, '{"dependencies":{"foo":"catalog:prod"}}')
+  const yaml = join(root, 'pnpm-workspace.yaml')
+  const before = await readFile(yaml, 'utf8')
+  const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+  const target = operation === 'edit' ? member : join(root, 'packages/late/package.json')
+  const read = vi.mocked(readFile)
+  let changed = false
+  read.mockImplementation(async (path, options) => {
+    const text = await fs.readFile(path, options)
+    if (path === member && !changed) {
+      changed = true
+      if (operation === 'add') await mkdir(join(root, 'packages/late'))
+      await writeFile(target, '{"peerDependencies":{"foo":"catalog:prod"}}')
+    }
+    return text
+  })
+  try {
+    const plan = await planCatalogSync({ root, versions: { foo: '^2.0.0' } })
+    expect(changed).toBe(true)
+    expect(plan.conflicts).toEqual([])
+    await expect(applyCatalogSync(plan)).rejects.toThrow(operation === 'edit' ? 'input changed' : 'members changed')
+    expect(await readFile(yaml, 'utf8')).toBe(before)
+  }
+  finally {
+    read.mockReset()
+  }
 })

@@ -3,9 +3,9 @@ import { defineHostService, type HostService } from '@pluxel/host'
 import { NodeModuleHost } from './node/token'
 import { Workers } from './workers/token'
 import { WorkerTaskService } from './workers/service'
-import type { WorkersConfig } from './workers/declaration'
+import type { WorkersOptions } from './workers/declaration'
 
-export { Workers, type WorkerTaskApi } from './workers/token'
+export { Workers } from './workers/token'
 export { defineWorkerTask, WorkerTaskError } from './workers/declaration'
 export type {
 	WorkerTaskDeclaration,
@@ -13,12 +13,12 @@ export type {
 	WorkerInputPreparation,
 	WorkerPreparedRunOptions,
 	WorkerRunOptions,
-	WorkersConfig,
+	WorkersOptions,
 	WorkerTaskErrorCode,
 } from './workers/declaration'
 
 /** Install one shared worker budget. The Node artifact service must be explicitly installed. */
-export function workers(config: WorkersConfig = {}): HostService {
+export function workers(config: WorkersOptions = {}): HostService {
 	if (!config || typeof config !== 'object' || Array.isArray(config))
 		throw new TypeError('workers() requires a configuration object')
 	const native = config.worker

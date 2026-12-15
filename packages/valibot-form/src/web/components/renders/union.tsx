@@ -1,6 +1,8 @@
+import { SecretFields } from '../internal/secretDraft'
+import { readPath } from '../internal/fieldPath'
 import { Card, Radio, Select, Stack, Switch, Text } from '@mantine/core'
-import { useContext, useMemo, useRef, useState, type ChangeEvent } from 'react'
-import type { UnionBranch, UnionFieldNode } from '../../../core/fields'
+import { useContext, useMemo, useRef, useState, type ChangeEvent, type ReactElement } from 'react'
+import { fieldContains, type UnionBranch, type UnionFieldNode } from '../../../core/fields'
 import { cleanProps } from '../../utils/propHelpers'
 import { FormResetVersion } from '../internal/formContext'
 import { UnionSelectionContext } from '../internal/unionSelectionContext'
@@ -9,14 +11,19 @@ import { hasProtectedValue, isProtectedField } from '../internal/fieldProtection
 import { isRecord, matchingUnionBranches, unionBranchLiteral } from '../../../core/fieldInput'
 import { SegmentedButtons } from '../SegmentedButtons'
 import { FieldChrome } from '../chrome/FieldChrome'
+import { useFormTexts, type AutoFormTexts } from '../internal/formTexts'
 import { normalizeErrorMessages, type RendererProps, triggerFormEvents } from './types'
 
 const truthySet = new Set<unknown>([true, 'true', 1, '1'])
 
-function humanizeBranchLabel(value: UnionBranch['discriminatorValue'], index: number) {
-	if (value === true) return '开启'
-	if (value === false) return '关闭'
-	if (value === null || value === undefined) return `选项 ${index + 1}`
+function humanizeBranchLabel(
+	value: UnionBranch['discriminatorValue'],
+	index: number,
+	texts: AutoFormTexts['union'],
+) {
+	if (value === true) return texts.on
+	if (value === false) return texts.off
+	if (value === null || value === undefined) return texts.optionIndex(index)
 	const str = String(value)
 	return str.charAt(0).toUpperCase() + str.slice(1)
 }
@@ -53,17 +60,17 @@ function missingProtectedInput(
 	)
 }
 
-function renderEmptyBranch() {
+function renderEmptyBranch(emptyBranchText: string) {
 	return (
 		<Card withBorder p="md" bg="var(--mantine-color-default-hover)">
 			<Text size="sm" c="dimmed" ta="center">
-				此选项无需额外配置
+				{emptyBranchText}
 			</Text>
 		</Card>
 	)
 }
 
-export function UnionField(props: RendererProps) {
+export function UnionField(props: RendererProps): ReactElement {
 	const resetVersion = useContext(FormResetVersion)
 	const node = props.node as UnionFieldNode
 	// Drafts belong to the editable branch structure. Equivalent projections,
@@ -106,9 +113,17 @@ function UnionEditor(props: RendererProps<UnionFieldNode>) {
 	const { node, errors, inputProps, value, path } = props
 	const renderField = useFieldRenderer()
 	const renderValue = useValueRenderer()
+	const texts = useFormTexts().union
 	const initializeParentUnion = useContext(UnionSelectionContext)
 	const { branches, discriminator, sharedFields, labels, descriptions } = node
-	const candidates = useMemo(() => matchingUnionBranches(node, value), [node, value])
+	const inherited = useContext(SecretFields)?.effectiveInput
+	const current =
+		node.discriminator &&
+		fieldContains(node, (field) => field.kind === 'secret') &&
+		(!isRecord(value) || !Object.hasOwn(value, node.discriminator))
+			? readPath(inherited, path)
+			: value
+	const candidates = useMemo(() => matchingUnionBranches(node, current), [node, current])
 	const matchingIndex = candidates.length === 1 ? branches.indexOf(candidates[0]!) : -1
 	const truthyBranchIndex = branches.findIndex((branch) => truthySet.has(branch.discriminatorValue))
 	const falsyBranchIndex = branches.findIndex((branch) => !truthySet.has(branch.discriminatorValue))
@@ -127,7 +142,13 @@ function UnionEditor(props: RendererProps<UnionFieldNode>) {
 	const branchCache = useRef(new Map<number, unknown>())
 	const sharedKeys = useMemo(() => new Set(sharedFields.map(({ key }) => key)), [sharedFields])
 	const [chosenBranchIndex, setSelectedBranchIndex] = useState<number | null>(null)
-	const [switchError, setSwitchError] = useState<string>()
+	const [switchErrorKey, setSwitchErrorKey] = useState<'protected' | 'missingReadOnly'>()
+	const switchError =
+		switchErrorKey === 'protected'
+			? texts.protectedSwitchError
+			: switchErrorKey === 'missingReadOnly'
+				? texts.missingReadOnlySwitchError
+				: undefined
 	const fallback = branches[chosenBranchIndex ?? 0]
 	const selectedBranch =
 		candidates.find((branch) => branch === fallback) ?? candidates[0] ?? fallback
@@ -155,7 +176,9 @@ function UnionEditor(props: RendererProps<UnionFieldNode>) {
 			value: String(index),
 			label:
 				labels?.[branch.key] ??
-				(numericTwin ? JSON.stringify(optionValue) : humanizeBranchLabel(optionValue, index)),
+				(numericTwin
+					? JSON.stringify(optionValue)
+					: humanizeBranchLabel(optionValue, index, texts)),
 			description: descriptions?.[branch.key],
 		}
 	})
@@ -167,7 +190,7 @@ function UnionEditor(props: RendererProps<UnionFieldNode>) {
 		const currentDraft = branchDraft(selectedBranch, value, sharedKeys, discriminator)
 		const sameBranch = targetIndex === selectedBranchIndex
 		if (!sameBranch && hasProtectedValue(node, value)) {
-			setSwitchError('当前选项包含受保护的值，无法切换。')
+			setSwitchErrorKey('protected')
 			return
 		}
 
@@ -177,7 +200,7 @@ function UnionEditor(props: RendererProps<UnionFieldNode>) {
 		if (replacement) {
 			if (next === undefined) next = unionBranchLiteral(target)
 			if (missingProtectedInput(replacement.node, next)) {
-				setSwitchError('目标选项缺少必填的只读值，无法切换。')
+				setSwitchErrorKey('missingReadOnly')
 				return
 			}
 		} else {
@@ -196,13 +219,13 @@ function UnionEditor(props: RendererProps<UnionFieldNode>) {
 					missingProtectedInput(field.node, fields[field.key]),
 				)
 			) {
-				setSwitchError('目标选项缺少必填的只读值，无法切换。')
+				setSwitchErrorKey('missingReadOnly')
 				return
 			}
 			next = fields
 		}
 
-		setSwitchError(undefined)
+		setSwitchErrorKey(undefined)
 		if (preserveBranchValues && !sameBranch)
 			branchCache.current.set(selectedBranchIndex, currentDraft)
 		setSelectedBranchIndex(targetIndex)
@@ -286,8 +309,8 @@ function UnionEditor(props: RendererProps<UnionFieldNode>) {
 							onChange: (event: ChangeEvent<HTMLInputElement>) =>
 								handleBooleanToggle(event.currentTarget.checked),
 							label: truthySet.has(selectedBranch?.discriminatorValue)
-								? (branchOptions[truthyBranchIndex]?.label ?? '开启')
-								: (branchOptions[falsyBranchIndex]?.label ?? '关闭'),
+								? (branchOptions[truthyBranchIndex]?.label ?? texts.on)
+								: (branchOptions[falsyBranchIndex]?.label ?? texts.off),
 							onBlur: inputProps.onBlur,
 							disabled: isLocked,
 						})}
@@ -302,7 +325,7 @@ function UnionEditor(props: RendererProps<UnionFieldNode>) {
 							value: selectorValue,
 							allowDeselect: false,
 							onChange: handleSelectorChange,
-							placeholder: node.placeholder ?? '选择类型',
+							placeholder: node.placeholder ?? texts.selectPlaceholder,
 							searchable: node.searchable,
 							onBlur: inputProps.onBlur,
 							disabled: isLocked,
@@ -377,7 +400,8 @@ function UnionEditor(props: RendererProps<UnionFieldNode>) {
 		)
 
 	const branchFieldsNode = (() => {
-		if (!selectedBranch?.fields?.length) return node.compact ? null : renderEmptyBranch()
+		if (!selectedBranch?.fields?.length)
+			return node.compact ? null : renderEmptyBranch(texts.emptyBranch)
 		const fieldsContent = (
 			<Stack gap="sm" key={selectedBranchIndex}>
 				{selectedBranch.fields.map((field) => (

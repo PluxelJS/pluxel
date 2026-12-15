@@ -49,7 +49,7 @@ beforeAll(async () => {
 	await worker.run(new Uint8Array(1))
 })
 
-afterAll(async () => host.dispose())
+afterAll(async () => host.close())
 
 // oxlint-disable-next-line vitest/expect-expect -- A Vitest 5 benchmark test measures the registered work rather than asserting a result.
 test('shared worker binary transport', async ({ bench }) => {

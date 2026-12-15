@@ -16,7 +16,7 @@ export function printFailure(log: Log, error: object, receipt?: string): void {
 				'Choose a candidates[].instanceId and pass --instance ID with the same --root and --profile.'
 		else if (error.code === 'outcome_unknown')
 			hint =
-				'Use pluxel script result RECEIPT or pluxel script result --receipt-file FILE to check the original run; do not resubmit against a replacement instance.'
+				'Use pluxel agent get-script-result RECEIPT or pluxel agent get-script-result --receipt-file FILE to check the original run.'
 	}
 	log(
 		JSON.stringify({

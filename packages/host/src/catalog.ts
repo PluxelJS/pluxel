@@ -12,12 +12,12 @@ export type PluginCatalogErrorCode =
 	| 'plugin_optional_abstract_forbidden'
 
 export class PluginCatalogError extends Error {
+	override readonly name = 'PluginCatalogError'
 	constructor(
 		public readonly code: PluginCatalogErrorCode,
 		message: string,
 	) {
 		super(message)
-		this.name = 'PluginCatalogError'
 	}
 }
 
@@ -42,6 +42,7 @@ export type PluginControlMetadata =
 	  }>
 
 export class PluginControlError extends Error {
+	override readonly name = 'PluginControlError'
 	constructor(
 		readonly code:
 			| 'stale_target'
@@ -52,7 +53,6 @@ export class PluginControlError extends Error {
 		message: string,
 	) {
 		super(message)
-		this.name = 'PluginControlError'
 	}
 }
 

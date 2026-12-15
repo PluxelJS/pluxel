@@ -1,4 +1,4 @@
-import { cancelScript, getScriptResult, runScript } from '@pluxel/agent-sdk/client'
+import { cancelScript, getScriptResult, runScript } from '@pluxel/agent-sdk'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { expect, it } from 'vitest'
 import { startProjectScriptServer } from '../src/console/server'

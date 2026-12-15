@@ -20,11 +20,11 @@
 	"dependencies": {
 		"@pluxel/core": "workspace:*",
 		"@pluxel/host": "workspace:*",
-		"capnweb": "catalog:dev",
+		"capnweb": "catalog:prod",
 		"drizzle-orm": "catalog:backend",
 		"jose": "catalog:prod",
 		"modern-tar": "catalog:prod",
-		"semver": "catalog:dev",
+		"semver": "catalog:prod",
 		"valibot": "catalog:validation",
 		"validate-npm-package-name": "catalog:prod"
 	},
@@ -47,7 +47,7 @@
 		"miniflare": "catalog:dev",
 		"react": "catalog:frontend",
 		"react-dom": "catalog:frontend",
-		"typescript": "catalog:tooling",
+		"typescript": "catalog:dev",
 		"vite": "catalog:build",
 		"vite-plus": "catalog:build",
 		"vitest": "catalog:test",

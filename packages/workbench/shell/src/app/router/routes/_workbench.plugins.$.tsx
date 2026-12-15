@@ -16,8 +16,7 @@ export const Route = createFileRoute('/_workbench/plugins/$')({
 	staticData: {
 		worksplit: {
 			title: '插件详情',
-			documentKey: ({ params, search }) =>
-				JSON.stringify([params, 'entry' in search ? search.entry : null]),
+			documentKey: ({ params }) => JSON.stringify([params]),
 		},
 	},
 	component: PluginDetailRoute,

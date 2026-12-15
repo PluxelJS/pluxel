@@ -1,17 +1,18 @@
-export { createArgvRouter } from './argv/router'
+export { ArgvRoutes, createArgvRouter } from './argv/router'
 export type { ArgvRouter } from './argv/router'
-export { toCli } from './argv/cli'
-export type { CliCommand } from './argv/cli'
-export { tail } from './argv/tail'
 export type {
 	ArgvBinding,
+	ArgvMountOptions,
 	ArgvCommandDescriptor,
 	ArgvInput,
+	ArgvMatch,
+	ArgvLiteralSpan,
 	ArgvOptionBinding,
 	ArgvParameterDescriptor,
 	ArgvPositionalBinding,
 	ArgvResolution,
+	ArgvRegistration,
 	ArgvRouterOptions,
-	ArgvTailConfig,
+	ArgvTailBinding,
 	ArgvValueType,
 } from './argv/types'

@@ -1,19 +1,17 @@
 import type { Plugin, PluginOption } from 'vite'
-import { defineServiceRef, type ServiceRef } from '@pluxel/core'
-import type { WorkbenchHost } from '@pluxel/workbench/server'
+import type { Context } from '@pluxel/core'
 import { HOST_VITE_ENVIRONMENT } from '@pluxel/host-vite/internal'
 import type { HostVitePluginApi } from '@pluxel/host-vite'
-import type { NodeModuleHost } from '../node/token'
-import type { ElysiaRuntime } from '../elysia/runtime'
-
-const NodeModuleHostRef = defineServiceRef<NodeModuleHost>()
-const WorkbenchHostRef = defineServiceRef<WorkbenchHost>()
-const ElysiaRuntimeRef = defineServiceRef<ElysiaRuntime>()
+import {
+	hasInstalledElysiaRuntime,
+	hasInstalledWorkbenchHost,
+	resolveOptionalNodeModuleHost,
+} from '@pluxel/services/internal'
 
 /** Only attach development resources for services already installed by the application. */
 export function serviceDevelopment(): PluginOption[] {
-	const attachment = <T>(
-		service: ServiceRef<T>,
+	const attachment = (
+		isInstalled: (ctx: Context) => boolean,
 		explicitName: string,
 		load: () => Promise<Plugin<HostVitePluginApi>>,
 	): Plugin<HostVitePluginApi> => ({
@@ -22,7 +20,7 @@ export function serviceDevelopment(): PluginOption[] {
 		api: {
 			pluxelHost: {
 				async attach(input) {
-					if (input.host.ctx.service(service) === undefined) return
+					if (!isInstalled(input.host.ctx)) return
 					if (input.server.config.plugins.some((plugin) => plugin.name === explicitName)) return
 					const plugin = await load()
 					return plugin.api!.pluxelHost.attach(input)
@@ -32,18 +30,22 @@ export function serviceDevelopment(): PluginOption[] {
 	})
 	let http: Plugin<HostVitePluginApi> | undefined
 	return [
-		attachment(NodeModuleHostRef, 'pluxel:node-artifacts', async () => {
-			const { nodeArtifacts } = await import('./node')
-			return nodeArtifacts()
-		}),
-		attachment(WorkbenchHostRef, 'pluxel:workbench-artifacts', async () => {
+		attachment(
+			(ctx) => resolveOptionalNodeModuleHost(ctx) !== undefined,
+			'pluxel:node-artifacts',
+			async () => {
+				const { nodeArtifacts } = await import('./node')
+				return nodeArtifacts()
+			},
+		),
+		attachment(hasInstalledWorkbenchHost, 'pluxel:workbench-artifacts', async () => {
 			const { workbenchArtifacts } = await import('@pluxel/workbench/vite')
 			return workbenchArtifacts()
 		}),
-		attachment(ElysiaRuntimeRef, 'pluxel:elysia', async () => {
+		attachment(hasInstalledElysiaRuntime, 'pluxel:elysia', async () => {
 			if (!http) {
-				const { elysiaDevelopment } = await import('./elysia')
-				http = elysiaDevelopment()
+				const { elysiaViteServer } = await import('./elysia')
+				http = elysiaViteServer()
 			}
 			return http
 		}),

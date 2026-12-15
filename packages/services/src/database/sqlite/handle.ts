@@ -1,6 +1,6 @@
 import type { BatchItem, BatchResponse } from 'drizzle-orm/batch'
 import type { BaseSQLiteDatabase } from 'drizzle-orm/sqlite-core'
-import type { DatabaseDefinition } from '../../sqlite'
+import type { Sqlite } from '../../sqlite'
 
 export interface DriverDatabase<Schema extends Record<string, unknown>> extends BaseSQLiteDatabase<
 	'async',
@@ -18,6 +18,6 @@ interface BorrowedDatabase<Client, InteractiveTransactions extends boolean> {
 }
 
 /** Both drivers support atomic batches. Narrow the handle for an interactive transaction. */
-export type PluginDatabaseHandle<Definition extends DatabaseDefinition = DatabaseDefinition> =
+export type SqliteDatabaseHandle<Definition extends Sqlite.Definition = Sqlite.Definition> =
 	| BorrowedDatabase<Omit<DriverDatabase<Definition['schema']>, 'transaction'>, false>
 	| BorrowedDatabase<DriverDatabase<Definition['schema']>, true>

@@ -1,5 +1,5 @@
 import { elysia } from '@pluxel/services/elysia'
-import { commands } from '@pluxel/services/commands'
+import { commands } from '@pluxel/commands/pluxel'
 import { nodeModules } from '@pluxel/services/node'
 import { workers } from '@pluxel/services/workers'
 import { createTestHost } from '@pluxel/test'

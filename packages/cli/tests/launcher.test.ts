@@ -56,11 +56,15 @@ async function releaseBin() {
 
 describe('pluxel bin launcher', () => {
 	it.each([
-		{ argv: ['script', 'run'], boundary: 'missing script positional argument' },
-		{ argv: ['script', 'result'], boundary: 'missing receipt selection' },
-		{ argv: ['dev', '--profile', 'app', 'statuz'], boundary: 'unknown dev subcommand' },
-		{ argv: ['dev', 'status', '--root'], boundary: 'missing CLI option value' },
-		{ argv: ['dev', 'run', 'task.ts', '--receipt-file'], boundary: 'missing SDK option value' },
+		{ argv: ['agent', 'run-script'], boundary: 'missing script positional argument' },
+		{ argv: ['agent', 'get-script-result'], boundary: 'missing receipt selection' },
+		{ argv: ['agent', 'control-hmr', 'pause', 'extra'], boundary: 'excess online operand' },
+		{ argv: ['agent', 'show-dev-status', '--statuz'], boundary: 'unknown online option' },
+		{ argv: ['agent', 'show-dev-status', '--root'], boundary: 'missing CLI option value' },
+		{
+			argv: ['agent', 'run-script', 'task.ts', '--receipt-file'],
+			boundary: 'missing SDK option value',
+		},
 	])('prints one control JSON error for $boundary', async ({ argv }) => {
 		const result = await runNode([await releaseBin(), ...argv], tmpdir())
 		expect(result.code).toBe(1)
@@ -91,9 +95,9 @@ describe('pluxel bin launcher', () => {
 			'other/.git/HEAD': 'ref: refs/heads/main\n',
 		})
 		for (const [cwd, args] of [
-			[dirname(root), ['dev', 'status', '--root', root]],
+			[dirname(root), ['agent', 'show-dev-status', '--root', root]],
 			[dirname(root), ['pncat', 'clean', `--cwd=${root}`]],
-			[root, ['build', '--', `--root=${resolve(root, 'other')}`]],
+			[root, ['lint', '--', `--root=${resolve(root, 'other')}`]],
 		] as const) {
 			const result = await runNode([pluxelBin, ...args], cwd)
 			expect(result.code).toBe(1)
@@ -121,7 +125,6 @@ describe('pluxel bin launcher', () => {
 			[`${packagePath}/scripts/build.mjs`]: '',
 			[`${packagePath}/templates/plugin/pnpm-workspace.yaml`]: 'catalog: {}\n',
 			[`${packagePath}/tsconfig.json`]: '{}',
-			[`${packagePath}/tsdown.config.ts`]: 'export default {}\n',
 			[`${packagePath}/vite.config.ts`]: 'export default {}\n',
 			[`${packagePath}/bin/pluxel.mjs`]: await readFile(pluxelBin, 'utf8'),
 			[`${packagePath}/bin/build-state.mjs`]: await readFile(
@@ -197,14 +200,14 @@ describe('pluxel bin launcher', () => {
 			].join('\n'),
 		})
 
-		const result = await runNode([await releaseBin(), 'build'], root)
+		const result = await runNode([await releaseBin(), 'lint'], root)
 		const payload = JSON.parse(result.stdout) as { argv: string[]; cwd: string }
 
 		expect(result.stderr).toBe('')
 		expect(result.code).toBe(0)
 		expect(payload.cwd).toBe(root)
 		expect(payload.argv[0]).toContain('node_modules/@pluxel/cli/bin/pluxel.mjs')
-		expect(payload.argv.slice(1)).toEqual(['build'])
+		expect(payload.argv.slice(1)).toEqual(['lint'])
 	})
 
 	it('uses the calling CLI for source bootstrap even when an installed local CLI is incomplete', async () => {

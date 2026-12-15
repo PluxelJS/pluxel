@@ -70,7 +70,7 @@ it('preserves startup and cleanup failures while draining resources and releasin
 	await writeFile(
 		join(root, 'app.mjs'),
 		`export const unused=import.meta.resolve('./late.mjs');
-export default () => ({plugins:[],policy: { document: false },prepare({host,startup}){
+export default () => ({plugins:[],document: false,prepare({host,startup}){
  const {cleanup,failure,cleanupFailure}=startup.bindings;
  host.ctx.effects.defer(()=>cleanup.push('final'),{phase:'final'});
  host.ctx.effects.defer(()=>{cleanup.push('shutdown');if(cleanupFailure)throw cleanupFailure},{phase:'shutdown'});
@@ -79,7 +79,7 @@ export default () => ({plugins:[],policy: { document: false },prepare({host,star
 	)
 	await writeFile(
 		join(root, 'repaired.mjs'),
-		`import {value} from './late.mjs';export default()=>({plugins:[],policy: { document: false },prepare({startup}){startup.bindings.values.push(value)}})`,
+		`import {value} from './late.mjs';export default()=>({plugins:[],document: false,prepare({startup}){startup.bindings.values.push(value)}})`,
 	)
 	const result = await runNodeModule(`
 import assert from 'node:assert/strict';

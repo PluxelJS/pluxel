@@ -42,7 +42,7 @@ export function installHostPluginDiagnostics(ctx: Context): void {
 				else if (registry.isRunning(issue.plugin)) {
 					const target = issue.attachment?.target
 					const samePair =
-						issue.kind === 'attachment-setup-failed' &&
+						issue.kind === 'attachment_setup_failed' &&
 						target &&
 						!changed.has(pluginNodeIndexKey(issue.plugin)) &&
 						!changed.has(pluginNodeIndexKey({ definition: target, variant: 'default' }))
@@ -68,6 +68,7 @@ export function installHostPluginDiagnostics(ctx: Context): void {
 				)
 			}
 			root.logger.error('Plugin lifecycle operation failed', {
+				plugin: address,
 				pluginReference: formatPluginNodeReference(address),
 				phase: issue.phase,
 				kind: issue.kind,

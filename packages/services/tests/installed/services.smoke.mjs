@@ -6,8 +6,9 @@ import { createRequire, findPackageJSON } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { chromium } from 'playwright-core'
-import { expect, it } from 'vitest'
+import { expect, it, afterAll } from 'vitest'
 import { build } from 'vite'
+import { packLocalPackages } from '../../../../scripts/pack-local-packages.mjs'
 
 const execFile = promisify(execFileCallback)
 const workspace = fileURLToPath(new URL('../../../../', import.meta.url))
@@ -19,7 +20,7 @@ const UNSELECTED_SQL_LOAD_PATTERN =
 
 it('does not confuse a pnpm peer suffix with a loaded optional module', () => {
 	const packageUrl =
-		'file:///tmp/node_modules/.pnpm/@pluxel+services@file+services.tgz_capnweb@0.12.0/node_modules/@pluxel/services/dist/commands.mjs'
+		'file:///tmp/node_modules/.pnpm/@pluxel+services@file+services.tgz_capnweb@0.12.0/node_modules/@pluxel/services/dist/node.mjs'
 	expect(UNSELECTED_BACKEND_LOAD_PATTERN.test(packageUrl)).toBe(false)
 	expect(BARE_CONSOLE_SERVICE_LOAD_PATTERN.test(packageUrl)).toBe(true)
 	const bareConsoleUrl =
@@ -38,7 +39,7 @@ it('does not confuse a pnpm peer suffix with a loaded optional module', () => {
 	).toBe(true)
 	expect(
 		UNSELECTED_SQL_LOAD_PATTERN.test(
-			'file:///tmp/node_modules/.pnpm/@pluxel+services@file+services.tgz_drizzle-orm@0.45.4_pg@8.23.1/node_modules/@pluxel/services/dist/commands.mjs',
+			'file:///tmp/node_modules/.pnpm/@pluxel+services@file+services.tgz_drizzle-orm@0.45.4_pg@8.23.1/node_modules/@pluxel/commands/dist/pluxel.mjs',
 		),
 	).toBe(false)
 	for (const name of [
@@ -106,7 +107,10 @@ const checkServiceDeclarations = async (root, optional = false) => {
 
 const checkInstalledBrowserFs = async (root) => {
 	const fixture = join(root, 'browser-fs.mjs')
-	await writeFile(fixture, await readFile(new URL('./fs-browser.mjs', import.meta.url), 'utf8'))
+	await writeFile(
+		fixture,
+		await readFile(new URL('./native/fs-browser.mjs', import.meta.url), 'utf8'),
+	)
 	const result = await build({
 		root,
 		configFile: false,
@@ -169,12 +173,12 @@ const checkInstalledBrowserFs = async (root) => {
 		})
 		const bootstrap = await page.evaluate(`${load}.then((runtime) => runtime.corruptConfig())`)
 		expect(bootstrap).toMatchObject({
-			cause: 'SyntaxError',
+			cause: 'YAMLException',
 			closed: 'EBADF',
 			text: '{broken',
 			unchanged: true,
 		})
-		expect(bootstrap.failure).toMatch(/\[ConfigService\] Cannot load config\.json:/)
+		expect(bootstrap.failure).toMatch(/Cannot load pluxel\.yaml/)
 		expect(errors).toEqual([])
 	} finally {
 		try {
@@ -185,26 +189,57 @@ const checkInstalledBrowserFs = async (root) => {
 	}
 }
 
-const packBaseServices = async (root) => {
-	const dependencies = {}
-	// Include Host's publication-time dependency on valibot-form in the base closure.
-	for (const name of ['core', 'host', 'commands', 'services', 'valibot-form']) {
-		const tarball = join(root, `${name}.tgz`)
-		await run('pnpm', ['pack', '--out', tarball], join(workspace, 'packages', name))
-		dependencies[name === 'valibot-form' ? name : `@pluxel/${name}`] = `file:${tarball}`
-	}
-	return dependencies
+const BASE_SERVICES_PACKAGES = [
+	'@pluxel/core',
+	'@pluxel/host',
+	'@pluxel/commands',
+	'@pluxel/services',
+	'valibot-form',
+]
+const OPTIONAL_UI_PACKAGES = [
+	'@pluxel/workbench',
+	'@pluxel/rolldown',
+	'@pluxel/test',
+	'@pluxel/agent-sdk',
+]
+const HOST_VITE_PACKAGES = ['@pluxel/host-vite']
+const ALL_SMOKE_PACKAGES = [
+	...BASE_SERVICES_PACKAGES,
+	...OPTIONAL_UI_PACKAGES,
+	...HOST_VITE_PACKAGES,
+]
+
+let sharedTarballRoot
+let packedTarballsPromise
+
+const getPackedTarballs = () => {
+	packedTarballsPromise ??= (async () => {
+		sharedTarballRoot = await mkdtemp(join(tmpdir(), 'pluxel-services-tarballs-'))
+		const packed = await packLocalPackages(ALL_SMOKE_PACKAGES, {
+			outDir: sharedTarballRoot,
+			includeClosure: false,
+			concurrency: 4,
+		})
+		return new Map(packed.map((entry) => [entry.name, `file:${entry.tarball}`]))
+	})()
+	return packedTarballsPromise
 }
 
-const tinybaseVersion = async () =>
-	JSON.parse(
-		await readFile(join(workspace, 'packages/core/node_modules/tinybase/package.json'), 'utf8'),
-	).version
+afterAll(async () => {
+	if (sharedTarballRoot) await rm(sharedTarballRoot, { recursive: true, force: true })
+})
 
-it('persists native TinyBase Stores through independent tarballs and keeps native browser imports isolated', async () => {
-	const root = await mkdtemp(join(tmpdir(), 'pluxel-tinybase-consumer-'))
+const selectPackedDependencies = async (names) => {
+	const tarballs = await getPackedTarballs()
+	return Object.fromEntries(names.map((name) => [name, tarballs.get(name)]))
+}
+
+const packBaseServices = () => selectPackedDependencies(BASE_SERVICES_PACKAGES)
+
+it('persists native Stores through independent tarballs and keeps native browser imports isolated', async () => {
+	const root = await mkdtemp(join(tmpdir(), 'pluxel-state-consumer-'))
 	try {
-		const dependencies = { ...(await packBaseServices(root)), tinybase: await tinybaseVersion() }
+		const dependencies = await packBaseServices()
 		const nodeTypes = JSON.parse(
 			await readFile(
 				join(workspace, 'packages/core/node_modules/@types/node/package.json'),
@@ -214,7 +249,7 @@ it('persists native TinyBase Stores through independent tarballs and keeps nativ
 		await writeFile(
 			join(root, 'package.json'),
 			JSON.stringify({
-				name: 'independent-tinybase-consumer',
+				name: 'independent-state-consumer',
 				private: true,
 				type: 'module',
 				dependencies,
@@ -225,16 +260,20 @@ it('persists native TinyBase Stores through independent tarballs and keeps nativ
 			join(root, 'pnpm-workspace.yaml'),
 			JSON.stringify({ packages: ['.'], overrides: dependencies }),
 		)
-		await run('pnpm', ['--dir', root, 'install', '--prefer-offline', '--ignore-scripts'], workspace)
+		await run(
+			'pnpm',
+			['--dir', root, 'install', '--no-frozen-lockfile', '--prefer-offline', '--ignore-scripts'],
+			workspace,
+		)
 		for (const name of Object.keys(dependencies))
 			expect(await realpath(join(root, 'node_modules', name))).not.toContain(workspace)
 		const installed = await readdir(join(root, 'node_modules/.pnpm'))
 		expect(installed.some((name) => /^(?:pg@|@electric-sql\+pglite)/.test(name))).toBe(false)
-		await writeFile(join(root, 'native.mjs'), tinybaseConsumer)
-		await writeFile(join(root, 'native-guard.mjs'), tinybaseNativeGuard)
+		await writeFile(join(root, 'native.mjs'), stateConsumer)
+		await writeFile(join(root, 'native-guard.mjs'), stateNativeGuard)
 		const native = await run(process.execPath, ['native-guard.mjs'], root)
-		expect(native.stdout).toContain('ISOLATED_TINYBASE_STORE_REOPEN_FLUSH_OK')
-		await writeFile(join(root, 'consumer.ts'), tinybaseTypeConsumer)
+		expect(native.stdout).toContain('ISOLATED_STATE_STORE_REOPEN_FLUSH_OK')
+		await writeFile(join(root, 'consumer.ts'), stateTypeConsumer)
 		await writeFile(
 			join(root, 'tsconfig.json'),
 			JSON.stringify({
@@ -252,7 +291,7 @@ it('persists native TinyBase Stores through independent tarballs and keeps nativ
 		await run(join(workspace, 'node_modules/.bin/tsc'), ['--project', 'tsconfig.json'], root)
 
 		const entry = join(root, 'native-browser.mjs')
-		await writeFile(entry, tinybaseBrowserConsumer)
+		await writeFile(entry, stateBrowserConsumer)
 		const modules = []
 		const result = await build({
 			root,
@@ -260,7 +299,7 @@ it('persists native TinyBase Stores through independent tarballs and keeps nativ
 			logLevel: 'error',
 			plugins: [
 				{
-					name: 'installed-tinybase-browser-boundary',
+					name: 'installed-state-browser-boundary',
 					generateBundle() {
 						modules.push(...this.getModuleIds())
 					},
@@ -277,9 +316,9 @@ it('persists native TinyBase Stores through independent tarballs and keeps nativ
 			),
 		).toBe(false)
 		await writeFile(join(root, 'native-browser.bundle.mjs'), chunk.code)
-		await writeFile(join(root, 'browser-check.mjs'), tinybaseBrowserCheck)
+		await writeFile(join(root, 'browser-check.mjs'), stateBrowserCheck)
 		const browser = await run(process.execPath, ['browser-check.mjs'], root)
-		expect(browser.stdout).toContain('ISOLATED_TINYBASE_NATIVE_BROWSER_OK')
+		expect(browser.stdout).toContain('ISOLATED_STATE_NATIVE_BROWSER_OK')
 	} finally {
 		await rm(root, { recursive: true, force: true })
 	}
@@ -288,7 +327,13 @@ it('persists native TinyBase Stores through independent tarballs and keeps nativ
 it('ships the patched filesystem to independent Node and browser consumers with its declarations and notices', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'pluxel-fs-consumer-'))
 	try {
-		const dependencies = await packBaseServices(root)
+		const dependencies = await packBaseServices()
+		const nodeTypes = JSON.parse(
+			await readFile(
+				join(workspace, 'packages/core/node_modules/@types/node/package.json'),
+				'utf8',
+			),
+		).version
 		await writeFile(
 			join(root, 'package.json'),
 			JSON.stringify({
@@ -296,13 +341,18 @@ it('ships the patched filesystem to independent Node and browser consumers with 
 				private: true,
 				type: 'module',
 				dependencies,
+				devDependencies: { '@types/node': nodeTypes },
 			}),
 		)
 		await writeFile(
 			join(root, 'pnpm-workspace.yaml'),
 			JSON.stringify({ packages: ['.'], overrides: dependencies }),
 		)
-		await run('pnpm', ['--dir', root, 'install', '--prefer-offline', '--ignore-scripts'], workspace)
+		await run(
+			'pnpm',
+			['--dir', root, 'install', '--no-frozen-lockfile', '--prefer-offline', '--ignore-scripts'],
+			workspace,
+		)
 		for (const name of Object.keys(dependencies))
 			expect(await realpath(join(root, 'node_modules', name))).not.toContain(workspace)
 		const installed = await readdir(join(root, 'node_modules/.pnpm'))
@@ -359,13 +409,18 @@ it('ships the patched filesystem to independent Node and browser consumers with 
 				private: true,
 				type: 'module',
 				dependencies: { ...dependencies, '@zenfs/core': nativeVersion },
+				devDependencies: { '@types/node': nodeTypes },
 			}),
 		)
-		await run('pnpm', ['--dir', root, 'install', '--prefer-offline', '--ignore-scripts'], workspace)
+		await run(
+			'pnpm',
+			['--dir', root, 'install', '--no-frozen-lockfile', '--prefer-offline', '--ignore-scripts'],
+			workspace,
+		)
 		await writeFile(
 			join(root, 'consumer.ts'),
 			`
-import type {FsConfig, Backend, FileSystem} from '@pluxel/core/fs';
+import type {ZenFsConfig, Backend, FileSystem} from '@pluxel/core/fs';
 import {CopyOnWrite, InMemory} from '@zenfs/core';
 import type {BackendConfiguration} from '@zenfs/core';
 const borrowed: FileSystem = await InMemory.create({label:'borrowed-native'});
@@ -375,10 +430,10 @@ const nested = {
  readable:borrowed,
  writable:{backend:InMemory,label:'native-writable'},
 } satisfies BackendConfiguration<typeof CopyOnWrite>;
-const config: FsConfig = {
+const config: ZenFsConfig = {
  mounts:{'/':borrowed,'/custom':{backend,label:'custom'},'/nested':nested},
 };
-const typed: FsConfig<{'/':typeof CopyOnWrite}> = {mounts:{'/':nested}};
+const typed: ZenFsConfig<{'/':typeof CopyOnWrite}> = {mounts:{'/':nested}};
 void config; void typed;
 `,
 		)
@@ -426,7 +481,7 @@ console.log('EXTERNAL_NATIVE_ZENFS_OK');
 it('consumes real service tarballs outside the workspace with isolated declarations and lazy ESM imports', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'pluxel-services-consumer-'))
 	try {
-		const dependencies = { ...(await packBaseServices(root)), tinybase: await tinybaseVersion() }
+		const dependencies = await packBaseServices()
 		const nodeTypes = JSON.parse(
 			await readFile(
 				join(workspace, 'packages/core/node_modules/@types/node/package.json'),
@@ -465,7 +520,11 @@ it('consumes real service tarballs outside the workspace with isolated declarati
 			join(root, 'pnpm-workspace.yaml'),
 			JSON.stringify({ packages: ['.'], overrides: { ...dependencies, typebox: typeboxVersion } }),
 		)
-		await run('pnpm', ['--dir', root, 'install', '--prefer-offline', '--ignore-scripts'], workspace)
+		await run(
+			'pnpm',
+			['--dir', root, 'install', '--no-frozen-lockfile', '--prefer-offline', '--ignore-scripts'],
+			workspace,
+		)
 		for (const name of Object.keys(dependencies))
 			expect(await realpath(join(root, 'node_modules', name))).not.toContain(workspace)
 		const installed = await readdir(join(root, 'node_modules/.pnpm'))
@@ -500,11 +559,7 @@ it('consumes real service tarballs outside the workspace with isolated declarati
 		expect(headless.stdout).toContain('ISOLATED_MANAGEMENT_OK')
 		await writeFile(join(root, 'headless.ts'), headlessManagementConsumer + headlessManagementTypes)
 		// Expand the same genuinely installed consumer to the optional UI/development plane.
-		for (const name of ['workbench', 'rolldown', 'test', 'agent-sdk']) {
-			const tarball = join(root, `${name}.tgz`)
-			await run('pnpm', ['pack', '--out', tarball], join(workspace, 'packages', name))
-			dependencies[`@pluxel/${name}`] = `file:${tarball}`
-		}
+		Object.assign(dependencies, await selectPackedDependencies(OPTIONAL_UI_PACKAGES))
 		const reactTypes = JSON.parse(
 			await readFile(
 				join(workspace, 'packages/workbench/node_modules/@types/react/package.json'),
@@ -540,13 +595,15 @@ it('consumes real service tarballs outside the workspace with isolated declarati
 			join(root, 'pnpm-workspace.yaml'),
 			JSON.stringify({ packages: ['.'], overrides: { ...dependencies, typebox: typeboxVersion } }),
 		)
-		await run('pnpm', ['--dir', root, 'install', '--prefer-offline', '--ignore-scripts'], workspace)
+		await run(
+			'pnpm',
+			['--dir', root, 'install', '--no-frozen-lockfile', '--prefer-offline', '--ignore-scripts'],
+			workspace,
+		)
 		await writeFile(join(root, 'node-test.mjs'), nodeTestConsumer)
 		const nodeTestResult = await run(process.execPath, ['node-test.mjs'], root)
 		expect(nodeTestResult.stdout).toContain('ISOLATED_NODE_TEST_OK')
-		const hostViteTarball = join(root, 'host-vite.tgz')
-		await run('pnpm', ['pack', '--out', hostViteTarball], join(workspace, 'packages/host-vite'))
-		dependencies['@pluxel/host-vite'] = `file:${hostViteTarball}`
+		Object.assign(dependencies, await selectPackedDependencies(HOST_VITE_PACKAGES))
 		const consumerManifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
 		await writeFile(
 			join(root, 'package.json'),
@@ -556,7 +613,11 @@ it('consumes real service tarballs outside the workspace with isolated declarati
 			join(root, 'pnpm-workspace.yaml'),
 			JSON.stringify({ packages: ['.'], overrides: { ...dependencies, typebox: typeboxVersion } }),
 		)
-		await run('pnpm', ['--dir', root, 'install', '--prefer-offline', '--ignore-scripts'], workspace)
+		await run(
+			'pnpm',
+			['--dir', root, 'install', '--no-frozen-lockfile', '--prefer-offline', '--ignore-scripts'],
+			workspace,
+		)
 		await writeFile(join(root, 'bare-console.mjs'), bareConsoleConsumer)
 		const bareConsoleResult = await run(process.execPath, ['bare-console.mjs'], root)
 		expect(bareConsoleResult.stdout).toContain('ISOLATED_BARE_CONSOLE_OK')
@@ -576,7 +637,7 @@ it('consumes real service tarballs outside the workspace with isolated declarati
 	}
 }, 180_000)
 
-const tinybaseNativeGuard = `
+const stateNativeGuard = `
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 const loads = []
@@ -587,46 +648,42 @@ const hooks = registerHooks({ load(url, context, next) {
 try {
  await import('./native.mjs')
  assert.equal(loads.some(url => url.endsWith('/native.mjs')), true, 'observe the actual consumer module graph')
- assert.equal(loads.some(url => ${UNSELECTED_SQL_LOAD_PATTERN}.test(url)), false, 'TinyBase must not load Drizzle or unselected SQL drivers')
+ assert.equal(loads.some(url => ${UNSELECTED_SQL_LOAD_PATTERN}.test(url)), false, 'State must not load Drizzle or unselected SQL drivers')
 } finally { hooks.deregister() }
 `
 
-const tinybaseConsumer = `
+const stateConsumer = `
 import assert from 'node:assert/strict'
 import * as nativeFs from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { __setPluginDefinition, PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
-import { createHost } from '@pluxel/host'
+import { plugin, createHost } from '@pluxel/host'
 import { Passthrough } from '@pluxel/core/fs'
-import { requireTinyBaseHost, requireHostDocuments } from '@pluxel/core/internal'
-import { createStore } from 'tinybase/with-schemas'
-import { createQueries } from 'tinybase/queries'
+import { requireStateHost, requireHostDocuments } from '@pluxel/core/internal'
+import { batch, createStore, Store } from '@pluxel/core/store'
 const prefix = fileURLToPath(new URL('./state/', import.meta.url))
 await nativeFs.promises.mkdir(prefix,{recursive:true})
 let owner
 class Owner extends BasePlugin {
  async init() {
-  this.state = this.ctx.tinybase
-  assert.equal(this.state, this.ctx.tinybase)
-  this.supplied = createStore()
-   .setTablesSchema({ items: { name: { type: 'string' }, count: { type: 'number' } } })
-   .setValues({ seed: 'first-open' })
-  this.store = await this.state.open(this.supplied)
-  assert.equal(this.store, this.supplied)
-  assert.equal(await this.state.open(), this.store)
-  assert.deepEqual(await Promise.all([this.state.open(this.store), this.state.open()]), [this.store, this.store])
+  this.state = this.ctx.state
+  assert.equal(this.state, this.ctx.state)
+  this.store = await this.state.open({ seed: 'first-open' }, { durable: true })
+  assert.ok(this.store instanceof Store)
+  assert.equal('flush' in this.store, false)
+  assert.deepEqual(await Promise.all([this.state.open({}), this.state.open({})]), [this.store, this.store])
   owner = this
  }
 }
 Plugin()(Owner)
 __setPluginDefinition(Owner, {
  abiVersion: PLUGIN_LOWERING_ABI_VERSION, kind: 'plugin',
- definition: { entry: { kind: 'package-root', packageName: 'independent-tinybase-consumer' }, exportName: 'Owner' },
+ definition: { entry: { kind: 'package-root', packageName: 'independent-state-consumer' }, exportName: 'Owner' },
 })
 async function open() {
- const host = await createHost({ plugins: [{ plugin: Owner }], coreConfig: { zenfs: { mounts: { '/': { backend: Passthrough, fs: nativeFs, prefix } }, durableMounts: ['/'] } } })
+ const host = await createHost({ plugins: [plugin(Owner)], coreConfig: { zenfs: { mounts: { '/': { backend: Passthrough, fs: nativeFs, prefix } }, durableMounts: ['/'] } } })
  const started = await host.startNode(Owner.nodeAddress())
  assert.equal(started.core.status, 'committed')
  assert.equal(started.core.summary.lifecycleReport.ok, true)
@@ -635,118 +692,115 @@ async function open() {
 let host = await open()
 const firstStore = owner.store
 try {
- owner.store.transaction(() => {
-  owner.store.setRow('items', 'kept', { name: 'confirmed', count: 3 })
-  owner.store.setValue('enabled', true)
- })
- const queries = createQueries(owner.store).setQueryDefinition('names', 'items', ({ select }) => select('name'))
- try { assert.equal(queries.getResultCell('names', 'kept', 'name'), 'confirmed') }
- finally { queries.destroy() }
+ const names = createStore(() => owner.store.state.items?.map(item => item.name))
+ const seen = []
+ const subscription = names.subscribe(value => seen.push(value))
+ try {
+  batch(() => {
+   owner.store.setState(() => ({ items: [{ name: 'confirmed', count: 3 }] }))
+   owner.store.setState(previous => ({ ...previous, enabled: true }))
+  })
+  assert.deepEqual(seen, [['confirmed']])
+  assert.ok(Object.isFrozen(owner.store.state.items[0]))
+ } finally { subscription.unsubscribe() }
  await owner.state.flush()
- const manager = requireTinyBaseHost(host.ctx)
+ const manager = requireStateHost(host.ctx)
  const status = manager.status().find((item) => item.identity.kind === 'plugin')
  assert.equal(status.phase, 'active')
  assert.equal(status.savedRevision, status.revision)
  assert.equal(status.outcome, 'confirmed')
- const files = await readdir(prefix + '/services/tinybase/nodes')
+ const files = await readdir(prefix + '/services/state/nodes')
  assert.equal(files.length, 1)
- const snapshot = JSON.parse(await readFile(prefix + '/services/tinybase/nodes/' + files[0], 'utf8'))
+ const snapshot = JSON.parse(await readFile(prefix + '/services/state/nodes/' + files[0], 'utf8'))
  assert.equal(snapshot.formatVersion, 1)
- assert.equal(JSON.stringify(snapshot.content), JSON.stringify(owner.store.getContent()))
+ assert.equal(JSON.stringify(snapshot.state), JSON.stringify(owner.store.state))
  await requireHostDocuments(host.ctx, 'private').put('config.json', '{"profile":"confirmed"}')
 } finally { await host.close() }
 await assert.rejects(owner.state.flush())
-firstStore.setValue('stale', 'must-not-persist')
+firstStore.setState(previous => ({ ...previous, stale: 'must-not-persist' }))
 host = await open()
 try {
  assert.notEqual(owner.store, firstStore)
- assert.deepEqual({ ...owner.store.getRow('items', 'kept') }, { name: 'confirmed', count: 3 })
- assert.equal(owner.store.getValue('enabled'), true)
- assert.equal(owner.store.hasValue('stale'), false)
+ assert.deepEqual(owner.store.state.items, [{ name: 'confirmed', count: 3 }])
+ assert.equal(owner.store.state.enabled, true)
+ assert.equal(owner.store.state.stale, undefined)
  assert.equal(await requireHostDocuments(host.ctx, 'private').getText('config.json'), '{"profile":"confirmed"}')
- owner.store.setContent([{}, {}])
+ owner.store.setState(() => ({}))
  await owner.state.flush()
 } finally { await host.close() }
 host = await open()
 try {
- assert.deepEqual(owner.store.getTableIds(), [])
- assert.deepEqual(owner.store.getValueIds(), [])
+ assert.deepEqual(owner.store.state, {})
 }
 finally { await host.close() }
-console.log('ISOLATED_TINYBASE_STORE_REOPEN_FLUSH_OK')
+console.log('ISOLATED_STATE_STORE_REOPEN_FLUSH_OK')
 `
 
-const tinybaseTypeConsumer = `
-import { type PluginContext, type RootContext, type TinyBaseStatus } from '@pluxel/core'
-import { requireTinyBaseHost, requireHostDocuments } from '@pluxel/core/internal'
-import { createStore, type Store } from 'tinybase'
-import { createStore as createSchemaStore } from 'tinybase/with-schemas'
-import { createQueries } from 'tinybase/queries/with-schemas'
+const stateTypeConsumer = `
+import { type PluginContext, type RootContext, type StateStatus } from '@pluxel/core'
+import { requireStateHost, requireHostDocuments } from '@pluxel/core/internal'
+import { batch, createStore, type Store } from '@pluxel/core/store'
+interface State { items: { name: string }[] }
 export async function consumer(ctx: PluginContext) {
- const state = ctx.tinybase
- const ordinary: Store = await state.open()
- const tagged = Object.assign(createStore(), { authorTag: 'preserved' as const })
- const tag: 'preserved' = (await state.open(tagged)).authorTag
- const supplied = createSchemaStore().setTablesSchema({ items: { name: { type: 'string' } } } as const)
- const restored: typeof supplied = await state.open(supplied)
- restored.setCell('items', 'first', 'name', 'typed')
- // @ts-expect-error Native schema rejects a numeric name after open().
- restored.setCell('items', 'first', 'name', 123)
- // @ts-expect-error Native schema rejects an unknown table after open().
- restored.setCell('unknown', 'first', 'name', 'typed')
- const queries = createQueries(restored).setQueryDefinition('names', 'items', ({ select }) => select('name'))
- queries.destroy()
+ const state = ctx.state
+ const store: Store<State> = await state.open({ items: [] }, { durable: true })
+ const projection = createStore(() => store.state.items)
+ batch(() => store.setState(() => ({ items: [{ name: 'typed' }] })))
+ // @ts-expect-error The native Store preserves the domain type.
+ store.setState(() => ({ items: [{ name: 123 }] }))
+ // @ts-expect-error Initial state is a JSON value.
+ await state.open(undefined)
+ // @ts-expect-error Initial state cannot be a lazy initializer.
+ await state.open(() => ({ items: [] }))
  await state.flush()
- void [ordinary, tag]
+ return projection.get()
 }
 export function hostConsumer(ctx: RootContext) {
- const statuses: readonly TinyBaseStatus[] = requireTinyBaseHost(ctx).status()
+ const statuses: readonly StateStatus[] = requireStateHost(ctx).status()
  return statuses
 }
 `
 
-const tinybaseBrowserConsumer = `
-import { createStore } from 'tinybase'
-import { createQueries } from 'tinybase/queries'
+const stateBrowserConsumer = `
+import { createStore } from '@pluxel/core/store'
 export function summary() {
- const store = createStore().setRow('items', 'native', { name: 'browser-native' })
- const queries = createQueries(store).setQueryDefinition('names', 'items', ({ select }) => select('name'))
- try { return { ...queries.getResultRow('names', 'native') } }
- finally { queries.destroy() }
+ const store = createStore({ items: [{ name: 'browser-native' }] })
+ const name = createStore(() => store.state.items[0].name)
+ return { name: name.get() }
 }
 `
 
-const tinybaseBrowserCheck = `
+const stateBrowserCheck = `
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 const hook = registerHooks({ load(url, context, next) {
  if (/^node:fs|@pluxel(?:\\+|\\/)(?:host|services)/.test(url))
-  throw new Error('Native TinyBase browser graph loaded a Host or filesystem implementation: ' + url)
+  throw new Error('Native Store browser graph loaded a Host or filesystem implementation: ' + url)
  return next(url, context)
 } })
 try {
  const { summary } = await import('./native-browser.bundle.mjs')
  assert.deepEqual(summary(), { name: 'browser-native' })
 } finally { hook.deregister() }
-console.log('ISOLATED_TINYBASE_NATIVE_BROWSER_OK')
+console.log('ISOLATED_STATE_NATIVE_BROWSER_OK')
 `
 
 const fsTypeConsumer = `
 import * as nativeFs from 'node:fs'
-import {createHost} from '@pluxel/host/embedded'
+import {createEmbeddedHost} from '@pluxel/host/embedded'
 import type { LogTapeConfig, RuntimeLogging } from '@pluxel/core/logging'
-import {InMemory,Passthrough,type FsPromises,type FsConfig} from '@pluxel/core/fs'
+import {InMemory,Passthrough,type FsPromises,type ZenFsConfig} from '@pluxel/core/fs'
 import {requireFs} from '@pluxel/core/internal'
 import {IndexedDB} from '@pluxel/core/fs/browser'
-const nodeConfig={ mounts: { '/': {backend:Passthrough,fs:nativeFs,prefix:'/data'} }, readOnly: true, durableMounts: ['/'] } satisfies FsConfig
-const browserConfig={ mounts: { '/': {backend:IndexedDB,storeName:'profile'} }, readOnly: true, durableMounts: ['/'] } satisfies FsConfig
+const nodeConfig={ mounts: { '/': {backend:Passthrough,fs:nativeFs,prefix:'/data'} }, readOnly: true, durableMounts: ['/'] } satisfies ZenFsConfig
+const browserConfig={ mounts: { '/': {backend:IndexedDB,storeName:'profile'} }, readOnly: true, durableMounts: ['/'] } satisfies ZenFsConfig
 // @ts-expect-error The old single-backend wrapper is not a native mount configuration.
-const legacyConfig:FsConfig={backend:Passthrough}
+const legacyConfig:ZenFsConfig={backend:Passthrough}
 const logger:LogTapeConfig={
  sinks:{capture(record){const category:readonly string[]=record.category;void category}},
  loggers:[{category:['pluxel'],sinks:['capture'],lowestLevel:'trace'},{category:['logtape','meta'],lowestLevel:null}],
 }
-const host=await createHost({plugins:[],coreConfig:{logtape:logger,zenfs:{ mounts: { '/': {backend:InMemory} } }}})
+const host=await createEmbeddedHost({plugins:[],coreConfig:{logtape:logger,zenfs:{ mounts: { '/': {backend:InMemory} } }}})
 const logging:RuntimeLogging=host.ctx.logging!
 await logging.flush()
 const io:FsPromises=await requireFs(host.ctx).directory('documents')
@@ -764,7 +818,7 @@ const hooks = registerHooks({ load(url, context, next) {
  assert.equal(/\\/node_modules\\/(?:@zenfs\\/|kerium\\/|utilium\\/|memium\\/)/.test(url), false, 'Filesystem must use its bundled patched implementation')
  return next(url, context)
 } })
-const { createHost } = await import('@pluxel/host')
+const { createHost, fromSecret, plugin } = await import('@pluxel/host')
 const { BasePlugin, Plugin } = await import('@pluxel/core')
 const { __setPluginDefinition, PLUGIN_LOWERING_ABI_VERSION } = await import('@pluxel/core/toolchain')
 const { InMemory, Passthrough, writeFileAtomic } = await import('@pluxel/core/fs')
@@ -773,7 +827,7 @@ const views = new Map()
 class Owner extends BasePlugin {
  async init() {
   assert.equal(typeof this.ctx.fs, 'function')
-  assert.ok(this.ctx.tinybase)
+  assert.ok(this.ctx.state)
   views.set(this.ctx.pluginInfo.nodeAddress.definition.exportName, await this.ctx.fs())
  }
 }
@@ -783,7 +837,7 @@ for (const type of [First,Second]) {
  Plugin()(type)
  __setPluginDefinition(type,{abiVersion:PLUGIN_LOWERING_ABI_VERSION,kind:'plugin',definition:{entry:{kind:'package-root',packageName:'independent-service-consumer'},exportName:type.name}})
 }
-const first = await createHost({plugins:[{ plugin: First }, { plugin: Second }]})
+const first = await createHost({plugins:[plugin(First), plugin(Second)]})
 const second = await createHost({plugins:[]})
 assert.equal(first.ctx.logging,undefined)
 assert.equal(second.ctx.logging,undefined)
@@ -875,17 +929,17 @@ const hooks = registerHooks({ load(url, context, next) { loads.push(url); return
 const { VaultError } = await import('@pluxel/core/vault')
 assert.equal(typeof VaultError, 'function')
 assert.equal(loads.some(url => /age-encryption/.test(url)), false, 'credential contract import must not evaluate encryption backend')
-const { Commands, commands } = await import('@pluxel/services/commands')
-const { createHost } = await import('@pluxel/host')
-const { Pg, defineDatabase, postgres } = await import('@pluxel/services/pg')
+const { Commands, commands } = await import('@pluxel/commands/pluxel')
+const { createHost, fromSecret, plugin } = await import('@pluxel/host')
+const { Pg, definePgDatabase, pg } = await import('@pluxel/services/pg')
 const { pglite } = await import('@pluxel/services/pg/pglite')
 const { nodePostgres } = await import('@pluxel/services/pg/node-postgres')
-const { sqlite, Sqlite, defineDatabase: defineSqliteDatabase } = await import('@pluxel/services/sqlite')
+const { sqlite, Sqlite, defineSqliteDatabase } = await import('@pluxel/services/sqlite')
 const { libsql } = await import('@pluxel/services/sqlite/libsql')
 const { d1 } = await import('@pluxel/services/sqlite/d1')
 assert.equal(Pg.access, 'owner')
 assert.equal(Sqlite.access, 'owner')
-assert.equal(defineDatabase({ schema: {} }).evolution, 'migrations')
+assert.equal(definePgDatabase({ schema: {} }).evolution, 'migrations')
 assert.equal(defineSqliteDatabase({ schema: {} }).dialect, 'sqlite')
 const { NodeModules, nodeModules } = await import('@pluxel/services/node')
 const { Workers, workers, defineWorkerTask } = await import('@pluxel/services/workers')
@@ -900,8 +954,8 @@ class OwnerService {}
 const core = createCoreContextHost({ services: [installOwnerViewService(OwnerService, { createRoot: () => ({}), createView: (_, owner) => owner.name })] })
 const coreRoot = core.createRoot()
 assert.equal(core.createScope(coreRoot, 'isolated').service(OwnerService), 'isolated')
-const first = await createHost({ plugins: [{ plugin: Credentials }], services: [commands(), postgres(nodePostgres()), sqlite(d1({}))] })
-const second = await createHost({ plugins: [{ plugin: Credentials }], services: [postgres(pglite()), sqlite(libsql({ directory: './data' }))] })
+const first = await createHost({ plugins: [plugin(Credentials)], coreConfig: {vault:{backend:'encrypted'}}, services: [commands(), pg(nodePostgres()), sqlite(d1({}))] })
+const second = await createHost({ plugins: [plugin(Credentials)], services: [pg(pglite()), sqlite(libsql({ directory: './data' }))] })
 try {
  await first.startNode(Credentials.nodeAddress())
  await second.startNode(Credentials.nodeAddress())
@@ -910,29 +964,29 @@ try {
  assert.ok(owned)
  assert.ok(isolated)
  assert.notEqual(owned, isolated)
- assert.deepEqual(first.ctx.service(Commands).list(), [])
+ assert.deepEqual(first.ctx.service(Commands).snapshot().descriptors, [])
  assert.equal(loads.some(url => ${UNSELECTED_SQL_LOAD_PATTERN}.test(url)), false, 'installed database services must load their drivers and ORM only on use')
  assert.equal(loads.some(url => ${UNSELECTED_BACKEND_LOAD_PATTERN}.test(url)), false, 'unselected log sinks, Management and Workbench backends must stay unloaded')
  assert.equal(loads.some(url => /age-encryption/.test(url)), false, 'host creation and owner credential access must leave encryption unloaded')
  {
   await using bindings = await createHost({
-   plugins: [{ plugin: Credentials }],
+   plugins: [plugin(Credentials, { vault: { token: fromSecret('deployed') } })],
    coreConfig: { vault: { backend: 'bindings' } },
-   vaultBindings: [{ owner: Credentials.nodeAddress(), key: 'token', value: 'deployed', source: 'env' }],
   })
   await bindings.startNode(Credentials.nodeAddress())
   const view = ownedVaults.get(bindings.ctx)
   const record = await view.kv().get('token')
-  assert.deepEqual([record.value, record.source, record.writable], ['deployed', 'env', false])
-  await assert.rejects(view.kv().set('token', 'changed'), { code: 'READ_ONLY' })
-  await assert.rejects(view.blobs().open('blob').readBytes(), { code: 'READ_ONLY' })
-  await view.flush()
+  assert.deepEqual([record.value, record.source, record.writable], ['deployed', 'code', false])
+  await assert.rejects(view.kv().set('token', 'changed'), { code: 'read_only' })
+  const blob = view.blobs().open('blob')
+  assert.equal(await blob.readBytes(), undefined)
+  await assert.rejects(blob.writeText('changed'), { code: 'read_only' })
  }
  assert.equal(loads.some(url => /age-encryption/.test(url)), false, 'reading and closing deployment bindings must leave age unloaded')
  await owned.kv().set('token', 'private')
  assert.equal((await isolated.kv().get('token')).exists, false)
  assert.equal((await owned.kv().get('token')).value, 'private')
- await assert.rejects(owned.kv().set('invalid', undefined), error => error instanceof VaultError && error.code === 'INVALID_FORMAT')
+ await assert.rejects(owned.kv().set('invalid', undefined), error => error instanceof VaultError && error.code === 'invalid_format')
  assert.equal(loads.some(url => /age-encryption/.test(url)), true, 'opening encrypted storage loads age')
  assert.equal(loads.some(url => /@pluxel\\/runtime/.test(url) || ${UNSELECTED_SQL_LOAD_PATTERN}.test(url)), false)
 } finally {
@@ -942,7 +996,7 @@ try {
  await second.close()
  hooks.deregister()
 }
-await assert.rejects(() => createHost({ plugins: [], services: [workers()] }), { name: 'HostServicePlanError', code: 'MISSING_DEPENDENCY' })
+await assert.rejects(() => createHost({ plugins: [], services: [workers()] }), { name: 'HostServicePlanError', code: 'missing_dependency' })
 const artifacts = new URL('./artifacts/', import.meta.url)
 await mkdir(artifacts)
 await writeFile(new URL('node-installed.mjs', artifacts), 'export default value => value * 2')
@@ -961,34 +1015,34 @@ const baseServices = [elysia(), commands(), nodeModules(), workers()]
 void baseServices
 import { createHost } from '@pluxel/host'
 import { BasePlugin, type PluginContext } from '@pluxel/core'
-import { Passthrough, type FsPromises, type FsConfig } from '@pluxel/core/fs'
+import { Passthrough, type FsPromises, type ZenFsConfig } from '@pluxel/core/fs'
 import { IndexedDB } from '@pluxel/core/fs/browser'
 import * as nativeFs from 'node:fs'
-const nativeConfig = { mounts: { '/': { backend: Passthrough, fs: nativeFs, prefix: '/data' } }, readOnly: true, durableMounts: ['/'] } satisfies FsConfig
-const browserConfig = { mounts: { '/': { backend: IndexedDB, storeName: 'profile' } }, readOnly: true, durableMounts: ['/'] } satisfies FsConfig
+const nativeConfig = { mounts: { '/': { backend: Passthrough, fs: nativeFs, prefix: '/data' } }, readOnly: true, durableMounts: ['/'] } satisfies ZenFsConfig
+const browserConfig = { mounts: { '/': { backend: IndexedDB, storeName: 'profile' } }, readOnly: true, durableMounts: ['/'] } satisfies ZenFsConfig
 // @ts-expect-error The old single-backend wrapper is not a native mount configuration.
-const legacyConfig: FsConfig = { backend: Passthrough }
+const legacyConfig: ZenFsConfig = { backend: Passthrough }
 void nativeConfig; void browserConfig; void legacyConfig
-import type { VaultStorageApi } from '@pluxel/core/vault'
+import type { VaultStorage } from '@pluxel/core/vault'
 import { nodeModules, NodeModules } from '@pluxel/services/node'
 import { workers, Workers, defineWorkerTask } from '@pluxel/services/workers'
-import { Commands, commands, type CommandsService } from '@pluxel/services/commands'
+import { Commands, commands } from '@pluxel/commands/pluxel'
 const first = await createHost({ plugins: [], services: [commands()] })
 const second = await createHost({ plugins: [], services: [] })
 
-const commandCatalog: CommandsService = first.ctx.service(Commands)
-const missingCommands: CommandsService = second.ctx.service(Commands)
+const commandCatalog: Commands = first.ctx.service(Commands)
+const missingCommands: Commands = second.ctx.service(Commands)
 // @ts-expect-error The root does not expose a Plugin-owned credential namespace.
 void first.ctx.vault
 class Consumer extends BasePlugin {
  init() {
-  const owned: VaultStorageApi = this.ctx.vault
+  const owned: VaultStorage = this.ctx.vault
   const ownerIo: Promise<FsPromises> = this.ctx.fs({ writable: true })
   void ownerIo
   void owned
  }
 }
-function ambient(ctx: PluginContext): VaultStorageApi { return ctx.vault }
+function ambient(ctx: PluginContext): VaultStorage { return ctx.vault }
 const workerHost = await createHost({ plugins: [], services: [nodeModules({ root: '/artifacts' }), workers()] })
 const result: number = await workerHost.ctx.service(Workers).run(defineWorkerTask<number, number>(import.meta.url, './task.ts'), 21)
 // @ts-expect-error Plugin-visible Node views have no development source binding authority.
@@ -1001,23 +1055,23 @@ await first.close(); await second.close()
 const optionalTypeConsumer = `
 import { createTestHost, type TestHost } from '@pluxel/test'
 const isolatedTestHost: TestHost = await createTestHost()
-await isolatedTestHost.dispose()
+await isolatedTestHost.close()
 const typedWorkbenchTestHost: TestHost<true> = await createTestHost({ workbench: true, services: baseServices })
 void typedWorkbenchTestHost.workbench.open
-await typedWorkbenchTestHost.dispose()
+await typedWorkbenchTestHost.close()
 import { Workbench, workbench } from '@pluxel/workbench'
 import { workbenchService } from '@pluxel/workbench/service'
 import { WorkbenchHost, createWorkbenchArtifactHandler } from '@pluxel/workbench/server'
 import { createWorkbenchRenderer } from '@pluxel/workbench/react'
 import type { WorkbenchSessionApi } from '@pluxel/workbench/client'
 import type * as ScriptContracts from '@pluxel/agent-sdk/host'
-import { host as viteHost } from '@pluxel/host-vite'
+import { hostVite } from '@pluxel/host-vite'
 import { servicesPreset } from '@pluxel/services/preset'
 import { vitePreset, serviceSingletons } from '@pluxel/services/vite'
-import { elysiaDevelopment } from '@pluxel/services/elysia/vite'
+import { elysiaViteServer } from '@pluxel/services/elysia/vite'
 import { nodeArtifacts } from '@pluxel/services/node/vite'
 import { workbenchArtifacts } from '@pluxel/workbench/vite'
-import { workbenchHttp } from '@pluxel/workbench/http'
+import { workbenchShellHttp } from '@pluxel/workbench/shell'
 import { createWorkbenchShellHandler } from '@pluxel/workbench/shell'
 const uiHost = await createHost({ plugins: [], services: [workbenchService()] })
 const definition = workbench.define(import.meta.url, { guide: workbench.content({
@@ -1029,10 +1083,10 @@ class UiConsumer extends BasePlugin { init() {
 } }
 const rootUi = uiHost.ctx.service(WorkbenchHost)
 const serveUi = createWorkbenchArtifactHandler(uiHost.ctx)
-const development = [serviceSingletons(), viteHost({ entry: './app.ts' }), elysiaDevelopment(), nodeArtifacts(), workbenchArtifacts()]
+const development = [serviceSingletons(), hostVite({ entry: './app.ts' }), elysiaViteServer(), nodeArtifacts(), workbenchArtifacts()]
 const officialDevelopment = vitePreset({ entry: './app.ts', scripts: true })
 void [servicesPreset, officialDevelopment]
-void [UiConsumer, rootUi, serveUi, development, workbench, createWorkbenchRenderer, workbenchHttp, createWorkbenchShellHandler]
+void [UiConsumer, rootUi, serveUi, development, workbench, createWorkbenchRenderer, workbenchShellHttp, createWorkbenchShellHandler]
 `
 
 const optionalConsumer = `
@@ -1043,7 +1097,7 @@ const hook = registerHooks({ load(url, context, next) { loads.push(url); return 
 const { createTestHost } = await import('@pluxel/test')
 const emptyTestHost = await createTestHost()
 assert.equal(emptyTestHost.workbench, undefined)
-await emptyTestHost.dispose()
+await emptyTestHost.close()
 assert.equal(loads.some(url => /elysia/.test(url)), false, 'empty test host must not load HTTP')
 assert.equal(loads.some(url => ${UNSELECTED_BACKEND_LOAD_PATTERN}.test(url)), false, 'unselected log sinks, Management and Workbench backends must stay unloaded')
 const { createHost } = await import('@pluxel/host')
@@ -1051,15 +1105,15 @@ const { Workbench } = await import('@pluxel/workbench')
 const { createServiceRef, resolveContextService } = await import('@pluxel/core/internal')
 const WorkbenchRef = createServiceRef(Workbench)
 const { workbenchService } = await import('@pluxel/workbench/service')
-const { workbenchHttp } = await import('@pluxel/workbench/http')
+const { workbenchShellHttp } = await import('@pluxel/workbench/shell')
 const { elysia } = await import('@pluxel/services/elysia')
 const { ElysiaRuntime } = await import('@pluxel/services/internal')
-const { management } = await import('@pluxel/services/management/service')
+const { management } = await import('@pluxel/services/management')
 const { managementAccess } = await import('@pluxel/services/management/access')
 const { managementHttp } = await import('@pluxel/services/management/http')
 const { createWorkbenchArtifactHandler, WorkbenchHost } = await import('@pluxel/workbench/server')
 const transport = managementHttp({ bindings: (ctx) => ({ createWorkbench: (principal, invalidate) => ctx.service(WorkbenchHost).createSession(principal, invalidate), artifacts: createWorkbenchArtifactHandler(ctx) }) })
-const host = await createHost({ plugins: [], services: [elysia(), management({ workbench: true }), managementAccess(), workbenchService(), { ...transport, requires: { ...transport.requires, workbench: WorkbenchHost } }, workbenchHttp({ uiBasePath: '/admin' })] })
+const host = await createHost({ plugins: [], services: [elysia(), management({ workbench: true }), managementAccess(), workbenchService(), { ...transport, requires: { ...transport.requires, workbench: WorkbenchHost } }, workbenchShellHttp({ uiBasePath: '/admin' })] })
 const server = resolveContextService(host.ctx, ElysiaRuntime)
 const page = await server.fetch(new Request('http://host.test/admin', { headers: { accept: 'text/html' } }))
 assert.equal(page.status, 200)
@@ -1070,15 +1124,15 @@ const asset = await server.fetch(new Request('http://host.test' + entry))
 assert.equal(asset.status, 200)
 assert.ok((await asset.text()).length > 0)
 assert.equal((await server.fetch(new Request('http://host.test/api/missing'))).status, 404)
-assert.throws(() => host.ctx.service(WorkbenchRef), { code: 'CONTEXT_SERVICE_ACCESS_DENIED' })
-assert.throws(() => host.ctx.service(Workbench), { code: 'CONTEXT_SERVICE_ACCESS_DENIED' })
+assert.throws(() => host.ctx.service(WorkbenchRef), { code: 'context_service_access_denied' })
+assert.throws(() => host.ctx.service(Workbench), { code: 'context_service_access_denied' })
 assert.equal(host.ctx.service(WorkbenchHost).registry.revision, 0)
 await host.close()
 assert.equal(loads.some(url => /@pluxel[+/]runtime|pglite|\\/pg\\//.test(url)), false)
 hook.deregister()
 const workbenchTestHost = await createTestHost({ workbench: true, services: [elysia()] })
 assert.equal(typeof workbenchTestHost.workbench.open, 'function')
-await workbenchTestHost.dispose()
+await workbenchTestHost.close()
 console.log('ISOLATED_WORKBENCH_OK')
 `
 
@@ -1103,7 +1157,7 @@ try {
  assert.deepEqual(page.nodes, [])
  assert.equal(page.nextCursor, null)
  assert.equal(typeof page.catalogRevision, 'number')
- assert.equal(typeof page.runtimeStateRevision, 'number')
+ assert.equal(typeof page.policyRevision, 'number')
  const missing = { definition: { entry: { kind: 'package-root', packageName: '@test/missing' }, exportName: 'Missing' }, variant: 'default' }
  await assert.rejects(scope.sdk.plugin(missing).config.get(), { name: 'ScriptError', code: 'node_unavailable' })
 } finally {
@@ -1115,7 +1169,7 @@ console.log('ISOLATED_BARE_CONSOLE_OK')
 `
 
 const headlessManagementConsumer = `
-import { management } from '@pluxel/services/management/service'
+import { management } from '@pluxel/services/management'
 import { managementHttp } from '@pluxel/services/management/http'
 import { managementAccess } from '@pluxel/services/management/access'
 import * as managementSession from '@pluxel/services/management/session'
@@ -1140,7 +1194,7 @@ const loads = []
 const hook = registerHooks({ load(url, context, next) { loads.push(url); return next(url, context) } })
 const { createHost } = await import('@pluxel/host')
 const [{ elysia }, { commands }, { nodeModules }, { workers }] = await Promise.all([
- import('@pluxel/services/elysia'), import('@pluxel/services/commands'), import('@pluxel/services/node'), import('@pluxel/services/workers'),
+ import('@pluxel/services/elysia'), import('@pluxel/commands/pluxel'), import('@pluxel/services/node'), import('@pluxel/services/workers'),
 ])
 const { ElysiaRuntime } = await import('@pluxel/services/internal')
 const explicitHost = await createHost({ plugins: [], services: [elysia(), commands(), nodeModules(), workers()] })
@@ -1187,7 +1241,7 @@ try {
  assert.equal(await owner.runTask(), 42)
  await owner.inspectArtifact()
  await access(artifact)
-} finally { await host.dispose(); hook.deregister() }
+} finally { await host.close(); hook.deregister() }
 await assert.rejects(access(artifact), { code: 'ENOENT' })
 console.log('ISOLATED_NODE_TEST_OK')
 `

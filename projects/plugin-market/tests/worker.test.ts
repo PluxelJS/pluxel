@@ -415,10 +415,10 @@ describe('plugin market on workerd and D1', () => {
 			const credential = await signPublisher(hostedUrl)
 			const malformed = await publish(verified, credential, 'latest', 'invalid=base64')
 			expect(malformed.status).toBe(400)
-			await expect(malformed.json()).resolves.toMatchObject({ code: 'invalid-publish' })
+			await expect(malformed.json()).resolves.toMatchObject({ code: 'invalid_publish' })
 			const denied = await publish(rejected, credential)
 			expect(denied.status).toBe(422)
-			await expect(denied.json()).resolves.toMatchObject({ code: 'review-license-required' })
+			await expect(denied.json()).resolves.toMatchObject({ code: 'review_license_required' })
 			await expect(db.select().from(hostedReleases)).resolves.toEqual([])
 			const npmrc = join(cwd, '.npmrc-test')
 			await writeFile(npmrc, `//${origin.host}/npm/:_authToken=\${NODE_AUTH_TOKEN}\n`)
@@ -544,7 +544,7 @@ describe('plugin market on workerd and D1', () => {
 				await callAdmin((session) => session.refresh({ ...selected, registry: privateRegistry })),
 			).toMatchObject({
 				status: 'failed',
-				code: 'review-license-required',
+				code: 'review_license_required',
 			})
 		} finally {
 			await rm(cwd, { recursive: true, force: true })
@@ -577,7 +577,7 @@ describe('plugin market on workerd and D1', () => {
 		})
 		expect(await callAdmin((session) => session.getNotification(received[1].id))).toMatchObject({
 			status: 'failed',
-			code: 'provenance-runtime-unsupported',
+			code: 'provenance_runtime_unsupported',
 		})
 		const path = `${releasePath}?registry=${encodeURIComponent(privateRegistry)}`
 		expect(await getJson(path, { Authorization: `Bearer ${token}` })).toMatchObject({
@@ -621,7 +621,7 @@ describe('plugin market on workerd and D1', () => {
 				},
 				task!,
 			),
-		).rejects.toMatchObject({ code: 'notification-lease-lost' })
+		).rejects.toMatchObject({ code: 'notification_lease_lost' })
 		expect(await db.select().from(packages)).toEqual([])
 		expect(await db.select().from(releases)).toEqual([])
 		expect(await db.select().from(audits)).toEqual([])
@@ -701,7 +701,7 @@ describe('plugin market on workerd and D1', () => {
 			...selected,
 			status: 'failed',
 			attempts: 1,
-			code: 'provenance-runtime-unsupported',
+			code: 'provenance_runtime_unsupported',
 		})
 		expect(done).not.toHaveProperty('diagnostic')
 		const replay = await notify()
@@ -710,7 +710,7 @@ describe('plugin market on workerd and D1', () => {
 		using retry = admin()
 		expect(await retry.retryNotification(done.id)).toEqual({
 			status: 'unavailable',
-			code: 'provenance-runtime-unsupported',
+			code: 'provenance_runtime_unsupported',
 		})
 		expect(requests).toHaveLength(0)
 		expect(await db.select().from(releases)).toHaveLength(0)
@@ -735,7 +735,7 @@ describe('plugin market on workerd and D1', () => {
 		try {
 			const unavailable = await submit(await sign())
 			expect(unavailable.status).toBe(503)
-			await expect(unavailable.json()).resolves.toMatchObject({ code: 'github-oidc-unavailable' })
+			await expect(unavailable.json()).resolves.toMatchObject({ code: 'github_oidc_unavailable' })
 		} finally {
 			githubKeysAvailable = true
 		}
@@ -748,7 +748,7 @@ describe('plugin market on workerd and D1', () => {
 		]) {
 			const response = await submit(jwt)
 			expect(response.status).toBe(401)
-			await expect(response.json()).resolves.toMatchObject({ code: 'github-oidc-invalid' })
+			await expect(response.json()).resolves.toMatchObject({ code: 'github_oidc_invalid' })
 		}
 		for (const claims of [
 			{ repository_id: '789' },
@@ -760,7 +760,7 @@ describe('plugin market on workerd and D1', () => {
 		]) {
 			const response = await submit(await sign(claims))
 			expect(response.status).toBe(403)
-			await expect(response.json()).resolves.toMatchObject({ code: 'github-oidc-publisher-denied' })
+			await expect(response.json()).resolves.toMatchObject({ code: 'github_oidc_publisher_denied' })
 		}
 		await expect(submit(await sign(), selected)).resolves.toMatchObject({ status: 403 })
 		expect(await db.select().from(notifications)).toEqual([])
@@ -830,9 +830,9 @@ describe('plugin market on workerd and D1', () => {
 			mirror + '/-/package' + path + '/dist-tags',
 		])
 		corrupt = true
-		await expect(inspect()).rejects.toMatchObject({ code: 'integrity-mismatch' })
+		await expect(inspect()).rejects.toMatchObject({ code: 'integrity_mismatch' })
 		location = 'https://untrusted.example/package.tgz'
-		await expect(inspect()).rejects.toMatchObject({ code: 'npm-redirect' })
+		await expect(inspect()).rejects.toMatchObject({ code: 'npm_redirect' })
 		expect(visited).not.toContain(location)
 		for (const config of [
 			{ registry: privateRegistry, access: 'admin', mirror },
@@ -848,7 +848,7 @@ describe('plugin market on workerd and D1', () => {
 		using proof = admin()
 		expect(await proof.refresh(selected)).toMatchObject({
 			status: 'failed',
-			code: 'provenance-runtime-unsupported',
+			code: 'provenance_runtime_unsupported',
 		})
 		expect(requests).toHaveLength(1)
 		delete dist.attestations
@@ -856,13 +856,13 @@ describe('plugin market on workerd and D1', () => {
 		using outside = admin()
 		expect(await outside.refresh(selected)).toMatchObject({
 			status: 'failed',
-			code: 'disallowed-npm-url',
+			code: 'disallowed_npm_url',
 		})
 		dist.tarball = `${registry}/redirect.tgz`
 		using redirect = admin()
 		expect(await redirect.refresh(selected)).toMatchObject({
 			status: 'failed',
-			code: 'npm-redirect',
+			code: 'npm_redirect',
 		})
 		expect(
 			requests.some((url) => url.includes('unexpected.example') || url.includes('localhost')),
@@ -876,13 +876,13 @@ describe('plugin market on workerd and D1', () => {
 		using corrupt = admin()
 		expect(await corrupt.refresh(selected)).toMatchObject({
 			status: 'failed',
-			code: 'integrity-mismatch',
+			code: 'integrity_mismatch',
 		})
 		await fixture(selected.name, { manifest: { exports: { '.': './dist/missing.mjs' } } })
 		using missing = admin()
 		expect(await missing.refresh(selected)).toMatchObject({
 			status: 'failed',
-			code: 'missing-export-file',
+			code: 'missing_export_file',
 		})
 		await fixture(selected.name, {
 			extra: [{ header: { name: 'package/../escape', size: 0, type: 'file' }, body: '' }],
@@ -890,7 +890,7 @@ describe('plugin market on workerd and D1', () => {
 		using unsafe = admin()
 		expect(await unsafe.refresh(selected)).toMatchObject({
 			status: 'failed',
-			code: 'invalid-tarball-path',
+			code: 'invalid_tarball_path',
 		})
 		await fixture(selected.name, {
 			extra: [
@@ -907,7 +907,7 @@ describe('plugin market on workerd and D1', () => {
 		using linked = admin()
 		expect(await linked.refresh(selected)).toMatchObject({
 			status: 'failed',
-			code: 'invalid-tarball-entry',
+			code: 'invalid_tarball_entry',
 		})
 		expect(await db.select().from(packages)).toHaveLength(0)
 		expect(await db.select().from(audits)).toHaveLength(0)
@@ -968,7 +968,7 @@ describe('plugin market on workerd and D1', () => {
 		using second = admin()
 		expect(await second.refresh(selected)).toMatchObject({
 			status: 'failed',
-			code: 'immutable-release-conflict',
+			code: 'immutable_release_conflict',
 		})
 		const response = await get(releasePath)
 		expect(await response.json()).toMatchObject({ integrity: original.integrity })
@@ -1079,7 +1079,7 @@ describe('plugin market on workerd and D1', () => {
 		expect(final?.attempts).toBe(maxAttempts)
 		expect(await pendingNotifications(db, 240_001)).toEqual([])
 		expect(await db.select().from(notifications)).toMatchObject([
-			{ status: 'failed', code: 'attempts-exhausted' },
+			{ status: 'failed', code: 'attempts_exhausted' },
 		])
 	})
 
@@ -1202,7 +1202,7 @@ describe('plugin market on workerd and D1', () => {
 			using rejected = admin()
 			expect(await rejected.refresh(privateCoordinate)).toMatchObject({
 				status: 'failed',
-				code: 'disallowed-npm-url',
+				code: 'disallowed_npm_url',
 			})
 		}
 	})
@@ -1459,7 +1459,7 @@ describe('plugin market on workerd and D1', () => {
 		await failAttempt(
 			db,
 			task!,
-			new MarketError('invalid-package', 'Fix the package before a bounded manual retry', 422),
+			new MarketError('invalid_package', 'Fix the package before a bounded manual retry', 422),
 			101,
 		)
 		let next: string | null = null
@@ -1488,11 +1488,12 @@ describe('plugin market on workerd and D1', () => {
 		{
 			using failed = admin()
 			expect(
-				await failed.listNotifications({ registry, status: 'failed', code: 'invalid-package' }),
+				await failed.listNotifications({ registry, status: 'failed', code: 'invalid_package' }),
 			).toMatchObject({
 				notifications: [
 					{
 						id: task!.id,
+						code: 'invalid_package',
 						diagnostic: 'Fix the package before a bounded manual retry',
 						retry: 'available',
 					},
@@ -1511,12 +1512,18 @@ describe('plugin market on workerd and D1', () => {
 			using changed = admin()
 			expect(await changed.getNotification(task!.id)).toMatchObject({
 				status: 'pending',
-				retry: 'not-failed',
+				retry: 'not_failed',
 			})
 		}
 		{
 			using invalid = admin()
 			await expect(invalid.listNotifications({ limit: 51 })).rejects.toThrow(/limit/)
+		}
+		{
+			using invalid = admin()
+			await expect(invalid.listNotifications({ code: 'invalid-package' })).rejects.toThrow(
+				'Invalid notification filters',
+			)
 		}
 	})
 
@@ -1570,7 +1577,7 @@ describe('plugin market on workerd and D1', () => {
 			using refresh = admin()
 			expect(await refresh.refresh({ registry, name: item.name, version: '1.0.0' })).toMatchObject({
 				status: 'failed',
-				code: 'provenance-runtime-unsupported',
+				code: 'provenance_runtime_unsupported',
 			})
 		}
 		expect(await db.select().from(releases)).toEqual([])
@@ -1657,7 +1664,7 @@ describe('plugin market on workerd and D1', () => {
 			using limited = admin()
 			expect(await limited.refreshRepository(identity)).toMatchObject({
 				status: 'failed',
-				code: 'repository-unavailable',
+				code: 'repository_unavailable',
 				retryable: true,
 			})
 		}

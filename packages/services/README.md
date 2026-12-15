@@ -6,7 +6,7 @@
 
 自定义宿主与隔离测试逐项选择服务与 `/elysia/vite`、`/node/vite` 附件。Node 与 Vite 共用 `@pluxel/agent-sdk/host` Script SDK，Host-vite 负责当前项目模块图的装载与更新。官方预设用 `managementHttp: { scripts: true }` 显式授权 Node 上传执行。[自动化脚本](../../docs/development/scripts.md)
 
-FS、TinyBase 与 Vault 是 Core 固定能力，通过 `ctx.fs()`、`ctx.tinybase` 与 `ctx.vault` 使用。应用通过 `coreConfig.zenfs` 选择文件后端，通过 `coreConfig.tinybase` 设置 TinyBase 预算，并通过 `coreConfig.vault` 选择凭据后端。直接导入原生 Store、Queries 等参与托管互操作的插件声明同版 TinyBase peer 与 devDependency。[插件包](../../docs/development/plugin-package.md)
+FS、托管状态和 Vault 都由 Core 提供，分别通过 `ctx.fs()`、`ctx.state` 和 `ctx.vault` 访问。应用可通过 `coreConfig.zenfs` 选择文件后端、`coreConfig.state` 设置快照预算和 `coreConfig.vault` 配置凭据。[插件状态](../../docs/plugin-development/state.md)
 
 ```ts
 import { createHost } from '@pluxel/host'
@@ -37,13 +37,14 @@ try {
 - 插件与服务的隔离测试使用 `@pluxel/test`；本包 `/internal/test` 仅供框架测试集成。
 - `/elysia`：`ElysiaApp` 提供原生 Elysia Plugin 路由，`elysia()` 安装服务，`createElysiaHandler(host)` 创建 Fetch handler。
 - `/elysia/node`：`listenElysia(host, options?)` 用 srvx 启动 Node listener；返回句柄的 `close()` 同时关闭 Host 与 listener。
-- `/pg` 提供 PostgreSQL 定义、`Pg` 服务与 `postgres(driver)` 安装器。Host 从 `/pg/pglite` 或 `/pg/node-postgres` 导入驱动，使用 `postgres(pglite(...))` 或 `postgres(nodePostgres(...))` 安装。[驱动装配](../../docs/host/configuration.md#数据库服务后端选择)
+- `/pg` 提供 PostgreSQL 定义、`Pg` 服务与 `pg(driver)` 安装器。Host 从 `/pg/pglite` 或 `/pg/node-postgres` 导入驱动，使用 `pg(pglite(...))` 或 `pg(nodePostgres(...))` 安装。[驱动装配](../../docs/host/configuration.md#数据库服务后端选择)
 - `/sqlite` 提供 SQLite 定义、`Sqlite` 服务与 `sqlite(driver)` 安装器。Host 使用 `sqlite(libsql(...))` 选择本地文件驱动，或使用 `sqlite(d1(...))` 选择 Cloudflare D1 驱动。D1 部署端通过 `/sqlite/d1/migrate` 应用 Drizzle 迁移。[驱动装配](../../docs/host/configuration.md#数据库服务后端选择)
 - `/node`：独立 Node module 声明、artifact 解析与 owner setup/cleanup。
 - `/workers`：共享 Worker 预算与调度，显式依赖 Node modules。
-- `/commands`：owner 绑定的命令注册与调用；初始目录为空，由插件或宿主明确发布命令。
+- Commands 由 `@pluxel/commands/pluxel` 提供。应用可从该入口单独安装 `commands()`，`servicesPreset()` 也会装配它。[业务命令](../../docs/plugin-development/commands.md#在-host-发布业务命令)
+- `/permissions` 提供权限声明、运行期裁决和可信的 `permContext`。业务方法通过 `Perm.can` 或 `Perm.access` 裁决。此入口支持独立安装和打包。[权限指南](../../docs/plugins/permissions.md)
 
-Plugin 基于 `@pluxel/core`，固定拥有[文件存储](../../docs/plugin-development/fs.md)、[状态 Store](../../docs/plugin-development/tinybase.md)与[凭据](../../docs/plugin-development/vault.md)能力；通过 `ctx.service(Commands)` 等读取已安装的必需服务；可选集成通过 `defineServiceRef<Service>()` 取得引用，再调用 `ctx.service(ref)`。服务目录类型不表示所有 Host 已安装该服务。
+Plugin 基于 `@pluxel/core`，固定拥有[文件存储](../../docs/plugin-development/fs.md)、[状态 Store](../../docs/plugin-development/state.md)与[凭据](../../docs/plugin-development/vault.md)能力；通过 `ctx.service(Commands)` 等读取已安装的必需服务；可选集成通过 `defineServiceRef<Service>()` 取得引用，再调用 `ctx.service(ref)`。服务目录类型不表示所有 Host 已安装该服务。
 
 `this.ctx.logger` 由 Core 始终提供。应用通过 `coreConfig.logtape` 配置输出、过滤和日志存储，配置后宿主可通过 `root.logging` 查询运行时。
 

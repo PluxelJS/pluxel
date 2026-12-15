@@ -121,13 +121,14 @@ it('migrates existing single-source data without losing release identity, receip
 		})
 		expect(
 			await db
-				.prepare('SELECT registry, id, status, attempts, github_publisher FROM notifications')
+				.prepare('SELECT registry, id, status, attempts, code, github_publisher FROM notifications')
 				.first(),
 		).toEqual({
 			registry: 'https://registry.npmjs.org',
 			id: 'kept-receipt',
 			status: 'failed',
 			attempts: 1,
+			code: 'provenance_runtime_unsupported',
 			github_publisher: null,
 		})
 		expect(await db.prepare('SELECT registry, id, revision FROM audits').first()).toEqual({

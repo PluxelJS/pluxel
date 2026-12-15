@@ -12,8 +12,8 @@ import {
 	createScriptControlClient,
 	createScriptControlTarget,
 	type ScriptConnectionTarget,
-	type ScriptControlTarget,
 } from '../../src/agent/transport'
+import type { ScriptControlTarget } from '@pluxel/host/script-control'
 
 function fixture() {
 	const entered = Promise.withResolvers<void>()

@@ -78,15 +78,13 @@ describe('Host root document factories', () => {
 			createHost({
 				plugins: [],
 				services: [service],
-				policy: {
-					document: options as never,
-				},
+				document: options as never,
 			}),
 		).rejects.toBeInstanceOf(TypeError)
 		expect(events).toEqual([])
 	})
 
-	it('resolves both factories once before document IO and flushes runtime work before root final', async () => {
+	it('resolves the deployment factory once before document IO and flushes runtime work before root final', async () => {
 		const events: string[] = []
 		const roots: RootContext[] = []
 		const { service, config, state } = documentService(events)
@@ -104,39 +102,27 @@ describe('Host root document factories', () => {
 		const host = await createHost({
 			plugins: [],
 			services: [flushingService],
-			policy: {
-				document: {
-					storage(root) {
-						roots.push(root)
-						events.push('state factory')
-						return root.service(Documents).state
-					},
-				},
-			},
-			config: {
-				document: {
-					storage(root) {
-						roots.push(root)
-						events.push('config factory')
-						return root.service(Documents).config
-					},
+			document: {
+				storage(root) {
+					roots.push(root)
+					events.push('config factory')
+					return root.service(Documents).config
 				},
 			},
 		})
 		try {
-			expect(roots).toEqual([host.ctx, host.ctx])
-			expect(events.slice(0, 3)).toEqual(['config factory', 'constructed', 'state factory'])
-			expect(events.indexOf('prepared')).toBeGreaterThan(events.indexOf('read config.json'))
-			expect(events.indexOf('prepared')).toBeGreaterThan(events.indexOf('read state.json'))
+			expect(roots).toEqual([host.ctx])
+			expect(events.slice(0, 2)).toEqual(['config factory', 'constructed'])
+			expect(events.indexOf('prepared')).toBeGreaterThan(events.indexOf('read pluxel.yaml'))
 			await host.start()
 			await host.status()
-			expect(events.filter((event) => event.endsWith('factory'))).toHaveLength(2)
+			expect(events.filter((event) => event.endsWith('factory'))).toHaveLength(1)
 		} finally {
 			await host.close()
 		}
-		expect(config.documents.has('config.json')).toBe(false)
+		expect(config.documents.has('pluxel.yaml')).toBe(false)
 		expect(config.documents.get('service-document.json')).toBe('last config write')
-		expect(state.documents.has('state.json')).toBe(false)
+		expect(state.documents.has('pluxel.yaml')).toBe(false)
 		expect(state.documents.get('service-document.json')).toBe('last service write')
 		expect(events.slice(-2)).toEqual(['runtime settled', 'closed'])
 	})
@@ -155,11 +141,11 @@ describe('Host root document factories', () => {
 				createHost({
 					plugins: [],
 					services: [service],
-					policy: {
-						document: { storage: result as never },
-					},
-					config: {
-						document: { storage: (root) => root.service(Documents).config },
+					document: {
+						storage: (root) => {
+							root.service(Documents)
+							return result() as never
+						},
 					},
 				}),
 			).rejects.toBeInstanceOf(TypeError)
@@ -175,12 +161,10 @@ describe('Host root document factories', () => {
 			createHost({
 				plugins: [],
 				services: [service],
-				config: {
-					document: {
-						storage(root) {
-							root.service(Documents)
-							throw failure
-						},
+				document: {
+					storage(root) {
+						root.service(Documents)
+						throw failure
 					},
 				},
 			}),
@@ -209,46 +193,12 @@ describe('Host root document factories', () => {
 				createHost({
 					plugins: [],
 					services: [hostService],
-					config: {
-						document: { storage: (root) => root.service(Documents).config },
-					},
+					document: { storage: (root) => root.service(Documents).config },
 				}),
 			).rejects.toBe(failure)
 			expect(events.at(-1)).toBe('closed')
 		},
 	)
-
-	it('waits for a store already loading when the other store constructor fails', async () => {
-		const events: string[] = []
-		const entered = Promise.withResolvers<void>()
-		const release = Promise.withResolvers<void>()
-		const { service, state, config } = documentService(events)
-		const failure = new Error('config read rejected')
-		config.getText = async () => {
-			throw failure
-		}
-		state.getText = async () => {
-			entered.resolve()
-			await release.promise
-			events.push('state read settled')
-			return undefined
-		}
-		const creation = createHost({
-			plugins: [],
-			services: [service],
-			policy: {
-				document: { storage: (root) => root.service(Documents).state },
-			},
-			config: {
-				document: { storage: (root) => root.service(Documents).config },
-			},
-		})
-		const observed = creation.catch((error: unknown) => error)
-		await entered.promise
-		release.resolve()
-		expect(await observed).toBe(failure)
-		expect(events.indexOf('closed')).toBeGreaterThan(events.indexOf('state read settled'))
-	})
 
 	it('retains the preparation cause and runs final cleanup after another cleanup fails', async () => {
 		const events: string[] = []
@@ -262,14 +212,12 @@ describe('Host root document factories', () => {
 			createHost({
 				plugins: [],
 				services: [service],
-				config: {
-					document: {
-						storage(root) {
-							root.effects.defer(() => {
-								throw cleanupFailure
-							})
-							return root.service(Documents).config
-						},
+				document: {
+					storage(root) {
+						root.effects.defer(() => {
+							throw cleanupFailure
+						})
+						return root.service(Documents).config
 					},
 				},
 			}),
@@ -287,16 +235,12 @@ describe('Host root document factories', () => {
 			createHost({
 				plugins: [],
 				services: [service],
-				policy: {
-					document: {
-						storage(root) {
-							requireConfigService(root)
-							return root.service(Documents).state
-						},
+				document: {
+					storage(root) {
+						root.service(Documents)
+						requireConfigService(root)
+						return root.service(Documents).state
 					},
-				},
-				config: {
-					document: { storage: (root) => root.service(Documents).config },
 				},
 			}),
 		).rejects.toThrow('document storage factories must not read Host config')

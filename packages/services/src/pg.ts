@@ -5,49 +5,50 @@ import type { ExtractTablesWithRelations } from 'drizzle-orm/relations'
 import {
 	freezeDatabaseDefinition,
 	databaseSchema,
-	type DatabaseEvolution,
-	type DatabaseSchema,
+	type DatabaseEvolutionMode,
 } from './database/artifact'
 import { bindDatabaseOwner } from './database/owner'
 import type { PgDriver } from './database/pg/driver'
 
-export type { DatabaseEvolution } from './database/artifact'
 export type { PgDriver } from './database/pg/driver'
 
-export type DatabaseRequirement = Readonly<{
-	extensions?: readonly string[]
-}>
+export declare namespace Pg {
+	export type Evolution = DatabaseEvolutionMode
 
-export type DatabaseDefinition<TSchema extends Record<string, unknown> = Record<string, unknown>> =
-	DatabaseSchema<'postgresql', TSchema> & Readonly<{ requirements: DatabaseRequirement }>
+	export type Requirements = Readonly<{
+		extensions?: readonly string[]
+	}>
 
-export type PluginDatabaseClient<Definition extends DatabaseDefinition> = PgDatabase<
-	PgQueryResultHKT,
-	Definition['schema']
->
+	export interface Definition<Schema extends Record<string, unknown> = Record<string, unknown>> {
+		readonly dialect: 'postgresql'
+		readonly schema: Schema
+		readonly evolution: Evolution
+		readonly requirements: Requirements
+	}
 
-export type PluginDatabaseTransaction<Definition extends DatabaseDefinition> = PgTransaction<
-	PgQueryResultHKT,
-	Definition['schema'],
-	ExtractTablesWithRelations<Definition['schema']>
->
+	export type Client<Db extends Definition> = PgDatabase<PgQueryResultHKT, Db['schema']>
 
-export interface PluginDatabaseHandle<Definition extends DatabaseDefinition = DatabaseDefinition> {
-	/** Run a read-only transaction using the owner's schema. */
-	read<Result>(
-		callback: (db: PluginDatabaseClient<Definition>) => Result | Promise<Result>,
-	): Promise<Result>
-	/** Commit when the callback succeeds and roll back when it throws or rejects. */
-	transaction<Result>(
-		callback: (tx: PluginDatabaseTransaction<Definition>) => Result | Promise<Result>,
-	): Promise<Result>
+	export type Transaction<Db extends Definition> = PgTransaction<
+		PgQueryResultHKT,
+		Db['schema'],
+		ExtractTablesWithRelations<Db['schema']>
+	>
+
+	export interface Handle<Db extends Definition = Definition> {
+		/** Run a read-only transaction using the owner's schema. */
+		read<Result>(callback: (db: Client<Db>) => Result | Promise<Result>): Promise<Result>
+		/** Commit when the callback succeeds and roll back when it throws or rejects. */
+		transaction<Result>(
+			callback: (tx: Transaction<Db>) => Result | Promise<Result>,
+		): Promise<Result>
+	}
 }
 
-export function defineDatabase<const TSchema extends Record<string, unknown>>(input: {
+export function definePgDatabase<const TSchema extends Record<string, unknown>>(input: {
 	schema: TSchema
-	requirements?: DatabaseRequirement
-	evolution?: DatabaseEvolution
-}): DatabaseDefinition<TSchema> {
+	requirements?: Pg.Requirements
+	evolution?: Pg.Evolution
+}): Pg.Definition<TSchema> {
 	const schema = databaseSchema('postgresql', input)
 	const { requirements = {} } = input
 	if (!requirements || typeof requirements !== 'object' || Array.isArray(requirements)) {
@@ -80,19 +81,19 @@ export abstract class Pg {
 	static readonly access = 'owner' as const
 
 	/** Prepare this Plugin's database and reuse its handle for subsequent calls with the same definition. */
-	abstract use<Definition extends DatabaseDefinition>(
+	abstract use<Definition extends Pg.Definition>(
 		definition: Definition,
-	): Promise<PluginDatabaseHandle<Definition>>
+	): Promise<Pg.Handle<Definition>>
 }
 
 /** Install the owner-scoped Pg service with a driver opened once per Host on first use. */
-export function postgres(open: PgDriver): HostService {
-	if (typeof open !== 'function') throw new TypeError('[pluxel/pg] postgres() requires a driver')
+export function pg(open: PgDriver): HostService {
+	if (typeof open !== 'function') throw new TypeError('[pluxel/pg] pg() requires a driver')
 	const scope = installScopeService(Pg, {
 		create(owner) {
 			const acquire = bindDatabaseOwner(owner, 'postgresql')
 			return Object.freeze({
-				use<Definition extends DatabaseDefinition>(definition: Definition) {
+				use<Definition extends Pg.Definition>(definition: Definition) {
 					return acquire(definition, async (ownerId, artifact) => {
 						const { acquirePgDatabase } = await import('./database/pg/coordinator')
 						return acquirePgDatabase(owner, ownerId, definition, artifact, open)

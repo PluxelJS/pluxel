@@ -159,10 +159,10 @@ export async function commitRelease(
 	])
 	const stored = await getRelease(db, release, true)
 	if (task && !results[3]?.length && (!stored || stored.integrity === release.integrity))
-		throw new MarketError('notification-lease-lost', 'The indexing lease expired or changed', 409)
+		throw new MarketError('notification_lease_lost', 'The indexing lease expired or changed', 409)
 	if (stored?.integrity !== release.integrity)
 		throw new MarketError(
-			'immutable-release-conflict',
+			'immutable_release_conflict',
 			'npm returned different bytes for an already indexed release',
 			409,
 		)

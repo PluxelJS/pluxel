@@ -1,16 +1,18 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import type {
-	ExampleCompilation,
-	ExampleDraft,
-	ExampleRequest,
-	ExampleResponse,
-	ExampleUpdate,
-	ThemeVersion,
+import {
+	startupTimeoutMs,
+	type ExampleCompilation,
+	type ExampleDraft,
+	type ExampleFont,
+	type ExampleRequest,
+	type ExampleResponse,
+	type ExampleUpdate,
+	type ThemeVersion,
 } from './protocol'
 
-type State = 'stopped' | 'starting' | 'compiling' | 'updating' | 'ready' | 'stopping'
+type State = 'idle' | 'stopped' | 'starting' | 'compiling' | 'updating' | 'ready' | 'stopping'
 type Controls = {
 	edit(draft: ExampleDraft): void
 	replace(theme: ThemeVersion): void
@@ -19,9 +21,13 @@ type Controls = {
 
 /** One Worker per mount/run; one operation in flight, followed by the latest draft. */
 export function useTypstRuntime(draft: ExampleDraft) {
-	const [run, setRun] = useState(0)
-	const [state, setState] = useState<State>('starting')
-	const [compilation, setCompilation] = useState<ExampleCompilation>()
+	const [run, setRun] = useState<{ id: number; font: ExampleFont; theme: ThemeVersion }>({
+		id: 0,
+		font: 'example',
+		theme: 'classic',
+	})
+	const [state, setState] = useState<State>('idle')
+	const [compilation, setCompilation] = useState<ExampleCompilation & { font: ExampleFont }>()
 	const [error, setError] = useState('')
 	const [plugins, setPlugins] = useState<string[]>([])
 	const [events, setEvents] = useState<string[]>([])
@@ -30,24 +36,25 @@ export function useTypstRuntime(draft: ExampleDraft) {
 	const latest = useRef(draft)
 	latest.current = draft
 	const controls = useRef<Controls | undefined>(undefined)
+	const requested = run.id > 0 || draft.revision > 0
 
 	useEffect(() => {
+		if (!requested) return
 		let alive = true
 		let ready = false
 		let closing = false
 		let active: 'compile' | 'replace' | undefined
 		let installedTheme: ThemeVersion = 'classic'
-		let wantedTheme: ThemeVersion = 'classic'
+		let wantedTheme: ThemeVersion = run.theme
 		let pending: ExampleDraft | undefined
 		let debounce: ReturnType<typeof setTimeout> | undefined
 		let watchdog: ReturnType<typeof setTimeout> | undefined
 		const worker = new Worker(new URL('./runtime.worker.ts', import.meta.url), { type: 'module' })
 		setState('starting')
-		setCompilation(undefined)
 		setError('')
 		setEvents([])
 		setPlugins([])
-		setTheme('classic')
+		setTheme(wantedTheme)
 		setUpdate(undefined)
 
 		function log(message: string) {
@@ -162,7 +169,7 @@ export function useTypstRuntime(draft: ExampleDraft) {
 				case 'compiled':
 					active = undefined
 					if (data.revision === latest.current.revision && data.theme === wantedTheme) {
-						setCompilation(data)
+						setCompilation({ ...data, font: run.font })
 						setError('')
 						log(`ReportPlugin #${data.generation} · 编译完成 · ${data.durationMs} ms`)
 					}
@@ -184,8 +191,8 @@ export function useTypstRuntime(draft: ExampleDraft) {
 			}
 			flush()
 		}
-		deadline(60_000)
-		send({ type: 'start' })
+		deadline(startupTimeoutMs + 10_000)
+		send({ type: 'start', font: run.font })
 		return () => {
 			alive = false
 			clearTimeout(debounce)
@@ -205,7 +212,7 @@ export function useTypstRuntime(draft: ExampleDraft) {
 			}
 			send({ type: 'stop' })
 		}
-	}, [run])
+	}, [requested, run])
 
 	useEffect(() => {
 		controls.current?.edit(draft)
@@ -219,7 +226,9 @@ export function useTypstRuntime(draft: ExampleDraft) {
 		events,
 		theme,
 		update,
-		restart: () => setRun((previous) => previous + 1),
+		font: run.font,
+		selectFont: (font: ExampleFont) => setRun(({ id }) => ({ id: id + 1, font, theme })),
+		restart: () => setRun(({ id, font }) => ({ id: id + 1, font, theme: 'classic' })),
 		stop: () => controls.current?.stop(),
 		replaceTheme: (next: ThemeVersion) => controls.current?.replace(next),
 	}

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { traceNodeModules } from 'nf3'
 import { describe, expect, it, vi } from 'vitest'
 
-import { createStaticApplicationConfig as application } from '../src/cli/static-application.ts'
+import { createStaticApplicationConfig as application } from '../src/tsdown/standalone.ts'
 
 vi.mock('nf3', () => ({ traceNodeModules: vi.fn() }))
 
@@ -14,7 +14,6 @@ describe('application', () => {
 		const config = application({
 			cwd: '/tmp/pluxel-static-private-postgres',
 			entry: './src/pluxel.static.ts',
-			lint: false,
 		})
 		const plugin = (
 			config.plugins as Array<{
@@ -118,7 +117,6 @@ describe('application', () => {
 				cwd: root,
 				entry: 'app.ts',
 				variant: 'headless',
-				lint: false,
 				residualDependencies: { packages: ['fixture-runtime'] },
 			})
 			const plugins = config.plugins as Array<{
@@ -128,7 +126,7 @@ describe('application', () => {
 			}>
 			const tracer = plugins.find((plugin) => plugin?.name === 'pluxel:nf3-externals')!
 			const assembly = plugins.find(
-				(plugin) => plugin?.name === 'pluxel-static-application-assembly',
+				(plugin) => plugin?.name === 'pluxel:static-application-assembly',
 			)!
 			await tracer.buildStart?.call({
 				resolve: vi.fn(),

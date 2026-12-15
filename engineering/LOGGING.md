@@ -21,13 +21,13 @@ runtime debug  ["pluxel", "debug", rootId, "runtime", ...topicSegments]
 plugin debug   ["pluxel", "debug", rootId, "plugin", ...v1NodeRouteSegments, ...topicSegments]
 ```
 
-`v1NodeRouteSegments` 由 Core `formatPluginNodeRoute()` 产生，例如 `v1/fork/east/package/OrdersPlugin/@acme/orders`，可逆且不含物理路径/digest。displayName 和 properties.context 只用于展示/查询。with() 或单次 properties 不能改 root/plugin identity 和 debug topic。codec 位于 `packages/core/src/logger/categories.ts`。
+`v1NodeRouteSegments` 由 Core `formatPluginNodeRoute()` 产生，例如 `v1/fork/east/package/OrdersPlugin/@acme/orders`，可逆且不含物理路径/digest。displayName 和 properties.context 只用于展示/查询。with() 或单次 properties 不能改 root/plugin identity 和 debug topic。codec 位于 `packages/core/src/logging/categories.ts`。
 
 ## ContextLogger
 
 `LoggerService` 是 `ctx.logger` 的内部实现，按 Plugin Context 隔离，首次读取才创建 view，不共享可变 current Context。六个 level method 在 prototype，category 和 LogTape view 各创建一次；getDebugChannel 不维护 topic cache，长期复用由 caller 保存返回值。
 
-root WeakMap 保持稳定 identity，配置前创建的 logger 在安装后继续使用它。author facade 不捕获 caller stack；当前 manager guard 拒绝 foreign/retired root。实现位于 `packages/core/src/logger/LoggerService.ts`。
+root WeakMap 保持稳定 identity，配置前创建的 logger 在安装后继续使用它。author facade 不捕获 caller stack；当前 manager guard 拒绝 foreign/retired root。实现位于 `packages/core/src/logging/LoggerService.ts`。
 
 ## RuntimeLogging lifecycle
 
@@ -36,14 +36,14 @@ root WeakMap 保持稳定 identity，配置前创建的 logger 在安装后继�
 ```text
 root/logger identity → Core prepare 安装 LogTape → 恢复 policy
   → 其余服务/Plugin graph
-关闭：Plugin/effects → store/policy/native sink flush/reset → TinyBase → FS
+关闭：Plugin/effects → store/policy/native sink flush/reset →托管状态→ FS
 ```
 
 Host 自动等待 Core prepare；Core-only 嵌入者启动 Plugin 前等待 `prepareCoreContext(root)`。安装前日志不由本次 sink 捕获。安装、policy 和关闭都归 Core。
 
 ## Native LogTape configuration
 
-原生 `Config<string, string>` 保留 sinks、filters、loggers、contextLocalStorage、parentSinks、captureSourceLocation 和对象 identity；sink/filter/formatter 按上游执行。LoggingOptions 只补充 profile、初始 Plugin policy、debug topics、policy load failure 和借用 policy store。
+原生 `Config<string, string>` 保留 sinks、filters、loggers、contextLocalStorage、parentSinks、captureSourceLocation 和对象 identity；sink/filter/formatter 按上游执行。RuntimeLoggingHostOptions 只补充 profile、初始 Plugin policy、debug topics、policy load failure 和借用 policy store。
 
 同步 config factory 在 prepare 求值一次，额外取得 rootId 和 createRuntimeLogSink()；后者只在 factory 执行期创建绑定本 manager 的 bounded sink。
 
@@ -102,19 +102,17 @@ guard 不做 caller capture、properties 求值、snapshot、序列化或 IO；�
 
 ## Package boundaries
 
-| 入口                | 所有内容                                           |
-| ------------------- | -------------------------------------------------- |
-| `@pluxel/core`      | ContextLogger、category identity、纯 Plugin labels |
-| `/config`           | logtape/zenfs 代码配置 helper                      |
-| `/logging`          | 根级管理接口、policy、stores/query                 |
-| `/logging/protocol` | browser-safe DTO/filter                            |
-| `/logging/internal` | 安装、active owner binding、framework helper       |
-| `/logging/pretty`   | 可选 console 展示                                  |
-| Host/Services       | 应用 lifecycle、Management 投影                    |
+| 入口                | 所有内容                                                    |
+| ------------------- | ----------------------------------------------------------- |
+| `@pluxel/core`      | ContextLogger、category identity、纯 Plugin labels          |
+| `/logging`          | 根级管理接口、policy、stores/query、browser-safe DTO/filter |
+| `/logging/internal` | 安装、active owner binding、LoggerService、framework helper |
+| `/logging/pretty`   | 可选 console 展示                                           |
+| Host/Services       | 应用 lifecycle、Management 投影                             |
 
-配置 helper 不依赖 Host/Services；Management 读取既有管理视图。protocol 不加载后端，pretty 为独立叶入口，file 输出直接使用 @logtape/file。已配置的日志管理接口通过 `root.logging` 读取，manager 类型、创建、安装、关闭和 binding 留在 internal。
+配置 helper 不依赖 Host/Services；Management 读取既有管理视图。`/logging/pretty` 为独立叶入口，file 输出直接使用 @logtape/file。已配置的日志管理接口通过 `root.logging` 读取，manager 类型、创建、安装、关闭和 binding 留在 internal。
 
-关键代码为 Core `logger/{LoggerService,categories}.ts`、`logging/{logging,policy,sink,store}.ts`；管理投影为 Services `management/services/management/RuntimeManagementTarget.ts`。
+关键代码为 Core `logging/{LoggerService,categories,logging,policy,sink,store}.ts`；管理投影为 Services `management/services/management/RuntimeManagementTarget.ts`。
 
 ## 验证
 

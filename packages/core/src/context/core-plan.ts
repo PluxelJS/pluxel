@@ -11,7 +11,7 @@ import { assertPreparedCoreFacilities, type PreparedCoreFacilities } from './cor
 import { assertCoreConfigObject } from './core-config-object'
 import { PluginService } from '../plugins/runtime/PluginService'
 import { VaultRuntime } from '../vault/runtime'
-import { TinyBaseRuntime } from '../tinybase/service'
+import { StateRuntime } from '../state/service'
 import { createOutboundHttpRuntime } from '../http/runtime'
 import {
 	freezeCorePluginLifecycleHooks,
@@ -24,18 +24,20 @@ import { initializeCoreRootContext, requireCoreFilesystem, type CoreRuntime } fr
 import { createGenerationContext, createOwnerContext } from './context-factory'
 
 /** Cache one fixed facility without moving it into the extension service registry. */
-function lazy<T>(name: string, create: () => T): () => T {
+function lazy<T>(name: string, factory: () => T): () => T {
 	let value: T
 	let ready = false
 	let constructing = false
+	let create: undefined | (() => T) = factory
 	return () => {
 		if (ready) return value
 		if (constructing) throw new Error(`[core] Construction cycle at ${name}`)
 		constructing = true
 		try {
-			value = create()
+			value = create!()
 			if (value === undefined) throw new TypeError(`[core] ${name} returned undefined`)
 			ready = true
+			create = undefined
 			return value
 		} finally {
 			constructing = false
@@ -64,33 +66,35 @@ const planFields = new Set([
 
 function createCoreRuntime(
 	root: RootContext,
-	inputs: PreparedCoreFacilities,
+	{
+		createStorage,
+		state: stateConfig,
+		vault: vaultConfig,
+		http: httpConfig,
+		events: eventsConfig,
+		logtape,
+	}: PreparedCoreFacilities,
 	config: CoreContextPlanConfig,
 	execution: CorePluginExecutionBinding,
 ): CoreRuntime {
-	const storage = lazy('storage', () => inputs.createStorage(root))
+	const storage = lazy('storage', () => createStorage(root))
 	const published = new WeakSet<Context>()
-	let tinybaseRuntime: TinyBaseRuntime | undefined
-	const tinybase = lazy('TinyBase', () => {
-		tinybaseRuntime = new TinyBaseRuntime(
-			root,
-			storage(),
-			inputs.tinybase.maxSnapshotBytes,
-			published,
-		)
-		return tinybaseRuntime
+	let stateRuntime: StateRuntime | undefined
+	const state = lazy('State', () => {
+		stateRuntime = new StateRuntime(root, storage(), stateConfig.maxSnapshotBytes, published)
+		return stateRuntime
 	})
 	const vault = lazy(
 		'Vault',
-		() => new VaultRuntime(root, inputs.vault, () => requireCoreFilesystem(root)),
+		() => new VaultRuntime(root, vaultConfig, () => requireCoreFilesystem(root)),
 	)
-	const http = lazy('outbound HTTP', () => createOutboundHttpRuntime(root, inputs.http))
-	const events = lazy('events', () => createEventsBackend(root, inputs.events))
+	const http = lazy('outbound HTTP', () => createOutboundHttpRuntime(root, httpConfig))
+	const getEventsBackend = lazy('events', () => createEventsBackend(root, eventsConfig))
 	const configService = lazy('configuration', () =>
 		config.createConfigService ? config.createConfigService(root) : new ConfigService(root),
 	)
-	const logging = inputs.logtape
-		? lazy('logging', () => createCoreLoggingRuntime(root, inputs.logtape!))
+	const logging = logtape
+		? lazy('logging', () => createCoreLoggingRuntime(root, logtape))
 		: undefined
 	const plugins = lazy('Plugin runtime', () => {
 		const executionConfig = execution.read()
@@ -98,14 +102,14 @@ function createCoreRuntime(
 		return new PluginService(root, executionConfig, {
 			...hooks,
 			prepareCommit(publication) {
-				tinybaseRuntime?.preparePublication(publication.started)
+				stateRuntime?.preparePublication(publication.started)
 				return hooks.prepareCommit?.(publication)
 			},
 			publishCommit(publication) {
 				// A generation may first access its Store long after publication.
 				for (const ctx of publication.started) {
 					published.add(ctx)
-					tinybaseRuntime?.publish(ctx)
+					stateRuntime?.publish(ctx)
 				}
 				return hooks.publishCommit?.(publication)
 			},
@@ -115,8 +119,8 @@ function createCoreRuntime(
 		get storage() {
 			return storage()
 		},
-		get tinybase() {
-			return tinybase()
+		get state() {
+			return state()
 		},
 		get vault() {
 			return vault()
@@ -124,9 +128,7 @@ function createCoreRuntime(
 		get http() {
 			return http()
 		},
-		get events() {
-			return events()
-		},
+		getEventsBackend,
 		get config() {
 			return configService()
 		},

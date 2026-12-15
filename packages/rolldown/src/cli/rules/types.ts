@@ -1,4 +1,4 @@
-import type { PluginDependencyMode } from '../../rolldown/plugins/pluginSemanticsPlugin'
+import type { PluginDependencyMode } from '../../compiler/semantics'
 
 export interface RuleContext {
 	packageJsonPath: string
@@ -7,7 +7,6 @@ export interface RuleContext {
 	artifactRoot?: string
 	control?: boolean
 	workbenchCapnwebVersion?: string
-	tinybaseVersion?: string
 }
 
 export type RuleMessages = string[] | undefined

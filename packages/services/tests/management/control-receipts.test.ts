@@ -1,10 +1,11 @@
 import { BasePlugin, Plugin } from '@pluxel/core'
-import { createHost, type HostDocumentStorage } from '@pluxel/host'
+import { plugin, createHost, type HostDocumentStorage } from '@pluxel/host'
 import { RpcStub } from 'capnweb'
 import { expect, it } from 'vitest'
 import { managementAccess } from '../../src/management/access'
 import { createRuntimeManagementClient } from '../../src/management/client'
-import { createHostManagementTarget, management } from '../../src/management/service'
+import { management } from '@pluxel/services/management'
+import { createHostManagementTarget } from '@pluxel/services/management/endpoint'
 
 let duringStart: (() => Promise<void>) | undefined
 
@@ -24,8 +25,8 @@ const stop = { address, command: 'stop' } as const
 
 async function launch(storage?: HostDocumentStorage) {
 	const host = await createHost({
-		plugins: [{ plugin: Publisher }, { plugin: Subscriber }],
-		policy: { document: storage ? { storage: () => storage } : false },
+		plugins: [plugin(Publisher), plugin(Subscriber)],
+		document: storage ? { storage: () => storage } : false,
 		services: [managementAccess(), management()],
 	})
 	try {
@@ -149,7 +150,13 @@ it('rejects an invalid item before applying the valid prefix of the batch', asyn
 		results: [] as const,
 	}
 	expect(await client.plugins.applyLifecycleCommands([start, malformed])).toMatchObject(rejected)
+	expect(await client.plugins.applyLifecycleCommands([])).toMatchObject(rejected)
 	const policy = await client.policy.get()
+	expect(
+		await client.plugins.setAutoStart([], {
+			expectedManagedRevision: 'stale-revision',
+		}),
+	).toMatchObject(rejected)
 	expect(
 		await client.plugins.setAutoStart([{ address, autoStart: true }], {
 			expectedManagedRevision: 42 as never,
@@ -165,7 +172,7 @@ it('returns a stopped receipt as the last reference to a removed plugin disappea
 	await using host = await createHost({
 		plugins: [],
 		services: [managementAccess(), management()],
-		policy: { document: false },
+		document: false,
 	})
 	await host.updateCatalog([Publisher, Subscriber])
 	using remote = new RpcStub(createHostManagementTarget(host.ctx))
@@ -186,9 +193,9 @@ it('returns a stopped receipt as the last reference to a removed plugin disappea
 	expect(await client.plugins.status(address)).toEqual({ ok: true, value: null })
 })
 
-it('can start a plugin while its presentation extension fails', async () => {
+it('keeps lifecycle and layout writes independent of a failing presentation extension', async () => {
 	await using host = await createHost({
-		plugins: [{ plugin: Publisher }],
+		plugins: [plugin(Publisher)],
 		services: [
 			managementAccess(),
 			management({
@@ -199,12 +206,14 @@ it('can start a plugin while its presentation extension fails', async () => {
 				},
 			}),
 		],
-		policy: { document: false },
+		document: false,
 	})
 	await host.start()
 	using remote = new RpcStub(createHostManagementTarget(host.ctx))
 	const client = createRuntimeManagementClient(remote)
 	await expect(client.plugins.status(address)).rejects.toThrow('update presentation unavailable')
+	await expect(client.catalog.snapshot()).rejects.toThrow('update presentation unavailable')
+	expect(await client.catalog.updateLayout({ sections: null })).toMatchObject({ ok: true })
 	expect(await client.plugins.applyLifecycleCommands([start])).toMatchObject({
 		ok: true,
 		results: [{ control: { lifecycleState: 'running' } }],

@@ -6,13 +6,12 @@ import { type PluginConstructor } from '@pluxel/core'
 import { collectPluginModuleExports } from './module'
 import {
 	assertSharedRuntimeAdmission,
-	admitSharedRuntimeOwner,
 	installedSharedRuntimeVersion,
 	participatesInSharedRuntime,
 	readSharedRuntimePackage,
 	sharedRuntimeForImport,
 } from './shared-runtime'
-import type { HostApplicationFactory } from './node-application'
+import type { NodeApplication } from './node-application'
 import { recordLoadedPluginModule, readLoadedPluginModule } from './loaded-modules'
 import {
 	assertSharedPackageVersion,
@@ -30,7 +29,12 @@ const bindings = new Map<string, { key: string; users: number; cached: boolean }
 export async function createNativeSourceLoader(options: {
 	root: string
 	sharedPackages?: readonly string[]
-}) {
+}): Promise<{
+	loadApplication(path: string): Promise<NodeApplication>
+	load(path: string): Promise<readonly PluginConstructor[]>
+	recordFixed(plugins: readonly PluginConstructor[]): Promise<void>
+	close(): void
+}> {
 	const shared = hostSharedPackages({ root: options.root, packages: options.sharedPackages })
 	const key = JSON.stringify([...shared].sort(([a], [b]) => a.localeCompare(b)))
 	const entries = new Set<string>()
@@ -50,7 +54,7 @@ export async function createNativeSourceLoader(options: {
 		const active = bindings.get(url)
 		if (active && active.key !== key)
 			throw Object.assign(new Error(`[host] conflicting native shared bindings for ${url}`), {
-				code: 'PLUGIN_SHARED_BINDING_CONFLICT',
+				code: 'plugin_shared_binding_conflict',
 			})
 		bindings.set(url, { key, users: (active?.users ?? 0) + 1, cached: active?.cached ?? false })
 		owned.add(url)
@@ -101,12 +105,7 @@ export async function createNativeSourceLoader(options: {
 					const admission = {
 						runtime,
 						package: publisher,
-						supportedVersion: admitSharedRuntimeOwner(
-							ownerEntry,
-							canonicalRoot,
-							runtime,
-							'host/native',
-						),
+						supportedVersion: installedSharedRuntimeVersion(canonicalRoot, runtime),
 						actualVersion: actual?.url.startsWith('file:')
 							? installedSharedRuntimeVersion(fileURLToPath(actual.url), runtime)
 							: undefined,
@@ -164,7 +163,7 @@ export async function createNativeSourceLoader(options: {
 		if (!loaded.has(url) && !previous)
 			throw Object.assign(
 				new Error(`[host] native entry was evaluated before its shared bindings: ${path}`),
-				{ code: 'PLUGIN_SHARED_BINDING_CONFLICT' },
+				{ code: 'plugin_shared_binding_conflict' },
 			)
 		// Find the actual defining package in the evaluated closure, including re-export wrappers.
 		for (const module of pending) {
@@ -191,11 +190,11 @@ export async function createNativeSourceLoader(options: {
 		return namespace
 	}
 	return {
-		async loadApplication(path: string): Promise<HostApplicationFactory> {
+		async loadApplication(path: string): Promise<NodeApplication> {
 			const namespace = await importModule(path)
 			if (typeof namespace.default !== 'function')
 				throw new TypeError(`[host] native application must export a default factory: ${path}`)
-			return namespace.default as HostApplicationFactory
+			return namespace.default as NodeApplication
 		},
 		async load(path: string): Promise<readonly PluginConstructor[]> {
 			const plugins = collectPluginModuleExports(await importModule(path))

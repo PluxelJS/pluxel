@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
 import { BasePlugin, Plugin } from '@pluxel/core'
-import { sqlite, Sqlite, defineDatabase, type DatabaseDefinition } from '@pluxel/services/sqlite'
+import { sqlite, Sqlite, defineSqliteDatabase } from '@pluxel/services/sqlite'
 import { libsql } from '@pluxel/services/sqlite/libsql'
 import { createTestHost } from '@pluxel/test'
 import { createDiskFixture } from '@pluxel/test/fixtures'
@@ -29,8 +29,8 @@ const baseline = [
 	'CREATE TABLE children (id INTEGER PRIMARY KEY, parent_id INTEGER NOT NULL REFERENCES parents(id) ON DELETE CASCADE)',
 ]
 
-function definition(entries: string[][], lineage = 'main'): DatabaseDefinition<typeof schema> {
-	return Reflect.apply(defineDatabase, undefined, [
+function definition(entries: string[][], lineage = 'main'): Sqlite.Definition<typeof schema> {
+	return Reflect.apply(defineSqliteDatabase, undefined, [
 		{ schema },
 		{
 			evolution: 'migrations',
@@ -49,7 +49,7 @@ function definition(entries: string[][], lineage = 'main'): DatabaseDefinition<t
 
 @Plugin({ forkable: true })
 class Store extends BasePlugin {
-	open(database: DatabaseDefinition<typeof schema>) {
+	open(database: Sqlite.Definition<typeof schema>) {
 		return this.ctx.service(Sqlite).use(database)
 	}
 }

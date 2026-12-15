@@ -7,21 +7,20 @@ description: 为每个 Plugin 提供原生 Meter、Tracer 与 Logger，由宿主
 
 `@pluxel/plugin-otel` 向业务插件提供标准 OpenTelemetry 的 `Meter`、`Tracer` 和 `Logger` 抽象。宿主可以通过预设的 `OtelPlugin` 快速配置 OTLP 或 Prometheus 导出，也可以直接装配原生 SDK Provider。
 
+OpenTelemetry 包声明 `pluxel.targets: ["node"]`。内置 SDK 装配使用 Node `AsyncLocalStorage` 上下文管理器和 OTLP gRPC/HTTP 导出器。[插件目标平台](../development/plugin-package.md#插件目标平台)
+
 ## 快速配置导出目标
 
-在 OtelPlugin 节点的 `envBindings` 中使用 `OtelConfig` 映射遥测信号或 Prometheus 端点。
+在 `OtelPlugin` 的节点配置上声明遥测来源。
 
 ```ts no-twoslash
-import { envBinding } from '@pluxel/host'
-import { OtelConfig } from '@pluxel/plugin-otel'
+import { fromEnv, plugin } from '@pluxel/host'
+import { OtelPlugin } from '@pluxel/plugin-otel'
 
-envBinding({
+plugin(OtelPlugin, {
 	config: {
-		schema: OtelConfig,
-		mapping: {
-			otlp: 'TELEMETRY_SIGNALS',
-			prometheus: 'TELEMETRY_PROMETHEUS',
-		},
+		otlp: fromEnv('TELEMETRY_SIGNALS', { optional: true }),
+		prometheus: fromEnv('TELEMETRY_PROMETHEUS', { optional: true }),
 	},
 })
 ```
@@ -29,18 +28,17 @@ envBinding({
 默认配置启用三种 OTLP 信号。节点的 `config` 可以选择信号并打开 Prometheus。
 
 ```ts no-twoslash
-import { defineHostApplication } from '@pluxel/host'
+import { defineHostApplication, plugin } from '@pluxel/host'
 import { OtelPlugin } from '@pluxel/plugin-otel'
 import { elysia } from '@pluxel/services/elysia'
 
 export default defineHostApplication(() => ({
 	services: [elysia()],
 	plugins: [
-		{
-			plugin: OtelPlugin,
+		plugin(OtelPlugin, {
 			autoStart: true,
 			config: { otlp: ['traces', 'logs'], prometheus: { path: '/metrics' } },
-		},
+		}),
 	],
 }))
 ```

@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { openControl } from '@pluxel/agent-sdk/control'
+import { openControl } from '@pluxel/agent-sdk'
 
 const { values, positionals } = parseArgs({
 	options: { service: { type: 'boolean' }, config: { type: 'boolean' } },

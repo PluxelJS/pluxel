@@ -1,4 +1,4 @@
-import type { CatalogOptions, PackageJson } from '../types'
+import type { CatalogOptions, PackageJson, WorkspaceSchema } from '../types'
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'pathe'
@@ -7,13 +7,11 @@ import { PACKAGE_MANAGER_CONFIG } from '../constants'
 import { getCwd, isObject } from '../utils'
 import { readJsonFile } from './json'
 
-interface PnpmWorkspaceConfig {
-  packages?: string | string[]
-}
-
 export async function findWorkspacePatterns(
   options: CatalogOptions,
+  workspace?: WorkspaceSchema,
 ): Promise<{ hasWorkspaceConfig: boolean, patterns: string[] }> {
+  if (workspace) return { hasWorkspaceConfig: true, patterns: normalizeWorkspacePatterns(workspace.packages) }
   const { agent = 'pnpm' } = options
 
   return agent === 'pnpm'
@@ -30,7 +28,7 @@ async function readPnpmWorkspacePatterns(
     return { hasWorkspaceConfig: false, patterns: [] }
 
   const rawText = await readFile(filepath, 'utf-8')
-  const workspace = parsePnpmWorkspaceYaml(rawText).toJSON() as PnpmWorkspaceConfig
+  const workspace = parsePnpmWorkspaceYaml(rawText).toJSON() as WorkspaceSchema
 
   return {
     hasWorkspaceConfig: true,

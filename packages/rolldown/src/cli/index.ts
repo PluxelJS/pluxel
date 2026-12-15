@@ -1,6 +1,0 @@
-export * from './config'
-export * from './plugin-build'
-export * from './plugin-metadata'
-export * from './types'
-export * from './rules'
-export type { StaticApplicationResidualDependencies } from './static-application'

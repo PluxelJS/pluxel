@@ -29,6 +29,12 @@ export default defineConfig((environment) =>
 			outDir: 'public/',
 			manifest: true,
 			emptyOutDir: true,
+			sourcemap:
+				environment.mode !== 'production'
+					? true
+					: process.env.PLUXEL_WORKBENCH_SOURCEMAP === '1'
+						? 'hidden'
+						: false,
 			rolldownOptions: {
 				input: resolve(import.meta.dirname, 'shell/src/client.tsx'),
 			},

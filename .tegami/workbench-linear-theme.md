@@ -3,8 +3,6 @@ packages:
   '@pluxel/workbench': minor
   '@pluxel/core': minor
   '@pluxel/services': patch
-  '@pluxel/plugin-fonts': patch
-  '@pluxel/plugin-auth': patch
 ---
 
 ## Linear-style Workbench theme shared with Plugin renderers

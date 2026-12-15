@@ -19,13 +19,13 @@ import {
 	type ComponentType,
 	type ReactNode,
 } from 'react'
+import { readWorkbenchDescriptor, type WorkbenchRenderableDescriptor } from './definition.ts'
 import {
 	consumeWorkbenchValue,
 	WorkbenchPortableValueError,
+	type WorkbenchResolvedPortableValue,
 	type WorkbenchSnapshot,
-} from './client.ts'
-import { readWorkbenchDescriptor, type WorkbenchRenderableDescriptor } from './definition.ts'
-import type { WorkbenchResolvedPortableValue } from './portable-value.ts'
+} from './portable-value.ts'
 import {
 	resolveWorkbenchHookValue,
 	useWorkbenchReactRuntime,
@@ -270,20 +270,20 @@ export interface WorkbenchMutationResource<Input, Result> {
 }
 
 export type WorkbenchRendererErrorCode =
-	| 'WORKBENCH_RENDERER_CLOSED'
-	| 'WORKBENCH_RENDERER_HOOK_INACTIVE'
-	| 'WORKBENCH_RENDERER_SCOPE_MISMATCH'
-	| 'WORKBENCH_RESOURCE_KEY_INVALID'
-	| 'WORKBENCH_RESOURCE_LIMIT_EXCEEDED'
-	| 'WORKBENCH_MUTATION_PENDING'
+	| 'workbench_renderer_closed'
+	| 'workbench_renderer_hook_inactive'
+	| 'workbench_renderer_scope_mismatch'
+	| 'workbench_resource_key_invalid'
+	| 'workbench_resource_limit_exceeded'
+	| 'workbench_mutation_pending'
 
 export class WorkbenchRendererError extends Error {
+	override readonly name = 'WorkbenchRendererError'
 	readonly code: WorkbenchRendererErrorCode
 	readonly cause?: unknown
 
 	constructor(code: WorkbenchRendererErrorCode, message: string, cause?: unknown) {
 		super(message)
-		this.name = 'WorkbenchRendererError'
 		this.code = code
 		if (cause !== undefined) this.cause = cause
 	}
@@ -450,14 +450,14 @@ export function createWorkbenchRenderer<Descriptor extends WorkbenchRenderableDe
 		metadata = readWorkbenchDescriptor(descriptor)
 	} catch (cause) {
 		throw rendererError(
-			'WORKBENCH_RENDERER_SCOPE_MISMATCH',
+			'workbench_renderer_scope_mismatch',
 			'createWorkbenchRenderer() requires a defined Workbench View or Attachment descriptor',
 			cause,
 		)
 	}
 	if (metadata.kind !== 'view' && metadata.kind !== 'attachment') {
 		throw rendererError(
-			'WORKBENCH_RENDERER_SCOPE_MISMATCH',
+			'workbench_renderer_scope_mismatch',
 			'createWorkbenchRenderer() requires a Workbench View or Attachment descriptor',
 		)
 	}
@@ -542,7 +542,7 @@ class RendererOwner<Descriptor extends WorkbenchRenderableDescriptor> implements
 		ownerSignal: AbortSignal,
 	) {
 		if (ownerSignal.aborted) {
-			throw rendererError('WORKBENCH_RENDERER_CLOSED', 'Workbench renderer instance is closed')
+			throw rendererError('workbench_renderer_closed', 'Workbench renderer instance is closed')
 		}
 		this.#scope = scope
 		this.context = context
@@ -590,7 +590,7 @@ class RendererOwner<Descriptor extends WorkbenchRenderableDescriptor> implements
 		if (current) return current
 		if (this.#entryCount >= MAX_QUERY_ENTRIES) {
 			throw rendererError(
-				'WORKBENCH_RESOURCE_LIMIT_EXCEEDED',
+				'workbench_resource_limit_exceeded',
 				'Workbench renderer has too many query keys',
 			)
 		}
@@ -630,7 +630,7 @@ class RendererOwner<Descriptor extends WorkbenchRenderableDescriptor> implements
 			}
 			if (this.#activeEntries >= MAX_ACTIVE_QUERY_ENTRIES) {
 				throw rendererError(
-					'WORKBENCH_RESOURCE_LIMIT_EXCEEDED',
+					'workbench_resource_limit_exceeded',
 					'Workbench renderer has too many active query keys',
 				)
 			}
@@ -726,7 +726,7 @@ class RendererOwner<Descriptor extends WorkbenchRenderableDescriptor> implements
 					: undefined
 			if (!metadata || metadata.scopeToken !== this.#scope.token) {
 				throw rendererError(
-					'WORKBENCH_RENDERER_SCOPE_MISMATCH',
+					'workbench_renderer_scope_mismatch',
 					'Workbench invalidation target belongs to a different renderer scope',
 				)
 			}
@@ -792,7 +792,7 @@ class RendererOwner<Descriptor extends WorkbenchRenderableDescriptor> implements
 		if (this.#closed) return Promise.reject(this.#closedError())
 		let remove = () => {}
 		const closed = new Promise<never>((_resolve, reject) => {
-			remove = this.onClose(() => reject(rendererError('WORKBENCH_RENDERER_CLOSED', message)))
+			remove = this.onClose(() => reject(rendererError('workbench_renderer_closed', message)))
 		})
 		const raced = Promise.race([operation, closed]).finally(remove)
 		void raced.catch(() => {})
@@ -835,7 +835,7 @@ class RendererOwner<Descriptor extends WorkbenchRenderableDescriptor> implements
 	#requireScope(scope: ScopeState): void {
 		if (scope.token !== this.#scope.token) {
 			throw rendererError(
-				'WORKBENCH_RENDERER_SCOPE_MISMATCH',
+				'workbench_renderer_scope_mismatch',
 				'Workbench resource belongs to a different renderer scope',
 			)
 		}
@@ -846,7 +846,7 @@ class RendererOwner<Descriptor extends WorkbenchRenderableDescriptor> implements
 	}
 
 	#closedError(): WorkbenchRendererError {
-		return rendererError('WORKBENCH_RENDERER_CLOSED', 'Workbench renderer instance is closed')
+		return rendererError('workbench_renderer_closed', 'Workbench renderer instance is closed')
 	}
 
 	#throwIfClosedOrCancelled(signal: AbortSignal): void {
@@ -1226,13 +1226,13 @@ function useMutationResource<Descriptor extends WorkbenchRenderableDescriptor, I
 			if (!mounted.current) return Promise.reject(hookInactiveError())
 			if (owner.closed) {
 				return rejectBeforeStart(
-					rendererError('WORKBENCH_RENDERER_CLOSED', 'Workbench renderer instance is closed'),
+					rendererError('workbench_renderer_closed', 'Workbench renderer instance is closed'),
 				)
 			}
 			if (pending.current) {
 				return Promise.reject(
 					rendererError(
-						'WORKBENCH_MUTATION_PENDING',
+						'workbench_mutation_pending',
 						'Workbench mutation hook already has an active call',
 					),
 				)
@@ -1251,7 +1251,7 @@ function useMutationResource<Descriptor extends WorkbenchRenderableDescriptor, I
 				}
 				if (declared.length > MAX_MUTATION_INVALIDATIONS) {
 					throw rendererError(
-						'WORKBENCH_RESOURCE_LIMIT_EXCEEDED',
+						'workbench_resource_limit_exceeded',
 						'Workbench mutation declares too many invalidation targets',
 					)
 				}
@@ -1300,7 +1300,7 @@ function useMutationResource<Descriptor extends WorkbenchRenderableDescriptor, I
 
 				if (owner.closed) {
 					throw rendererError(
-						'WORKBENCH_RENDERER_CLOSED',
+						'workbench_renderer_closed',
 						'Workbench renderer instance closed before its mutation settled',
 						failure,
 					)
@@ -1360,12 +1360,12 @@ function useScopedOwner<Descriptor extends WorkbenchRenderableDescriptor>(
 	const owner = useContext(scope.context)
 	if (!owner) {
 		throw rendererError(
-			'WORKBENCH_RENDERER_SCOPE_MISMATCH',
+			'workbench_renderer_scope_mismatch',
 			'Workbench renderer scope hook was called outside scope.render()',
 		)
 	}
 	if (owner.closed) {
-		throw rendererError('WORKBENCH_RENDERER_CLOSED', 'Workbench renderer instance is closed')
+		throw rendererError('workbench_renderer_closed', 'Workbench renderer instance is closed')
 	}
 	return owner
 }
@@ -1626,14 +1626,14 @@ function cloneResourceKey(input: unknown): WorkbenchResourceKey {
 
 function canonicalQueryKey(input: unknown): string {
 	if (!Array.isArray(input)) {
-		throw rendererError('WORKBENCH_RESOURCE_KEY_INVALID', 'Workbench query key must be an array')
+		throw rendererError('workbench_resource_key_invalid', 'Workbench query key must be an array')
 	}
 	try {
 		return encodeKey(input, 0, new Set(), { nodes: 0, text: 0 })
 	} catch (error) {
 		if (error instanceof WorkbenchRendererError) throw error
 		throw rendererError(
-			'WORKBENCH_RESOURCE_KEY_INVALID',
+			'workbench_resource_key_invalid',
 			'Workbench query key is not portable',
 			error,
 		)
@@ -1701,12 +1701,12 @@ function consumeKeyText(input: string, budget: { nodes: number; text: number }):
 }
 
 function keyInvalid(): never {
-	throw rendererError('WORKBENCH_RESOURCE_KEY_INVALID', 'Workbench query key is not portable')
+	throw rendererError('workbench_resource_key_invalid', 'Workbench query key is not portable')
 }
 
 function keyLimit(): never {
 	throw rendererError(
-		'WORKBENCH_RESOURCE_LIMIT_EXCEEDED',
+		'workbench_resource_limit_exceeded',
 		'Workbench query key exceeds its resource budget',
 	)
 }
@@ -1721,20 +1721,24 @@ function rendererError(
 
 function hookInactiveError(): WorkbenchRendererError {
 	return rendererError(
-		'WORKBENCH_RENDERER_HOOK_INACTIVE',
+		'workbench_renderer_hook_inactive',
 		'Workbench resource Hook is no longer active',
 	)
 }
 
-class WorkbenchQueryContractError extends TypeError {}
+class WorkbenchQueryContractError extends TypeError {
+	override readonly name = 'WorkbenchQueryContractError'
+	readonly code = 'workbench_query_contract_error'
+}
 
 class WorkbenchQueryFailure extends Error {
+	override readonly name = 'WorkbenchQueryFailure'
+	readonly code = 'workbench_query_failed'
 	reported: unknown
 	stopRetry = false
 
 	constructor(error: unknown) {
 		super('Workbench query failed', { cause: error })
-		this.name = 'WorkbenchQueryFailure'
 		this.reported = error
 	}
 }

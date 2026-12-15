@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process'
+import { runCommand } from '../utils/exec'
 import {
 	existsSync,
 	mkdirSync,
@@ -14,6 +16,32 @@ import {
 	readSourceCheckoutRegistry,
 	type SourceCheckoutRegistry,
 } from './config'
+
+let gitLocalVariables: string[] | undefined
+
+/** Git hooks export paths belonging to the calling worktree. Clear them for provider operations. */
+export function sourceGitEnvironment(env = process.env): NodeJS.ProcessEnv {
+	const result = { ...env }
+	if (Object.keys(env).some((key) => key.startsWith('GIT_'))) {
+		gitLocalVariables ??= execFileSync('git', ['rev-parse', '--local-env-vars'], {
+			encoding: 'utf8',
+		})
+			.trim()
+			.split(/\r?\n/)
+		for (const name of gitLocalVariables) delete result[name]
+	}
+	return result
+}
+
+export async function discoverCheckoutRepository(root: string): Promise<string | undefined> {
+	const env = sourceGitEnvironment()
+	const top = await runCommand('git', ['-C', root, 'rev-parse', '--show-toplevel'], { env })
+	if (top.code !== 0 || realpathSync(top.stdout.trim()) !== realpathSync(root)) return undefined
+	const remote = await runCommand('git', ['-C', root, 'remote', 'get-url', 'origin'], { env })
+	return remote.code === 0 && remote.stdout.trim()
+		? normalizeRepositoryIdentity(remote.stdout.trim())
+		: undefined
+}
 
 export function resolveSourceCheckouts(registryPath: string, moduleUrl = import.meta.url) {
 	const registered = readSourceCheckoutRegistry(registryPath).checkouts

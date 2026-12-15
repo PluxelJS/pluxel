@@ -1,51 +1,60 @@
+import { m } from '#i18n/messages'
 import { Button, Group, Modal, Select, Stack, Text } from '@mantine/core'
-import { useEffect, useState } from 'react'
-
-type GroupPlacementOption = {
-	value: string
-	label: string
-}
+import { useState, type ReactNode } from 'react'
+import { useOptionalAppLocale } from '../../../../frames/AppLocaleProvider'
+import type { GroupConfig } from '../types'
 
 type GroupPlacementModalProps = {
-	opened: boolean
 	count: number
-	options: GroupPlacementOption[]
-	initialValue?: string
+	groups: GroupConfig[]
+	disabled: boolean
+	notice: ReactNode
 	onClose: () => void
 	onSubmit: (targetGroupId: string) => void
 }
 
 export function GroupPlacementModal({
-	opened,
 	count,
-	options,
-	initialValue,
+	groups,
+	disabled,
+	notice,
 	onClose,
 	onSubmit,
 }: GroupPlacementModalProps) {
-	const [value, setValue] = useState<string | null>(initialValue ?? options[0]?.value ?? null)
-
-	useEffect(() => {
-		if (!opened) return
-		setValue(initialValue ?? options[0]?.value ?? null)
-	}, [initialValue, opened, options])
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
+	const [value, setValue] = useState<string | null>('ROOT_UNGROUPED')
+	const options = [
+		{ value: 'ROOT_UNGROUPED', label: m['catalog.ungrouped']({}, opts) },
+		...groups.map((group) => ({
+			value: group.groupId,
+			label: group.name || m['catalog.unnamedGroup']({}, opts),
+		})),
+	]
 
 	return (
-		<Modal opened={opened} onClose={onClose} title="移动到分组" centered size="sm">
+		<Modal
+			opened
+			onClose={onClose}
+			title={m['catalog.groupPlacementTitle']({}, opts)}
+			centered
+			size="sm"
+		>
 			<form
 				onSubmit={(event) => {
 					event.preventDefault()
-					if (!value) return
+					if (disabled || !value) return
 					onSubmit(value)
 				}}
 			>
 				<Stack gap="sm">
+					{notice}
 					<Text size="sm" c="dimmed">
-						将当前选中的 {count} 个插件移动到目标分组。移动后会保持选中状态，便于继续批量操作。
+						{m['catalog.moveSelectedPluginsToThe']({ count }, { locale })}
 					</Text>
 					<Select
 						autoFocus
-						label="目标分组"
+						label={m['catalog.targetGroup']({}, { locale })}
 						data={options}
 						value={value}
 						onChange={setValue}
@@ -53,10 +62,10 @@ export function GroupPlacementModal({
 					/>
 					<Group justify="flex-end" gap="xs">
 						<Button variant="default" onClick={onClose}>
-							取消
+							{m['actions.cancel']({}, opts)}
 						</Button>
-						<Button type="submit" disabled={!value}>
-							移动
+						<Button type="submit" disabled={disabled || !value}>
+							{m['catalog.move']({}, { locale })}
 						</Button>
 					</Group>
 				</Stack>

@@ -26,11 +26,428 @@ env:
   PNPM_CONFIG_PM_ON_FAIL: 'ignore'
 
 jobs:
-  verify:
-    name: Verify
+  changes:
+    name: Detect Changed Shards
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 5
+    outputs:
+      core: ${{ steps.filter.outputs.core }}
+      browser: ${{ steps.filter.outputs.browser }}
+      vendor: ${{ steps.filter.outputs.vendor }}
+      rolldown: ${{ steps.filter.outputs.rolldown }}
+      services_vite: ${{ steps.filter.outputs.services_vite }}
+      plugins: ${{ steps.filter.outputs.plugins }}
+      apps: ${{ steps.filter.outputs.apps }}
+      docs: ${{ steps.filter.outputs.docs }}
+    steps:
+      - name: Checkout repository
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
+      - name: Classify changed paths
+        id: filter
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
+            for shard in core browser vendor rolldown services_vite plugins apps docs; do
+              echo "${shard}=true" >> "$GITHUB_OUTPUT"
+            done
+            echo "Non-PR event (${{ github.event_name }}): enabling all shards."
+            exit 0
+          fi
+
+          base_ref="${{ github.base_ref }}"
+          git fetch --no-tags origin "$base_ref"
+          mapfile -t changed < <(git diff --name-only "origin/${base_ref}...HEAD")
+
+          core=false
+          browser=false
+          vendor=false
+          rolldown=false
+          services_vite=false
+          plugins=false
+          apps=false
+          docs=false
+
+          enable_all() {
+            core=true
+            browser=true
+            vendor=true
+            rolldown=true
+            services_vite=true
+            plugins=true
+            apps=true
+            docs=true
+          }
+
+          for path in "${changed[@]}"; do
+            case "$path" in
+              package.json|pnpm-workspace.yaml|pnpm-lock.yaml|mise.toml|tsconfig.json|tsconfig.*.json|vite.config.ts|oxlint.config.ts|oxfmt.config.ts|pncat.config.ts|scripts/*|patches/*|.github/workflows/ci.yml|.github/actions/*)
+                enable_all
+                break
+                ;;
+              hk.pkl|pitchfork.toml|.tegami/*|LICENSE)
+                core=true
+                ;;
+              packages/context/*|packages/core/*|packages/host/*)
+                core=true
+                browser=true
+                rolldown=true
+                services_vite=true
+                plugins=true
+                apps=true
+                if [[ "$path" != */tests/* && "$path" != *.md ]]; then
+                  docs=true
+                fi
+                ;;
+              packages/valibot-form/*)
+                core=true
+                browser=true
+                rolldown=true
+                services_vite=true
+                plugins=true
+                apps=true
+                docs=true
+                ;;
+              packages/test/*)
+                core=true
+                browser=true
+                rolldown=true
+                services_vite=true
+                plugins=true
+                apps=true
+                ;;
+              packages/commands/*|packages/agent-sdk/*)
+                core=true
+                rolldown=true
+                services_vite=true
+                plugins=true
+                apps=true
+                ;;
+              packages/kit/*)
+                core=true
+                plugins=true
+                ;;
+              packages/cli/*)
+                core=true
+                rolldown=true
+                plugins=true
+                apps=true
+                ;;
+              packages/create/*)
+                core=true
+                ;;
+              packages/workbench/*)
+                core=true
+                rolldown=true
+                services_vite=true
+                plugins=true
+                apps=true
+                ;;
+              packages/rolldown/*)
+                core=true
+                rolldown=true
+                services_vite=true
+                plugins=true
+                apps=true
+                docs=true
+                ;;
+              packages/services/*)
+                core=true
+                rolldown=true
+                services_vite=true
+                plugins=true
+                apps=true
+                docs=true
+                ;;
+              packages/host-vite/*)
+                core=true
+                rolldown=true
+                services_vite=true
+                plugins=true
+                apps=true
+                ;;
+              vendor/eventure/*)
+                vendor=true
+                core=true
+                browser=true
+                rolldown=true
+                services_vite=true
+                plugins=true
+                apps=true
+                docs=true
+                ;;
+              vendor/pncat/*)
+                vendor=true
+                core=true
+                ;;
+              vendor/split-like-vscode/*)
+                vendor=true
+                core=true
+                rolldown=true
+                ;;
+              vendor/*)
+                vendor=true
+                core=true
+                ;;
+              plugins|plugins/package-manager/*|plugins/render/typst/*|plugins/render/takumi-markdown/*)
+                plugins=true
+                apps=true
+                docs=true
+                ;;
+              plugins/*)
+                plugins=true
+                ;;
+              docs/*|projects/docs/*|vercel.json)
+                docs=true
+                ;;
+              projects/*)
+                apps=true
+                ;;
+              engineering/*|.agents/*|.vscode/*|*.md|.gitignore|.gitattributes|.gitmodules|skills-lock.json|.github/workflows/core-bench.yml|.github/workflows/release-smoke.yml)
+                ;;
+              *)
+                enable_all
+                break
+                ;;
+            esac
+          done
+
+          echo "Changed files (${#changed[@]}):"
+          printf '  %s\n' "${changed[@]}"
+          for shard in core browser vendor rolldown services_vite plugins apps docs; do
+            val="${!shard}"
+            echo "${shard}=${val}"
+            echo "${shard}=${val}" >> "$GITHUB_OUTPUT"
+          done
+
+  core:
+    name: Core, CLI & Workbench
+    needs: [changes]
+    if: needs.changes.outputs.core == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Setup environment
+        id: setup
+        uses: ./.github/actions/setup-ci
+        with:
+          scope: core
+          cache-paths: |
+            node_modules/.vite/task-cache
+            packages/*/.pluxel/plugin-artifacts
+
+      - name: Validate workspace tool configuration
+        run: |
+          hk validate
+          pitchfork daemons --json
+
+      - name: Verify Core, CLI & Workbench
+        id: run
+        run: |
+          set -euo pipefail
+          node -e 'const os = require("node:os"); console.log(`Runner: ${os.availableParallelism()} CPUs, ${Math.round(os.totalmem() / 1024 ** 3)} GiB RAM`)'
+          vp run --concurrency-limit=2 -v ci:core
+
+      - name: Upload report and save caches
+        if: always() && steps.checkout.outcome == 'success'
+        uses: ./.github/actions/finish-ci
+        with:
+          scope: core
+          verify-outcome: ${{ steps.run.outcome }}
+          cache-paths: |
+            node_modules/.vite/task-cache
+            packages/*/.pluxel/plugin-artifacts
+          task-cache-outcome: ${{ steps.setup.outputs.task-cache-outcome }}
+          task-cache-hit: ${{ steps.setup.outputs.task-cache-hit }}
+          task-cache-key: ${{ steps.setup.outputs.task-cache-key }}
+
+  browser:
+    name: Browser & Worker Storage
+    needs: [changes]
+    if: needs.changes.outputs.browser == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Setup environment
+        id: setup
+        uses: ./.github/actions/setup-ci
+        with:
+          scope: browser
+          chromium: 'true'
+          cache-paths: |
+            node_modules/.vite/task-cache
+            packages/*/.pluxel/plugin-artifacts
+
+      - name: Verify Browser & Worker Storage
+        id: run
+        run: |
+          set -euo pipefail
+          vp run --concurrency-limit=2 -v ci:browser
+
+      - name: Upload report and save caches
+        if: always() && steps.checkout.outcome == 'success'
+        uses: ./.github/actions/finish-ci
+        with:
+          scope: browser
+          verify-outcome: ${{ steps.run.outcome }}
+          cache-paths: |
+            node_modules/.vite/task-cache
+            packages/*/.pluxel/plugin-artifacts
+          task-cache-outcome: ${{ steps.setup.outputs.task-cache-outcome }}
+          task-cache-hit: ${{ steps.setup.outputs.task-cache-hit }}
+          task-cache-key: ${{ steps.setup.outputs.task-cache-key }}
+
+  vendor:
+    name: Vendor Packages
+    needs: [changes]
+    if: needs.changes.outputs.vendor == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Setup environment
+        id: setup
+        uses: ./.github/actions/setup-ci
+        with:
+          scope: vendor
+          cache-paths: |
+            node_modules/.vite/task-cache
+
+      - name: Verify Vendor Packages
+        id: run
+        run: |
+          set -euo pipefail
+          vp run --concurrency-limit=2 -v ci:vendor
+
+      - name: Upload report and save caches
+        if: always() && steps.checkout.outcome == 'success'
+        uses: ./.github/actions/finish-ci
+        with:
+          scope: vendor
+          verify-outcome: ${{ steps.run.outcome }}
+          cache-paths: |
+            node_modules/.vite/task-cache
+          task-cache-outcome: ${{ steps.setup.outputs.task-cache-outcome }}
+          task-cache-hit: ${{ steps.setup.outputs.task-cache-hit }}
+          task-cache-key: ${{ steps.setup.outputs.task-cache-key }}
+
+  rolldown:
+    name: Rolldown
+    needs: [changes]
+    if: needs.changes.outputs.rolldown == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Setup environment
+        id: setup
+        uses: ./.github/actions/setup-ci
+        with:
+          scope: rolldown
+          cache-paths: |
+            node_modules/.vite/task-cache
+            packages/*/.pluxel/plugin-artifacts
+
+      - name: Verify Rolldown
+        id: run
+        run: |
+          set -euo pipefail
+          vp run --concurrency-limit=3 @pluxel/rolldown#compile
+          vp run --concurrency-limit=3 @pluxel/workbench#compile
+          PLUXEL_TEST_MAX_WORKERS=2 vp run --concurrency-limit=1 -v ci:rolldown
+
+      - name: Upload report and save caches
+        if: always() && steps.checkout.outcome == 'success'
+        uses: ./.github/actions/finish-ci
+        with:
+          scope: rolldown
+          verify-outcome: ${{ steps.run.outcome }}
+          cache-paths: |
+            node_modules/.vite/task-cache
+            packages/*/.pluxel/plugin-artifacts
+          task-cache-outcome: ${{ steps.setup.outputs.task-cache-outcome }}
+          task-cache-hit: ${{ steps.setup.outputs.task-cache-hit }}
+          task-cache-key: ${{ steps.setup.outputs.task-cache-key }}
+
+  services-vite:
+    name: Services & Host Vite
+    needs: [changes]
+    if: needs.changes.outputs.services_vite == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Setup environment
+        id: setup
+        uses: ./.github/actions/setup-ci
+        with:
+          scope: services-vite
+          cache-paths: |
+            node_modules/.vite/task-cache
+            packages/*/.pluxel/plugin-artifacts
+
+      - name: Verify Services & Host Vite
+        id: run
+        run: |
+          set -euo pipefail
+          vp run --concurrency-limit=3 @pluxel/services#compile
+          vp run --concurrency-limit=3 @pluxel/host-vite#compile
+          PLUXEL_TEST_MAX_WORKERS=2 vp run --concurrency-limit=1 -v ci:services-vite
+
+      - name: Upload report and save caches
+        if: always() && steps.checkout.outcome == 'success'
+        uses: ./.github/actions/finish-ci
+        with:
+          scope: services-vite
+          verify-outcome: ${{ steps.run.outcome }}
+          cache-paths: |
+            node_modules/.vite/task-cache
+            packages/*/.pluxel/plugin-artifacts
+          task-cache-outcome: ${{ steps.setup.outputs.task-cache-outcome }}
+          task-cache-hit: ${{ steps.setup.outputs.task-cache-hit }}
+          task-cache-key: ${{ steps.setup.outputs.task-cache-key }}
+
+  plugins:
+    name: Plugins
+    needs: [changes]
+    if: needs.changes.outputs.plugins == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     services:
       redis:
         image: redis:7-alpine
@@ -41,100 +458,231 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
-
     steps:
       - name: Checkout
+        id: checkout
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
           submodules: recursive
 
-      - name: Install toolchain
-        uses: jdx/mise-action@v5
+      - name: Setup environment
+        id: setup
+        uses: ./.github/actions/setup-ci
         with:
-          cache: true
-          install: true
+          scope: plugins
+          cache-paths: |
+            node_modules/.vite/task-cache
+            packages/*/.pluxel/plugin-artifacts
+            plugins/*/.pluxel/plugin-artifacts
+            plugins/*/*/.pluxel/plugin-artifacts
 
-      - name: Validate workspace tool configuration
-        run: |
-          hk validate
-          pitchfork daemons --json
-
-      - name: Resolve pnpm store
-        id: pnpm-store
-        run: echo "path=$(vp exec pnpm store path --silent)" >> "$GITHUB_OUTPUT"
-
-      - name: Restore pnpm store
-        id: pnpm-store-cache
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            ${{ steps.pnpm-store.outputs.path }}/files
-            ${{ steps.pnpm-store.outputs.path }}/index.db
-          key: ${{ runner.os }}-pnpm-files-v3-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-files-v3-
-
-      - name: Install dependencies
-        id: install
-        run: vp install --frozen-lockfile
-
-      - name: Install Chromium for browser and Worker storage tests
-        run: vp exec --filter @pluxel/host playwright-core install --with-deps --only-shell chromium
-
-      - name: Restore Vite task cache
-        id: task-cache
-        uses: actions/cache/restore@v6
-        with:
-          path: node_modules/.vite/task-cache
-          # Cache entries are immutable. Give every attempt its own key so a failed run can save
-          # partial Vite task results without preventing a rerun from publishing the completed cache.
-          key: ${{ runner.os }}-vp-task-v1-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            ${{ runner.os }}-vp-task-v1-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.event.pull_request.head.sha || github.sha }}-
-            ${{ runner.os }}-vp-task-v1-${{ hashFiles('pnpm-lock.yaml') }}-
-            ${{ runner.os }}-vp-task-v1-
-
-      - name: Verify repository
-        id: task-verify
+      - name: Verify Plugins
+        id: run
         env:
           PLUXEL_REDIS_TEST_URL: redis://127.0.0.1:6379
         run: |
           set -euo pipefail
-          node -e 'const os = require("node:os"); console.log(`Runner: ${os.availableParallelism()} CPUs, ${Math.round(os.totalmem() / 1024 ** 3)} GiB RAM; 2 concurrent package tasks`)'
-          # Explicit task dependencies handle publishing cycles; cache unchanged work.
-          vp run --concurrency-limit=2 -v workspace:ci
+          vp run --concurrency-limit=3 -v ci:prep
+          vp run --concurrency-limit=2 -v ci:plugins
 
-      - name: Capture Vite task execution details
-        if: always() && steps.task-verify.outcome != 'skipped'
-        # --last-details repeats the failed task's exit status after printing its report.
-        continue-on-error: true
+      - name: Upload report and save caches
+        if: always() && steps.checkout.outcome == 'success'
+        uses: ./.github/actions/finish-ci
+        with:
+          scope: plugins
+          verify-outcome: ${{ steps.run.outcome }}
+          cache-paths: |
+            node_modules/.vite/task-cache
+            packages/*/.pluxel/plugin-artifacts
+            plugins/*/.pluxel/plugin-artifacts
+            plugins/*/*/.pluxel/plugin-artifacts
+          task-cache-outcome: ${{ steps.setup.outputs.task-cache-outcome }}
+          task-cache-hit: ${{ steps.setup.outputs.task-cache-hit }}
+          task-cache-key: ${{ steps.setup.outputs.task-cache-key }}
+
+  repo-checks:
+    name: Repo Checks
+    needs: [changes]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Setup environment
+        id: setup
+        uses: ./.github/actions/setup-ci
+        with:
+          scope: repo-checks
+          cache-paths: |
+            node_modules/.vite/task-cache
+            packages/*/.pluxel/plugin-artifacts
+            plugins/*/.pluxel/plugin-artifacts
+            plugins/*/*/.pluxel/plugin-artifacts
+
+      - name: Verify Repo Checks
+        id: run
         run: |
-          mkdir -p .pluxel
-          vp run --last-details > .pluxel/ci-task-details.txt
+          set -euo pipefail
+          vp run --concurrency-limit=3 -v ci:prep
+          vp run --concurrency-limit=2 -v ci:repo-checks
 
-      - name: Upload task timings and cache results
-        if: always() && steps.task-verify.outcome != 'skipped'
-        uses: actions/upload-artifact@v7
+      - name: Upload report and save caches
+        if: always() && steps.checkout.outcome == 'success'
+        uses: ./.github/actions/finish-ci
         with:
-          name: ci-task-report-${{ github.run_id }}-${{ github.run_attempt }}
-          path: .pluxel/ci-task-details.txt
-          include-hidden-files: true
-          retention-days: 7
-          if-no-files-found: warn
+          scope: repo-checks
+          verify-outcome: ${{ steps.run.outcome }}
+          cache-paths: |
+            node_modules/.vite/task-cache
+            packages/*/.pluxel/plugin-artifacts
+            plugins/*/.pluxel/plugin-artifacts
+            plugins/*/*/.pluxel/plugin-artifacts
+          task-cache-outcome: ${{ steps.setup.outputs.task-cache-outcome }}
+          task-cache-hit: ${{ steps.setup.outputs.task-cache-hit }}
+          task-cache-key: ${{ steps.setup.outputs.task-cache-key }}
+          save-pnpm-store: 'true'
+          install-outcome: ${{ steps.setup.outputs.install-outcome }}
+          pnpm-store-path: ${{ steps.setup.outputs.pnpm-store-path }}
+          pnpm-store-cache-outcome: ${{ steps.setup.outputs.pnpm-store-cache-outcome }}
+          pnpm-store-cache-hit: ${{ steps.setup.outputs.pnpm-store-cache-hit }}
+          pnpm-store-cache-key: ${{ steps.setup.outputs.pnpm-store-cache-key }}
 
-      - name: Save Vite task cache
-        if: always() && steps.task-cache.outcome == 'success' && steps.task-verify.outcome != 'skipped' && steps.task-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+  apps:
+    name: Example Apps & Market
+    needs: [changes]
+    if: needs.changes.outputs.apps == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@v7
         with:
-          path: node_modules/.vite/task-cache
-          key: ${{ steps.task-cache.outputs.cache-primary-key }}
+          fetch-depth: 0
+          submodules: recursive
 
-      - name: Save pnpm store
-        if: always() && steps.install.outcome == 'success' && steps.pnpm-store-cache.outcome == 'success' && steps.pnpm-store-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+      - name: Setup environment
+        id: setup
+        uses: ./.github/actions/setup-ci
         with:
-          path: |
-            ${{ steps.pnpm-store.outputs.path }}/files
-            ${{ steps.pnpm-store.outputs.path }}/index.db
-          key: ${{ steps.pnpm-store-cache.outputs.cache-primary-key }}
+          scope: apps
+          cache-paths: |
+            node_modules/.vite/task-cache
+            packages/*/.pluxel/plugin-artifacts
+            plugins/package-manager/.pluxel/plugin-artifacts
+            projects/*/.pluxel/plugin-artifacts
+            projects/*/*/.pluxel/plugin-artifacts
+
+      - name: Verify Example Apps & Market
+        id: run
+        run: |
+          set -euo pipefail
+          vp run --concurrency-limit=2 -v ci:apps
+
+      - name: Upload report and save caches
+        if: always() && steps.checkout.outcome == 'success'
+        uses: ./.github/actions/finish-ci
+        with:
+          scope: apps
+          verify-outcome: ${{ steps.run.outcome }}
+          cache-paths: |
+            node_modules/.vite/task-cache
+            packages/*/.pluxel/plugin-artifacts
+            plugins/package-manager/.pluxel/plugin-artifacts
+            projects/*/.pluxel/plugin-artifacts
+            projects/*/*/.pluxel/plugin-artifacts
+          task-cache-outcome: ${{ steps.setup.outputs.task-cache-outcome }}
+          task-cache-hit: ${{ steps.setup.outputs.task-cache-hit }}
+          task-cache-key: ${{ steps.setup.outputs.task-cache-key }}
+
+  docs:
+    name: Docs Site
+    needs: [changes]
+    if: needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Setup environment
+        id: setup
+        uses: ./.github/actions/setup-ci
+        with:
+          scope: docs
+          cache-paths: |
+            node_modules/.vite/task-cache
+            packages/*/.pluxel/plugin-artifacts
+            plugins/package-manager/.pluxel/plugin-artifacts
+            plugins/render/*/.pluxel/plugin-artifacts
+
+      - name: Verify Docs Site
+        id: run
+        run: |
+          set -euo pipefail
+          vp run --concurrency-limit=2 -v ci:docs
+
+      - name: Upload report and save caches
+        if: always() && steps.checkout.outcome == 'success'
+        uses: ./.github/actions/finish-ci
+        with:
+          scope: docs
+          verify-outcome: ${{ steps.run.outcome }}
+          cache-paths: |
+            node_modules/.vite/task-cache
+            packages/*/.pluxel/plugin-artifacts
+            plugins/package-manager/.pluxel/plugin-artifacts
+            plugins/render/*/.pluxel/plugin-artifacts
+          task-cache-outcome: ${{ steps.setup.outputs.task-cache-outcome }}
+          task-cache-hit: ${{ steps.setup.outputs.task-cache-hit }}
+          task-cache-key: ${{ steps.setup.outputs.task-cache-key }}
+
+  verify:
+    name: Verify
+    needs:
+      [changes, core, browser, vendor, rolldown, services-vite, plugins, repo-checks, apps, docs]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check all verification shards
+        run: |
+          required=(
+            "changes=${{ needs.changes.result }}"
+            "repo-checks=${{ needs.repo-checks.result }}"
+          )
+          conditional=(
+            "core=${{ needs.core.result }}"
+            "browser=${{ needs.browser.result }}"
+            "vendor=${{ needs.vendor.result }}"
+            "rolldown=${{ needs.rolldown.result }}"
+            "services-vite=${{ needs.services-vite.result }}"
+            "plugins=${{ needs.plugins.result }}"
+            "apps=${{ needs.apps.result }}"
+            "docs=${{ needs.docs.result }}"
+          )
+          failed=0
+          for entry in "${required[@]}"; do
+            echo "$entry"
+            if [[ "${entry#*=}" != "success" ]]; then
+              failed=1
+            fi
+          done
+          for entry in "${conditional[@]}"; do
+            echo "$entry"
+            status="${entry#*=}"
+            if [[ "$status" != "success" && "$status" != "skipped" ]]; then
+              failed=1
+            fi
+          done
+          exit "$failed"

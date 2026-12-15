@@ -1,5 +1,11 @@
 /** Compile-only consumption of the actual public SDK export. */
-import { BasePlugin, PluginPart, type PluginNodeAddress, type ServiceRef } from '@pluxel/core'
+import {
+	BasePlugin,
+	PluginPart,
+	type PluginConfigChange,
+	type PluginNodeAddress,
+	type ServiceRef,
+} from '@pluxel/core'
 import { ScriptError } from '@pluxel/agent-sdk/host'
 import type { LogReadOptions } from '@pluxel/core/logging'
 import type {
@@ -18,7 +24,7 @@ import type {
 	ScriptOperationError,
 	ScriptLogError,
 } from '@pluxel/agent-sdk/host'
-import type { HostConfigMutation, HostPluginConfigResultOk } from '@pluxel/host'
+import type { HostPluginConfigResultOk } from '@pluxel/host'
 import * as v from 'valibot'
 import { expectTypeOf } from 'vitest'
 
@@ -104,7 +110,7 @@ expectTypeOf<
 expectTypeOf<
 	PluginInstance<ReturnType<typeof Counter.nodeAddress>>
 >().toEqualTypeOf<CounterPlugin>()
-expectTypeOf<HostConfigMutation<CounterInput>['set']>().not.toBeAny()
+expectTypeOf<PluginConfigChange<CounterInput>['set']>().not.toBeAny()
 
 // @ts-expect-error Annotation cannot widen the schema input accepted by a descriptor.
 const widenedInput: PluginDescriptor<
@@ -242,7 +248,7 @@ configFailure.message = 'rewritten'
 void configFailure.ok
 declare const failure: unknown
 if (failure instanceof ScriptError && failure.details.code === 'persistence_failed') {
-	expectTypeOf(failure.details.state).toEqualTypeOf<'unchanged' | 'unknown'>()
+	expectTypeOf(failure.details.state).toEqualTypeOf<'unknown'>()
 }
 const unionResult = await sdk.plugin(mixed.nodeAddress()).config.get()
 // @ts-expect-error A successful union read still requires narrowing its output.
@@ -438,7 +444,7 @@ expectTypeOf<Parameters<ScriptSdk['logs']['wait']>[1]>().toEqualTypeOf<
 // @ts-expect-error The existing finite log wait deadline stays required.
 void sdk.logs.wait(cursor, { filter: { plugin: Counter.nodeAddress() } })
 
-// @ts-expect-error Source queries use @pluxel/agent-sdk/source without a Host.
+// @ts-expect-error Source queries use @pluxel/agent-sdk without a Host.
 void sdk.inspect(Counter.address())
 
 export default (async (api, run) => {

@@ -110,7 +110,7 @@ const projectTradeoffRules = {
 	// Symbol metadata and wrapped listener identity require type assertions.
 	'@typescript-eslint/no-unsafe-type-assertion': 'off',
 	// Generic event listeners can be sync, promise-like, or async-generator
-	// adjacent; runtime detection is handled explicitly in `utils.ts`.
+	// adjacent; runtime detection is handled explicitly in `src/core/listener.ts`.
 	'@typescript-eslint/await-thenable': 'off',
 	// Good rule in many apps, but it currently false-positives on closure mutation
 	// in the allocation-sensitive waterfall dispatcher.
@@ -157,6 +157,13 @@ export default {
 	},
 	overrides: [
 		{
+			files: ['src/channel.ts', 'src/eventified.ts'],
+			rules: {
+				// The emitter classes use this._name for their protected extension points.
+				'no-underscore-dangle': ['warn', { allowAfterThis: true }],
+			},
+		},
+		{
 			files: ['src/types.ts', 'src/ext/limitSingle.ts'],
 			rules: {
 				// Public listener/guard types intentionally accept void callbacks.
@@ -171,13 +178,7 @@ export default {
 			},
 		},
 		{
-			files: [
-				'oxlint.config.ts',
-				'oxfmt.config.ts',
-				'tsdown.config.ts',
-				'vitest.config.ts',
-				'vite.config.ts',
-			],
+			files: ['oxlint.config.ts', 'vite.config.ts'],
 			rules: {
 				// Tooling config files are consumed through default exports.
 				'import/no-default-export': 'off',

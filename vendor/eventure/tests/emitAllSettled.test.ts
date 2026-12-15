@@ -1,10 +1,10 @@
 import type { EmitSettledRecord } from 'eventure'
-import { Eventure, EvtChannel } from 'eventure'
+import { Eventure, EvtChannel, PASS } from 'eventure'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { silentLogger } from './testUtils'
 
-type Result = string | Error
+type Result = string | Error | undefined | typeof PASS
 type Listener = (value: string) => Result | Promise<Result>
 
 type StringEventMap = { ev: Listener }
@@ -14,6 +14,7 @@ type EmitHarness = {
 	name: string
 	create: () => {
 		on: (listener: Listener) => void
+		when: (predicate: (value: string) => boolean) => { on: (listener: Listener) => void }
 		emitAll: (value: string) => Promise<Result[]>
 		emitSettled: (value: string) => Promise<EmitSettledRecord<Listener, Result>[]>
 	}
@@ -28,6 +29,7 @@ const harnesses: EmitHarness[] = [
 				on: (listener) => {
 					emitter.on('ev', listener)
 				},
+				when: (predicate) => emitter.when('ev', predicate),
 				emitAll: (value) => emitter.emitAll('ev', value),
 				emitSettled: (value) => emitter.emitSettled('ev', value),
 			}
@@ -41,6 +43,7 @@ const harnesses: EmitHarness[] = [
 				on: (listener) => {
 					channel.on(listener)
 				},
+				when: (predicate) => channel.when(predicate),
 				emitAll: (value) => channel.emitAll(value),
 				emitSettled: (value) => channel.emitSettled(value),
 			}
@@ -53,6 +56,50 @@ describe.each(harnesses)('emitAll/emitSettled ($name)', ({ create }) => {
 
 	beforeEach(() => {
 		h = create()
+	})
+
+	it('collects matched results in registration order, including undefined and PASS', async () => {
+		const skipped = () => {
+			throw new Error('guarded out')
+		}
+		const slow: Listener = async () => {
+			await Promise.resolve()
+			return 'first'
+		}
+		const empty: Listener = () => undefined
+		const pass: Listener = () => PASS
+		h.when(() => false).on(skipped)
+		h.on(slow)
+		h.when(() => false).on(skipped)
+		h.when(() => true).on(empty)
+		h.on(pass)
+		h.when(() => false).on(skipped)
+
+		await expect(h.emitAll('x')).resolves.toStrictEqual(['first', undefined, PASS])
+		await expect(h.emitSettled('x')).resolves.toStrictEqual([
+			{ fn: slow, status: 'fulfilled', value: 'first' },
+			{ fn: empty, status: 'fulfilled', value: undefined },
+			{ fn: pass, status: 'fulfilled', value: PASS },
+		])
+	})
+
+	it('keeps a failed predicate between asynchronous results after a skipped listener', async () => {
+		const first: Listener = async () => 'first'
+		const last: Listener = async () => 'last'
+		const guarded: Listener = () => 'unreachable'
+		const reason = new Error('predicate')
+		h.on(first)
+		h.when(() => false).on(guarded)
+		h.when(() => {
+			throw reason
+		}).on(guarded)
+		h.on(last)
+		await expect(h.emitSettled('x')).resolves.toStrictEqual([
+			{ fn: first, status: 'fulfilled', value: 'first' },
+			{ fn: guarded, status: 'rejected', reason },
+			{ fn: last, status: 'fulfilled', value: 'last' },
+		])
+		await expect(h.emitAll('x')).rejects.toBe(reason)
 	})
 
 	it('emitSettled never throws and preserves fn references', async () => {

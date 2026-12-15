@@ -33,7 +33,7 @@ type OpenMountConfiguration =
  * Per-Core ZenFS configuration. Global ZenFS logging/permission switches and the
  * upstream unimplemented onlySyncOnClose option are intentionally excluded.
  */
-export type FsConfig<T extends ConfigMounts = ConfigMounts> = LocalConfiguration<T> & {
+export type ZenFsConfig<T extends ConfigMounts = ConfigMounts> = LocalConfiguration<T> & {
 	mounts?: string extends keyof T
 		? Record<string, OpenMountConfiguration>
 		: Configuration<T>['mounts']
@@ -45,7 +45,7 @@ export type FsConfig<T extends ConfigMounts = ConfigMounts> = LocalConfiguration
 	durableMounts?: readonly string[]
 }
 
-export type ResolvedFsConfig = Readonly<
+export type ResolvedZenFsConfig = Readonly<
 	LocalConfiguration<ConfigMounts> & {
 		mounts: Readonly<Record<string, OpenMountConfiguration>>
 		durableMounts: readonly string[]
@@ -105,7 +105,7 @@ function snapshotMount(input: unknown, active: Set<object>, depth: number): Open
 }
 
 /** Validate Core-local policy without initializing any backend or modifying caller input. */
-export function snapshotFsConfig(config: FsConfig): ResolvedFsConfig {
+export function snapshotZenFsConfig(config: ZenFsConfig): ResolvedZenFsConfig {
 	if (!config || typeof config !== 'object' || Array.isArray(config))
 		throw new TypeError('[core.fs] expected a native ZenFS configuration object')
 	const localFields = new Set([
@@ -191,7 +191,7 @@ export class FsMounts {
 	private readonly managed = new Map<FileSystem, FileSystem>()
 	private disposal?: Promise<void>
 
-	constructor(private readonly config: ResolvedFsConfig) {
+	constructor(private readonly config: ResolvedZenFsConfig) {
 		this.context = bindContext({
 			root: '/',
 			pwd: '/',

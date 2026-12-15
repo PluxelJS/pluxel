@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdir, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { readHostRecentUpdates } from '@pluxel/host/internal'
 import {
@@ -31,15 +31,10 @@ try {
 				'retained-previous',
 			)
 		})
-	for (const [kind, version] of [
-		['view', 'view-first'],
-		['content', 'content-return'],
-		['view', 'view-second'],
-	] as const) {
-		await writeFile(resolve(root, 'src/workbench.ts'), workbenchDefinition(kind, version))
-		await eventually(() => assertRunningVersion(version))
-	}
-	// Renderer-only changes must rebuild the producer even though the Plugin source is untouched.
+	// Transition content -> view (MF build #1).
+	await writeFile(resolve(root, 'src/workbench.ts'), workbenchDefinition('view', 'view-first'))
+	await eventually(() => assertRunningVersion('view-first'))
+	// Renderer-only changes must rebuild the producer even though the Plugin source is untouched (MF build #2).
 	const beforeRenderer = backend().artifacts.getCurrent(owner.definition)
 	assert.ok(
 		beforeRenderer,
@@ -54,22 +49,28 @@ try {
 		const current = backend().artifacts.getCurrent(owner.definition)
 		assert.ok(current)
 		assert.notEqual(current.buildRevision, beforeRenderer.buildRevision)
-		await assertRunningVersion('view-second')
+		await assertRunningVersion('view-first')
 	})
+	// Transition view -> content.
+	await writeFile(
+		resolve(root, 'src/workbench.ts'),
+		workbenchDefinition('content', 'content-return'),
+	)
+	await eventually(() => assertRunningVersion('content-return'))
 	await writeFile(resolve(root, 'src/workbench.ts'), 'export const UI =')
 	await retainedPrevious()
-	await writeFile(resolve(root, 'src/workbench.ts'), workbenchDefinition('view', 'syntax-fixed'))
+	await writeFile(resolve(root, 'src/workbench.ts'), workbenchDefinition('content', 'syntax-fixed'))
 	await eventually(() => assertRunningVersion('syntax-fixed'))
 	const deleted = once(server.watcher, 'unlink', { signal: AbortSignal.timeout(25_000) })
 	await unlink(resolve(root, 'src/workbench.ts'))
 	const [deletedFile] = await deleted
 	assert.equal(deletedFile, resolve(root, 'src/workbench.ts'))
 	await retainedPrevious()
-	await writeFile(resolve(root, 'src/workbench.ts'), workbenchDefinition('view', 'recreated'))
+	await writeFile(resolve(root, 'src/workbench.ts'), workbenchDefinition('content', 'recreated'))
 	await eventually(() => assertRunningVersion('recreated'))
 	await writeFile(
 		resolve(root, 'src/workbench.ts'),
-		workbenchDefinition('view', 'init-broken', true),
+		workbenchDefinition('content', 'init-broken', true),
 	)
 	await eventually(async () => {
 		assert.equal(service().isRunning(owner), false)
@@ -78,7 +79,10 @@ try {
 	await writeFile(resolve(root, 'src/workbench.ts'), workbenchDefinition('content', 'recovered'))
 	await eventually(() => assertRunningVersion('recovered'))
 	// A candidate changes Content and introduces a required cycle in the same source event.
-	// A rejected replacement must recreate the committed application and its Content tuple.
+	// A rejected catalog update must leave the entire published tuple in place.
+	const previousHost = currentHost()
+	const previousOwner = service().getInstance(owner)
+	const previousDependent = service().getInstance(dependent)
 	const previousContent = backend().content.getCurrent(owner.definition)
 	assert.ok(previousContent)
 	const candidateSource = (
@@ -98,6 +102,20 @@ export class Owner extends BasePlugin {
 export { Dependent } from './dependent'
 `
 	await writeFile(resolve(root, 'src/index.ts'), candidateSource(true))
+	await retainedPrevious()
+	const rejected = readHostRecentUpdates(currentHost().ctx)?.latestUpdate()
+	assert.equal(rejected?.phase, 'commit')
+	assert.match(rejected?.error?.message ?? '', /circular_dependency/)
+	assert.equal(currentHost(), previousHost)
+	assert.equal(service().getInstance(owner), previousOwner)
+	assert.equal(service().getInstance(dependent), previousDependent)
+	assert.equal(backend().content.getCurrent(owner.definition)?.digest, previousContent.digest)
+	await assertRunningVersion('recovered')
+
+	// The same invalid graph with a changed assembly does require compensation.
+	const entryPath = resolve(root, 'pluxel.static.ts')
+	const application = await readFile(entryPath, 'utf8')
+	await writeFile(entryPath, application.replace("'workbench-hmr'", "'new-assembly'"))
 	await eventually(() => {
 		assert.equal(
 			readHostRecentUpdates(currentHost().ctx)?.latestUpdate()?.outcome,
@@ -108,6 +126,7 @@ export { Dependent } from './dependent'
 			'application-reload',
 		)
 	})
+	assert.notEqual(currentHost(), previousHost)
 	await assertRunningVersion('recovered')
 	assert.equal(backend().content.getCurrent(owner.definition)?.digest, previousContent.digest)
 	const retainedEntry = backend().registry.getLayout(owner).entries[0]!

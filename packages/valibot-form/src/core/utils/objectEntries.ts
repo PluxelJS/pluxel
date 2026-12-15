@@ -1,16 +1,16 @@
-import type { Schema } from '../schema'
+import type { FormSchema } from '../schema'
 import { isSchema, pipeRoot } from '../schemaStructure'
 
-export interface ObjectEntry {
+export interface FormObjectEntry {
 	readonly name: string
-	readonly schema: Schema
+	readonly schema: FormSchema
 	readonly duplicate?: true
 }
 
 function collect(
-	schema: Schema,
-	bucket: Map<string, ObjectEntry>,
-	ancestors: Set<Schema>,
+	schema: FormSchema,
+	bucket: Map<string, FormObjectEntry>,
+	ancestors: Set<FormSchema>,
 ): boolean {
 	if (!isSchema(schema) || ancestors.has(schema)) return false
 	const current = pipeRoot(schema)
@@ -33,7 +33,7 @@ function collect(
 }
 
 /** Collect explicit entries from an object, strict object, or intersection of those schemas. */
-export function collectObjectEntries(schema: Schema): ObjectEntry[] | undefined {
-	const bucket = new Map<string, ObjectEntry>()
+export function collectObjectEntries(schema: FormSchema): FormObjectEntry[] | undefined {
+	const bucket = new Map<string, FormObjectEntry>()
 	return collect(schema, bucket, new Set()) ? Array.from(bucket.values()) : undefined
 }

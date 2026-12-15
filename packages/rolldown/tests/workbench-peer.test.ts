@@ -2,9 +2,9 @@ import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import { createPluginDependencyMetadataHook } from '../src/cli/plugin-metadata'
+import { createPluginDependencyMetadataHook } from '../src/tsdown/package-metadata'
 import { readWorkbenchCapnwebPackage } from '@pluxel/workbench/internal/transport'
-import { validateWorkbenchCapnwebPeer } from '../src/cli/workbench-peer'
+import { validateWorkbenchCapnwebPeer } from '../src/tsdown/workbench-peer'
 import { installedSharedRuntimeVersion, sharedRuntimes } from '@pluxel/host/internal/shared-runtime'
 
 const roots: string[] = []
@@ -69,7 +69,7 @@ async function fixture(
 			name: options.privateRpc ? '@fixture/private-rpc' : '@fixture/view',
 			version: '1.0.0',
 			peerDependencies: {
-				'@pluxel/host': '^0.1.0',
+				'@pluxel/core': '^1.1.0',
 				...(options.peer ? { capnweb: options.peer } : {}),
 			},
 			devDependencies: options.dev ? { capnweb: options.dev } : {},
@@ -117,10 +117,7 @@ it('does not apply the Workbench peer policy to a package with private RPC only'
 		collectPlugins: () => new Map(),
 		collectWorkbenchTargets: async () => false,
 	})
-	await hook(
-		{ outDir: join(dirname(packageJsonPath), 'dist') } as Parameters<typeof hook>[0],
-		new AbortController().signal,
-	)
+	await hook({ outDir: join(dirname(packageJsonPath), 'dist') } as Parameters<typeof hook>[0])
 	const manifest = JSON.parse(await readFile(packageJsonPath, 'utf8')) as {
 		peerDependencies?: Record<string, string>
 		pluxel?: { workbenchCapnweb?: string }
@@ -129,31 +126,32 @@ it('does not apply the Workbench peer policy to a package with private RPC only'
 	expect(manifest.pluxel?.workbenchCapnweb).toBeUndefined()
 })
 
-it('writes and withdraws the exact generated target publication fact', async () => {
+it('reports the Workbench publication fact and its removal without writing package.json', async () => {
 	const { packageJsonPath } = await fixture({ peer: '0.12.0', dev: '0.12.0' })
+	const original = await readFile(packageJsonPath, 'utf8')
+	const logs: string[] = []
 	let publishes = true
 	const hook = createPluginDependencyMetadataHook({
 		packageJsonPath,
 		workbenchArtifacts: true,
-		log: () => undefined,
+		log: (message) => logs.push(String(message)),
 		collectPlugins: () => new Map(),
 		collectWorkbenchTargets: async () => publishes,
 	})
-	await hook(
-		{ outDir: join(dirname(packageJsonPath), 'dist') } as Parameters<typeof hook>[0],
-		new AbortController().signal,
+	await hook({ outDir: join(dirname(packageJsonPath), 'dist') } as Parameters<typeof hook>[0])
+	expect(logs).toContainEqual(
+		expect.stringContaining('Declare pluxel.workbenchCapnweb as "0.12.0"'),
 	)
-	let manifest = JSON.parse(await readFile(packageJsonPath, 'utf8')) as {
-		pluxel?: { workbenchCapnweb?: string }
-	}
-	expect(manifest.pluxel?.workbenchCapnweb).toBe('0.12.0')
+	expect(await readFile(packageJsonPath, 'utf8')).toBe(original)
 	publishes = false
-	await hook(
-		{ outDir: join(dirname(packageJsonPath), 'dist') } as Parameters<typeof hook>[0],
-		new AbortController().signal,
-	)
-	manifest = JSON.parse(await readFile(packageJsonPath, 'utf8')) as typeof manifest
-	expect(manifest.pluxel?.workbenchCapnweb).toBeUndefined()
+	const declared = JSON.stringify({
+		...JSON.parse(original),
+		pluxel: { workbenchCapnweb: '0.12.0' },
+	})
+	await writeFile(packageJsonPath, declared)
+	await hook({ outDir: join(dirname(packageJsonPath), 'dist') } as Parameters<typeof hook>[0])
+	expect(logs).toContainEqual(expect.stringContaining('Remove the stale pluxel.workbenchCapnweb'))
+	expect(await readFile(packageJsonPath, 'utf8')).toBe(declared)
 })
 
 it('reports malformed selected publisher JSON with its path and parse cause', async () => {

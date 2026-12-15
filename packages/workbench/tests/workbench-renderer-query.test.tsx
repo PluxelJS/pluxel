@@ -13,7 +13,9 @@ import {
 } from '@pluxel/workbench/client'
 import {
 	createWorkbenchRenderer,
-	type WorkbenchHostFacade,
+	useSelector,
+	type ReadonlyStore,
+	type WorkbenchShellFacade,
 	type WorkbenchMutationState,
 	type WorkbenchQueryResult,
 	type WorkbenchRendererScope,
@@ -23,6 +25,7 @@ import {
 	readWorkbenchBridgeIdentity,
 	readWorkbenchBridgeProvider,
 } from '@pluxel/workbench/internal/react'
+import { bindWorkbenchOpenedViewOwner } from '../src/workbench/opened-entry'
 
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 
@@ -33,6 +36,16 @@ interface QueryApi extends RpcTarget {
 const rendererEntry = './fixtures/query.tsx'
 const QueryWorkbench = workbench.define(import.meta.url, {
 	query: workbench.view<QueryApi>({
+		renderer: rendererEntry,
+		placement: { kind: 'tab', label: 'Query' },
+	}),
+})
+interface ViewState {
+	items: { id: string; name: string }[]
+	count: number
+}
+const StateWorkbench = workbench.define(import.meta.url, {
+	query: workbench.view<never, ViewState>({
 		renderer: rendererEntry,
 		placement: { kind: 'tab', label: 'Query' },
 	}),
@@ -49,7 +62,7 @@ const owner = parsePluginDefinitionAddress({
 })
 const node = parsePluginNodeAddress({ definition: owner, variant: 'default' })
 const identity = parseWorkbenchDeclarationIdentity({ kind: 'view', owner, key: 'query' })
-const host: WorkbenchHostFacade = Object.freeze({
+const host: WorkbenchShellFacade = Object.freeze({
 	locale: 'en',
 	colorScheme: 'light',
 	notify: vi.fn(),
@@ -58,12 +71,90 @@ const host: WorkbenchHostFacade = Object.freeze({
 	document: null,
 })
 
+it('mounts with a frozen Store, preserves equal slices and drops late and stale pushes', async () => {
+	const scope = createWorkbenchRenderer(StateWorkbench.query)
+	const completed = Promise.withResolvers<void>()
+	let push!: (revision: number, value: unknown) => void
+	const dispose = vi.fn()
+	const first = { items: [{ id: 'a', name: 'First' }], count: 1 }
+	const state = {
+		initial: first,
+		revision: 0,
+		bridge: {
+			attach(observer: typeof push) {
+				push = observer
+				return completed.promise
+			},
+			[Symbol.dispose]: dispose,
+		},
+	}
+	const page = vi.fn()
+	const items = vi.fn()
+	const count = vi.fn()
+	let mirror!: ReadonlyStore<{
+		readonly items: readonly { readonly id: string; readonly name: string }[]
+		readonly count: number
+	}>
+	function Items() {
+		const value = useSelector(scope.useWorkbench().store, (snapshot) => snapshot.items)
+		items(value)
+		return <span>{value[0]?.name}</span>
+	}
+	function Count() {
+		const value = useSelector(scope.useWorkbench().store, (snapshot) => snapshot.count)
+		count(value)
+		return <span>{value}</span>
+	}
+	const Renderer = scope.render(function Page() {
+		const current = scope.useWorkbench()
+		page(current)
+		mirror = current.store
+		const assertTypes = () => {
+			// @ts-expect-error A pure state View has no API.
+			void current.api
+			// @ts-expect-error The browser Store has no write method.
+			current.store.setState(() => first)
+		}
+		void assertTypes
+		return (
+			<>
+				<Items />
+				<Count />
+			</>
+		)
+	})
+	await using opened = await renderOpened(Renderer, undefined, state)
+	try {
+		expect(opened.dom.textContent).toBe('First1')
+		expect(page).toHaveBeenCalledOnce()
+		expect(Object.isFrozen(mirror.state.items[0])).toBe(true)
+		expect('setState' in mirror).toBe(false)
+		const stable = mirror.state.items
+		await act(async () => push(2, { count: 2, items: [{ id: 'a', name: 'First' }] }))
+		expect(mirror.state.items).toBe(stable)
+		expect(items).toHaveBeenCalledOnce()
+		expect(count).toHaveBeenCalledTimes(2)
+		expect(page).toHaveBeenCalledOnce()
+		const stale = vi.fn()
+		await act(async () => push(1, { count: 3, [Symbol.dispose]: stale }))
+		expect(stale).toHaveBeenCalledOnce()
+		expect(mirror.state.count).toBe(2)
+		await act(async () => opened.abortOwner())
+		const late = vi.fn()
+		await act(async () => push(3, { count: 5, [Symbol.dispose]: late }))
+		expect(late).toHaveBeenCalledOnce()
+		expect(mirror.state.count).toBe(2)
+	} finally {
+		completed.resolve()
+	}
+})
+
 describe('Workbench renderer query scope', () => {
 	it('lends each Bridge root to its own consumers and keeps their caches independent', async () => {
 		const scope = createWorkbenchRenderer(QueryWorkbench.query)
 		const borrowed = new Set<RpcStub<QueryApi>>()
 		const snapshots = new Set<Readonly<{ value: number }>>()
-		let observedHost: WorkbenchHostFacade | undefined
+		let observedHost: WorkbenchShellFacade | undefined
 		let renderedProps: Readonly<Record<string, never>> | undefined
 		const query = scope.query(({ api }) => {
 			borrowed.add(api)
@@ -377,13 +468,13 @@ describe('Workbench renderer query scope', () => {
 		const hiddenIndex = ['unsafe']
 		Object.defineProperty(hiddenIndex, '0', { value: 'unsafe', enumerable: false })
 		for (const [input, code] of [
-			[new ArrayKey('unsafe'), 'WORKBENCH_RESOURCE_KEY_INVALID'],
+			[new ArrayKey('unsafe'), 'workbench_resource_key_invalid'],
 			[
 				Object.defineProperty({ a: 1, b: 2 }, 'hidden', { value: 3 }),
-				'WORKBENCH_RESOURCE_KEY_INVALID',
+				'workbench_resource_key_invalid',
 			],
-			[hiddenIndex, 'WORKBENCH_RESOURCE_KEY_INVALID'],
-			[{ a: 1, b: 2, extra: 'x'.repeat(16_385) }, 'WORKBENCH_RESOURCE_LIMIT_EXCEEDED'],
+			[hiddenIndex, 'workbench_resource_key_invalid'],
+			[{ a: 1, b: 2, extra: 'x'.repeat(16_385) }, 'workbench_resource_limit_exceeded'],
 		] as const) {
 			await act(async () => {
 				await expect(invalidate.mutateAsync(input)).rejects.toMatchObject({ code })
@@ -421,7 +512,7 @@ describe('Workbench renderer query scope', () => {
 
 		await opened.replaceApi(secondApi)
 		await vi.waitFor(() => expect(opened.dom.textContent).toBe('0:idle:none'))
-		await expect(oldOperation).rejects.toMatchObject({ code: 'WORKBENCH_RENDERER_CLOSED' })
+		await expect(oldOperation).rejects.toMatchObject({ code: 'workbench_renderer_closed' })
 		await act(async () => {
 			await expect(mutation!.mutateAsync(2)).resolves.toEqual({ value: 2 })
 		})
@@ -629,24 +720,24 @@ describe('Workbench renderer query scope', () => {
 		await act(async () => setInput(2))
 		await vi.waitFor(() => expect(opened.dom.textContent).toBe('2'))
 		expect(() => firstQuery.invalidate()).toThrowError(
-			expect.objectContaining({ code: 'WORKBENCH_RENDERER_HOOK_INACTIVE' }),
+			expect.objectContaining({ code: 'workbench_renderer_hook_inactive' }),
 		)
 		await expect(firstQuery.refetch()).rejects.toMatchObject({
-			code: 'WORKBENCH_RENDERER_HOOK_INACTIVE',
+			code: 'workbench_renderer_hook_inactive',
 		})
 
 		await act(async () => setVisible(false))
 		expect(() => savedQuery.invalidate()).toThrowError(
-			expect.objectContaining({ code: 'WORKBENCH_RENDERER_HOOK_INACTIVE' }),
+			expect.objectContaining({ code: 'workbench_renderer_hook_inactive' }),
 		)
 		await expect(savedQuery.refetch()).rejects.toMatchObject({
-			code: 'WORKBENCH_RENDERER_HOOK_INACTIVE',
+			code: 'workbench_renderer_hook_inactive',
 		})
 		expect(() => savedMutation.mutate(2)).toThrowError(
-			expect.objectContaining({ code: 'WORKBENCH_RENDERER_HOOK_INACTIVE' }),
+			expect.objectContaining({ code: 'workbench_renderer_hook_inactive' }),
 		)
 		await expect(savedMutation.mutateAsync(2)).rejects.toMatchObject({
-			code: 'WORKBENCH_RENDERER_HOOK_INACTIVE',
+			code: 'workbench_renderer_hook_inactive',
 		})
 		expect(queryFn).toHaveBeenCalledTimes(2)
 		expect(mutationFn).not.toHaveBeenCalled()
@@ -806,7 +897,7 @@ describe('Workbench renderer query scope', () => {
 		expect(retryDelay.mock.calls.map(([failureCount]) => failureCount)).toEqual([0, 1])
 		expect(boundaryQueryFn).toHaveBeenCalledTimes(1)
 		expect(boundaryRetryDelay).not.toHaveBeenCalled()
-		expect(boundaryResult?.error).toMatchObject({ code: 'WORKBENCH_NON_PORTABLE_VALUE' })
+		expect(boundaryResult?.error).toMatchObject({ code: 'workbench_non_portable_value' })
 	})
 
 	it('continues owner teardown after one watch disposer throws', async () => {
@@ -883,7 +974,7 @@ describe('Workbench renderer mutation resource', () => {
 		act(() => mutation!.mutate(3))
 		expect(opened.dom.textContent).toBe('1:pending')
 		await expect(mutation!.mutateAsync(3)).rejects.toMatchObject({
-			code: 'WORKBENCH_MUTATION_PENDING',
+			code: 'workbench_mutation_pending',
 		})
 
 		result.resolve(disposableValue(2, resultDispose))
@@ -935,16 +1026,16 @@ describe('Workbench renderer mutation resource', () => {
 		for (const { targets, error } of [
 			{
 				targets: Array.from({ length: 129 }, () => query),
-				error: { code: 'WORKBENCH_RESOURCE_LIMIT_EXCEEDED' },
+				error: { code: 'workbench_resource_limit_exceeded' },
 			},
 			{
 				targets: sparseTargets,
 				error: { message: '[workbench/react] mutation invalidates must be a dense array' },
 			},
-			{ targets: [query, foreignQuery], error: { code: 'WORKBENCH_RENDERER_SCOPE_MISMATCH' } },
+			{ targets: [query, foreignQuery], error: { code: 'workbench_renderer_scope_mismatch' } },
 			{
 				targets: [keyedQuery.target(Number.NaN)],
-				error: { code: 'WORKBENCH_RESOURCE_KEY_INVALID' },
+				error: { code: 'workbench_resource_key_invalid' },
 			},
 		]) {
 			await act(async () => {
@@ -1042,7 +1133,7 @@ describe('Workbench renderer mutation resource', () => {
 
 		await act(async () => {
 			await expect(state.mutateAsync()).rejects.toMatchObject({
-				code: 'WORKBENCH_NON_PORTABLE_VALUE',
+				code: 'workbench_non_portable_value',
 			})
 		})
 		await vi.waitFor(() => expect(opened.dom.textContent).toBe('3'))
@@ -1076,7 +1167,7 @@ describe('Workbench renderer mutation resource', () => {
 
 		await opened.dispose()
 		expect(executionSignal?.aborted).toBe(true)
-		await expect(pending).rejects.toMatchObject({ code: 'WORKBENCH_RENDERER_CLOSED' })
+		await expect(pending).rejects.toMatchObject({ code: 'workbench_renderer_closed' })
 
 		result.resolve(disposableValue(1, resultDispose))
 		await vi.waitFor(() => expect(resultDispose).toHaveBeenCalledTimes(1))
@@ -1113,25 +1204,33 @@ const entry: WorkbenchLayoutEntry = {
 	federatedViewRef,
 }
 
-async function openQueryView(api: object) {
-	if (!(Symbol.dispose in api)) Object.defineProperty(api, Symbol.dispose, { value() {} })
+async function openQueryView(api: object | undefined, state?: unknown) {
+	if (api && !(Symbol.dispose in api)) Object.defineProperty(api, Symbol.dispose, { value() {} })
 	const session = {
 		async openEntry() {
 			return {
 				ok: true,
-				value: { kind: 'local', api, params: {}, federatedViewRef },
+				value: {
+					kind: 'local',
+					...(api && { api }),
+					...(state && { state }),
+					params: {},
+					federatedViewRef,
+				},
 				[Symbol.dispose]() {},
 			}
 		},
 	} as unknown as RpcStub<WorkbenchSessionApi>
 	const result = await openWorkbenchEntry(session, entry, { layoutRevision: 1 })
-	if (!result.ok) throw new Error('Expected the query view to open')
+	if (!result.ok || result.handle.kind === 'content')
+		throw new Error('Expected the query view to open')
 	return result.handle
 }
 
-async function renderOpened(Renderer: ComponentType, api: object = {}) {
-	const handles = [await openQueryView(api)]
+async function renderOpened(Renderer: ComponentType, api?: object, state?: unknown) {
+	const handles = [await openQueryView(api ?? (state === undefined ? {} : undefined), state)]
 	const controller = new AbortController()
+	bindWorkbenchOpenedViewOwner(handles[0]!, controller.signal)
 	const provider = createWorkbenchBridge(identity, Renderer)
 	const application = provider()
 	const dom = document.createElement('div')

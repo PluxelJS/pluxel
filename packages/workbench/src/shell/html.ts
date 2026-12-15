@@ -20,7 +20,7 @@ export const colorSchemeScript = `<script>
 export function renderRuntimeUiHtml(
 	assets: Assets,
 	options: { title?: string; uiBasePath?: string; prebuiltAssets?: boolean } = {},
-) {
+): string {
 	return renderUiHtmlDocument(assets, {
 		title: options.title,
 		uiBasePath: options.uiBasePath ?? '/',
@@ -63,7 +63,7 @@ function escapeHtmlAttribute(value: string): string {
 		.replaceAll('>', '&gt;')
 }
 
-export function createHtmlResponse(html: string) {
+export function createHtmlResponse(html: string): Response {
 	return new Response(html, {
 		headers: {
 			'content-type': HTML_CONTENT_TYPE,

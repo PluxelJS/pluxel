@@ -4,12 +4,17 @@ import type { UiPublicAssetHandler } from './ui-public'
 
 export type RenderHandler = (request: Request) => Response | Promise<Response>
 
+export type WorkbenchShellHandler = {
+	(request: Request): Promise<Response | null>
+	matchesRequest(request: Request): boolean
+}
+
 /** Shared request arbitration for packaged and explicitly attached source Shells. */
 export function createShellRouter(options: {
 	uiBasePath: string
 	render: RenderHandler
 	assets: UiPublicAssetHandler
-}) {
+}): WorkbenchShellHandler {
 	const isAsset = (pathname: string) =>
 		pathname === UI_PUBLIC_ASSET_BASE || pathname.startsWith(`${UI_PUBLIC_ASSET_BASE}/`)
 	const matchesRequest = (request: Request): boolean => {

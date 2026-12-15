@@ -2,7 +2,7 @@ import { readdir } from 'node:fs/promises'
 import { relative, resolve } from 'node:path'
 
 const root = resolve(import.meta.dirname, '..')
-const sourceRoots = ['packages', 'plugins', 'projects']
+const sourceRoots = ['packages', 'plugins', 'projects', 'vendor']
 const ignoredDirectories = new Set(['.git', '.pluxel', '.vercel', 'dist', 'node_modules', 'public'])
 // Native dependency checkouts are disposable inputs, not repository source declarations.
 const nativeDependencyTrees = new Set([

@@ -1,6 +1,6 @@
 import { Button, Card, Stack, Text, Title } from '@mantine/core'
 import { useEffect } from 'react'
-import type { WorkbenchHostFacade } from '@pluxel/workbench/react'
+import type { WorkbenchShellFacade } from '@pluxel/workbench/react'
 import { dashboardScope, dashboardSnapshot } from './dashboard.scope'
 import { DemoIdentity, DemoProvider, DemoSnapshot } from './shared'
 
@@ -13,7 +13,7 @@ function Dashboard() {
 	)
 }
 
-function DashboardContent({ host }: Readonly<{ host: WorkbenchHostFacade }>) {
+function DashboardContent({ host }: Readonly<{ host: WorkbenchShellFacade }>) {
 	const snapshotQuery = dashboardSnapshot.useQuery()
 	useEffect(() => {
 		host.document?.setTitle({ title: 'UI Demo Dashboard', meta: 'Direct View' })

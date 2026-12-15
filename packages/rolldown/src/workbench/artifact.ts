@@ -96,3 +96,8 @@ async function isFile(path: string): Promise<boolean> {
 function message(error: unknown): string {
 	return error instanceof Error ? error.message : String(error)
 }
+
+export type {
+	WorkbenchSemanticContentCompilation,
+	WorkbenchSemanticProducerCompilation,
+} from './semantic-lowering.ts'

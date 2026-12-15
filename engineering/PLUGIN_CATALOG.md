@@ -4,7 +4,11 @@ Management 将 committed Plugin declarations 投影为目录分组。插件管�
 
 ## Ownership and projection
 
-一次 pinned committed view 同时提供 plugins、summary 和 declarations。Native/Vite 共用 Management service；disabled 时不创建 service 或读写文档。
+[`catalog.snapshot()`](../packages/services/src/management/api/features/pluginCatalog/service.ts) 在同一次 Host 读取中取得节点、状态汇总、策略和声明。[状态投影](../packages/services/src/management/api/usecases/plugins.ts)为目录、单节点和依赖图补充引用、路由和标签。[Host 统一判定目录成员与缓存有效性](HOST.md#目录与状态读取)。
+
+保存分组只读取已提交的目录成员和声明。展示扩展失败会使快照查询失败，不影响分组写入。`PluginCatalogLayoutService` 统一生成读取结果和写入回执中的分组。Native 和 Vite 共用该服务，禁用管理面时不创建服务或读写文档。
+
+Management 客户端先校验每个节点的 `reference` 和 `route` 与 `address` 一致。Shell 直接缓存 `catalog.snapshot()`，按 `route` 查找节点，展示 `label.text`。同一批节点共用路由索引。分组编辑器在读取目录和接收保存回执时都用 Core 的 `formatPluginNodeRoute` 将成员地址转换为行标识。
 
 分组以 definition family 为单位，default/fork nodes 共用位置，orphan reference 读取不创建 slot/Context。`catalog-groups.ts` 负责纯布局算法，`PluginCatalogLayoutService` 负责文档验证和串行 IO。
 
@@ -26,15 +30,15 @@ Section basis 只有 `dependency`、`shared`、`manual`。自动分类只使用�
 
 人工 ID、名称、顺序和空组独立于 catalog 存活。未知但有效的 reference 保持休眠，definition 回归时恢复。重复 membership/ID、未知字段和非法 reference 均拒绝。限额为 2,000,000 UTF-16 code units、1000 groups、10000 references；输出带缩进和末尾换行。
 
-Service 在同一 Host 内串行读取和修改，文本未变不重新 parse。`put(key, text)` 通过 [TinyBase](TINYBASE.md) 的 candidate/confirm 提交，成功才替换 active document。无效磁盘文件保留并明确报错，修复后下次请求可恢复。外部编辑应原子替换；跨进程完整保存采用最后成功写入结果。
+Service 在同一 Host 内串行读取和修改，文本未变时复用解析结果。`put(key, text)` 原子保存候选文档，提交成功后才采用。无效磁盘文件保留并报告错误，修复后下次请求可恢复。外部编辑应原子替换，跨进程完整保存采用最后成功写入结果。
 
 ## Management protocol
 
-Wire 版本由 [`RUNTIME_MANAGEMENT_PROTOCOL_MAJOR`](../packages/services/src/management/web/protocol.ts) 定义。分组接口为：
+协议版本由 [`RUNTIME_MANAGEMENT_PROTOCOL_MAJOR`](../packages/services/src/management/web/protocol.ts) 定义。
 
-- `catalog.snapshot()`：返回同一次 pinned catalog 的 plugins/summary 和当前 sections。
-- `catalog.updateLayout({ sections })`：提交完整人工布局，每项包含 `sectionId/name/nodes`。
-- `catalog.updateLayout({ sections: null })`：清除人工布局，恢复自动分组。
+- `catalog.snapshot()` 返回目录快照和当前分组。
+- `catalog.updateLayout({ sections })` 提交完整人工布局，每项包含 `sectionId`、`name` 和 `nodes`。
+- `catalog.updateLayout({ sections: null })` 清除人工布局，恢复自动分组。
 
 完整保存固定当前显示组，未提交的当前 node 成为显式 ungrouped，未来出现的 definition 继续自动分类。存活人工组保留 orphan，删除组删除其休眠 membership。自动组首次保存后取得人工身份，客户端使用 mutation 返回的 sections。
 
@@ -47,7 +51,7 @@ Wire 版本由 [`RUNTIME_MANAGEMENT_PROTOCOL_MAJOR`](../packages/services/src/ma
 - `packages/services/src/management/services/management/PluginCatalogLayoutService.ts`：文档、串行 IO 与失败恢复。
 - 同目录 `catalog-groups.ts`：family 投影和自动分组。
 - `packages/services/tests/management/plugin-catalog-layout.test.ts`：存储、修改与恢复。
-- `packages/services/tests/management/catalog-navigation.test.ts` 验证目录读取、分组编辑和节点标题更新。`management/catalog-labels.test.ts` 验证提交后目录的标签与重名区分。
+- `packages/services/tests/management/catalog-navigation.test.ts` 验证目录读取、分组编辑和节点标题更新。[Core 标签回归](../packages/core/tests/plugins/PluginNodeLabel.test.ts)验证重名区分。
 
 ## Verification
 

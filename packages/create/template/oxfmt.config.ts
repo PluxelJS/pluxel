@@ -13,5 +13,12 @@ export default {
 	bracketSameLine: false,
 	bracketSpacing: true,
 	sortPackageJson: false,
-	ignorePatterns: ['**/dist/**', '**/node_modules/**', '**/.vite/**'],
+	ignorePatterns: [
+		'**/dist/**',
+		'**/node_modules/**',
+		'**/.vite/**',
+		'.ci/pluxel/**',
+		'.pnpmfile.cjs',
+		'pluxel.pnpmfile.cjs',
+	],
 } satisfies OxfmtConfig

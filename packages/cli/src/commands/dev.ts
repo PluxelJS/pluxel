@@ -15,7 +15,7 @@ import {
 	selectDevInstance,
 	withDevContext,
 } from '@pluxel/agent-sdk/internal/client'
-import { listHosts } from '@pluxel/agent-sdk/client'
+import { listHosts } from '@pluxel/agent-sdk'
 import { readDevService, startDevService } from '../dev/project'
 import { runDevCommand } from '../dev/process'
 
@@ -120,7 +120,7 @@ export const devCommand = define({
 				ctx.log(
 					styleText(
 						instance.application?.state === 'updating' ? 'yellow' : 'red',
-						`[pluxel] Application: ${instance.application?.state ?? 'unknown'}; use dev status with the same project selection for details.`,
+						`[pluxel] Application: ${instance.application?.state ?? 'unknown'}; use pluxel agent show-dev-status with the same project selection for details.`,
 					),
 				)
 				if (instance.application?.state !== 'updating') process.exitCode = 2

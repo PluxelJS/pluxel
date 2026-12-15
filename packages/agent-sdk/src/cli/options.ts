@@ -2,7 +2,7 @@ import type { CommandContext } from 'gunshi'
 
 /** Reject ignored flags and excess positionals before an operational command opens its target. */
 export async function validateCommandOptions(
-	ctx: Pick<CommandContext, 'args' | 'tokens' | 'positionals' | 'commandPath'>,
+	ctx: Pick<CommandContext, 'args' | 'tokens' | 'positionals' | 'commandPath' | 'rest'>,
 ): Promise<void> {
 	const allowed = new Set(['help', 'version'])
 	const short = new Set(['h', 'v'])
@@ -19,14 +19,14 @@ export async function validateCommandOptions(
 			const { ScriptExecutionError } = await import('@pluxel/host/internal/agent/runtime')
 			throw new ScriptExecutionError(
 				'invalid_input',
-				`Unknown ${ctx.commandPath[0] ?? 'command'} option ${token.rawName ?? token.name ?? '(unnamed)'}`,
+				`Unknown ${ctx.commandPath.join(' ')} option ${token.rawName ?? token.name ?? '(unnamed)'}`,
 			)
 		}
 	}
 	const declared = Object.values(ctx.args).filter(
 		(argument) => argument.type === 'positional',
 	).length
-	if (ctx.positionals.length > ctx.commandPath.length + declared) {
+	if (ctx.rest.length > 0 || ctx.positionals.length > ctx.commandPath.length + declared) {
 		const { ScriptExecutionError } = await import('@pluxel/host/internal/agent/runtime')
 		throw new ScriptExecutionError(
 			'invalid_input',

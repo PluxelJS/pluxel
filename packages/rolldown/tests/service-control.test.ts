@@ -1,5 +1,5 @@
 import { rolldown } from 'rolldown'
-import { createPluginSemanticsPlugin } from '../src/rolldown/plugins/pluginSemanticsPlugin'
+import { createSemanticsPlugin } from '../src/compiler/semantics'
 import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -10,10 +10,10 @@ import { createNodeScriptOwner } from '@pluxel/host/internal/agent/node'
 import { installRootService } from '@pluxel/core/host'
 import { __defineServiceDefinition } from '@pluxel/core/toolchain'
 import { readServiceDefinition } from '@pluxel/core/internal'
-import { setServiceControlMaterial } from '@pluxel/host/internal'
+import { installHostControlPreparation, setServiceControlMaterial } from '@pluxel/host/internal'
 import { lowerServiceModule, serviceSourceEntry } from '../src/service-semantics'
 import { generatePluginControl } from '../src/control/generate-plugin'
-import { compileScript } from '../src/scripts'
+import { createProjectScriptChecker, compileScript } from '../src/scripts'
 import * as serviceControlContracts from '../src/control/manifest'
 
 const directories: string[] = []
@@ -35,7 +35,7 @@ async function fixture() {
 		JSON.stringify({
 			extends: resolve(import.meta.dirname, '../tsconfig.json'),
 			include: ['*.ts'],
-			compilerOptions: { customConditions: ['@pluxel/hmr'], strictNullChecks: true },
+			compilerOptions: { customConditions: ['@pluxel/hmr'], strictNullChecks: true, types: [] },
 		}),
 	)
 	return directory
@@ -78,6 +78,27 @@ export const installations = [
 	expect(result.replacements).toHaveLength(3)
 })
 
+it('distinguishes minified service installers from nested bindings with the same name', async () => {
+	const directory = await fixture()
+	const code = `
+import { installScopeService as a } from '@pluxel/host/application'
+import { defineServiceRef as b } from '@pluxel/core'
+export class Clock {}
+export const plan = a(Clock, { create(b) {
+  return async (arg) => {
+    const { acquire: a } = await import('./driver.mjs')
+    return a(b(arg))
+  }
+} })
+`
+	const result = await lower(directory, 'minified.mjs', code)
+	expect(result.services.map(({ definition }) => definition.exportName)).toEqual(['Clock'])
+	expect(result.replacements).toHaveLength(1)
+	await expect(
+		lower(directory, 'shadow.mjs', code + 'export function install(Clock) { return a(Clock) }'),
+	).rejects.toThrow('installation requires a direct service declaration')
+})
+
 it('preserves a compiled native service installation only through the exact toolchain binder import', async () => {
 	const directory = await fixture()
 	const code = (source: string) => `
@@ -97,6 +118,14 @@ export const plan = install(bind(Clock, { format: 1, definition: {
 	await expect(lower(directory, 'lookalike.mjs', code('@example/toolchain'))).rejects.toThrow(
 		'installation requires a direct service declaration',
 	)
+	await expect(
+		lower(
+			directory,
+			'shadowed.mjs',
+			code('@pluxel/core/toolchain') +
+				'export function invalid(bind) { return install(bind(Clock)) }',
+		),
+	).rejects.toThrow('installation requires a direct service declaration')
 })
 
 it.each([undefined, 'all', 'owner', 'root'] as const)(
@@ -187,8 +216,8 @@ export const plan = install(Search, { create: () => new Search() })
 		directory,
 		'descriptor.ts',
 		`import { installRootService } from '@pluxel/core/host'
-import { createServiceReference } from '@pluxel/core/internal'
-const required = createServiceReference<{query():string},{ } extends never ? never : 'all'>({definition: {} as never, access:'all'})
+import { createServiceDefinition } from '@pluxel/core/internal'
+const required = createServiceDefinition<{query():string},{ } extends never ? never : 'all'>({definition: {} as never, access:'all'})
 export const installation = installRootService(required, { create: () => ({query:()=> 'ok'}) })`,
 	)
 	expect(descriptor.services).toEqual([])
@@ -221,7 +250,7 @@ it('generates service contracts and executes required and optional upload refere
 		})
 	const material = await generate('all')
 	expect(material.manifest).toMatchObject({
-		format: 3,
+		format: 4,
 		definitions: [],
 		services: [{ definition, access: 'all', contract: expect.stringMatching(/^sha256:/) }],
 	})
@@ -251,6 +280,12 @@ import type { SearchInstance } from './control/index.mjs'
 const Search = defineServiceRef<SearchInstance>()
 export default (async sdk => sdk.ctx.service(Search)?.query('optional') ?? 'missing') satisfies Script`,
 	)
+	const checkProjectScript = createProjectScriptChecker()
+	// An erased service reference needs the same material as an imported descriptor.
+	for (const file of ['required.ts', 'optional.ts']) {
+		const checked = await checkProjectScript({ file: resolve(directory, file) })
+		expect(checked.usesControl).toBe(true)
+	}
 	const required = await compileScript({ file: resolve(directory, 'required.ts') }),
 		optional = await compileScript({ file: resolve(directory, 'optional.ts') })
 	expect(optional.code).not.toContain('@pluxel/core')
@@ -273,10 +308,14 @@ export default (async sdk => sdk.ctx.service(Search)?.query('optional') ?? 'miss
 	await using host = await createHost({
 		plugins: [],
 		services: [installation],
-		config: { document: false },
-		policy: { document: false },
+		document: false,
 	})
 	await host.start()
+	let preparations = 0
+	installHostControlPreparation(host.ctx, async (signal) => {
+		signal?.throwIfAborted()
+		preparations++
+	})
 	await using owner = createNodeScriptOwner({ ctx: host.ctx })
 	for (const [artifact, value] of [
 		[required, 'required'],
@@ -286,11 +325,11 @@ export default (async sdk => sdk.ctx.service(Search)?.query('optional') ?? 'miss
 		const result = await owner.executor.settled(value, 'author')
 		expect(result).toMatchObject({ state: 'succeeded', value })
 	}
+	expect(preparations).toBe(2)
 	expect(readServiceDefinition(NativeSearch).optional).toBe(false)
 	await using empty = await createHost({
 		plugins: [],
-		config: { document: false },
-		policy: { document: false },
+		document: false,
 	})
 	await empty.start()
 	await using emptyOwner = createNodeScriptOwner({ ctx: empty.ctx })
@@ -302,7 +341,7 @@ export default (async sdk => sdk.ctx.service(Search)?.query('optional') ?? 'miss
 	await emptyOwner.executor.submit({ runId: 'required', code: required }, 'author')
 	expect(await emptyOwner.executor.settled('required', 'author')).toMatchObject({
 		state: 'failed',
-		error: { code: 'CONTEXT_SERVICE_MISSING' },
+		error: { code: 'context_service_missing' },
 	})
 }, 60_000)
 
@@ -358,7 +397,7 @@ export const plan = installRootService(Search, {create: () => new Search()})`.re
 			'export function borrow(ctx:{ service(ref:typeof optional):unknown }) { return ctx.service(optional) }',
 		),
 	)
-	const semantics = createPluginSemanticsPlugin({
+	const semantics = createSemanticsPlugin({
 		root: directory,
 		include: ['**/plugins-only/**'],
 	})
@@ -447,7 +486,7 @@ it('binds private package installations without publishing them as service contr
 import { Private } from './private.ts'
 export const plan = installRootService(Private, {create: () => new Private()})`,
 	)
-	const semantics = createPluginSemanticsPlugin({ root: directory })
+	const semantics = createSemanticsPlugin({ root: directory })
 	const build = await rolldown({
 		input: entry,
 		plugins: [semantics.plugin],

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { sourcePnpmfileBootstrapContents } from '../src/source/execution'
+import { archivePnpmfileContents } from '../src/source/archive'
 import { diagnoseWorkspaceGovernance } from '../src/workspace/governance'
 
 const temporaryRoots: string[] = []
@@ -47,7 +47,7 @@ describe('workspace governance', () => {
 			'packageManager must use supported pnpm major 11',
 			'Source workspace bootstrap is stale or custom; run `pluxel source install`',
 		])
-		await writeFile(resolve(root, '.pnpmfile.cjs'), sourcePnpmfileBootstrapContents())
+		await writeFile(resolve(root, '.pnpmfile.cjs'), archivePnpmfileContents())
 		expect(diagnoseWorkspaceGovernance(root).errors).toEqual([
 			'packageManager must use supported pnpm major 11',
 		])

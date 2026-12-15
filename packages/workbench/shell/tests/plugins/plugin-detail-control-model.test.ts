@@ -3,7 +3,10 @@ import {
 	type PluginDefinitionAddress,
 	type PluginNodeAddress,
 } from '@pluxel/core'
-import type { PluginConsumerRequirementState } from '@pluxel/services/management/client'
+import type {
+	PluginStatusSnapshot,
+	PluginConsumerRequirementState,
+} from '@pluxel/services/management/client'
 import { describe, expect, it } from 'vitest'
 import {
 	buildConsumerOverrideSelection,
@@ -13,7 +16,6 @@ import {
 	describePluginControl,
 	describePluginLifecycleOutcome,
 } from '../../src/app/plugins/detail/controls/pluginControlModel'
-import type { PluginStatusEntry } from '../../src/app/plugins/pluginOverview'
 
 const requirement = definition('CacheProvider')
 const memory = node('MemoryCache')
@@ -23,8 +25,8 @@ const unavailable = node('RemovedCache')
 
 describe('plugin detail control presentation', () => {
 	it.each([
-		['start-failed', '启动失败'],
-		['dependency-blocked', '依赖阻塞'],
+		['start_failed', '启动失败'],
+		['dependency_blocked', '依赖阻塞'],
 	] as const)('shows %s instead of waiting to start', (code, label) => {
 		expect(
 			describePluginControl(
@@ -188,13 +190,13 @@ describe('plugin detail control presentation', () => {
 				{
 					plugin: redis,
 					phase: 'start',
-					kind: 'start-failed',
+					kind: 'start_failed',
 					message: 'unrelated failure',
 				},
 				{
 					plugin: memory,
 					phase: 'start',
-					kind: 'start-failed',
+					kind: 'start_failed',
 					message: 'Discord failed to start',
 					error: {
 						name: 'Error',
@@ -243,7 +245,7 @@ function applyReport(
 	issues: Array<{
 		plugin: PluginNodeAddress
 		phase: 'start'
-		kind: 'start-failed'
+		kind: 'start_failed'
 		message: string
 		error?: { name: string; message: string; partPath?: string[] }
 	}>,
@@ -252,7 +254,7 @@ function applyReport(
 		persistence: { status: 'unchanged' as const },
 		writtenFields: [],
 		catalogRevision: 1,
-		runtimeStateRevision: 1,
+		policyRevision: 1,
 		reconciliation: [],
 		core: {
 			status: 'committed' as const,
@@ -299,14 +301,13 @@ function dependencyOption(address: PluginNodeAddress, displayName: string, avail
 	}
 }
 
-function controlStatus(overrides: Partial<PluginStatusEntry> = {}): PluginStatusEntry {
+function controlStatus(overrides: Partial<PluginStatusSnapshot> = {}): PluginStatusSnapshot {
 	return {
-		id: 'memory',
 		address: memory,
 		reference: 'package:@fixture/plugin-detail-controls::MemoryCache',
 		route: 'v1/package/MemoryCache/@fixture/plugin-detail-controls',
 		displayName: 'Memory',
-		label: 'Memory',
+		label: { title: 'Memory', text: 'Memory' },
 		rootExportName: 'MemoryCache',
 		availability: 'available',
 		issues: [],

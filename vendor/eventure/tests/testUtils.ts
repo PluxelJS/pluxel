@@ -1,12 +1,8 @@
 import { type EventDescriptor, Eventure, EvtChannel, type IEventMap, type Logger } from 'eventure'
 
 export const silentLogger: Logger = {
-	trace: () => {},
-	debug: () => {},
-	info: () => {},
 	warn: () => {},
 	error: () => {},
-	fatal: () => {},
 }
 
 export function createEventure<E extends IEventMap<E>>() {

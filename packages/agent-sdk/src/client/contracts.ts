@@ -2,27 +2,27 @@ import type {
 	ScriptFailure,
 	ScriptHmrAction,
 	ScriptRunSnapshot,
-} from '@pluxel/host/internal/agent/runtime'
+} from '@pluxel/host/internal/agent/protocol'
 import type { publicInstance } from './dev'
-import type { ControlSyncSelection } from './materials'
+import type { ControlSyncSelection } from './control-selection'
 
 export type HostCredentials = Readonly<{ password?: string; code?: string; cookie?: string }>
-export type LocalHostTarget = Readonly<{
-	/** Start of the existing project's profile lookup; does not start a service. */
-	root: string
+export type LocalHostConnectionTarget = Readonly<{
+	/** Profile lookup start. Omit to discover the project from cwd. */
+	root?: string
 	profile?: string
 	instance?: string
 	endpoint?: never
 	credentials?: never
 }>
-export type RemoteHostTarget = Readonly<{
+export type RemoteHostConnectionTarget = Readonly<{
 	endpoint: string
 	credentials?: HostCredentials
 	root?: never
 	profile?: never
 	instance?: never
 }>
-export type HostTarget = LocalHostTarget | RemoteHostTarget
+export type HostConnectionTarget = LocalHostConnectionTarget | RemoteHostConnectionTarget
 export type HostInstance = Readonly<ReturnType<typeof publicInstance>>
 export type HostDiscovery = Readonly<{
 	workspace: string
@@ -45,7 +45,7 @@ type OperationOptions = Readonly<{
 }>
 export type ScriptRunOptions = OperationOptions &
 	Readonly<{
-		target: HostTarget
+		target: HostConnectionTarget
 		/** Relative to the caller's cwd. Development files must be inside the selected Vite root. */
 		file: string
 		exportName?: string
@@ -53,12 +53,12 @@ export type ScriptRunOptions = OperationOptions &
 	}>
 export type HmrControlOptions = OperationOptions &
 	Readonly<{
-		target: LocalHostTarget
+		target: LocalHostConnectionTarget
 		action: ScriptHmrAction
 	}>
-export type ReceiptQueryOptions = Readonly<{ credentials?: HostCredentials; signal?: AbortSignal }>
+export type ScriptReceiptOptions = Readonly<{ credentials?: HostCredentials; signal?: AbortSignal }>
 export type ControlSyncOptions = Readonly<{
-	target: HostTarget
+	target: HostConnectionTarget
 	out: string
 	signal?: AbortSignal
 }> &
@@ -71,6 +71,7 @@ export type HostClientFailure = ScriptFailure &
 
 /** Client failure; a retained receipt always names the original owner and request. */
 export class HostClientError extends Error {
+	override readonly name = 'HostClientError'
 	readonly code: string
 	constructor(
 		readonly failure: HostClientFailure,
@@ -78,7 +79,6 @@ export class HostClientError extends Error {
 		options?: ErrorOptions,
 	) {
 		super(failure.message, options)
-		this.name = 'HostClientError'
 		this.code = failure.code
 	}
 }

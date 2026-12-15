@@ -1,0 +1,755 @@
+{
+	"measuredAt": "2026-09-28T11:09:02.000283+00:00",
+	"environment": {
+		"node": "24.16.0",
+		"os": "Linux-7.1.5-1-cachyos-x86_64-with-glibc2.40",
+		"cpu": "Intel Core i5-11400H @ 2.70GHz",
+		"logicalCpus": 12,
+		"background": "Developer workstation; no CPU affinity or governor pinning; benchmark files/processes run sequentially"
+	},
+	"versions": {
+		"graph": "3.0.0",
+		"lfi": "4.1.2",
+		"p-limit": "7.3.3",
+		"p-map": "7.0.8",
+		"p-retry": "8.0.1",
+		"p-memoize": "8.0.0",
+		"vitest": "5.0.2",
+		"tsdown": "0.23.0"
+	},
+	"measurement": {
+		"timeMs": 500,
+		"minimumIterations": 100,
+		"warmupTimeMs": 100,
+		"minimumWarmupIterations": 10,
+		"artifact": "built ESM for all implementations; native Vitest Node module loading",
+		"units": "microseconds per complete workload, not per item",
+		"runs": 3
+	},
+	"sha256": {
+		"bench/graph-peers.bench.ts": "81bab216bba740914967201596599146658dcbf32996c43e14d54b0c64947dd2",
+		"bench/iter-peers.bench.ts": "54d5d2e5da248a5659fe12522f52ccc9dad064442b84116e18b0c609ebdca146",
+		"bench/primitives-peers.bench.ts": "d36cfdcf50361ef953e00c728f870c48387eac253eb97ead282365e906b547ff",
+		"bench/report.ts": "7a7d533938fd5fed6f34fe9288caede39a272f691dd72f5d805c205c74d762ae",
+		"dist/graph.js": "f9cce2ef93066bc65b6436b789a3b1c347c414547f9aaedf1f7646253a356529",
+		"dist/iter.js": "ad689124e4723376d700dcad40937426dc11fe17edb038b63ce2df2fbb2b62d8",
+		"dist/limit.js": "b00323986d36d2a763b9c889ff972bc153048eefbc58a03fe0dca6bc40125329",
+		"dist/retry.js": "ccb21b0995dbdcde89179fbc7a0d039d4bbc24add8ca20628c7de938d1fe19e6",
+		"dist/singleflight.js": "24ccaa7ce14ef79e87d4fd86095a20aa8b1b47d4e3ce958cf67177225b949417",
+		"dist/wait.js": "c3c1275c10708d5b02bb1fb648ecb1a3c6723e2e0926fa81aac1ae019a9d3f4d",
+		"vitest.bench.config.ts": "a3267ead17325b8e1a345237a4b56f026dd7a97d372271c1c1f4b7885b3a4484"
+	},
+	"runs": [
+		[
+			{
+				"scenario": "limit/microtask/128/c4",
+				"results": [
+					{
+						"name": "pluxel",
+						"meanUs": 83.61726270903063,
+						"p50Us": 66.4840000000595,
+						"rmePercent": 2.6175221883108666,
+						"samples": 5980
+					},
+					{
+						"name": "p-limit",
+						"meanUs": 134.83322425875872,
+						"p50Us": 113.51449999995111,
+						"rmePercent": 2.5233519123052455,
+						"samples": 3710
+					}
+				]
+			},
+			{
+				"scenario": "limit/setImmediate/128/c4",
+				"results": [
+					{
+						"name": "pluxel",
+						"meanUs": 208.03265557404288,
+						"p50Us": 168.4180000000879,
+						"rmePercent": 2.5869768716524755,
+						"samples": 2404
+					},
+					{
+						"name": "p-limit",
+						"meanUs": 247.20664673913083,
+						"p50Us": 208.56200000025638,
+						"rmePercent": 2.185424122554617,
+						"samples": 2024
+					}
+				]
+			},
+			{
+				"scenario": "singleflight/128/keys1",
+				"results": [
+					{
+						"name": "pluxel",
+						"meanUs": 19.447272801523443,
+						"p50Us": 15.833999999813386,
+						"rmePercent": 1.54745268217777,
+						"samples": 25711
+					},
+					{
+						"name": "p-memoize",
+						"meanUs": 16.210872941254028,
+						"p50Us": 13.66199999984019,
+						"rmePercent": 2.29911557531208,
+						"samples": 30844
+					}
+				]
+			},
+			{
+				"scenario": "singleflight/128/keys16",
+				"results": [
+					{
+						"name": "pluxel",
+						"meanUs": 33.82510587200624,
+						"p50Us": 26.393499999812775,
+						"rmePercent": 4.1049447495343605,
+						"samples": 14782
+					},
+					{
+						"name": "p-memoize",
+						"meanUs": 28.883186171445047,
+						"p50Us": 22.65350000016042,
+						"rmePercent": 5.429669815261179,
+						"samples": 17312
+					}
+				]
+			},
+			{
+				"scenario": "retry/success",
+				"results": [
+					{
+						"name": "pluxel",
+						"meanUs": 1.0962872271610287,
+						"p50Us": 0.7709999999860884,
+						"rmePercent": 2.4596410020798594,
+						"samples": 456085
+					},
+					{
+						"name": "p-retry",
+						"meanUs": 0.8295958049063704,
+						"p50Us": 0.5970000001980225,
+						"rmePercent": 2.1198490442657647,
+						"samples": 602704
+					}
+				]
+			},
+			{
+				"scenario": "retry/failure+1ms+success",
+				"results": [
+					{
+						"name": "pluxel",
+						"meanUs": 1111.233031111049,
+						"p50Us": 1122.135999999955,
+						"rmePercent": 1.1643618527452606,
+						"samples": 450
+					},
+					{
+						"name": "p-retry",
+						"meanUs": 1106.8610132742829,
+						"p50Us": 1106.2009999996008,
+						"rmePercent": 0.46362748076746224,
+						"samples": 452
+					}
+				]
+			},
+			{
+				"scenario": "graph diamond: reused graph",
+				"results": [
+					{
+						"name": "local graph",
+						"meanUs": 3.487263364927677,
+						"p50Us": 2.6939999999058273,
+						"rmePercent": 2.283294868306951,
+						"samples": 143379
+					},
+					{
+						"name": "graph 3.0.0",
+						"meanUs": 5.06251743479652,
+						"p50Us": 4.027000000178305,
+						"rmePercent": 1.7097237294036949,
+						"samples": 98768
+					}
+				]
+			},
+			{
+				"scenario": "graph diamond: build and execute",
+				"results": [
+					{
+						"name": "local graph",
+						"meanUs": 8.197127186582026,
+						"p50Us": 6.935999999768683,
+						"rmePercent": 1.8612721874443838,
+						"samples": 60997
+					},
+					{
+						"name": "graph 3.0.0",
+						"meanUs": 9.229522021633883,
+						"p50Us": 7.60199999967881,
+						"rmePercent": 2.052513791341151,
+						"samples": 54174
+					}
+				]
+			},
+			{
+				"scenario": "graph 32-leaf fanout: reused graph",
+				"results": [
+					{
+						"name": "local graph",
+						"meanUs": 22.41683420757677,
+						"p50Us": 19.821999999749096,
+						"rmePercent": 1.4878207095810125,
+						"samples": 22305
+					},
+					{
+						"name": "graph 3.0.0",
+						"meanUs": 39.4603546681412,
+						"p50Us": 34.21299999990879,
+						"rmePercent": 1.7561626099079999,
+						"samples": 12671
+					}
+				]
+			},
+			{
+				"scenario": "128 ordered pull items / concurrency 4 / immediate",
+				"results": [
+					{
+						"name": "pluxel mapConcurrent",
+						"meanUs": 305.49364569334045,
+						"p50Us": 269.26400000002104,
+						"rmePercent": 2.9940340707765682,
+						"samples": 1637
+					},
+					{
+						"name": "p-map pMapIterable",
+						"meanUs": 272.8984162574997,
+						"p50Us": 230.83700000006502,
+						"rmePercent": 3.1718033513503294,
+						"samples": 1833
+					}
+				]
+			},
+			{
+				"scenario": "128 ordered pull items / concurrency 4 / setImmediate",
+				"results": [
+					{
+						"name": "pluxel mapConcurrent",
+						"meanUs": 568.3398090909038,
+						"p50Us": 489.50700000011693,
+						"rmePercent": 3.5914292483322696,
+						"samples": 880
+					},
+					{
+						"name": "p-map pMapIterable",
+						"meanUs": 417.1305396163432,
+						"p50Us": 359.5050000003539,
+						"rmePercent": 3.280987464223792,
+						"samples": 1199
+					}
+				]
+			},
+			{
+				"scenario": "128 ordered pull items / sequential / immediate",
+				"results": [
+					{
+						"name": "pluxel mapConcurrent (1)",
+						"meanUs": 379.0137174242367,
+						"p50Us": 335.6120000003102,
+						"rmePercent": 2.7583450386603476,
+						"samples": 1320
+					},
+					{
+						"name": "p-map pMapIterable (1)",
+						"meanUs": 273.8541193866382,
+						"p50Us": 237.12299999988318,
+						"rmePercent": 2.79484927052352,
+						"samples": 1826
+					},
+					{
+						"name": "lfi mapAsync (sequential)",
+						"meanUs": 173.20377450641928,
+						"p50Us": 149.73600000030274,
+						"rmePercent": 2.5878768393571403,
+						"samples": 2887
+					}
+				]
+			}
+		],
+		[
+			{
+				"scenario": "limit/microtask/128/c4",
+				"results": [
+					{
+						"name": "pluxel",
+						"meanUs": 65.35477754541893,
+						"p50Us": 53.423999999949956,
+						"rmePercent": 2.0826647085889216,
+						"samples": 7651
+					},
+					{
+						"name": "p-limit",
+						"meanUs": 115.57059302056976,
+						"p50Us": 95.63099999991209,
+						"rmePercent": 1.8931303520903715,
+						"samples": 4327
+					}
+				]
+			},
+			{
+				"scenario": "limit/setImmediate/128/c4",
+				"results": [
+					{
+						"name": "pluxel",
+						"meanUs": 189.10956786389164,
+						"p50Us": 160.56600000001708,
+						"rmePercent": 1.8318048395785653,
+						"samples": 2645
+					},
+					{
+						"name": "p-limit",
+						"meanUs": 236.15648441926533,
+						"p50Us": 202.57850000007238,
+						"rmePercent": 1.796480605957757,
+						"samples": 2118
+					}
+				]
+			},
+			{
+				"scenario": "singleflight/128/keys1",
+				"results": [
+					{
+						"name": "pluxel",
+						"meanUs": 14.585115104135898,
+						"p50Us": 12.208500000042477,
+						"rmePercent": 1.160697719167628,
+						"samples": 34282
+					},
+					{
+						"name": "p-memoize",
+						"meanUs": 13.392088118706786,
+						"p50Us": 11.238000000048487,
+						"rmePercent": 1.2186074378998297,
+						"samples": 37336
+					}
+				]
+			},
+			{
+				"scenario": "singleflight/128/keys16",
+				"results": [
+					{
+						"name": "pluxel",
+						"meanUs": 23.582011036173572,
+						"p50Us": 18.707000000176777,
+						"rmePercent": 3.872918330507197,
+						"samples": 21203
+					},
+					{
+						"name": "p-memoize",
+						"meanUs": 19.197102472546355,
+						"p50Us": 15.474499999982072,
+						"rmePercent": 3.2723908737405565,
+						"samples": 26046
+					}
+				]
+			},
+			{
+				"scenario": "retry/success",
+				"results": [
+					{
+						"name": "pluxel",
+						"meanUs": 0.9371438438202249,
+						"p50Us": 0.5289999999149586,
+						"rmePercent": 7.601618260845933,
+						"samples": 533537
+					},
+					{
+						"name": "p-retry",
+						"meanUs": 0.551666622532916,
+						"p50Us": 0.38100000074337004,
+						"rmePercent": 1.181295627736825,
+						"samples": 906345
+					}
+				]
+			},
+			{
+				"scenario": "retry/failure+1ms+success",
+				"results": [
+					{
+						"name": "pluxel",
+						"meanUs": 1120.6892595078248,
+						"p50Us": 1117.4769999997807,
+						"rmePercent": 0.9429561303562684,
+						"samples": 447
+					},
+					{
+						"name": "p-retry",
+						"meanUs": 1112.177475555594,
+						"p50Us": 1109.1169999999693,
+						"rmePercent": 0.504712560922939,
+						"samples": 450
+					}
+				]
+			},
+			{
+				"scenario": "graph diamond: reused graph",
+				"results": [
+					{
+						"name": "local graph",
+						"meanUs": 2.423691711464468,
+						"p50Us": 1.8999999999778083,
+						"rmePercent": 1.1757747360791138,
+						"samples": 206297
+					},
+					{
+						"name": "graph 3.0.0",
+						"meanUs": 3.2346152323408908,
+						"p50Us": 2.705999999989217,
+						"rmePercent": 1.2200644023106635,
+						"samples": 154579
+					}
+				]
+			},
+			{
+				"scenario": "graph diamond: build and execute",
+				"results": [
+					{
+						"name": "local graph",
+						"meanUs": 10.602564114361304,
+						"p50Us": 6.605000000035943,
+						"rmePercent": 20.572764047093862,
+						"samples": 47813
+					},
+					{
+						"name": "graph 3.0.0",
+						"meanUs": 5.876685985284928,
+						"p50Us": 4.845999999815831,
+						"rmePercent": 4.0553066629730745,
+						"samples": 85082
+					}
+				]
+			},
+			{
+				"scenario": "graph 32-leaf fanout: reused graph",
+				"results": [
+					{
+						"name": "local graph",
+						"meanUs": 17.13882412421967,
+						"p50Us": 14.13200000024517,
+						"rmePercent": 0.9000647625192988,
+						"samples": 29174
+					},
+					{
+						"name": "graph 3.0.0",
+						"meanUs": 27.423135029892777,
+						"p50Us": 23.15100000032544,
+						"rmePercent": 1.115686522576694,
+						"samples": 18233
+					}
+				]
+			},
+			{
+				"scenario": "128 ordered pull items / concurrency 4 / immediate",
+				"results": [
+					{
+						"name": "pluxel mapConcurrent",
+						"meanUs": 194.2517303807292,
+						"p50Us": 159.9909999999909,
+						"rmePercent": 1.9117639505515225,
+						"samples": 2574
+					},
+					{
+						"name": "p-map pMapIterable",
+						"meanUs": 163.28021286320737,
+						"p50Us": 137.98799999995026,
+						"rmePercent": 1.6298187326264046,
+						"samples": 3063
+					}
+				]
+			},
+			{
+				"scenario": "128 ordered pull items / concurrency 4 / setImmediate",
+				"results": [
+					{
+						"name": "pluxel mapConcurrent",
+						"meanUs": 363.7695457848845,
+						"p50Us": 311.33150000016485,
+						"rmePercent": 1.9229993613756744,
+						"samples": 1376
+					},
+					{
+						"name": "p-map pMapIterable",
+						"meanUs": 273.6813026819901,
+						"p50Us": 239.33100000022023,
+						"rmePercent": 1.8006000401925257,
+						"samples": 1827
+					}
+				]
+			},
+			{
+				"scenario": "128 ordered pull items / sequential / immediate",
+				"results": [
+					{
+						"name": "pluxel mapConcurrent (1)",
+						"meanUs": 220.9502240388891,
+						"p50Us": 190.81899999991947,
+						"rmePercent": 1.6181042458698263,
+						"samples": 2263
+					},
+					{
+						"name": "p-map pMapIterable (1)",
+						"meanUs": 162.2876423239196,
+						"p50Us": 142.76599999993778,
+						"rmePercent": 1.4964420503031701,
+						"samples": 3081
+					},
+					{
+						"name": "lfi mapAsync (sequential)",
+						"meanUs": 111.15028450766582,
+						"p50Us": 99.3119999998271,
+						"rmePercent": 1.4145126086320763,
+						"samples": 4499
+					}
+				]
+			}
+		],
+		[
+			{
+				"scenario": "limit/microtask/128/c4",
+				"results": [
+					{
+						"name": "pluxel",
+						"meanUs": 65.09901471162537,
+						"p50Us": 53.2900000000609,
+						"rmePercent": 1.9139522976238814,
+						"samples": 7681
+					},
+					{
+						"name": "p-limit",
+						"meanUs": 109.46817491243326,
+						"p50Us": 92.10400000000618,
+						"rmePercent": 1.9651755559343842,
+						"samples": 4568
+					}
+				]
+			},
+			{
+				"scenario": "limit/setImmediate/128/c4",
+				"results": [
+					{
+						"name": "pluxel",
+						"meanUs": 169.4966084745805,
+						"p50Us": 146.31650000001173,
+						"rmePercent": 1.706094689348402,
+						"samples": 2950
+					},
+					{
+						"name": "p-limit",
+						"meanUs": 222.3438617163192,
+						"p50Us": 194.0319999998792,
+						"rmePercent": 1.7139455748380032,
+						"samples": 2249
+					}
+				]
+			},
+			{
+				"scenario": "singleflight/128/keys1",
+				"results": [
+					{
+						"name": "pluxel",
+						"meanUs": 22.083303506756895,
+						"p50Us": 17.747500000041327,
+						"rmePercent": 1.799752479039566,
+						"samples": 22642
+					},
+					{
+						"name": "p-memoize",
+						"meanUs": 20.362104971702706,
+						"p50Us": 17.228000000159227,
+						"rmePercent": 1.4158492832846088,
+						"samples": 24559
+					}
+				]
+			},
+			{
+				"scenario": "singleflight/128/keys16",
+				"results": [
+					{
+						"name": "pluxel",
+						"meanUs": 36.77033693415362,
+						"p50Us": 28.680999999778578,
+						"rmePercent": 4.815480768203028,
+						"samples": 13608
+					},
+					{
+						"name": "p-memoize",
+						"meanUs": 28.966726798746517,
+						"p50Us": 23.837499999899592,
+						"rmePercent": 4.391411740908296,
+						"samples": 17262
+					}
+				]
+			},
+			{
+				"scenario": "retry/success",
+				"results": [
+					{
+						"name": "pluxel",
+						"meanUs": 0.9993144922589654,
+						"p50Us": 0.74399999994057,
+						"rmePercent": 0.7307327457365443,
+						"samples": 500343
+					},
+					{
+						"name": "p-retry",
+						"meanUs": 0.8306877760994454,
+						"p50Us": 0.5440000004455214,
+						"rmePercent": 6.483018978805576,
+						"samples": 601911
+					}
+				]
+			},
+			{
+				"scenario": "retry/failure+1ms+success",
+				"results": [
+					{
+						"name": "pluxel",
+						"meanUs": 1142.9203744292095,
+						"p50Us": 1137.3670000002676,
+						"rmePercent": 1.268249629326841,
+						"samples": 438
+					},
+					{
+						"name": "p-retry",
+						"meanUs": 1128.7741851016033,
+						"p50Us": 1121.4170000002923,
+						"rmePercent": 0.6477599179408201,
+						"samples": 443
+					}
+				]
+			},
+			{
+				"scenario": "graph diamond: reused graph",
+				"results": [
+					{
+						"name": "local graph",
+						"meanUs": 3.239017012902366,
+						"p50Us": 2.521999999999025,
+						"rmePercent": 1.8825606262706591,
+						"samples": 154471
+					},
+					{
+						"name": "graph 3.0.0",
+						"meanUs": 4.999321245025254,
+						"p50Us": 3.937000000178159,
+						"rmePercent": 3.800100440434548,
+						"samples": 100014
+					}
+				]
+			},
+			{
+				"scenario": "graph diamond: build and execute",
+				"results": [
+					{
+						"name": "local graph",
+						"meanUs": 8.886994365746633,
+						"p50Us": 7.827999999790336,
+						"rmePercent": 1.4347933519491,
+						"samples": 56263
+					},
+					{
+						"name": "graph 3.0.0",
+						"meanUs": 8.91486544118905,
+						"p50Us": 7.747999999992317,
+						"rmePercent": 1.4290085550014753,
+						"samples": 56087
+					}
+				]
+			},
+			{
+				"scenario": "graph 32-leaf fanout: reused graph",
+				"results": [
+					{
+						"name": "local graph",
+						"meanUs": 23.883215848301887,
+						"p50Us": 20.904999999856955,
+						"rmePercent": 1.4011149507527223,
+						"samples": 20936
+					},
+					{
+						"name": "graph 3.0.0",
+						"meanUs": 39.87433716107857,
+						"p50Us": 33.77049999994597,
+						"rmePercent": 1.8890352634232597,
+						"samples": 12540
+					}
+				]
+			},
+			{
+				"scenario": "128 ordered pull items / concurrency 4 / immediate",
+				"results": [
+					{
+						"name": "pluxel mapConcurrent",
+						"meanUs": 276.1421507454441,
+						"p50Us": 238.47399999999652,
+						"rmePercent": 2.815648779535143,
+						"samples": 1811
+					},
+					{
+						"name": "p-map pMapIterable",
+						"meanUs": 259.909596673596,
+						"p50Us": 211.36249999995016,
+						"rmePercent": 3.2928502058091405,
+						"samples": 1924
+					}
+				]
+			},
+			{
+				"scenario": "128 ordered pull items / concurrency 4 / setImmediate",
+				"results": [
+					{
+						"name": "pluxel mapConcurrent",
+						"meanUs": 604.4112367149767,
+						"p50Us": 525.8620000000747,
+						"rmePercent": 3.7050945217923315,
+						"samples": 828
+					},
+					{
+						"name": "p-map pMapIterable",
+						"meanUs": 427.36295384615534,
+						"p50Us": 366.6364999999132,
+						"rmePercent": 3.446628115489542,
+						"samples": 1170
+					}
+				]
+			},
+			{
+				"scenario": "128 ordered pull items / sequential / immediate",
+				"results": [
+					{
+						"name": "pluxel mapConcurrent (1)",
+						"meanUs": 351.14379283707484,
+						"p50Us": 306.22650000009344,
+						"rmePercent": 2.9914776491251334,
+						"samples": 1424
+					},
+					{
+						"name": "p-map pMapIterable (1)",
+						"meanUs": 254.9796768603461,
+						"p50Us": 224.54399999992347,
+						"rmePercent": 2.462061312681957,
+						"samples": 1962
+					},
+					{
+						"name": "lfi mapAsync (sequential)",
+						"meanUs": 164.05777821522486,
+						"p50Us": 141.42600000013772,
+						"rmePercent": 2.49360360893865,
+						"samples": 3048
+					}
+				]
+			}
+		]
+	]
+}

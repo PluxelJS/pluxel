@@ -1,67 +1,129 @@
+import { validRange } from 'semver'
+import type { PluginDependencyMode } from '../../compiler/semantics'
 import type { WorkspacePackageJson } from '../../workspace/package-json'
+import type { ManifestIssue } from '../manifest-issues'
 import type { RuleContext } from './types'
 
-/** Build validates author-owned dependency roles and updates only compiled publication facts. */
-export function pluginDependencyRule(pkg: WorkspacePackageJson, context: RuleContext) {
-	validatePluginDependencies(pkg, context)
-	const manifestUpdate = syncPluginPackages(pkg, context.pluginUsages)
-	return manifestUpdate
-		? [
-				`pluxel.pluginPackages updated (${Object.entries(manifestUpdate)
-					.map(([name, mode]) => `${name}=${mode}`)
-					.join(', ')})`,
-			]
-		: undefined
+/** Build checks dependency roles and reports any drift from the compiled publication facts. */
+export function pluginDependencyRule(pkg: WorkspacePackageJson, context: RuleContext): string[] {
+	const issues = pluginDependencyIssues(pkg, context.pluginUsages)
+	if (issues.length > 0)
+		throw new Error(
+			`[pluxel:build] Invalid Plugin dependency declarations in ${context.packageJsonPath}:\n${issues.map(({ message }) => message).join('\n')}\nRun pluxel lint --fix in the Plugin package.`,
+		)
+	return pluginPublicationDependencyIssues(pkg, context.pluginUsages).map(
+		({ message }) => `${message} Run pluxel lint --fix before packaging.`,
+	)
 }
 
-function validatePluginDependencies(pkg: WorkspacePackageJson, context: RuleContext): void {
-	const failures: string[] = []
-	for (const [name, mode] of context.pluginUsages) {
+function publishableRange(value: unknown): value is string {
+	if (typeof value !== 'string' || !value.trim()) return false
+	if (/^catalog:[\w.-]*$/.test(value)) return true
+	if (value.startsWith('workspace:')) {
+		const range = value.slice('workspace:'.length)
+		return range === '^' || range === '~' || Boolean(range && validRange(range))
+	}
+	return Boolean(validRange(value))
+}
+
+export function pluginDependencyIssues(
+	pkg: WorkspacePackageJson,
+	usages: ReadonlyMap<string, PluginDependencyMode>,
+	control = false,
+): ManifestIssue[] {
+	const issues: ManifestIssue[] = []
+	for (const field of [
+		'peerDependencies',
+		'dependencies',
+		'optionalDependencies',
+		'devDependencies',
+		'peerDependenciesMeta',
+	] as const) {
+		if (pkg[field] !== undefined && !isRecord(pkg[field]))
+			issues.push({ message: `${field}: expected an object in package.json` })
+	}
+	if (issues.length > 0) return issues
+	const roles = new Map(usages)
+	if (control) roles.set('@pluxel/core', 'required')
+	for (const [name, mode] of roles) {
 		const peer = pkg.peerDependencies?.[name]
-		if (typeof peer !== 'string' || !peer.trim()) {
-			failures.push(
-				`peerDependencies.${name}: expected a declared Plugin peer, actual ${String(peer ?? '<missing>')}`,
+		if (typeof peer === 'string' && /^(?:link|file):/.test(peer)) {
+			issues.push({
+				message: `peerDependencies.${name}: ${peer} is a local install. Declare a compatible peer range explicitly.`,
+			})
+		} else if (typeof peer !== 'string' || !peer.trim()) {
+			// A declared runtime range takes precedence over a development install (often a link).
+			const runtimeRanges = new Set(
+				[pkg.dependencies?.[name], pkg.optionalDependencies?.[name]].filter((v) => v !== undefined),
 			)
+			const range = runtimeRanges.size > 0 ? [...runtimeRanges][0] : pkg.devDependencies?.[name]
+			const reusable = runtimeRanges.size <= 1 && publishableRange(range)
+			issues.push({
+				message: `peerDependencies.${name}: expected a declared ${name === '@pluxel/core' ? 'Core' : 'Plugin'} peer, actual ${String(peer ?? '<missing>')}. ${reusable ? `Use ${range}.` : 'Declare a compatible peer range explicitly.'}`,
+				...(reusable && { edit: { path: ['peerDependencies', name], value: range } }),
+			})
+		}
+		const install = pkg.optionalDependencies?.[name] ?? pkg.dependencies?.[name]
+		if (
+			mode === 'optional' &&
+			typeof install === 'string' &&
+			pkg.devDependencies?.[name] === undefined
+		) {
+			issues.push({
+				message: `devDependencies.${name}: keep ${install} available for authoring after moving the optional provider to peers`,
+				edit: { path: ['devDependencies', name], value: install },
+			})
 		}
 		for (const field of ['dependencies', 'optionalDependencies'] as const) {
 			const value = pkg[field]?.[name]
 			if (value !== undefined)
-				failures.push(
-					`${field}.${name}: expected absent for a shared Plugin dependency, actual ${value}`,
-				)
+				issues.push({
+					message: `${field}.${name}: expected absent for a shared Plugin dependency, actual ${value}`,
+					edit: { path: [field, name] },
+				})
 		}
-		const optional = pkg.peerDependenciesMeta?.[name]?.optional === true
-		if (optional !== (mode === 'optional')) {
-			failures.push(
-				`peerDependenciesMeta.${name}.optional: expected ${mode === 'optional'}, actual ${optional}`,
-			)
+		const metadata = pkg.peerDependenciesMeta?.[name]
+		if (metadata !== undefined && !isRecord(metadata)) {
+			issues.push({ message: `peerDependenciesMeta.${name}: expected an object` })
+			continue
+		}
+		const optional = metadata?.optional
+		if (mode === 'optional' ? optional !== true : optional !== undefined && optional !== false) {
+			const path = ['peerDependenciesMeta', name]
+			const removeEntry = mode === 'required' && metadata && Object.keys(metadata).length === 1
+			issues.push({
+				message: `peerDependenciesMeta.${name}.optional: expected ${mode === 'optional'}, actual ${String(optional ?? false)}`,
+				edit: {
+					path: removeEntry ? path : [...path, 'optional'],
+					...(mode === 'optional' && { value: true }),
+				},
+			})
 		}
 	}
-	if (failures.length > 0)
-		throw new Error(
-			`[pluxel:build] Invalid Plugin dependency declarations in ${context.packageJsonPath}:\n${failures.join('\n')}\nEdit the author-maintained package.json fields, then rerun pluxel build.`,
-		)
+	return issues
 }
 
-function syncPluginPackages(
+export function pluginPublicationDependencyIssues(
 	pkg: WorkspacePackageJson,
-	facts: RuleContext['pluginUsages'],
-): Record<string, 'required' | 'optional'> | undefined {
-	const next = Object.fromEntries(
-		[...facts.entries()].sort(([a], [b]) => a.localeCompare(b)),
-	) as Record<string, 'required' | 'optional'>
-	const manifest = isRecord(pkg.pluxel) ? (pkg.pluxel as Record<string, unknown>) : {}
-	const previous = isRecord(manifest.pluginPackages)
-		? (manifest.pluginPackages as Record<string, unknown>)
-		: {}
-	if (recordsEqual(previous, next)) return undefined
-
-	const updated = { ...manifest }
-	if (Object.keys(next).length === 0) delete updated.pluginPackages
-	else updated.pluginPackages = next
-	if (Object.keys(updated).length === 0) delete pkg.pluxel
-	else pkg.pluxel = updated
-	return next
+	facts: ReadonlyMap<string, PluginDependencyMode>,
+): ManifestIssue[] {
+	const next = Object.fromEntries([...facts.entries()].sort(([a], [b]) => a.localeCompare(b)))
+	const manifest = isRecord(pkg.pluxel) ? pkg.pluxel : undefined
+	const previous = manifest?.pluginPackages
+	if (facts.size === 0 && previous === undefined) return []
+	if (isRecord(previous) && recordsEqual(previous, next)) return []
+	if (pkg.pluxel !== undefined && !manifest) return [{ message: 'pluxel: expected an object.' }]
+	const path = ['pluxel', 'pluginPackages']
+	return [
+		{
+			message:
+				'pluxel.pluginPackages: reconcile the published Plugin dependency roles with source declarations.',
+			edit:
+				facts.size > 0
+					? { path, value: next }
+					: { path: Object.keys(manifest ?? {}).length === 1 ? ['pluxel'] : path },
+		},
+	]
 }
 
 function recordsEqual(left: Record<string, unknown>, right: Record<string, unknown>): boolean {

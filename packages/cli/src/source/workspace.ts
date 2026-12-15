@@ -33,8 +33,10 @@ export interface SourcePackageManifest {
 	devDependencies?: Record<string, string>
 	optionalDependencies?: Record<string, string>
 	peerDependencies?: Record<string, string>
+	peerDependenciesMeta?: Record<string, { optional?: boolean }>
 	pluxel?: {
 		sourceBuild?: boolean
+		sourceBuildTask?: string
 		[key: string]: unknown
 	}
 }
@@ -97,11 +99,15 @@ export function collectManifestDependencyNames(
 	const groups = [
 		manifest.dependencies,
 		manifest.optionalDependencies,
-		manifest.peerDependencies,
 		options.includeDev ? manifest.devDependencies : undefined,
 	]
 	for (const group of groups) {
 		for (const name of Object.keys(group ?? {})) names.add(name)
+	}
+	// An optional peer joins the source closure only when a real dependency in
+	// the consumer graph provides it. Presence in the scanned checkout is insufficient.
+	for (const name of Object.keys(manifest.peerDependencies ?? {})) {
+		if (manifest.peerDependenciesMeta?.[name]?.optional !== true) names.add(name)
 	}
 	return names
 }
@@ -160,14 +166,22 @@ async function findWorkspaceManifestPaths(root: string, patterns: string[]) {
 		.map((pattern) => pattern.slice(1))
 	if (positives.length === 0) return []
 	const include = picomatch(positives, { dot: true })
-	const bases = positives.map((pattern) => normalizeRelative(picomatch.scan(pattern).base))
+	// A path like packages/* can never match a file below packages/name. Globstars
+	// and compound patterns can span segments, so leave their depth to picomatch.
+	const branches = positives.map((pattern) => ({
+		base: normalizeRelative(picomatch.scan(pattern).base),
+		depth:
+			!pattern.includes('**') && /^[\w@./?*-]+$/.test(pattern)
+				? pattern.split('/').length
+				: Infinity,
+	}))
 	const exclude = negatives.length > 0 ? picomatch(negatives, { dot: true }) : undefined
 	const found: string[] = []
-	const pending = [root]
+	const pending = [{ path: root, depth: 0 }]
 	let scanned = 0
 
 	while (pending.length > 0) {
-		const current = pending.pop()!
+		const { path: current, depth } = pending.pop()!
 		scanned++
 		if (scanned > MAX_SCANNED_DIRECTORIES) {
 			throw new Error(
@@ -177,19 +191,24 @@ async function findWorkspaceManifestPaths(root: string, patterns: string[]) {
 		const entries = await readdir(current, { withFileTypes: true })
 		for (const entry of entries) {
 			if (entry.isDirectory()) {
-				if (IGNORED_DIRECTORY_NAMES.has(entry.name)) continue
+				if (
+					IGNORED_DIRECTORY_NAMES.has(entry.name) ||
+					resolve(current, entry.name) === resolve(root, '.ci/pluxel')
+				)
+					continue
 				const child = resolve(current, entry.name)
 				const directory = normalizeRelative(relative(root, child))
 				if (
-					bases.some(
-						(base) =>
-							!base ||
-							base === directory ||
-							base.startsWith(`${directory}/`) ||
-							directory.startsWith(`${base}/`),
+					branches.some(
+						({ base, depth: limit }) =>
+							depth < limit &&
+							(!base ||
+								base === directory ||
+								base.startsWith(`${directory}/`) ||
+								directory.startsWith(`${base}/`)),
 					)
 				) {
-					pending.push(child)
+					pending.push({ path: child, depth: depth + 1 })
 				}
 				continue
 			}

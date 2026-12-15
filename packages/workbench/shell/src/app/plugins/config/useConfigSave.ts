@@ -1,21 +1,19 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { type PluginNodeAddress } from '@pluxel/core'
 import {
+	type ConfigResult,
 	type ConfigValidationErrors,
 	type ConfigResultOk,
 } from '@pluxel/services/management/client'
 
-import { type RuntimeManagementClient } from '../../../runtime'
 import { notifyAndRecord } from '../../notifications/notifyBridge'
-import { refreshPluginReadModels } from '../pluginReadModels'
-import { commitPluginConfig, refreshPluginConfig } from './usePluginConfig'
-
-type ConfigSaveResult = Awaited<ReturnType<RuntimeManagementClient['config']['patch']>>
+import { isCurrentConfigWrite, writePluginConfig } from './usePluginConfig'
 
 type ConfigSaveVariables = {
-	request: () => Promise<ConfigSaveResult>
+	request: () => Promise<ConfigResult>
 	onValidation: (errors: ConfigValidationErrors) => void
 	onSaved: (result: ConfigResultOk) => void
+	onConflict: () => void
 	sectionCount: number
 	all: boolean
 }
@@ -26,16 +24,12 @@ export function useConfigSave({ owner }: { owner: PluginNodeAddress }) {
 
 	return useMutation({
 		retry: false,
-		mutationFn: ({ request }: ConfigSaveVariables) => request(),
-		onSuccess: async (result, { onValidation, onSaved, sectionCount, all }) => {
+		mutationFn: ({ request }: ConfigSaveVariables) =>
+			writePluginConfig(queryClient, owner, request),
+		onSuccess: (result, { onValidation, onSaved, onConflict, sectionCount, all }) => {
 			if (result.ok === false) {
 				if (result.code === 'validation_failed') onValidation(result.errors)
-				if (result.state === 'unknown' || result.code === 'revision_conflict') {
-					await Promise.allSettled([
-						refreshPluginConfig(queryClient, owner),
-						refreshPluginReadModels(queryClient),
-					])
-				}
+				if (result.code === 'revision_conflict') onConflict()
 				notifyAndRecord({
 					title: all ? '全部保存失败' : '提交失败',
 					message: result.message ?? result.code ?? '未知错误',
@@ -44,10 +38,7 @@ export function useConfigSave({ owner }: { owner: PluginNodeAddress }) {
 				return
 			}
 
-			commitPluginConfig(queryClient, owner, result)
-			onSaved(result)
-			// A failed read-model refresh must not turn an acknowledged write into a save failure.
-			await Promise.allSettled([refreshPluginReadModels(queryClient)])
+			if (isCurrentConfigWrite(queryClient, owner, result)) onSaved(result)
 			const retention =
 				result.persistence.status === 'confirmed' ? result.persistence.retention : undefined
 			const persistenceMessage =
@@ -79,11 +70,7 @@ export function useConfigSave({ owner }: { owner: PluginNodeAddress }) {
 				color: result.application === 'saved-not-applied' || shadowed ? 'yellow' : 'green',
 			})
 		},
-		onError: async (cause, { all }) => {
-			await Promise.allSettled([
-				refreshPluginConfig(queryClient, owner),
-				refreshPluginReadModels(queryClient),
-			])
+		onError: (cause, { all }) => {
 			notifyAndRecord({
 				title: all ? '全部保存失败' : '提交失败',
 				message: cause instanceof Error ? cause.message : '无法连接运行时',

@@ -66,6 +66,7 @@ export interface ControlInterface {
 
 export interface ControlInspector extends Disposable {
 	inspectConfig(options: { declaration: string; exportName: string }): ControlConfigInspection
+	/** Return the declarations matching the query so the catalog can compare them with its member index. */
 	inspect(options: {
 		declaration: string
 		instanceExport: string
@@ -312,8 +313,6 @@ function inspectInstance(
 			...(doc && { documentation: doc }),
 		})
 	}
-	if (selected !== undefined && members.length === 0)
-		throw new RangeError(`No public control member named ${JSON.stringify(selected)}`)
 	const owner =
 		instance
 			.getSymbol()

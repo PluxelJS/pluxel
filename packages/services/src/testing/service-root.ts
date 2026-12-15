@@ -21,7 +21,10 @@ export async function createServiceTestApplication(
 				'policy',
 				'config',
 				'pluginNodes',
-				'vaultBindings',
+				'document',
+				'vaultInventory',
+				'plugins',
+				'env',
 				'services',
 				'management',
 				'workbench',
@@ -40,7 +43,7 @@ export async function createServiceTestApplication(
 	if (selectedServices === undefined) {
 		const [{ elysia }, { commands }, { nodeModules }, { workers }] = await Promise.all([
 			import('../elysia'),
-			import('../commands'),
+			import('@pluxel/commands/pluxel'),
 			import('../node'),
 			import('../workers'),
 		])
@@ -50,7 +53,7 @@ export async function createServiceTestApplication(
 	if (withManagement) {
 		const [{ managementAccess }, { management }] = await Promise.all([
 			import('../management/access'),
-			import('../management/service'),
+			import('../management/index'),
 		])
 		services.push(managementAccess(), management({ workbench: withWorkbench }))
 	}
@@ -100,13 +103,18 @@ export async function createServiceTestApplication(
 		}),
 	)
 	return createHost({
-		plugins: [],
+		plugins: options.plugins,
+		env: options.env,
 		services,
 		name: options.name ?? 'test',
-		coreConfig: options.coreConfig,
+		coreConfig: {
+			...options.coreConfig,
+			vault: options.coreConfig?.vault ?? { backend: 'encrypted' },
+		},
 		policy: options.policy,
 		config: options.config,
+		document: options.document,
+		vaultInventory: options.vaultInventory,
 		pluginNodes: options.pluginNodes,
-		vaultBindings: options.vaultBindings,
 	})
 }

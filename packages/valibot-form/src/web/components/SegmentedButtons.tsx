@@ -1,5 +1,5 @@
 import { SegmentedControl, Stack, Text } from '@mantine/core'
-import { type ReactNode, useMemo } from 'react'
+import { type ReactElement, type ReactNode, useMemo } from 'react'
 
 export type SegmentedButtonOption = {
 	value: string
@@ -48,7 +48,7 @@ export function SegmentedButtons({
 	disabled = false,
 	fullWidth = false,
 	size = 'sm',
-}: SegmentedButtonsProps) {
+}: SegmentedButtonsProps): ReactElement | null {
 	const options = useMemo(
 		() =>
 			data.map(normalizeOption).map((option) => ({

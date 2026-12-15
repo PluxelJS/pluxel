@@ -1,12 +1,26 @@
 import { expect, it } from 'vitest'
 import {
 	parseControlCatalog,
+	parsePluginControlManifest,
 	parsePluginControlDependencies,
 	parsePluginControlDependencyFacts,
 	renderControlCatalog,
 	type PluginControlManifest,
 } from '../../src/internal/control-manifest'
 import { pluginDefinitionIndexKey } from '../../src/plugins/runtime/identity'
+
+it('identifies Host-bound control material that must be rebuilt', () => {
+	expect(() =>
+		parsePluginControlManifest({
+			format: 3,
+			compiler: 'previous',
+			snapshot: '',
+			definitions: [],
+			services: [],
+			files: [],
+		}),
+	).toThrow(/control manifest format 3.*Expected 4.*rebuild/)
+})
 
 it('binds complete dependency declarations to the listed definitions and preserves unavailable facts', () => {
 	const entry = { kind: 'package-root', packageName: 'orders' } as const
@@ -54,7 +68,7 @@ it('binds complete dependency declarations to the listed definitions and preserv
 		expect(() => parse(invalid)).toThrow(/Plugin/i)
 })
 
-it('preserves searchable row order, distinguishes old member indexes, and binds canonical identities', () => {
+it('preserves explicit row order and checks full plugin and service coverage against the manifest', () => {
 	const definitions = ['first', 'second'].map<PluginControlManifest['definitions'][number]>(
 		(packageName) => ({
 			definition: { entry: { kind: 'package-root', packageName }, exportName: 'Counter' },
@@ -100,13 +114,7 @@ it('preserves searchable row order, distinguishes old member indexes, and binds 
 	const text = renderControlCatalog([service, second, first])
 	expect(text.trimEnd().split('\n')).toHaveLength(5)
 	expect(parseControlCatalog(text, manifest)).toEqual([service, second, first])
-	const { kind: _first, ...legacyFirst } = first
-	const { kind: _second, ...legacySecond } = second
-	expect(parseControlCatalog(JSON.stringify([legacySecond, legacyFirst]), manifest)).toEqual([
-		second,
-		first,
-		service,
-	])
+	const { kind: _kind, ...withoutKind } = second
 	expect(parseControlCatalog(undefined, manifest)).toEqual([
 		first,
 		{
@@ -117,7 +125,14 @@ it('preserves searchable row order, distinguishes old member indexes, and binds 
 		},
 		service,
 	])
-	expect(parseControlCatalog('[]', { ...manifest, definitions: [] })).toEqual([service])
+	expect(() => parseControlCatalog('[]', { ...manifest, definitions: [] })).toThrow(/cover/i)
+	expect(parseControlCatalog('[]', { definitions: [], services: [] })).toEqual([])
+	expect(() =>
+		parseControlCatalog(JSON.stringify([withoutKind]), {
+			definitions: [definitions[1]!],
+			services: [],
+		}),
+	).toThrow(/kind/i)
 	for (const rows of [
 		[first, second],
 		[first, first, service],
@@ -128,8 +143,7 @@ it('preserves searchable row order, distinguishes old member indexes, and binds 
 		[first, { ...second, members: [1] }, service],
 		[first, second, { ...service, access: 'all' }],
 		[first, second, { ...service, hasConfig: false }],
-		[first, legacySecond, service],
-		[legacyFirst],
+		[first, withoutKind, service],
 	])
 		expect(() => parseControlCatalog(JSON.stringify(rows), manifest)).toThrow(/control catalog/i)
 })

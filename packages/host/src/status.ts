@@ -6,20 +6,21 @@ import {
 	type PluginDefinitionAddress,
 	type PluginNodeAddress,
 } from '@pluxel/core'
-import type { HostPluginGraphCommittedView } from './coordinator'
+import type {
+	HostPluginGraphCommittedState,
+	HostPluginGraphCommittedView,
+	HostPluginGraphExclusiveSession,
+} from './coordinator'
 import { readHostRecentUpdates } from './recent-update'
 import { requirePluginHostCoordinator } from './install'
-import { readHostPluginLifecycleIssues } from './diagnostics'
-import type { HostStateSnapshot } from './policy'
-import { hostStateReadIndex } from './state-helpers'
-import type { PluginCatalogSnapshot } from './catalog'
+import { readHostPluginLifecycleIssues, type HostPluginLifecycleDiagnostic } from './diagnostics'
+import { indexHostGraphPolicy } from './state-helpers'
 import {
+	canonicalDefaultNode,
 	pluginReconciliationIssueKey,
 	type PluginActivationReason,
 	type PluginReconciliationIssue,
 	type PluginSessionIntent,
-	type HostPluginDesiredControl,
-	type HostPluginSessionEntry,
 } from './reconcile'
 import {
 	clonePluginRecentUpdateSnapshot,
@@ -30,23 +31,9 @@ import {
 } from './execution'
 export type HostPluginAvailability = 'available' | 'unavailable'
 export type HostPluginReconciliationCode =
-	| 'consumer_unavailable'
-	| 'requirement_removed'
-	| 'provider_unavailable'
-	| 'provider_incompatible'
-	| 'fork_not_allowed'
-	| 'fork_default_forbidden'
-	| 'provider_default_requires_abstract'
-	| 'explicit_binding_invalid'
-	| 'missing_required_provider'
+	| PluginReconciliationIssue['kind']
+	| HostPluginLifecycleDiagnostic['kind']
 	| 'definition_unavailable'
-	| 'resolve-failed'
-	| 'config-failed'
-	| 'start-failed'
-	| 'dependency-blocked'
-	| 'drain-failed'
-	| 'attachment-setup-failed'
-	| 'attachment-cleanup-failed'
 	| 'control_analysis_failed'
 	| 'control_source_changed'
 export type HostPluginStatusIssue = Readonly<{
@@ -88,22 +75,17 @@ export interface PluginRecentUpdateRead {
 	resolveRecentUpdate(address: PluginNodeAddress): PluginRecentUpdateSnapshot | null
 }
 
-/** @internal Native identity and control facts, without display diagnostics or recent updates. */
-export type HostPluginControlProjectionView = Readonly<{
-	catalog: PluginCatalogSnapshot
-	declaredNodes?: ReadonlyMap<string, PluginNodeAddress>
-	state: HostStateSnapshot
-	sessionIntents: ReadonlyMap<string, HostPluginSessionEntry>
-	desiredControl: ReadonlyMap<string, HostPluginDesiredControl>
-	coreNodes: readonly PluginNodeAddress[]
-	runningNodeKeys: ReadonlySet<string>
-}>
+type HostPluginCatalogView = Pick<
+	HostPluginGraphCommittedState,
+	'catalog' | 'declaredNodes' | 'graphPolicy' | 'sessionIntents' | 'desiredControl' | 'applied'
+>
 
-/** @internal Fixed inputs shared by status and dependency-graph projection. */
-export type HostPluginStatusProjectionView = HostPluginControlProjectionView &
+/** @internal Inputs shared by status and dependency-graph projection within one read. */
+export type HostPluginStatusProjectionView = HostPluginCatalogView &
 	Readonly<{
 		reconciliation: readonly PluginReconciliationIssue[]
-		lifecycleIssues?: readonly import('./diagnostics').HostPluginLifecycleDiagnostic[]
+		isRunning: HostPluginGraphCommittedView['isRunning']
+		lifecycleIssues?: readonly HostPluginLifecycleDiagnostic[]
 		recentUpdate: PluginRecentUpdateRead | undefined
 	}>
 
@@ -112,8 +94,8 @@ function createHostPluginStatusProjectionFromView(
 	targetKeys?: ReadonlySet<string>,
 ) {
 	const catalog = view.catalog
-	const state = view.state
-	const stateIndex = hostStateReadIndex(state)
+	const state = view.graphPolicy.snapshot
+	const stateIndex = indexHostGraphPolicy(state)
 	const issuesByNode = new Map<string, HostPluginStatusIssue[]>()
 	for (const issue of view.reconciliation) {
 		const addresses: PluginNodeAddress[] = []
@@ -146,7 +128,7 @@ function createHostPluginStatusProjectionFromView(
 			Object.freeze({
 				id: issue.attachment
 					? JSON.stringify([key, issue.kind, issue.partPath ?? [], issue.attachment.site])
-					: `lifecycle:${key}:${issue.kind}`,
+					: JSON.stringify([key, issue.kind, issue.message]),
 				code: issue.kind,
 				message: issue.message,
 			}),
@@ -155,15 +137,12 @@ function createHostPluginStatusProjectionFromView(
 	}
 	return {
 		catalog,
-		state,
+		graphPolicy: view.graphPolicy,
 		stateIndex,
-		issuesByNode: new Map(
-			[...issuesByNode].map(([key, issues]) => [key, Object.freeze(issues)] as const),
-		),
-		runningNodeKeys: view.runningNodeKeys,
+		issuesByNode,
+		isRunning: view.isRunning,
 		sessionIntents: view.sessionIntents,
 		desiredControl: view.desiredControl,
-		coreNodes: view.coreNodes,
 		recentUpdate: view.recentUpdate,
 	}
 }
@@ -215,7 +194,7 @@ function projectHostPluginStatus(
 	const recentUpdate = projection.recentUpdate?.resolveRecentUpdate(entry.address) ?? null
 	return {
 		...entry,
-		...projectHostPluginControl(projection, nodeKey),
+		...projectHostPluginControl(projection, nodeKey, projection.isRunning(entry.address)),
 		availability: available ? 'available' : 'unavailable',
 		issues: Object.freeze(issues),
 		execution: definition?.provenance.execution ?? UNREPORTED_PLUGIN_EXECUTION,
@@ -230,19 +209,17 @@ function projectHostPluginStatus(
 }
 
 function projectHostPluginControl(
-	view: Pick<
-		HostPluginControlProjectionView,
-		'state' | 'sessionIntents' | 'desiredControl' | 'runningNodeKeys'
-	>,
+	view: Pick<HostPluginCatalogView, 'graphPolicy' | 'sessionIntents' | 'desiredControl'>,
 	nodeKey: string,
+	running: boolean,
 ): HostPluginControlSnapshot {
 	const activationReason = view.desiredControl.get(nodeKey)?.activationReason ?? null
 	return {
-		autoStart: hostStateReadIndex(view.state).autoStartKeys.has(nodeKey),
+		autoStart: indexHostGraphPolicy(view.graphPolicy.snapshot).autoStartKeys.has(nodeKey),
 		sessionIntent: view.sessionIntents.get(nodeKey)?.intent ?? 'inherit',
 		desiredState: activationReason === null ? 'stopped' : 'running',
 		activationReason,
-		lifecycleState: view.runningNodeKeys.has(nodeKey) ? 'running' : 'stopped',
+		lifecycleState: running ? 'running' : 'stopped',
 	}
 }
 
@@ -251,40 +228,35 @@ export async function readHostPluginStatusOverview(
 	recentUpdate?: PluginRecentUpdateRead,
 ): Promise<HostPluginStatusOverview> {
 	return await requirePluginHostCoordinator(ctx).readCommitted((view) =>
-		projectCommittedOverview(ctx, view, recentUpdate),
+		hostPluginStatusOverviewFromView(committedHostPluginStatusView(ctx, view, recentUpdate)),
 	)
 }
 
 /** Only materialize diagnostics when a desired node failed admission. */
-export function readUnreadyHostStatus(ctx: Context) {
+export function readUnreadyHostStatus(
+	ctx: Context,
+	recoverable: ReadonlySet<string>,
+): Promise<HostPluginStatusOverview | undefined> {
 	return requirePluginHostCoordinator(ctx).readCommitted((view) => {
-		const running = new Set(view.runningNodes.map(pluginNodeIndexKey))
 		for (const [key, node] of view.desiredControl) {
-			if (node.activationReason != null && !running.has(key))
-				return projectCommittedOverview(ctx, view, undefined, running)
+			if (node.activationReason != null && !recoverable.has(key) && !view.isRunning(node.address))
+				return hostPluginStatusOverviewFromView(committedHostPluginStatusView(ctx, view))
 		}
 		return undefined
 	})
 }
 
-function projectCommittedOverview(
+/** Capture lifecycle diagnostics and control facts together for all status readers. */
+export function committedHostPluginStatusView(
 	ctx: Context,
 	view: HostPluginGraphCommittedView,
 	recentUpdate?: PluginRecentUpdateRead,
-	runningNodeKeys = new Set(view.runningNodes.map(pluginNodeIndexKey)),
-) {
-	return hostPluginStatusOverviewFromView({
-		catalog: view.catalog,
-		declaredNodes: view.declaredNodes,
-		state: view.runtimeState.state,
-		reconciliation: view.reconciliation,
+): HostPluginStatusProjectionView {
+	return {
+		...view,
 		lifecycleIssues: readHostPluginLifecycleIssues(ctx),
-		sessionIntents: view.sessionIntents,
-		desiredControl: view.desiredControl,
-		coreNodes: view.coreAdjacency.nodes,
-		runningNodeKeys,
 		recentUpdate: recentUpdate ?? readHostRecentUpdates(ctx),
-	})
+	}
 }
 
 /** Read one known node from one committed view without projecting or sorting the catalog. */
@@ -294,21 +266,7 @@ export async function readHostPluginStatus(
 	recentUpdate?: PluginRecentUpdateRead,
 ): Promise<HostPluginStatusSnapshot | null> {
 	return await requirePluginHostCoordinator(ctx).readCommitted((view) =>
-		hostPluginStatusFromView(
-			{
-				catalog: view.catalog,
-				declaredNodes: view.declaredNodes,
-				state: view.runtimeState.state,
-				reconciliation: view.reconciliation,
-				lifecycleIssues: readHostPluginLifecycleIssues(ctx),
-				sessionIntents: view.sessionIntents,
-				desiredControl: view.desiredControl,
-				coreNodes: view.coreAdjacency.nodes,
-				runningNodeKeys: new Set(view.runningNodes.map(pluginNodeIndexKey)),
-				recentUpdate: recentUpdate ?? readHostRecentUpdates(ctx),
-			},
-			address,
-		),
+		hostPluginStatusFromView(committedHostPluginStatusView(ctx, view, recentUpdate), address),
 	)
 }
 
@@ -330,16 +288,23 @@ export function hostPluginStatusFromView(
 }
 
 /** @internal Read a mutation receipt's control state without presentation inventory or diagnostics. */
-export function hostPluginControlFromView(
-	view: HostPluginControlProjectionView,
+export function readHostPluginControl(
+	session: Pick<HostPluginGraphExclusiveSession, 'state' | 'isRunning'>,
 	address: PluginNodeAddress,
 ): HostPluginControlSnapshot | null {
+	const view = session.state()
 	const entry = hostPluginCatalogEntryFromView(view, address)
-	return entry ? projectHostPluginControl(view, pluginNodeIndexKey(entry.address)) : null
+	return entry
+		? projectHostPluginControl(
+				view,
+				pluginNodeIndexKey(entry.address),
+				session.isRunning(entry.address),
+			)
+		: null
 }
 
 function hostPluginCatalogEntryFromView(
-	view: HostPluginControlProjectionView,
+	view: HostPluginCatalogView,
 	address: PluginNodeAddress,
 ): HostPluginCatalogEntry | null {
 	const selectedAddress = parsePluginNodeAddress(address)
@@ -347,10 +312,9 @@ function hostPluginCatalogEntryFromView(
 	const definition = view.catalog.byDefinition.get(
 		pluginDefinitionIndexKey(selectedAddress.definition),
 	)
-	const stateIndex = hostStateReadIndex(view.state)
+	const stateIndex = indexHostGraphPolicy(view.graphPolicy.snapshot)
 	const declared =
 		!!definition && (selectedAddress.variant === 'default' || stateIndex.forkNodeKeys.has(key))
-	const matches = (candidate: PluginNodeAddress) => pluginNodeIndexKey(candidate) === key
 	if (
 		!declared &&
 		!view.declaredNodes?.has(key) &&
@@ -358,11 +322,8 @@ function hostPluginCatalogEntryFromView(
 		!stateIndex.autoStartKeys.has(key) &&
 		!view.sessionIntents.has(key) &&
 		!view.desiredControl.has(key) &&
-		!view.coreNodes.some(matches) &&
-		!view.state.providerDefaults.some((binding) => matches(binding.provider)) &&
-		!view.state.dependencyOverrides.some(
-			(binding) => matches(binding.consumerAddress) || matches(binding.providerAddress),
-		)
+		!view.applied.nodes.has(key) &&
+		!stateIndex.bindingNodes.has(key)
 	)
 		return null
 	return {
@@ -379,11 +340,9 @@ export function hostPluginStatusOverviewFromView(
 	view: HostPluginStatusProjectionView,
 ): HostPluginStatusOverview {
 	const projection = createHostPluginStatusProjectionFromView(view)
-	const statuses = hostPluginCatalogEntriesFromView(view)
-		.map((entry) => projectHostPluginStatus(entry, projection))
-		.sort((left, right) =>
-			pluginNodeIndexKey(left.address).localeCompare(pluginNodeIndexKey(right.address)),
-		)
+	const statuses = hostPluginCatalogEntriesFromView(view).map((entry) =>
+		projectHostPluginStatus(entry, projection),
+	)
 	let running = 0
 	let autoStart = 0
 	for (const status of statuses) {
@@ -413,13 +372,31 @@ export function hostPluginStatusesFromView(
 	return entries.map((entry) => projectHostPluginStatus(entry, projection))
 }
 
-/** @internal Enumerates node identity and labels without projecting runtime state. */
+/** Capture only the inputs that determine inventory and labels. Never retain runtime diagnostics. */
+export function captureHostPluginCatalogIdentity({
+	catalog,
+	declaredNodes,
+	graphPolicy: { snapshot },
+	sessionIntents,
+	desiredControl,
+	applied: { nodes },
+}: HostPluginCatalogView) {
+	return (next: HostPluginCatalogView): boolean =>
+		next.catalog === catalog &&
+		next.declaredNodes === declaredNodes &&
+		next.graphPolicy.snapshot === snapshot &&
+		next.sessionIntents === sessionIntents &&
+		next.desiredControl === desiredControl &&
+		next.applied.nodes === nodes
+}
+
+/** @internal Enumerate catalog entries in the same order for overview and paginated discovery. */
 export function hostPluginCatalogEntriesFromView(
-	view: HostPluginControlProjectionView,
+	view: HostPluginCatalogView,
 	query: Readonly<{ definition?: PluginDefinitionAddress; packageName?: string }> = {},
 ): HostPluginCatalogEntry[] {
-	const state = view.state
-	const stateIndex = hostStateReadIndex(state)
+	const state = view.graphPolicy.snapshot
+	const stateIndex = indexHostGraphPolicy(state)
 	const entries = new Map<string, HostPluginCatalogEntry>()
 	const definitionKey = query.definition && pluginDefinitionIndexKey(query.definition)
 	const add = (address: PluginNodeAddress, displayName = address.definition.exportName): void => {
@@ -433,7 +410,7 @@ export function hostPluginCatalogEntriesFromView(
 		const key = pluginNodeIndexKey(address)
 		if (entries.has(key)) return
 		entries.set(key, {
-			address,
+			address: parsePluginNodeAddress(address),
 			displayName,
 			rootExportName: address.definition.exportName,
 		})
@@ -442,24 +419,23 @@ export function hostPluginCatalogEntriesFromView(
 	const definitions = definitionKey ? (selected ? [selected] : []) : view.catalog.entries
 	for (const entry of definitions) {
 		const declaration = entry.candidate.declaration
-		add({ definition: declaration.address, variant: 'default' }, declaration.displayName)
-		for (const forkId of stateIndex.forkIdsByDefinition.get(
-			pluginDefinitionIndexKey(declaration.address),
-		) ?? []) {
-			add({ definition: declaration.address, variant: 'fork', forkId }, declaration.displayName)
-		}
+		add(canonicalDefaultNode(declaration.address), declaration.displayName)
 	}
-	for (const address of state.forks) add(address)
+	for (const address of state.forks) {
+		add(
+			address,
+			view.catalog.declarations.get(pluginDefinitionIndexKey(address.definition))?.displayName,
+		)
+	}
 	for (const address of view.declaredNodes?.values() ?? []) add(address)
 	for (const address of state.autoStart) add(address)
 	for (const entry of view.sessionIntents.values()) add(entry.address)
 	for (const entry of view.desiredControl.values()) add(entry.address)
-	for (const address of view.coreNodes) add(address)
-	for (const binding of state.providerDefaults) add(binding.provider)
-	for (const binding of state.dependencyOverrides) {
-		add(binding.consumerAddress)
-		add(binding.providerAddress)
-	}
+	for (const { address } of view.applied.nodes.values()) add(address)
+	for (const address of stateIndex.bindingNodes.values()) add(address)
 
-	return [...entries.values()]
+	// Keys are fixed-width lowercase hex index keys, so code-point order matches comparePluginNodeAddress.
+	return [...entries.keys()]
+		.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
+		.map((key) => entries.get(key)!)
 }

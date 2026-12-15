@@ -31,7 +31,6 @@ export type HostSourceCandidate<T extends ApplicationSources> = Readonly<{
 	files: Set<string>
 	sourceFiles: Set<string>
 	sourceFilesByPlugin: ReadonlyMap<PluginConstructor, readonly string[]>
-	sourceModules: Set<string>
 	/** Switches source admission before draining the previous watcher. Idempotent. */
 	accept(): Promise<void>
 	/** Releases only candidate-owned discovery. Does not undo an accepted catalog. */
@@ -132,7 +131,6 @@ export function createHostSourceEvaluator(options: {
 				// Changes before the snapshot are already represented by it.
 				if (owned) slot.buffered.clear()
 				const sourceFiles = new Set(entries)
-				const sourceModules = new Set<string>()
 				const files = new Set(input.entryFiles)
 				const plugins = [...input.application.plugins]
 				const seen = new Set(plugins)
@@ -154,10 +152,7 @@ export function createHostSourceEvaluator(options: {
 							plugins.push(plugin)
 						}
 					}
-					for (const file of collectHostImportFiles(options.server, path)) {
-						files.add(file)
-						sourceModules.add(file)
-					}
+					for (const file of collectHostImportFiles(options.server, path)) files.add(file)
 				}
 				if (closed || slot.state === 'closed')
 					throw new Error('[host-vite] source evaluation closed')
@@ -167,7 +162,6 @@ export function createHostSourceEvaluator(options: {
 					files,
 					sourceFiles,
 					sourceFilesByPlugin,
-					sourceModules,
 					async accept() {
 						if (settled) return
 						settled = true

@@ -34,7 +34,7 @@ export function listBundledTemplates(
 export function parseTemplateSource(input: string, options: { cwd?: string } = {}): TemplateSource {
 	const value = input.trim()
 	if (!value) {
-		throw scaffoldError('TEMPLATE_NOT_FOUND', 'Template source is empty.')
+		throw scaffoldError('template_not_found', 'Template source is empty.')
 	}
 
 	if (value.startsWith('file:')) {
@@ -42,7 +42,7 @@ export function parseTemplateSource(input: string, options: { cwd?: string } = {
 		try {
 			path = fileURLToPath(value)
 		} catch (error) {
-			throw scaffoldError('TEMPLATE_NOT_FOUND', `Invalid local template URL: ${value}`, error)
+			throw scaffoldError('template_not_found', `Invalid local template URL: ${value}`, error)
 		}
 		return { kind: 'local', path: resolve(path) }
 	}
@@ -62,7 +62,7 @@ export function parseTemplateSource(input: string, options: { cwd?: string } = {
 	}
 	if (value.includes('/') || value.includes('\\') || value.includes(':')) {
 		throw scaffoldError(
-			'TEMPLATE_NOT_FOUND',
+			'template_not_found',
 			`Unsupported template source: ${value}. Use a bundled name, ./local/path, an absolute path, or file: URL.`,
 		)
 	}
@@ -83,17 +83,17 @@ export async function acquireTemplate(
 			source.kind === 'bundled' && available.length > 0
 				? ` Available bundled templates: ${available.join(', ')}.`
 				: ''
-		throw scaffoldError('TEMPLATE_NOT_FOUND', `Template not found: ${root}.${hint}`)
+		throw scaffoldError('template_not_found', `Template not found: ${root}.${hint}`)
 	}
 
 	let stats: fs.Stats
 	try {
 		stats = fileSystem.lstatSync(root)
 	} catch (error) {
-		throw scaffoldError('TEMPLATE_NOT_FOUND', `Cannot inspect template: ${root}`, error)
+		throw scaffoldError('template_not_found', `Cannot inspect template: ${root}`, error)
 	}
 	if (stats.isSymbolicLink() || !stats.isDirectory()) {
-		throw scaffoldError('TEMPLATE_CONTRACT_INVALID', `Template root must be a directory: ${root}`)
+		throw scaffoldError('template_contract_invalid', `Template root must be a directory: ${root}`)
 	}
 
 	return {

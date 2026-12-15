@@ -17,7 +17,7 @@ describe('TodoPlugin', () => {
 		expect(todos.add('Build a Plugin')).toMatchObject({ ok: true })
 		expect(todos.add('This exceeds the configured limit')).toEqual({
 			ok: false,
-			reason: 'limit-reached',
+			reason: 'limit_reached',
 		})
 		expect(todos.setCompleted('todo-1', true)?.completed).toBe(true)
 		expect(todos.snapshot()).toMatchObject({ maxItems: 2, auditEnabled: true })
@@ -56,22 +56,26 @@ describe('TodoPlugin', () => {
 	it('rejects corrupted restored rows before exposing Todo methods', async () => {
 		await using host = await createTestHost({ services: [] })
 		const todos = await host.start(TodoPlugin.nodeAddress())
-		const state = todos.ctx.tinybase
-		const store = await state.open()
-		store.setCell('todos', 'todo-1', 'completed', 'invalid')
+		const state = todos.ctx.state
+		const store = await state.open<unknown>({})
+		store.setState(() => ({
+			nextId: 2,
+			items: [{ id: 'todo-1', title: 'Read', completed: 'invalid' }],
+		}))
 		await state.flush()
 		await host.stop(TodoPlugin.nodeAddress())
 		const failure = await host.commitExpectFail((change) => change.start(TodoPlugin.nodeAddress()))
 		expect(failure.lifecycleReport.issues).toContainEqual(
-			expect.objectContaining({ kind: 'start-failed' }),
+			expect.objectContaining({ kind: 'start_failed' }),
 		)
 	})
 
 	it('does not replace a valid empty snapshot with its initial seed', async () => {
 		await using host = await createTestHost({ services: [] })
 		const todos = await host.start(TodoPlugin.nodeAddress())
-		const state = todos.ctx.tinybase
-		;(await state.open()).setContent([{}, {}])
+		const state = todos.ctx.state
+		const store = await state.open({ nextId: 1, items: [] })
+		store.setState(() => ({ nextId: 1, items: [] }))
 		await state.flush()
 		await host.restart(TodoPlugin.nodeAddress())
 		expect(host.require(TodoPlugin.nodeAddress()).snapshot().items).toEqual([])

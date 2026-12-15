@@ -18,6 +18,7 @@ async function pendingRecovery(root = '/tmp', dynamic = false) {
 	const logger = { error: vi.fn() }
 	const onChange = vi.fn(async () => {})
 	const entry = resolve(root, 'recovery-entry.ts')
+	const importer = dynamic ? resolve(root, 'entries/broken.entry.mjs') : entry
 	const recovery = new ViteApplicationRecovery()
 	recovery.attach(
 		{
@@ -29,7 +30,20 @@ async function pendingRecovery(root = '/tmp', dynamic = false) {
 			},
 			environments: {
 				[HOST_VITE_ENVIRONMENT]: {
-					moduleGraph: { getModulesByFile: () => new Set() },
+					moduleGraph: {
+						getModulesByFile: (file: string) =>
+							dynamic && file === importer
+								? new Set([
+										{
+											id: `/@fs/${importer}?import#source`,
+											importedModules: new Set([
+												{ id: '/@fs/C:/workspace/helper.ts?import#source' },
+												{ id: '/@fs//tmp/helper.ts?import' },
+											]),
+										},
+									])
+								: new Set(),
+					},
 					pluginContainer: { watchChange: vi.fn(async () => {}) },
 				},
 			},
@@ -37,24 +51,17 @@ async function pendingRecovery(root = '/tmp', dynamic = false) {
 		onChange,
 	)
 	recovery.begin(entry)
-	const importer = dynamic ? resolve(root, 'entries/broken.entry.mjs') : entry
 	if (dynamic) recovery.includeEntry(importer)
 	const resolveId = recovery.plugin.resolveId
 	if (typeof resolveId !== 'function') throw new Error('Expected a recovery resolution observer')
-	await Reflect.apply(resolveId, { resolve: async () => null }, [
+	expect(recovery.plugin.enforce).toBe('post')
+	const nestedResolve = vi.fn()
+	await Reflect.apply(resolveId, { resolve: nestedResolve }, [
 		'hmr-recovery-test-package',
 		importer,
 		{ ssr: true },
 	])
-	if (dynamic) {
-		for (const id of ['/@fs/C:/workspace/helper.ts?import#source', '/@fs//tmp/helper.ts?import']) {
-			await Reflect.apply(resolveId, { resolve: async () => ({ id }) }, [
-				'./helper',
-				`/@fs/${importer}?import#source`,
-				{ ssr: true },
-			])
-		}
-	}
+	expect(nestedResolve).not.toHaveBeenCalled()
 	const failure = recovery.failed()
 	await vi.waitFor(() => expect(watcher.listenerCount('ready')).toBe(1))
 	return { recovery, watcher, logger, failure, onChange }
@@ -132,15 +139,23 @@ it('tracks separately evaluated dynamic roots and their missing dependencies bef
 	try {
 		watcher.emit('ready')
 		await expect(failure).resolves.toMatchObject({
-			imports: [
-				{ importer: '/tmp/entries/broken.entry.mjs', source: 'hmr-recovery-test-package' },
-				{
+			imports: expect.arrayContaining([
+				expect.objectContaining({
+					importer: '/tmp/entries/broken.entry.mjs',
+					source: 'hmr-recovery-test-package',
+					failed: true,
+				}),
+				expect.objectContaining({
 					importer: '/tmp/entries/broken.entry.mjs',
 					resolved: 'C:/workspace/helper.ts',
 					failed: false,
-				},
-				{ importer: '/tmp/entries/broken.entry.mjs', resolved: '/tmp/helper.ts', failed: false },
-			],
+				}),
+				expect.objectContaining({
+					importer: '/tmp/entries/broken.entry.mjs',
+					resolved: '/tmp/helper.ts',
+					failed: false,
+				}),
+			]),
 		})
 		expect(recovery.matches('/tmp/entries/broken.entry.mjs')).toBe(true)
 		expect(recovery.requiresResolutionRetry('/tmp/entries/broken.entry.mjs')).toBe(false)

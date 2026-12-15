@@ -4,7 +4,7 @@ import {
 	buildComparison,
 	buildDecisionSignals,
 	isLatencyRegression,
-	renderMarkdown,
+	renderLifecycleReport,
 	selectReferenceTasks,
 	toMainReport,
 	type BenchRow,
@@ -134,16 +134,60 @@ describe('plugin lifecycle benchmark reference compatibility', () => {
 			comparison,
 			referenceCompatibility: compatibility,
 		})
-		const markdown = renderMarkdown({
-			report,
-			taskMetadata: TASK_METADATA,
-			regressionTolerancePct: 5,
-		})
+		const { summary, details } = renderLifecycleReport(report, 5)
 
 		expect(comparison).toMatchObject([{ name: TASK.restartRootStar, status: 'new' }])
-		expect(markdown).toContain(`Workload: ${WORKLOAD_ID}`)
-		expect(markdown).toContain('Reference: incompatible (reference workload identity is missing)')
-		expect(markdown).toContain('baseline reset (incompatible reference)')
+		expect(summary).toBe('**Incompatible baseline**')
+		expect(details).toContain(`Workload \`${WORKLOAD_ID}\``)
+		expect(details).toContain('Reference is incompatible (reference workload identity is missing)')
+		expect(details).not.toContain('Core regressions and remeasurement')
+		expect(
+			renderLifecycleReport({ ...report, reference: { ...report.reference, status: 'none' } }, 5)
+				.summary,
+		).toBe('**No baseline for comparison**')
+	})
+
+	it('reports noisy slowdowns at the absolute threshold and gates reliable ones', () => {
+		const tasks = [row(TASK.configRestart, 0.039)]
+		const reference = compatibleReference({ tasks: [row(TASK.configRestart, 0.029, 11)] })
+		const comparison = buildComparison(tasks, reference)
+		const report = toMainReport({
+			recordedAt: '2026-12-03T00:00:00Z',
+			runtime: { name: 'node', version: '24' },
+			workloadId: WORKLOAD_ID,
+			options: {
+				scenario,
+				selectedTasks: [TASK.configRestart],
+				timeMs: 5000,
+				warmupTimeMs: 1000,
+				warmupIterations: 60,
+				minIterations: null,
+			},
+			taskMetadata: TASK_METADATA,
+			tasks,
+			comparison,
+			referenceCompatibility: assessReferenceCompatibility(reference, {
+				id: WORKLOAD_ID,
+				scenario,
+			}),
+		})
+		const { summary, details } = renderLifecycleReport(report, 5)
+		expect(summary).toBe('**No reliable comparisons** · 1 to remeasure')
+		expect(details).toContain('### Slowdowns to remeasure')
+		expect(details).toContain(`| ${TASK.configRestart} | +34.48% | 0.029 | 0.039 | 11% | 1% |`)
+		const measured = comparison[0]!
+		expect(isLatencyRegression(measured, 5)).toBe(false)
+		expect(isLatencyRegression({ ...measured, reliable: true }, 5)).toBe(true)
+		const reliableReport = {
+			...report,
+			comparison: [{ ...measured, reliable: true, referenceLatencyRmePct: 1 }],
+		}
+		expect(renderLifecycleReport(reliableReport, 5).summary).toBe(
+			`**1 reliable regression** · \`${TASK.configRestart}\` +34.48%`,
+		)
+		const withinTolerance = renderLifecycleReport(reliableReport, 40)
+		expect(withinTolerance.summary).toBe('**No reliable regressions**')
+		expect(withinTolerance.details).not.toContain('Core regressions and remeasurement')
 	})
 
 	it('keeps diagnostic tasks out of the latency regression gate', () => {

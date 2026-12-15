@@ -1,5 +1,5 @@
 import { BasePlugin, Plugin, parsePluginNodeAddress, type PluginNodeAddress } from '@pluxel/core'
-import { createHost } from '../../src/index'
+import { plugin, createHost } from '../../src/index'
 import { createScriptScope } from '../../src/agent-runtime'
 import { lowerTestReplacement } from '@pluxel/test/unsafe'
 import { expect, it } from 'vitest'
@@ -13,11 +13,7 @@ class Counter extends BasePlugin {
 
 it('borrows the same root and closes its admission with the shared script scope', async () => {
 	await using host = await createHost({
-		plugins: [
-			{
-				plugin: Counter,
-			},
-		],
+		plugins: [plugin(Counter)],
 	})
 	await host.start()
 	const scope = createScriptScope({ ctx: host.ctx })
@@ -69,11 +65,7 @@ it('borrows the same root and closes its admission with the shared script scope'
 
 it('resolves existing typed forks', async () => {
 	await using host = await createHost({
-		plugins: [
-			{
-				plugin: Counter,
-			},
-		],
+		plugins: [plugin(Counter)],
 	})
 	await host.start()
 	const scope = createScriptScope({ ctx: host.ctx })
@@ -105,14 +97,13 @@ class Replaceable extends BasePlugin {
 			validate: () => ({ value: { count: 2 } }),
 		},
 	})
+	value() {
+		return this.config
+	}
 }
 it('rejects an imported constructor superseded by the actual catalog', async () => {
 	await using host = await createHost({
-		plugins: [
-			{
-				plugin: Replaceable,
-			},
-		],
+		plugins: [plugin(Replaceable), plugin(Counter, { autoStart: true })],
 	})
 	await host.start()
 	const scope = createScriptScope({ ctx: host.ctx })
@@ -125,7 +116,19 @@ it('rejects an imported constructor superseded by the actual catalog', async () 
 		const initialConfig = await get()
 		expect(initialConfig).toMatchObject({ config: { count: 2 } })
 		await start()
-		await host.updateCatalog([lowerTestReplacement(Replaceable, class extends Replaceable {})])
+		const { instance: old } = await instance()
+		const value = old.value.bind(old)
+		expect(value()).toMatchObject({ count: 2 })
+		const counter = sdk.plugin(Counter.nodeAddress())
+		const retained = await counter.instance()
+		await host.updateCatalog([
+			lowerTestReplacement(Replaceable, class extends Replaceable {}),
+			Counter,
+		])
+		expect(value).toThrow('Plugin owner stopped')
+		expect(() => old.config).toThrow('Plugin owner stopped')
+		const currentCounter = await counter.instance()
+		expect(currentCounter.instance).toBe(retained.instance)
 		for (const operation of [
 			status,
 			start,
@@ -157,4 +160,18 @@ it('rejects an imported constructor superseded by the actual catalog', async () 
 	} finally {
 		await scope.dispose()
 	}
+})
+
+it('selects package subpath addresses on the Script governance entry', async () => {
+	await using host = await createHost({ plugins: [] })
+	await host.start()
+	const address = {
+		definition: {
+			entry: { kind: 'package-subpath', packageName: '@example/services', subpath: './plugins' },
+			exportName: 'AdminPlugin',
+		},
+		variant: 'default',
+	}
+	await using scope = createScriptScope({ ctx: host.ctx })
+	await expect(scope.sdk.plugin(parsePluginNodeAddress(address)).status()).resolves.toBeNull()
 })

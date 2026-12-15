@@ -3,7 +3,12 @@ import { installPluxelViteUrlPrinter } from '@pluxel/host-vite/internal'
 import { resolveHostEnv } from '@pluxel/host/environment'
 import { workbenchShellMount } from './shell/mount'
 import type { Plugin } from 'vite'
-import type { HostVitePluginApi, HostViteCatalog, HostViteCandidate } from '@pluxel/host-vite'
+import type {
+	HostVitePluginApi,
+	HostViteCatalog,
+	HostViteCandidate,
+	HostViteBatch,
+} from '@pluxel/host-vite'
 import { WorkbenchHost } from './server'
 import { readLoadedWorkbenchArtifacts } from './services/workbench/loaded-artifacts'
 import {
@@ -24,11 +29,13 @@ type WorkbenchTranslationWatch = Readonly<{
 }>
 const acceptedInputs = new WeakMap<HostViteCatalog, AcceptedWorkbenchInputs>()
 
-export * from './development/PluginArtifactCompiler'
+export { workbenchSourceShell, type WorkbenchSourceShellOptions } from './development/source-shell'
+
+export type WorkbenchArtifactsOptions = Readonly<{ cacheDir?: string }>
 
 /** Admits source compilations and installed package inventories with Host's semantic candidate. */
 export function workbenchArtifacts(
-	options: Readonly<{ cacheDir?: string }> = {},
+	options: WorkbenchArtifactsOptions = {},
 ): Plugin<HostVitePluginApi> {
 	return {
 		name: 'pluxel:workbench-artifacts',
@@ -52,32 +59,59 @@ export function workbenchArtifacts(
 						{
 							cacheDir: options.cacheDir,
 							packageMode: profile === 'production' ? 'distribution' : 'development',
+							deferBackgroundBuilds: profile === 'development',
 						},
 					)
 					let sources = new Set<string>()
 					let watchedProjects = new Map<string, WorkbenchTranslationWatch>()
+					const watchedFiles = new Set<string>()
 					const watchSources = () => {
-						server.watcher.add([
-							...sources,
-							...new Set([...watchedProjects.values()].flatMap((project) => project.watchRoots)),
-						])
+						const added: string[] = []
+						for (const file of sources) {
+							if (watchedFiles.has(file)) continue
+							watchedFiles.add(file)
+							added.push(file)
+						}
+						for (const project of watchedProjects.values()) {
+							for (const root of project.watchRoots) {
+								if (watchedFiles.has(root)) continue
+								watchedFiles.add(root)
+								added.push(root)
+							}
+						}
+						if (added.length > 0) server.watcher.add(added)
 					}
-					const readInputs = async (catalog: HostViteCatalog) => {
-						semantics.invalidateWorkbench()
+					const tracksTranslation = (file: string) =>
+						[...watchedProjects.values()].some((project) => project.matchesSource(file))
+					const readInputs = async (catalog: HostViteCatalog, batch?: HostViteBatch) => {
+						const modules = new Set(catalog.modules)
+						// New paths, resolution inputs or unknown ownership can change an existing
+						// renderer graph without touching any of its previously resolved files.
+						const ordinaryEdits =
+							profile === 'development' &&
+							batch &&
+							!batch.full &&
+							batch.changes.every(
+								({ file, type }) =>
+									type === 'update' &&
+									(tracksTranslation(file) ||
+										((modules.has(file) || sources.has(file)) &&
+											/\.(?:[cm]?[jt]sx?|s?css|sass|less|md)$/i.test(file))),
+							)
+						semantics.invalidateWorkbench(
+							ordinaryEdits ? batch.changes.map(({ file }) => file) : undefined,
+						)
 						const selected = new Set(catalog.definitions.map(pluginDefinitionIndexKey))
 						const [producers, content, packaged] = await Promise.all([
 							semantics.workbenchCompilations(selected),
 							semantics.workbenchContentCompilations(selected),
-							readLoadedWorkbenchArtifacts(
-								semantics.builtDefinitionModules(catalog.modules),
-								selected,
-							),
+							readLoadedWorkbenchArtifacts(semantics.builtDefinitionModules(modules), selected),
 						]).catch(async (error) => {
 							if (watchedProjects.size > 0) {
 								// A valid pathPattern can point to messages that fail compilation. Watch those paths
 								// so fixing a translation can recover the next candidate.
 								const { readPluxelParaglideProject } =
-									await import('@pluxel/rolldown/vite/paraglide')
+									await import('@pluxel/rolldown/internal/i18n')
 								const projects = await Promise.allSettled(
 									[...watchedProjects.keys()].map((root) => readPluxelParaglideProject(root)),
 								)
@@ -91,7 +125,11 @@ export function workbenchArtifacts(
 							throw error
 						})
 						return {
-							compilations: { producers, content, packaged },
+							compilations: {
+								producers: producers as WorkbenchArtifactCompilations['producers'],
+								content: content as WorkbenchArtifactCompilations['content'],
+								packaged,
+							},
 							sources: new Set([
 								...producers.flatMap((entry) => entry.sources),
 								...content.flatMap((entry) => entry.sources),
@@ -128,8 +166,8 @@ export function workbenchArtifacts(
 							},
 						}
 					}
-					const prepareCandidate = async (catalog: HostViteCatalog) =>
-						prepareInputs(catalog, await readInputs(catalog))
+					const prepareCandidate = async (catalog: HostViteCatalog, batch?: HostViteBatch) =>
+						prepareInputs(catalog, await readInputs(catalog, batch))
 					try {
 						const initial = await prepareInputs(
 							initialCatalog,
@@ -143,9 +181,10 @@ export function workbenchArtifacts(
 					}
 					return {
 						prepareCandidate,
-						tracks: (file: string) =>
-							sources.has(file) ||
-							[...watchedProjects.values()].some((project) => project.matchesSource(file)),
+						afterStart: () => {
+							compiler.releaseBackgroundBuilds()
+						},
+						tracks: (file: string) => sources.has(file) || tracksTranslation(file),
 						dispose: async () => {
 							removeUrlPrinter()
 							await compiler.dispose()

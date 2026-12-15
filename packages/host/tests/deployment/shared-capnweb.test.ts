@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, it } from 'vitest'
 import { hostPackage } from '../support/workspace'
-import { assertWorkbenchApplicationRuntime } from '../../src/shared-runtime'
+import { assertWorkbenchApplicationRuntime, declaredVersion } from '../../src/shared-runtime'
 
 const loader = new URL('src/native-source-loader.ts', hostPackage).href
 const core = fileURLToPath(new URL('../core/', hostPackage))
@@ -13,6 +13,29 @@ const tsx = new URL('../rolldown/node_modules/tsx/dist/loader.mjs', hostPackage)
 const { version: supported } = JSON.parse(
 	readFileSync(new URL('node_modules/capnweb/package.json', hostPackage), 'utf8'),
 ) as { version: string }
+
+it('observes catalog edits and failures between consecutive runtime checks', () => {
+	const root = mkdtempSync(join(tmpdir(), 'pluxel-runtime-catalog-'))
+	const file = join(root, 'pnpm-workspace.yaml')
+	const version = () => declaredVersion('catalog:prod', join(root, 'package.json'), 'capnweb')
+	try {
+		writeFileSync(file, 'catalogs: { prod: { capnweb: 1.0.0 } }')
+		expect(version()).toBe('1.0.0')
+		expect(version()).toBe('1.0.0')
+		writeFileSync(file, 'catalogs: { prod: { capnweb: 1.0.1 } }')
+		expect(version()).toBe('1.0.1')
+		writeFileSync(file, 'catalogs: [')
+		expect(version).toThrow(`Cannot parse workspace catalog ${file}`)
+		writeFileSync(file, '[]')
+		expect(version).toThrow(`Invalid workspace catalog ${file}: expected a mapping`)
+		writeFileSync(file, 'catalogs: { prod: { capnweb: 1.0.2 } }')
+		expect(version()).toBe('1.0.2')
+		rmSync(file)
+		expect(version()).toBeUndefined()
+	} finally {
+		rmSync(root, { recursive: true, force: true })
+	}
+})
 
 it('checks the physical application entry owner even when the workspace provides a resolvable capnweb', () => {
 	const root = mkdtempSync(join(tmpdir(), 'pluxel-application-capnweb-'))

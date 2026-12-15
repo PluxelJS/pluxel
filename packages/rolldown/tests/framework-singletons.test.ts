@@ -4,7 +4,7 @@ import { join, dirname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { rolldown } from 'rolldown'
 import { expect, it } from 'vitest'
-import { staticFrameworkSingletonPlugin } from '../src/cli/framework-singletons'
+import { staticFrameworkSingletonPlugin } from '../src/tsdown/framework-singletons'
 
 it('shares application-selected framework root, subpath and relative imports across physical peer copies', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'pluxel-framework-singletons-'))

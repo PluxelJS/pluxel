@@ -1,9 +1,7 @@
-import { execFile } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
-import { promisify } from 'node:util'
-import { safeReadManifest } from '@pluxel/rolldown/workspace/fs'
-import { loadWorkspaceInfo } from '@pluxel/rolldown/workspace/info'
+import { pathToFileURL } from 'node:url'
+import { isWorkspaceMember, safeReadManifest } from '@pluxel/rolldown/internal/workspace'
 
 // The project CLI uses these boundaries for installed executable lookup.
 const projectBoundaries = [
@@ -47,11 +45,11 @@ export async function checkDevelopmentWorkspace(start: string): Promise<void> {
 	}
 	if (gitContainer) {
 		// A Git checkout can contain packages owned by an enclosing pnpm workspace.
-		const workspace =
-			boundary && existsSync(resolve(boundary, 'pnpm-workspace.yaml'))
-				? await loadWorkspaceInfo(boundary)
-				: undefined
-		if (!workspace?.packageDirs.some((member) => resolve(member) === cliOwner)) {
+		const member =
+			cliOwner && boundary && existsSync(resolve(boundary, 'pnpm-workspace.yaml'))
+				? await isWorkspaceMember(boundary, cliOwner)
+				: false
+		if (!member) {
 			boundary = gitContainer.directory
 			root = gitContainer.configuredRoot
 		}
@@ -61,11 +59,13 @@ export async function checkDevelopmentWorkspace(start: string): Promise<void> {
 	// selects doctor inputs. A standalone declaration still requires its own valid setup.
 	root ??= boundary ?? cliOwner!
 	const owner = cliOwner ?? root
+	let installationRoot = root
 	let cli: string | undefined
 	for (let installed = owner; ; installed = dirname(installed)) {
 		const candidate = resolve(installed, 'node_modules/@pluxel/cli/package.json')
 		if (existsSync(candidate)) {
 			cli = candidate
+			installationRoot = installed
 			break
 		}
 		if (installed === (boundary ?? owner)) break
@@ -82,17 +82,39 @@ export async function checkDevelopmentWorkspace(start: string): Promise<void> {
 		source?.kind === 'git' || existsSync(resolve(root, 'pluxel.sources.jsonc'))
 			? 'source'
 			: 'workspace'
-	try {
-		await promisify(execFile)(
-			process.execPath,
-			[resolve(dirname(cli), 'bin/pluxel.mjs'), command, 'doctor', '--root', root],
-			{ cwd: root, timeout: 30000, maxBuffer: 1024 * 1024 },
-		)
-	} catch (error) {
-		const failure = error as Error & { stdout?: string; stderr?: string }
+	const cliDir = dirname(cli)
+	const cliManifest = JSON.parse(readFileSync(cli, 'utf8')) as {
+		exports?: Record<string, string | { default?: string; import?: string }>
+	}
+	const doctorExport = cliManifest.exports?.['./internal/doctor']
+	const doctorRelative =
+		typeof doctorExport === 'string'
+			? doctorExport
+			: (doctorExport?.import ?? doctorExport?.default)
+	if (!doctorRelative) {
 		throw new Error(
-			`Pluxel development setup check failed at ${root}:\n${failure.stdout ?? ''}${failure.stderr ?? failure.message}`,
-			{ cause: error },
+			`Installed @pluxel/cli at ${cliDir} does not export ./internal/doctor. Rebuild or upgrade @pluxel/cli before starting.`,
 		)
+	}
+	const doctorEntry = resolve(cliDir, doctorRelative)
+	if (!existsSync(doctorEntry)) {
+		throw new Error(
+			`Pluxel CLI build is missing at ${doctorEntry}. Run \`vp run @pluxel/cli#compile\` or reinstall dependencies.`,
+		)
+	}
+	try {
+		const { runDevelopmentDoctor } = (await import(pathToFileURL(doctorEntry).href)) as {
+			runDevelopmentDoctor: (options: {
+				root: string
+				mode: 'workspace' | 'source'
+				consumerRoot: string
+			}) => Promise<unknown>
+		}
+		await runDevelopmentDoctor({ root, mode: command, consumerRoot: installationRoot })
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error)
+		throw new Error(`Pluxel development setup check failed at ${root}:\n${message}`, {
+			cause: error,
+		})
 	}
 }

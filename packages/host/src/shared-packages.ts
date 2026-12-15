@@ -22,9 +22,9 @@ export function hostSharedPackages(options: {
 			!/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name)
 		)
 			throw new TypeError(`[host] sharedPackages requires package names: ${String(name)}`)
-		if (name === 'tinybase' || name === 'capnweb')
+		if (name === 'capnweb')
 			throw new TypeError(
-				`[host] ${name} uses capability-scoped exact-version admission; its owner is ${name === 'tinybase' ? '@pluxel/core' : '@pluxel/host'}, not a global shared-package override`,
+				`[host] ${name} uses capability-scoped exact-version admission; its owner is @pluxel/host, not a global shared-package override`,
 			)
 		if (!packages.has(name)) packages.set(name, options.root)
 	}
@@ -49,7 +49,6 @@ type InstalledPackageManifest = Readonly<{
 		nodeArtifacts?: unknown
 		workbenchArtifacts?: unknown
 		workbenchCapnweb?: unknown
-		tinybase?: unknown
 		modules?: Readonly<{ version?: unknown }>
 	}>
 }>
@@ -126,7 +125,7 @@ export function assertSharedPackageVersion(options: {
 			new Error(
 				`[host] shared package admission failed: ${options.specifier} imported by ${importer?.name ?? options.importer ?? '<entry>'}; installed ${actual?.version ?? '<missing>'}, Host ${canonical?.version ?? '<missing>'}, requirement ${range ?? '<absent>'}. Correct the installation before starting.`,
 			),
-			{ code: 'PLUGIN_SHARED_PACKAGE_MISMATCH' },
+			{ code: 'plugin_shared_package_mismatch' },
 		)
 	}
 }

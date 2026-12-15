@@ -1,3 +1,5 @@
+import { isConfigKey, MAX_CONFIG_DEPTH } from '@pluxel/core/internal'
+
 /** Object layers merge recursively; arrays and scalar values occupy one atomic path. */
 export function configLeafPaths(
 	value: Readonly<Record<string, unknown>>,
@@ -49,15 +51,8 @@ export function assertConfigPaths(input: unknown): asserts input is readonly (re
 		const path = paths[index]!
 		if (
 			path.length === 0 ||
-			path.length > 64 ||
-			path.some(
-				(part) =>
-					typeof part !== 'string' ||
-					!part ||
-					part.length > 256 ||
-					part.includes('\0') ||
-					['__proto__', 'constructor', 'prototype'].includes(part),
-			)
+			path.length > MAX_CONFIG_DEPTH ||
+			path.some((part) => !isConfigKey(part))
 		)
 			throw new TypeError('[host] config paths must contain safe non-empty field names')
 		if (
@@ -97,4 +92,34 @@ export function removeConfigPaths(
 		}
 	}
 	return changed
+}
+
+export function configValueAt(value: unknown, path: readonly string[]): unknown {
+	for (const key of path) value = isConfigObject(value) ? value[key] : undefined
+	return value
+}
+
+export function setConfigPath(
+	value: Record<string, unknown>,
+	path: readonly string[],
+	input: unknown,
+): void {
+	for (const key of path.slice(0, -1)) {
+		const next = value[key]
+		value[key] = isConfigObject(next) ? { ...next } : Object.create(null)
+		value = value[key] as Record<string, unknown>
+	}
+	value[path.at(-1)!] = input
+}
+
+/** Remove the atomic value while retaining its containing configuration entry. */
+export function omitConfigPath(value: Record<string, unknown>, path: readonly string[]): void {
+	for (const key of path.slice(0, -1)) {
+		const child = value[key]
+		if (!isConfigObject(child)) return
+		const copy = { ...child }
+		value[key] = copy
+		value = copy
+	}
+	delete value[path.at(-1)!]
 }

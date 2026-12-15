@@ -1,18 +1,41 @@
 import type { RuntimeLogLine } from '../../runtime'
 
+export type LogLevelBucket = 'error' | 'warning' | 'info' | 'debug'
+
+export type LogLevelBucketCounts = Readonly<Record<LogLevelBucket, number>>
+
+export function bucketForLogLevel(level: string): LogLevelBucket {
+	const normalized = level.toLowerCase()
+	if (normalized === 'fatal' || normalized === 'error') return 'error'
+	if (normalized === 'warn' || normalized === 'warning') return 'warning'
+	if (normalized === 'debug' || normalized === 'trace') return 'debug'
+	return 'info'
+}
+
 export interface LogStreamStore {
 	readonly length: number
 	get(index: number): RuntimeLogLine | undefined
 	getVersion(): number
 	subscribe(listener: () => void): () => void
 	toArray(): RuntimeLogLine[]
+	getLevelCounts?(): LogLevelBucketCounts
+}
+
+function emptyCounts(): Record<LogLevelBucket, number> {
+	return { error: 0, warning: 0, info: 0, debug: 0 }
 }
 
 /** Ordered, bounded rows; late gap results merge without displacing newer rows. */
 export function createLogStreamStore(capacity: number) {
 	let rows: RuntimeLogLine[] = []
+	let counts = emptyCounts()
 	let version = 0
 	const listeners = new Set<() => void>()
+	const recount = () => {
+		const next = emptyCounts()
+		for (const row of rows) next[bucketForLogLevel(row.level)]++
+		counts = next
+	}
 	const changed = () => {
 		version++
 		for (const listener of listeners) listener()
@@ -23,6 +46,7 @@ export function createLogStreamStore(capacity: number) {
 		},
 		get: (index: number) => rows[index],
 		getVersion: () => version,
+		getLevelCounts: (): LogLevelBucketCounts => ({ ...counts }),
 		toArray: () => rows.slice(),
 		subscribe(listener: () => void) {
 			listeners.add(listener)
@@ -33,6 +57,7 @@ export function createLogStreamStore(capacity: number) {
 		clear() {
 			if (rows.length > 0) {
 				rows = []
+				counts = emptyCounts()
 				changed()
 			}
 		},
@@ -48,10 +73,18 @@ export function createLogStreamStore(capacity: number) {
 			if (appendOnly) {
 				// Append checks/insertion cost O(batch); overflow shifts O(capacity) rows.
 				// No sorting, merge walk, or second full retained buffer on this path.
-				if (incoming.length >= capacity) rows = incoming.slice(-capacity)
-				else {
-					for (const line of incoming) rows.push(line)
-					if (rows.length > capacity) rows.splice(0, rows.length - capacity)
+				if (incoming.length >= capacity) {
+					rows = incoming.slice(-capacity)
+					recount()
+				} else {
+					for (const line of incoming) {
+						rows.push(line)
+						counts[bucketForLogLevel(line.level)]++
+					}
+					if (rows.length > capacity) {
+						const removed = rows.splice(0, rows.length - capacity)
+						for (const line of removed) counts[bucketForLogLevel(line.level)]--
+					}
 				}
 				changed()
 				return
@@ -77,6 +110,7 @@ export function createLogStreamStore(capacity: number) {
 			const bounded = merged.slice(-capacity)
 			if (bounded.length === rows.length && bounded.every((line, i) => line === rows[i])) return
 			rows = bounded
+			recount()
 			changed()
 		},
 	}

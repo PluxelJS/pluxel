@@ -54,7 +54,7 @@ try {
 	const svg = await this.typst.renderSvg('#set text(font: "LXGW WenKai")\nHello, Pluxel!')
 	return svg
 } catch (error) {
-	if (error instanceof TypstError && error.code === 'COMPILE_FAILED') {
+	if (error instanceof TypstError && error.code === 'compile_failed') {
 		console.error('编译错误:', error.diagnostics)
 	}
 	throw error
@@ -86,7 +86,7 @@ try {
 	await savePdf(await session.exportPdf(compiled.revision))
 	await broadcastPreview(compiled.preview)
 } catch (error) {
-	if (error instanceof TypstError && error.code === 'COMPILE_FAILED') {
+	if (error instanceof TypstError && error.code === 'compile_failed') {
 		console.error(error.diagnostics)
 	} else {
 		throw error
@@ -96,7 +96,7 @@ try {
 
 - 每次 `update` 提交完整的 `/inputs/` 文件表，省略的文件会从输入中移除。调用方保持输入内容稳定，直到 `update` 结算。编译器在内部增量同步变化的文件。
 - `update` 可以同时提供新的 `template: { root, entry }`。编译成功后才采用新模板并发布修订。编译失败保留原模板和上次成功的预览、PDF 及页面 PNG，调用方可以在原会话修正输入并重试。
-- `exportPdf(revision)` 和 `renderPage({ revision, page })` 读取会话保留的成功修订，过期修订返回 `STALE_REVISION`。
+- `exportPdf(revision)` 和 `renderPage({ revision, page })` 读取会话保留的成功修订，过期修订返回 `stale_revision`。
 - `signal` 或 `timeoutMs` 在排队和输入准备阶段只取消当前请求。在原生执行期间取消会关闭会话，随后用 `await using` 或 `dispose()` 释放会话名额和临时资源。原生执行已返回成功结果时，单次调用的取消窗口结束。
 
 <span id="浏览器预览"></span>

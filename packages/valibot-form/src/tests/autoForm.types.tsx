@@ -1,12 +1,17 @@
 import * as v from 'valibot'
 import { expectTypeOf } from 'vitest'
-import { AutoForm, type AutoFormOptions, type ScalarRenderers, webRenderers } from '../web'
+import {
+	AutoForm,
+	type AutoFormOptions,
+	type ScalarRenderers,
+	defaultScalarRenderers,
+} from '../web'
 
 const schema = v.object({ count: v.pipe(v.string(), v.transform(Number)) })
 const schemaForm = (
 	<AutoForm
 		schema={schema}
-		formOpts={{
+		formOptions={{
 			defaultValues: { count: '12' },
 			validators: {
 				onSubmit: ({ value }) => {
@@ -25,7 +30,7 @@ const schemaForm = (
 const planForm = (
 	<AutoForm
 		fields={[]}
-		formOpts={{
+		formOptions={{
 			defaultValues: { title: 'draft' },
 			onSubmit: ({ value }) => {
 				expectTypeOf(value.title).toEqualTypeOf<string>()
@@ -48,15 +53,15 @@ const renders = {
 		expectTypeOf(node.kind).toEqualTypeOf<'number'>()
 		expectTypeOf(value).toEqualTypeOf<unknown>()
 		expectTypeOf(path).toEqualTypeOf<readonly (string | number)[]>()
-		return <webRenderers.number node={node} value={value} path={path} {...props} />
+		return <defaultScalarRenderers.number node={node} value={value} path={path} {...props} />
 	},
 } satisfies ScalarRenderers
 const misspelled = {
 	// @ts-expect-error keys are the four supported scalar kinds
-	nubmer: webRenderers.number,
+	nubmer: defaultScalarRenderers.number,
 } satisfies ScalarRenderers
 const wrongKind = {
 	// @ts-expect-error a number renderer receives a number node only
-	number: webRenderers.string,
+	number: defaultScalarRenderers.string,
 } satisfies ScalarRenderers
 void [schemaForm, planForm, invalid, invalidDraft, renders, misspelled, wrongKind]

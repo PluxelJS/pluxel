@@ -8,140 +8,13 @@ import { createDiskFixture } from '@pluxel/test/fixtures'
 import { rolldown, type Plugin } from 'rolldown'
 import { describe, expect, it } from 'vitest'
 
-import { createStaticApplicationConfig } from '../src/cli/static-application.ts'
-import { resolveNodeModuleArtifactKey } from '../src/plugin-artifact/declaration.ts'
-import { assembleNodeModuleDeploymentArtifacts } from '../src/plugin-artifact/deployment-assembly.ts'
+import { createStaticApplicationConfig } from '../src/tsdown/standalone.ts'
+import { resolveNodeModuleArtifactKey } from '../src/artifacts/declaration.ts'
 
-const sourceKey = 'node-1111111111111111'
 const builtKey = 'node-2222222222222222'
-const sharedKey = 'node-3333333333333333'
 const unusedKey = 'node-4444444444444444'
 
 describe('static Node artifact deployment assembly', () => {
-	it('selects referenced artifacts and deduplicates identical packaged keys', async () => {
-		await using fixture = await createDiskFixture({
-			application: {
-				artifacts: { node: { [sourceKey + '.mjs']: 'export const source = true\n' } },
-			},
-			dependencyA: {
-				[builtKey + '.mjs']: 'export const built = true\n',
-				[sharedKey + '.mjs']: 'export const shared = true\n',
-				[unusedKey + '.mjs']: 'unused stale output A\n',
-			},
-			dependencyB: {
-				[sharedKey + '.mjs']: 'export const shared = true\n',
-				[unusedKey + '.mjs']: 'unused stale output B\n',
-			},
-		})
-		const destinationRoot = fixture.getPath('application/artifacts/node')
-
-		await assembleNodeModuleDeploymentArtifacts({
-			destinationRoot,
-			sourceArtifactKeys: [sourceKey],
-			dependencies: [
-				{ root: fixture.getPath('dependencyA'), artifactKeys: [builtKey, sharedKey] },
-				{ root: fixture.getPath('dependencyB'), artifactKeys: [sharedKey] },
-				{ root: fixture.getPath('missing'), artifactKeys: [] },
-			],
-			requiredArtifactKeys: [sourceKey, builtKey, sharedKey],
-		})
-
-		const destinationFiles = await readdir(destinationRoot)
-		expect(destinationFiles.sort()).toEqual([
-			sourceKey + '.mjs',
-			builtKey + '.mjs',
-			sharedKey + '.mjs',
-		])
-		await expect(readFile(destinationRoot + '/' + builtKey + '.mjs', 'utf8')).resolves.toContain(
-			'built',
-		)
-	})
-
-	it.each([true, false])(
-		'rejects a selected packaged collision with existing output (source facts: %s)',
-		async (hasSourceFacts) => {
-			await using fixture = await createDiskFixture({
-				application: { [sourceKey + '.mjs']: 'export const owner = "application"\n' },
-				dependency: { [sourceKey + '.mjs']: 'export const owner = "dependency"\n' },
-			})
-
-			await expect(
-				assembleNodeModuleDeploymentArtifacts({
-					destinationRoot: fixture.getPath('application'),
-					sourceArtifactKeys: hasSourceFacts ? [sourceKey] : [],
-					dependencies: [{ root: fixture.getPath('dependency'), artifactKeys: [sourceKey] }],
-					requiredArtifactKeys: [sourceKey],
-				}),
-			).rejects.toThrow('Node artifact content collision for ' + sourceKey)
-		},
-	)
-
-	it('rejects conflicting bytes from two selected packaged owners', async () => {
-		await using fixture = await createDiskFixture({
-			application: {},
-			dependencyA: { [builtKey + '.mjs']: 'export const version = 1\n' },
-			dependencyB: { [builtKey + '.mjs']: 'export const version = 2\n' },
-		})
-
-		await expect(
-			assembleNodeModuleDeploymentArtifacts({
-				destinationRoot: fixture.getPath('application'),
-				sourceArtifactKeys: [],
-				dependencies: [
-					{ root: fixture.getPath('dependencyA'), artifactKeys: [builtKey] },
-					{ root: fixture.getPath('dependencyB'), artifactKeys: [builtKey] },
-				],
-				requiredArtifactKeys: [builtKey],
-			}),
-		).rejects.toThrow('Node artifact content collision for ' + builtKey)
-	})
-
-	it('requires source facts even when a matching destination file exists', async () => {
-		await using fixture = await createDiskFixture({
-			application: { [sourceKey + '.mjs']: 'export const source = true\n' },
-		})
-
-		await expect(
-			assembleNodeModuleDeploymentArtifacts({
-				destinationRoot: fixture.getPath('application'),
-				sourceArtifactKeys: [],
-				dependencies: [],
-				requiredArtifactKeys: [sourceKey],
-			}),
-		).rejects.toThrow('Required Node artifact was not found')
-	})
-
-	it('does not replace missing current source output with a packaged copy', async () => {
-		await using fixture = await createDiskFixture({
-			application: {},
-			dependency: { [sourceKey + '.mjs']: 'export const stale = true\n' },
-		})
-
-		await expect(
-			assembleNodeModuleDeploymentArtifacts({
-				destinationRoot: fixture.getPath('application'),
-				sourceArtifactKeys: [sourceKey],
-				dependencies: [{ root: fixture.getPath('dependency'), artifactKeys: [sourceKey] }],
-				requiredArtifactKeys: [sourceKey],
-			}),
-		).rejects.toThrow('Required Node artifact was not found in ' + fixture.getPath('application'))
-	})
-
-	it('does not substitute local source output for a missing selected packaged artifact', async () => {
-		await using fixture = await createDiskFixture({
-			application: { [sourceKey + '.mjs']: 'export const source = true\n' },
-		})
-
-		await expect(
-			assembleNodeModuleDeploymentArtifacts({
-				destinationRoot: fixture.getPath('application'),
-				sourceArtifactKeys: [sourceKey],
-				dependencies: [{ root: fixture.getPath('missing'), artifactKeys: [sourceKey] }],
-				requiredArtifactKeys: [sourceKey],
-			}),
-		).rejects.toThrow('Required Node artifact was not found in ' + fixture.getPath('missing'))
-	})
-
 	it.each(['mixed', 'collision', 'unused-source', 'query', 'query-alias'] as const)(
 		'uses real Node lowering and rendered references for same-package %s inputs',
 		async (mode) => {
@@ -191,13 +64,12 @@ describe('static Node artifact deployment assembly', () => {
 				cwd: root,
 				entry: './src/app.ts',
 				variant: 'headless',
-				lint: false,
 			})
 			const configuredPlugins = config.plugins as Plugin[]
 			const compilerPlugins = [
-				'pluxel-static-application-declaration',
-				'pluxel-plugin-artifact-build',
-				'pluxel-static-application-assembly',
+				'pluxel:deploy-env',
+				'pluxel:artifacts',
+				'pluxel:static-application-assembly',
 			].map((name) => {
 				const plugin = configuredPlugins.find((candidate) => candidate?.name === name)
 				if (!plugin) throw new Error('Missing compiler plugin: ' + name)
@@ -300,7 +172,7 @@ describe('static Node artifact deployment assembly', () => {
 		},
 	)
 
-	it('traces conditional native require closures and runs the worker after relocation', async () => {
+	it('traces conditional native subpaths and runs the worker after relocation', async () => {
 		await using fixture = await createDiskFixture({
 			'package.json': JSON.stringify({
 				name: 'native-worker-application',
@@ -316,14 +188,17 @@ describe('static Node artifact deployment assembly', () => {
 					"export const task = defineNodeModule(import.meta.url, './worker.ts')\n",
 				'worker.ts':
 					"import { parentPort } from 'node:worker_threads'\n" +
-					"import { value } from 'fake-native'\nparentPort?.postMessage(value)\n",
+					"import { value } from 'fake-native/lite'\nparentPort?.postMessage(value)\n",
 				node_modules: {
 					'fake-native': {
 						'package.json': JSON.stringify({
 							name: 'fake-native',
 							version: '2.0.0',
 							type: 'module',
-							exports: { '.': { import: './import.mjs', require: './require.cjs' } },
+							exports: {
+								'.': './import.mjs',
+								'./lite': { import: './import.mjs', require: './require.cjs' },
+							},
 							napi: { binaryName: 'fake' },
 						}),
 						'import.mjs': 'export const value = 13\n',
@@ -337,7 +212,10 @@ describe('static Node artifact deployment assembly', () => {
 						name: 'fake-native',
 						version: '1.0.0',
 						type: 'module',
-						exports: { '.': { import: './import.mjs', require: './require.cjs' } },
+						exports: {
+							'.': './import.mjs',
+							'./lite': { import: './import.mjs', require: './require.cjs' },
+						},
 						napi: { binaryName: 'fake' },
 						dependencies: { 'fake-helper': '1.0.0' },
 					}),
@@ -361,20 +239,19 @@ describe('static Node artifact deployment assembly', () => {
 		await writeFile(
 			buildScript,
 			String.raw`import { rolldown } from ${JSON.stringify(import.meta.resolve('rolldown'))}
-import { createStaticApplicationConfig } from ${JSON.stringify(new URL('../src/cli/static-application.ts', import.meta.url).href)}
+import { createStaticApplicationConfig } from ${JSON.stringify(new URL('../src/tsdown/standalone.ts', import.meta.url).href)}
 
 const root = process.cwd()
 const config = createStaticApplicationConfig({
 	cwd: root,
 	entry: './src/app.ts',
 	variant: 'headless',
-	lint: false,
 })
 const compilerPlugins = [
-	'pluxel-static-application-declaration',
-	'pluxel-plugin-artifact-build',
+	'pluxel:deploy-env',
+	'pluxel:artifacts',
 	'pluxel:nf3-externals',
-	'pluxel-static-application-assembly',
+	'pluxel:static-application-assembly',
 ].map((name) => {
 	const plugin = config.plugins.find((candidate) => candidate?.name === name)
 	if (!plugin) throw new Error('Missing compiler plugin: ' + name)
@@ -406,6 +283,7 @@ try {
 } finally {
 	await bundle.close()
 }
+await config.hooks['build:done']({ options: { outDir: root + '/dist' } })
 `,
 		)
 		await promisify(execFile)(

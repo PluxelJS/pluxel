@@ -241,8 +241,8 @@ describe('database migration artifact', () => {
 			await writeFile(
 				join(root, 'src/database.ts'),
 				[
-					'import { defineDatabase } from "@pluxel/services/pg"',
-					'export const database = defineDatabase({ schema: {}, evolution: "reset-on-schema-change" })',
+					'import { definePgDatabase } from "@pluxel/services/pg"',
+					'export const database = definePgDatabase({ schema: {}, evolution: "reset-on-schema-change" })',
 				].join('\n'),
 				'utf8',
 			)

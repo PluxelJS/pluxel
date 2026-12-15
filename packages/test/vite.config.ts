@@ -1,9 +1,45 @@
-import packConfig from './tsdown.config'
 import { defineConfig } from 'vite-plus'
 import { repositoryTasks } from '../../scripts/vite-tasks'
 
+const inlineRuntimeDeps = ['@platformatic/vfs', 'fs-fixture']
+
 export default defineConfig({
-	pack: packConfig,
+	pack: {
+		// This package ships as a bundled dev tool (Vitest preset + transforms).
+		exports: {
+			devExports: '@pluxel/source',
+			legacy: false,
+		},
+		deps: {
+			neverBundle: ['@pluxel/rolldown', '@pluxel/rolldown/*'],
+			onlyBundle: inlineRuntimeDeps,
+		},
+		entry: {
+			index: './src/index.ts',
+			fixtures: './src/fixtures.ts',
+			vitest: './src/vitest.ts',
+			unsafe: './src/unsafe.ts',
+		},
+		dts: {
+			tsconfig: './tsconfig.build.json',
+		},
+		format: ['esm'],
+		fixedExtension: true,
+		sourcemap: true,
+		clean: true,
+		minify: true,
+		treeshake: true,
+		inputOptions: {
+			transform: {
+				assumptions: {
+					setPublicClassFields: true,
+				},
+				typescript: {
+					removeClassFieldsWithoutInitializer: true,
+				},
+			},
+		},
+	},
 	run: {
 		tasks: repositoryTasks({
 			compile: {
@@ -17,7 +53,7 @@ export default defineConfig({
 					output: ['dist/**'],
 				},
 			},
-			'check-tests': 'vp test run --config vitest.config.ts',
+			'check-tests': { command: 'vp test run --config vitest.config.ts', dependsOn: ['compile'] },
 			'check-types': 'tsc -p tsconfig.json --noEmit',
 		}),
 	},

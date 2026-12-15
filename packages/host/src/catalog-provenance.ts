@@ -2,14 +2,14 @@ import { type PluginConstructor, type RootContext } from '@pluxel/core'
 import type { PluginCatalogProvenance } from './catalog'
 import { clonePluginExecutionSnapshot } from './execution'
 
-const bindings = new WeakMap<RootContext, ReadonlyMap<PluginConstructor, PluginCatalogProvenance>>()
+const bindings = new WeakMap<RootContext, WeakMap<PluginConstructor, PluginCatalogProvenance>>()
 
 /** Route input only. Published facts live exclusively in the committed catalog snapshot. */
 export function setHostCatalogProvenance(
 	ctx: RootContext,
 	provenance: ReadonlyMap<PluginConstructor, PluginCatalogProvenance>,
 ): void {
-	const snapshot = new Map(
+	const snapshot = new WeakMap(
 		[...provenance].map(
 			([plugin, value]) =>
 				[

@@ -6,6 +6,8 @@ It is distributed under the SIL Open Font License in [OFL.txt](./OFL.txt).
 
 The OG renderer embeds this font through Vite's `?inline` asset import. Chinese
 headings and descriptions therefore render without system fonts or network font
-requests, including during static builds. The Typst example also loads this font
-as a same-origin asset when the examples page opens; it is not used as a
-CSS web font on ordinary documentation pages.
+requests, including during static builds. The Typst example build subsets this
+font to the sample text, printable ASCII and punctuation. Its static preview
+and live Worker use the same subset. For other characters, readers can open
+a local font file in the Worker or explicitly download the full font. The
+examples page uses system fonts for its interface.

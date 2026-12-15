@@ -1,7 +1,7 @@
-import { responseWithLease } from '../../services/admin-access/response-lifetime'
+import { responseWithLease } from '../../services/management-access/response-lifetime'
 import { RUNTIME_INTERNAL_API_BASE, RUNTIME_WORKBENCH_FEDERATION_BASE } from '../paths'
-import type { AdminAccessService } from '../../services/admin-access/AdminAccessService'
-import { isAdminAccessHandoffPath } from '../../services/admin-access/transport'
+import type { ManagementAccessAuthority } from '../../access'
+import { isManagementAccessHandoffPath } from '../../services/management-access/transport'
 import {
 	matchesRuntimeSessionUpgrade,
 	RuntimeSessionIngress,
@@ -19,8 +19,8 @@ export type ManagementPeer = Readonly<{
 
 export type ManagementEndpointOptions = RuntimeSessionFactories &
 	Readonly<{
-		authentication: Pick<AdminAccessService, 'openSession' | 'handleEntryRequest'> &
-			Partial<Pick<AdminAccessService, 'admit'>>
+		authentication: Pick<ManagementAccessAuthority, 'openSession' | 'handleEntryRequest'> &
+			Partial<Pick<ManagementAccessAuthority, 'admit'>>
 		/** Borrowed Workbench artifact handler, authorized through the same management authentication. */
 		artifacts?(request: Request): Promise<Response | undefined>
 	}>
@@ -49,7 +49,8 @@ export class ManagementEndpoint implements Disposable {
 		const artifactBase = RUNTIME_INTERNAL_API_BASE + RUNTIME_WORKBENCH_FEDERATION_BASE
 		const artifact =
 			!!this.options.artifacts && (path === artifactBase || path.startsWith(artifactBase + '/'))
-		if (path !== RUNTIME_SESSION_PATH && !isAdminAccessHandoffPath(path) && !artifact) return null
+		if (path !== RUNTIME_SESSION_PATH && !isManagementAccessHandoffPath(path) && !artifact)
+			return null
 		if (this.closed) return unavailable()
 		if (artifact) return this.fetchArtifact(request, peer)
 		if (path === RUNTIME_SESSION_PATH)
@@ -126,7 +127,7 @@ export class ManagementEndpoint implements Disposable {
 		let ingress!: RuntimeSessionIngress
 		ingress = new RuntimeSessionIngress({
 			...this.options,
-			adminAccess: this.options.authentication,
+			managementAccess: this.options.authentication,
 			request,
 			local,
 			secure,

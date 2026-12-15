@@ -55,7 +55,7 @@ export async function loadTemplateContract(
 	const manifestPath = resolve(templateRoot, TEMPLATE_MANIFEST)
 	if (!fileSystem.existsSync(manifestPath)) {
 		throw scaffoldError(
-			'TEMPLATE_CONTRACT_INVALID',
+			'template_contract_invalid',
 			`Template is missing ${TEMPLATE_MANIFEST}: ${templateRoot}`,
 		)
 	}
@@ -64,13 +64,13 @@ export async function loadTemplateContract(
 	try {
 		raw = await fileSystem.promises.readFile(manifestPath, 'utf8')
 	} catch (error) {
-		throw scaffoldError('TEMPLATE_CONTRACT_INVALID', `Cannot read ${manifestPath}`, error)
+		throw scaffoldError('template_contract_invalid', `Cannot read ${manifestPath}`, error)
 	}
 	const errors: ParseError[] = []
 	const parsed = parse(raw, errors, { allowTrailingComma: true }) as unknown
 	if (errors.length > 0) {
 		throw scaffoldError(
-			'TEMPLATE_CONTRACT_INVALID',
+			'template_contract_invalid',
 			`Invalid ${TEMPLATE_MANIFEST}: ${printParseErrorCode(errors[0]!.error)}`,
 		)
 	}
@@ -85,7 +85,7 @@ export function validateTemplateContract(
 	assertKnownFields(value, ROOT_FIELDS, label)
 	if (value.schemaVersion !== 1) {
 		throw scaffoldError(
-			'TEMPLATE_SCHEMA_UNSUPPORTED',
+			'template_schema_unsupported',
 			`Unsupported template schemaVersion in ${label}: ${String(value.schemaVersion)}`,
 		)
 	}
@@ -229,5 +229,5 @@ function assertKnownFields(
 }
 
 function invalid(message: string): never {
-	throw scaffoldError('TEMPLATE_CONTRACT_INVALID', message)
+	throw scaffoldError('template_contract_invalid', message)
 }

@@ -12,9 +12,9 @@ settled Web-stream cancellation alone does not prove that file IO has finished.
 callback runs only after startup is accepted, and explicitly selects `publicDir`.
 The same application source is used for standalone and modules delivery.
 
-The runnable receiver test is [`headless-delivery.test.ts`](../../headless-delivery.test.ts).
+The runnable receiver test is [`headless-delivery.smoke.ts`](../../installed/headless-delivery.smoke.ts).
 It packs actual SDK tarballs, installs them outside the repository, and builds
-the application through the public `pluxel()` entry. Its generated package
+the application through the public `pluxelApplication()` entry. Its generated package
 manifest declares ordinary version ranges; only the test's pnpm overrides point
 to local tarballs. The application dependencies are Core, Host, Services,
 Elysia, its TypeBox/exact-mirror/openapi-types peers, Valibot, and `@libsql/client`.
@@ -34,15 +34,15 @@ rejected startup. No SQL or resource preparation happens at build time.
 Run from `packages/rolldown` after the affected SDK packages have been built:
 
 ```sh
-vp test run tests/headless-delivery.test.ts
+vp test run --config vitest.installed.config.ts tests/installed/headless-delivery.smoke.ts
 ```
 
 To exercise the same receiver in an installed container runtime, explicitly
-select an image with Node 24 and compatible native libraries:
+select an image with Node 26 and compatible native libraries:
 
 ```sh
-PLUXEL_HEADLESS_IMAGE=docker.io/library/node:24-bookworm-slim \
-  vp test run tests/headless-delivery.test.ts
+PLUXEL_HEADLESS_IMAGE=docker.io/library/node:26-bookworm-slim \
+  vp test run --config vitest.installed.config.ts tests/installed/headless-delivery.smoke.ts
 ```
 
 The container has no network, mounts the delivery read-only, and writes databases

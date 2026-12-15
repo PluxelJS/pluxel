@@ -1,14 +1,14 @@
 import type { ComponentType, KeyboardEventHandler } from 'react'
 import type { FieldNode } from '../../../core/fields'
-import type { FieldPath } from '../internal/fieldPath'
+import type { FormFieldPath } from '../internal/fieldPath'
 
-export type FieldError =
+export type FormFieldError =
 	| string
 	| {
 			message: string
 	  }
 
-export interface InputProps {
+export interface FormInputProps {
 	name: string
 	id?: string
 	errorId?: string
@@ -24,7 +24,7 @@ export interface InputProps {
 
 export interface RendererProps<TNode extends FieldNode = FieldNode> {
 	node: TNode
-	path: FieldPath
+	path: FormFieldPath
 	/** Arrays and unions that can replace their value with an array. */
 	arrayActions?: {
 		push: (value: unknown) => void
@@ -32,8 +32,8 @@ export interface RendererProps<TNode extends FieldNode = FieldNode> {
 		move: (from: number, to: number) => void
 	}
 	value?: unknown
-	errors?: readonly FieldError[]
-	inputProps: InputProps
+	errors?: readonly FormFieldError[]
+	inputProps: FormInputProps
 }
 
 type ScalarKind = 'string' | 'number' | 'boolean' | 'picklist'
@@ -68,7 +68,11 @@ export function toInputString(value: unknown): string {
 	}
 }
 
-export function triggerFormEvents<T>(props: InputProps, value: T, options: TriggerOptions = {}) {
+export function triggerFormEvents<T>(
+	props: FormInputProps,
+	value: T,
+	options: TriggerOptions = {},
+): void {
 	if (props.disabled || props.readOnly) return
 	const { onChange, onBlur } = props
 	onChange?.(value)
@@ -77,13 +81,13 @@ export function triggerFormEvents<T>(props: InputProps, value: T, options: Trigg
 	}
 }
 
-export function triggerFormBlur(props: InputProps) {
+export function triggerFormBlur(props: FormInputProps): void {
 	if (props.disabled || props.readOnly) return
 	const { onBlur } = props
 	onBlur?.()
 }
 
-export function normalizeErrorMessages(errors?: readonly FieldError[]): string[] {
+export function normalizeErrorMessages(errors?: readonly FormFieldError[]): string[] {
 	if (!errors?.length) return []
 	return errors
 		.map((err) => (typeof err === 'string' ? err : err?.message))
@@ -91,7 +95,7 @@ export function normalizeErrorMessages(errors?: readonly FieldError[]): string[]
 		.filter(Boolean) as string[]
 }
 
-export function joinErrorMessages(errors?: readonly FieldError[]): string | null {
+export function joinErrorMessages(errors?: readonly FormFieldError[]): string | null {
 	const list = normalizeErrorMessages(errors)
 	if (list.length === 0) return null
 	return list.join('\n')

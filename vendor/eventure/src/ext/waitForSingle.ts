@@ -1,20 +1,24 @@
-import { Subscription } from '../core/registration'
+import { noopSubscription, observeSubscriptionEnd } from '../core/registration'
 import type { EventArgs, EventDescriptor, EventListener, Unsubscribe } from '../types'
-import type { WrapFn } from './limitSingle'
+import { DISPATCH, SKIPPED, type RegisteredListener } from './limitSingle'
 
-type RegisterWaitListener<D extends EventDescriptor> = (listener: EventListener<D>) => Unsubscribe
+type RegisterWaitListener<D extends EventDescriptor> = (
+	listener: EventListener<D>,
+	signal?: AbortSignal,
+) => Unsubscribe
 
-export interface CancellablePromise<T> extends Promise<T> {
-	cancel: () => void
+export interface WaitForPromise<D extends EventDescriptor> extends Promise<EventArgs<D>> {
+	cancel: Unsubscribe
 }
 
-export interface WaitForSingleOptions<D extends EventDescriptor> {
+export interface WaitForOptions<D extends EventDescriptor> {
 	timeout?: number
+	/** Aborting the wait rejects it with this signal's reason. */
 	signal?: AbortSignal
 	filter?: (...args: EventArgs<D>) => boolean
 }
 
-export function assertValidWaitForTimeout(timeout: number | undefined): void {
+function assertValidWaitForTimeout(timeout: number | undefined): void {
 	if (timeout === undefined) return
 	if (!Number.isFinite(timeout) || timeout < 0) {
 		throw new RangeError('timeout must be a non-negative finite number')
@@ -26,7 +30,7 @@ const normalizeRejection = (reason: unknown) =>
 
 const waitForMessage = (
 	label: string | undefined,
-	action: 'timeout' | 'aborted' | 'cancelled',
+	action: 'timeout' | 'cancelled',
 	timeout?: number,
 ) => {
 	const prefix = label === undefined || label.length === 0 ? 'waitFor' : `waitFor '${label}'`
@@ -34,103 +38,56 @@ const waitForMessage = (
 }
 
 export function waitForSingle<D extends EventDescriptor>(
-	wrap: WrapFn,
 	register: RegisterWaitListener<D>,
-	options: WaitForSingleOptions<D> = {},
+	options: WaitForOptions<D> = {},
 	label?: string,
-): CancellablePromise<EventArgs<D>> {
-	const { signal, filter } = options
-	const { timeout } = options
+): WaitForPromise<D> {
+	const { signal, filter, timeout } = options
 	assertValidWaitForTimeout(timeout)
-	let offRef: Unsubscribe | null = null
-	let timer: ReturnType<typeof setTimeout> | null = null
-	let abortListener: (() => void) | null = null
-	let settled = false
-	let rejectRef!: (e: unknown) => void
-	const cancellation = new Subscription(() => {
-		cleanup()
-		rejectRef(new Error(waitForMessage(label, 'cancelled')))
-	})
-
-	const cleanup = () => {
-		if (settled) return
-		settled = true
-		if (timer !== null) {
-			clearTimeout(timer)
-			timer = null
-		}
-		if (offRef !== null) {
-			const off = offRef
-			offRef = null
+	let off = noopSubscription
+	const pending = new Promise<EventArgs<D>>((resolve, reject) => {
+		let settled = false
+		let timer: ReturnType<typeof setTimeout> | undefined
+		function finish() {
+			settled = true
+			if (timer !== undefined) clearTimeout(timer)
 			off()
 		}
-		if (abortListener !== null && signal !== undefined) {
-			signal.removeEventListener('abort', abortListener)
-			abortListener = null
-		}
-		cancellation.end()
-	}
 
-	const registerListener = (listener: EventListener<D>) => {
-		try {
-			const unsubscribe = register(wrap(listener))
-			if (settled) unsubscribe()
-			else offRef = unsubscribe
-		} catch (error) {
-			cleanup()
-			throw error
-		}
-	}
-
-	const p = new Promise<EventArgs<D>>((resolve, reject) => {
-		rejectRef = reject
-
-		if (timeout !== undefined) {
-			timer = setTimeout(() => {
-				cleanup()
-				reject(new Error(waitForMessage(label, 'timeout', timeout)))
-			}, timeout)
-		}
-
-		if (signal !== undefined) {
-			if (signal.aborted) {
-				cleanup()
-				reject(new Error(waitForMessage(label, 'aborted')))
+		function onEvent(...args: EventArgs<D>) {
+			if (settled) return
+			try {
+				if (filter && !filter(...args)) return
+			} catch (error) {
+				reject(normalizeRejection(error))
+				finish()
 				return
 			}
-			abortListener = () => {
-				cleanup()
-				reject(new Error(waitForMessage(label, 'aborted')))
-			}
-			signal.addEventListener('abort', abortListener, { once: true })
+			resolve(args)
+			finish()
 		}
 
-		if (filter === undefined) {
-			registerListener(((...args: EventArgs<D>) => {
-				if (settled) return
-				cleanup()
-				resolve(args)
-			}) as EventListener<D>)
+		const observer = onEvent as RegisteredListener<D>
+		observer[DISPATCH] = SKIPPED
+		off = register(observer, signal)
+		// A registration warning can synchronously emit before register returns its handle.
+		if (settled) {
+			off()
 			return
 		}
-
-		registerListener(((...args: EventArgs<D>) => {
+		observeSubscriptionEnd(off, () => {
 			if (settled) return
-			let matched: boolean
-			try {
-				matched = filter(...args)
-			} catch (error) {
-				cleanup()
-				reject(normalizeRejection(error))
-				return
-			}
-			if (!matched) return
-			cleanup()
-			resolve(args)
-		}) as EventListener<D>)
-	}) as CancellablePromise<EventArgs<D>>
+			reject(signal?.aborted ? signal.reason : new Error(waitForMessage(label, 'cancelled')))
+			finish()
+		})
+		if (!settled && timeout !== undefined) {
+			timer = setTimeout(() => {
+				reject(new Error(waitForMessage(label, 'timeout', timeout)))
+				finish()
+			}, timeout)
+		}
+	}) as WaitForPromise<D>
 
-	p.cancel = cancellation.unsubscribe
-
-	return p
+	pending.cancel = off
+	return pending
 }

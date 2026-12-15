@@ -38,6 +38,7 @@ function matchesInput(node: FieldNode, value: unknown): boolean {
 			)
 		case 'union':
 			return matchingUnionBranches(node, value).length > 0
+		case 'secret':
 		case 'unsupported':
 			return true
 	}
@@ -71,7 +72,7 @@ export function branchField(
 	branch: UnionBranch,
 	shared: UnionFieldNode['sharedFields'],
 	key: string,
-) {
+): FieldNode | undefined {
 	return (
 		branch.fields.find((field) => field.key === key) ?? shared.find((field) => field.key === key)
 	)?.node

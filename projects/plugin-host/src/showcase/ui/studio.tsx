@@ -17,8 +17,8 @@ import {
 	Title,
 } from '@mantine/core'
 import { WorkbenchMantineProvider } from '@pluxel/workbench/mantine'
-import type { WorkbenchHostFacade } from '@pluxel/workbench/react'
-import { useMemo, useState } from 'react'
+import type { WorkbenchShellFacade } from '@pluxel/workbench/react'
+import { useEffect, useMemo, useState } from 'react'
 import {
 	SHOWCASE_ENGINES,
 	type ShowcaseArtifact,
@@ -36,7 +36,7 @@ const INSPECTION_SURFACES = Object.freeze([
 	['Catalog + lifecycle', 'Plugins'],
 	['Providers + S3 buckets', 'Dependencies'],
 	['Report settings', 'Config'],
-	['Commands + telemetry', 'Commands · Logs'],
+	['Report Studio logs', 'Logs'],
 ] as const)
 
 const ENGINE_LABELS: Record<ShowcaseRendererKind, string> = {
@@ -64,11 +64,18 @@ function ReportStudio() {
 	)
 }
 
-function ReportStudioContent({ host }: Readonly<{ host: WorkbenchHostFacade }>) {
+function ReportStudioContent({ host }: Readonly<{ host: WorkbenchShellFacade }>) {
 	const [title, setTitle] = useState('Pluxel architecture in practice')
 	const [engine, setEngine] = useState<ShowcaseRendererKind>('echarts')
 	const [error, setError] = useState<string>()
 	const [preview, setPreview] = useState<ShowcaseArtifact>()
+	const [demoDirty, setDemoDirty] = useState(false)
+	const [customTabTitle, setCustomTabTitle] = useState(false)
+
+	useEffect(() => {
+		host.document?.setDirty(demoDirty)
+		return () => host.document?.setDirty(false)
+	}, [host.document, demoDirty])
 	const snapshotQuery = reportStudioSnapshot.useQuery()
 	const generateMutation = generateReport.useMutation()
 	const probeMutation = probeOutbound.useMutation()
@@ -284,6 +291,60 @@ function ReportStudioContent({ host }: Readonly<{ host: WorkbenchHostFacade }>) 
 						))}
 					</Stack>
 					<Title order={5} mt="lg">
+						Workbench host &amp; panels demo
+					</Title>
+					<Text size="xs" c="dimmed" mt={4}>
+						Open the right inspector → Extensions to dock this plugin&apos;s left (操作指南), right
+						(渲染状态), and bottom (最近产物) panels into FlexLayout borders.
+					</Text>
+					<Group gap="xs" mt="xs" wrap="wrap">
+						<Button
+							size="compact-xs"
+							variant={demoDirty ? 'filled' : 'default'}
+							color={demoDirty ? 'yellow' : undefined}
+							onClick={() => setDemoDirty((value) => !value)}
+						>
+							{demoDirty ? 'Clear dirty dot' : 'Toggle dirty dot'}
+						</Button>
+						<Button
+							size="compact-xs"
+							variant="default"
+							onClick={() => {
+								const next = !customTabTitle
+								setCustomTabTitle(next)
+								host.document?.setTitle({
+									title: next ? 'Architecture Lab · Live' : 'Pluxel Architecture Lab',
+									meta: next ? 'Custom document meta' : undefined,
+								})
+							}}
+						>
+							{customTabTitle ? 'Reset tab title' : 'Update tab title'}
+						</Button>
+						<Button
+							size="compact-xs"
+							variant="default"
+							onClick={() => {
+								void host
+									.confirm({
+										title: 'Workbench confirm demo',
+										message: 'Confirm invoking a host notification from a federated View?',
+									})
+									.then((accepted): undefined => {
+										host.notify({
+											title: accepted ? 'Confirmed' : 'Cancelled',
+											message: accepted
+												? 'Host confirm + notify round-trip succeeded.'
+												: 'Confirmation dialog was dismissed.',
+											tone: accepted ? 'success' : 'info',
+										})
+										return undefined
+									})
+							}}
+						>
+							Confirm + notify
+						</Button>
+					</Group>
+					<Title order={5} mt="lg">
 						HTTP + metrics
 					</Title>
 					<Group gap="xs" mt="xs">
@@ -294,8 +355,8 @@ function ReportStudioContent({ host }: Readonly<{ host: WorkbenchHostFacade }>) 
 						))}
 					</Group>
 					<Text size="xs" c="dimmed" mt="sm">
-						The generated MF2 Bridge renders this view; both showcase commands publish into the
-						unified registry, and Agent adapters only receive explicitly assigned subsets.
+						The Report Studio node publishes generate for rendering reports and clearCache for
+						clearing the preview cache.
 					</Text>
 				</Paper>
 			</SimpleGrid>

@@ -13,7 +13,7 @@ import {
 	bindServiceIdentity,
 	createContextView,
 	createServiceRef,
-	createServiceReference,
+	createServiceDefinition,
 	resolveContextService,
 } from '../src/internal'
 
@@ -69,7 +69,7 @@ it('matches canonical service references without conflating declarations by clas
 	}
 	const optional = createServiceRef(first)
 	bindServiceIdentity(first, 'service-value')
-	const generated = createServiceReference<InstanceType<typeof first>, 'all'>(
+	const generated = createServiceDefinition<InstanceType<typeof first>, 'all'>(
 		'service-value',
 		'all',
 	)
@@ -136,7 +136,7 @@ it('surfaces an optional factory failure and caches a falsy value after successf
 			throw failure
 		})
 		.mockReturnValue(0)
-	const value = createServiceReference<number, 'all'>('value', 'all')
+	const value = createServiceDefinition<number, 'all'>('value', 'all')
 	const ref = createServiceRef(value)
 	const root = createContextHost({
 		name: 'retry',
@@ -150,7 +150,7 @@ it('surfaces an optional factory failure and caches a falsy value after successf
 })
 
 it('rejects an undefined factory result instead of reporting a missing optional service', () => {
-	const invalid = createServiceReference<unknown, 'all'>('invalid', 'all')
+	const invalid = createServiceDefinition<unknown, 'all'>('invalid', 'all')
 	const root = createContextHost({
 		name: 'invalid',
 		services: [installRootService(invalid, { create: (): undefined => undefined })],

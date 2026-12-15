@@ -1,33 +1,58 @@
 import { parseFormFields } from 'valibot-form'
 import {
+	isConfigKey,
+	MAX_CONFIG_DEPTH,
+	MAX_DOCUMENT_BYTES,
+} from '@pluxel/core/internal/config-values'
+import {
 	RUNTIME_MANAGEMENT_CAPABILITIES,
 	RUNTIME_MANAGEMENT_PROTOCOL_MAJOR,
-	type ConfigPresentationPlanV3,
+	type ConfigPresentationPlan,
 	type RuntimeJsonValue,
 	type RuntimeManagementCapability,
 	type RuntimeMeta,
 } from './protocol'
 import { readProductDescriptor } from '../product-contract'
+import { VAULT_PROVISION_BYTES } from './security'
 
-const MAX_TREE_DEPTH = 32
-const MAX_ARRAY_ITEMS = 10_000
-const MAX_OBJECT_FIELDS = 10_000
-const MAX_TEXT_LENGTH = 1_000_000
-const MAX_TOTAL_NODES = 50_000
-const MAX_TOTAL_TEXT = 4_000_000
+const defaultLimits = {
+	depth: 64,
+	collection: 10_000,
+	string: 1_000_000,
+	nodes: 50_000,
+	text: 4_000_000,
+}
+type PortableLimits = typeof defaultLimits & { configKeys?: boolean }
+const configLimits: PortableLimits = {
+	// An encoded Map or escaped record consumes four levels per original level.
+	depth: MAX_CONFIG_DEPTH * 4 + 4,
+	collection: defaultLimits.collection,
+	string: MAX_DOCUMENT_BYTES * 2,
+	nodes: defaultLimits.nodes,
+	text: MAX_DOCUMENT_BYTES * 2,
+	configKeys: true,
+}
+const vaultLimits: PortableLimits = {
+	...defaultLimits,
+	string: VAULT_PROVISION_BYTES,
+	text: VAULT_PROVISION_BYTES,
+}
+const configResultLimits = {
+	...configLimits,
+	nodes: configLimits.nodes * 3 + defaultLimits.nodes,
+	text: configLimits.text * 3 + defaultLimits.text,
+}
 
 type ValidationBudget = { nodes: number; text: number }
 
 export class RuntimeProtocolValidationError extends TypeError {
-	constructor(message: string) {
-		super(message)
-		this.name = 'RuntimeProtocolValidationError'
-	}
+	override readonly name = 'RuntimeProtocolValidationError'
+	readonly code = 'runtime_protocol_validation'
 }
 
 /** Clone one untrusted wire value into a deeply frozen portable-data tree. */
 export function parseRuntimePortableData(input: unknown, label = 'value'): RuntimeJsonValue {
-	return visitPortable(input, label, new Set(), 0, { nodes: 0, text: 0 }, true, false)
+	return visitPortable(input, label, new Set(), 0, { nodes: 0, text: 0 }, true, defaultLimits)
 }
 
 /** @internal Inspect a borrowed result before domain parsers construct owned values. */
@@ -36,23 +61,45 @@ export function validateRuntimePortableData(
 	label: string,
 	rejectReservedFields = false,
 ): asserts input is RuntimeJsonValue {
-	visitPortable(input, label, new Set(), 0, { nodes: 0, text: 0 }, false, rejectReservedFields)
+	visitPortable(
+		input,
+		label,
+		new Set(),
+		0,
+		{ nodes: 0, text: 0 },
+		false,
+		defaultLimits,
+		rejectReservedFields,
+	)
+}
+
+/** Tagged Config data uses the document budget and the same key rules as saved Config. */
+export function parseConfigPortableData(input: unknown, label: string): RuntimeJsonValue {
+	return visitPortable(input, label, new Set(), 0, { nodes: 0, text: 0 }, true, configLimits, true)
+}
+
+export function validateConfigPortableData(input: unknown, label: string, result = false): void {
+	visitPortable(
+		input,
+		label,
+		new Set(),
+		0,
+		{ nodes: 0, text: 0 },
+		false,
+		result ? configResultLimits : configLimits,
+		true,
+	)
+}
+
+export function validateVaultProvisionValue(input: unknown): void {
+	visitPortable(input, 'Vault KV value', new Set(), 0, { nodes: 0, text: 0 }, false, vaultLimits)
 }
 
 export function parseConfigFieldPathSegments(
 	input: unknown,
 	label = 'fieldPath',
 ): readonly string[] {
-	if (typeof input !== 'string') fail(`${label} must be a string`)
-	const fieldPath = input.trim()
-	if (!fieldPath || fieldPath.length > 512) {
-		fail(`${label} must contain between 1 and 512 characters`)
-	}
-	return pathSegments(
-		fieldPath.split('.').map((segment) => segment.trim()),
-		label,
-		false,
-	)
+	return pathSegments(input, label, false)
 }
 
 /** Validate, clone, and freeze runtime discovery received from an untrusted host. */
@@ -157,7 +204,7 @@ function nullableString(input: unknown, label: string): string | null {
 }
 
 /** Validate the version and declaration sections before reading the shared field tree. */
-export function parseConfigPresentationPlanV3(input: unknown): ConfigPresentationPlanV3 {
+export function parseConfigPresentationPlan(input: unknown): ConfigPresentationPlan {
 	validateRuntimePortableData(input, 'config presentation plan')
 	const plan = record(input, 'plan')
 	exact(plan, ['version', 'sections'], 'plan')
@@ -167,14 +214,25 @@ export function parseConfigPresentationPlanV3(input: unknown): ConfigPresentatio
 	const sections = plan.sections.map((inputSection, index) => {
 		const label = `plan.sections[${index}]`
 		const section = record(inputSection, label)
-		exact(section, ['path', 'fieldName', 'fields'], label)
+		exact(section, ['path', 'fieldName', 'title', 'description', 'fields'], label)
 		const path = pathSegments(section.path, `${label}.path`, true)
 		const key = JSON.stringify(path)
 		if (paths.has(key)) fail(`${label}.path duplicates a declaration section`)
 		paths.add(key)
 		const fieldName = text(section.fieldName, `${label}.fieldName`)
+		const title = section.title === undefined ? undefined : text(section.title, `${label}.title`)
+		const description =
+			section.description === undefined
+				? undefined
+				: text(section.description, `${label}.description`)
 		try {
-			return Object.freeze({ path, fieldName, fields: parseFormFields(section.fields) })
+			return Object.freeze({
+				path,
+				fieldName,
+				...(title === undefined ? {} : { title }),
+				...(description === undefined ? {} : { description }),
+				fields: parseFormFields(section.fields),
+			})
 		} catch (error) {
 			if (error instanceof TypeError) fail(`${label}.fields: ${error.message}`)
 			throw error
@@ -185,20 +243,13 @@ export function parseConfigPresentationPlanV3(input: unknown): ConfigPresentatio
 
 function pathSegments(input: unknown, label: string, allowEmpty: boolean): readonly string[] {
 	if (!Array.isArray(input)) fail(`${label} must be a string array`)
-	if ((!allowEmpty && input.length === 0) || input.length > 32) {
-		fail(`${label} must contain ${allowEmpty ? 'between 0 and' : 'between 1 and'} 32 segments`)
+	if ((!allowEmpty && input.length === 0) || input.length > MAX_CONFIG_DEPTH) {
+		fail(`${label} must contain between ${allowEmpty ? 0 : 1} and ${MAX_CONFIG_DEPTH} segments`)
 	}
 	const segments = input.map((segment, index) => {
-		if (typeof segment !== 'string') fail(`${label}[${index}] must be a string`)
-		if (!segment || segment.length > 128) {
-			fail(`${label}[${index}] must contain between 1 and 128 characters`)
-		}
-		if (segment === '__proto__' || segment === 'prototype' || segment === 'constructor') {
-			fail(`${label}[${index}] is reserved`)
-		}
+		if (!isConfigKey(segment)) fail(`${label}[${index}] must be a valid config key`)
 		return segment
 	})
-	if (segments.join('.').length > 512) fail(`${label} exceeds 512 characters`)
 	return Object.freeze(segments)
 }
 
@@ -245,12 +296,13 @@ function visitPortable(
 	depth: number,
 	budget: ValidationBudget,
 	copy: boolean,
-	rejectReservedFields: boolean,
+	limits: PortableLimits,
+	rejectReservedFields = false,
 ): RuntimeJsonValue {
-	if (++budget.nodes > MAX_TOTAL_NODES) fail(`${label} exceeds total node budget`)
-	if (depth > MAX_TREE_DEPTH * 2) fail(`${label} exceeds maximum nesting depth`)
+	if (++budget.nodes > limits.nodes) fail(`${label} exceeds total node budget`)
+	if (depth > limits.depth) fail(`${label} exceeds maximum nesting depth`)
 	if (typeof input === 'string') {
-		consumeText(input, label, budget)
+		consumeText(input, label, budget, limits)
 		return input
 	}
 	if (input === null) return null
@@ -274,23 +326,25 @@ function visitPortable(
 		const descriptors = Object.getOwnPropertyDescriptors(input)
 		const keys = Object.keys(descriptors)
 		if (isArray) {
-			if (input.length > MAX_ARRAY_ITEMS) fail(`${label} exceeds ${MAX_ARRAY_ITEMS} items`)
+			if (input.length > limits.collection) fail(`${label} exceeds ${limits.collection} items`)
 			if (keys.length !== input.length + 1)
 				fail(`${label} must be a dense array without extra fields`)
-		} else if (keys.length > MAX_OBJECT_FIELDS) fail(`${label} has too many fields`)
+		} else if (keys.length > limits.collection) fail(`${label} has too many fields`)
 		const out = copy ? (isArray ? [] : {}) : undefined
 		for (const key of keys) {
 			if (isArray && key === 'length') continue
 			if (isArray && (!/^(0|[1-9]\d*)$/.test(key) || Number(key) >= input.length)) {
 				fail(`${label} contains unsupported array field ${key}`)
 			}
-			if (
-				rejectReservedFields &&
-				(key === '__proto__' || key === 'prototype' || key === 'constructor')
-			) {
-				fail(`${label} contains reserved field ${key}`)
+			if (!isArray) {
+				if (limits.configKeys && !isConfigKey(key)) fail(`${label} contains an invalid config key`)
+				if (
+					rejectReservedFields &&
+					(key === '__proto__' || key === 'prototype' || key === 'constructor')
+				)
+					fail(`${label} contains reserved field ${key}`)
+				consumeText(key, `${label} key`, budget, limits)
 			}
-			if (!isArray) consumeText(key, `${label} key`, budget)
 			const descriptor = descriptors[key]!
 			if (!('value' in descriptor)) fail(`${label}.${key} must be a data property`)
 			if (!descriptor.enumerable) fail(`${label}.${key} must be enumerable`)
@@ -301,6 +355,7 @@ function visitPortable(
 				depth + 1,
 				budget,
 				copy,
+				limits,
 				rejectReservedFields,
 			)
 			if (out) defineRecordField(out as Record<string, unknown>, key, value)
@@ -320,10 +375,15 @@ function defineRecordField<Value>(target: Record<string, Value>, key: string, va
 	})
 }
 
-function consumeText(input: string, label: string, budget: ValidationBudget): void {
-	if (input.length > MAX_TEXT_LENGTH) fail(`${label} exceeds maximum string length`)
+function consumeText(
+	input: string,
+	label: string,
+	budget: ValidationBudget,
+	limits: PortableLimits,
+): void {
+	if (input.length > limits.string) fail(`${label} exceeds maximum string length`)
 	budget.text += input.length
-	if (budget.text > MAX_TOTAL_TEXT) fail(`${label} exceeds total text budget`)
+	if (budget.text > limits.text) fail(`${label} exceeds total text budget`)
 }
 
 function record(input: unknown, label: string): Record<string, unknown> {

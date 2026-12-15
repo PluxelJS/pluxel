@@ -22,7 +22,11 @@ export const WORKSPACE_DEPS_FIELDS = [
   'vlt-workspace',
 ] as const
 
-export const DEPS_FIELDS = [
+export const DEPS_FIELDS: readonly [
+  ...(typeof COMMON_DEPS_FIELDS),
+  ...(typeof OVERRIDE_DEPS_FIELDS),
+  ...(typeof WORKSPACE_DEPS_FIELDS),
+] = [
   ...COMMON_DEPS_FIELDS,
   ...OVERRIDE_DEPS_FIELDS,
   ...WORKSPACE_DEPS_FIELDS,

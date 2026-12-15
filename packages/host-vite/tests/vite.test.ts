@@ -3,18 +3,21 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { ConcretePluginDefinitionDeclaration } from '@pluxel/core/internal'
 import { createDiskFixture } from '@pluxel/test/fixtures'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
+	build,
 	createServer,
 	createRunnableDevEnvironment,
 	type RunnableDevEnvironment,
 	type InlineConfig,
 	type ViteDevServer,
 } from 'vite'
-import { createPluginSourceVitePipeline } from '@pluxel/rolldown/vite'
+import { createHostVitePipeline } from '@pluxel/rolldown/internal/vite'
 
-import { host, hostSingletons } from '../src/index'
+import { hostVite, hostViteSingletons } from '../src/index'
+import { invalidateHostChangedModules } from '../src/invalidation'
 import { createHostModuleClassifier } from '../src/host-modules'
+import { PRODUCTION_SESSION_PLUGIN } from '../src/profile'
 import {
 	hostEnvironment,
 	HOST_VITE_ENVIRONMENT,
@@ -22,6 +25,7 @@ import {
 	importHostModule,
 	invalidateHostModule,
 	invalidateHostModuleGraphFiles,
+	isHostNativeModule,
 } from '../src/environment'
 
 function createTestViteServer(config: InlineConfig): Promise<ViteDevServer> {
@@ -47,17 +51,263 @@ async function withTestViteServer<T>(
 	}
 }
 
-function hostSourcePlugins(options: Parameters<typeof createPluginSourceVitePipeline>[0] = {}) {
+function hostSourcePlugins(packageMode: 'development' | 'distribution' = 'development') {
 	return [
-		...createPluginSourceVitePipeline({ ...options, environment: HOST_VITE_ENVIRONMENT }).plugins,
+		...(packageMode === 'distribution' ? [{ name: PRODUCTION_SESSION_PLUGIN }] : []),
+		...createHostVitePipeline({ environment: HOST_VITE_ENVIRONMENT }).plugins,
 	]
 }
 
 describe('host-vite Vite plugin stack', () => {
+	it('does not acknowledge a dependency edit just because another Vite request loaded its bytes', async () => {
+		const app = `import { version } from './dependency.ts'
+export default startup => ({ plugins: [], prepare(){ startup.bindings.capture(version) } })`
+		await using fixture = await createDiskFixture({
+			'app.ts': app,
+			'dependency.ts': 'export const version = 1',
+		})
+		const dependency = fixture.getPath('dependency.ts')
+		const versions: number[] = []
+		const loaded: string[] = []
+		const releaseNotification = Promise.withResolvers<void>()
+		const server = await createServer({
+			root: fixture.path,
+			configFile: false,
+			logLevel: 'silent',
+			server: { middlewareMode: true, watch: null },
+			plugins: [
+				...hostVite({
+					entry: 'app.ts',
+					bindings: {
+						capture(version: number) {
+							versions.push(version)
+						},
+					},
+				}),
+				{
+					name: 'test:observe-source',
+					async watchChange(file) {
+						if (file !== dependency) return
+						const result =
+							await server.environments[HOST_VITE_ENVIRONMENT].transformRequest(
+								'/dependency.ts?raw',
+							)
+						loaded.push(result?.code ?? '')
+						await releaseNotification.promise
+					},
+				},
+			],
+		})
+		try {
+			expect(versions).toEqual([1])
+			await writeFile(dependency, 'export const version = 2')
+			await expect.poll(() => loaded.at(-1)).toContain('version = 2')
+			// The application still imports the original namespace while the dependency
+			// notification waits. This update must keep its original digest as well.
+			await writeFile(fixture.getPath('app.ts'), app + '\n// unrelated update')
+			await expect.poll(() => versions).toEqual([1, 1])
+			releaseNotification.resolve()
+			await expect.poll(() => versions).toEqual([1, 1, 2])
+		} finally {
+			releaseNotification.resolve()
+			await server.close()
+		}
+	})
+
+	it('rechecks dependencies released by application replacement or candidate rejection', async () => {
+		const imported = `import { version } from './dependency.ts'
+import { shared } from './shared.ts'
+export default startup => ({ plugins: [], prepare(){ startup.bindings.capture(shared, version) } })`
+		await using fixture = await createDiskFixture({
+			'app.ts': imported,
+			'dependency.ts': 'export const version = 1',
+			'shared.ts': 'export const shared = {}',
+		})
+		const app = fixture.getPath('app.ts')
+		const versions: number[] = []
+		const identities = new Set<object>()
+		const updates: { outcome: string; error: unknown }[] = []
+		const server = await createServer({
+			root: fixture.path,
+			configFile: false,
+			logLevel: 'silent',
+			server: { middlewareMode: true, watch: null },
+			plugins: hostVite({
+				entry: 'app.ts',
+				bindings: {
+					capture(shared: object, version: number) {
+						identities.add(shared)
+						versions.push(version)
+					},
+				},
+				onUpdateSettled(update) {
+					updates.push(update)
+				},
+			}),
+		})
+		try {
+			expect(updates.at(-1)).toMatchObject({ outcome: 'applied' })
+			await writeFile(app, "import './shared.ts'; export default () => ({ plugins: [] })")
+			await expect.poll(() => updates.length).toBeGreaterThanOrEqual(2)
+			expect(updates.at(-1)).toMatchObject({ outcome: 'applied', error: null })
+			await writeFile(fixture.getPath('dependency.ts'), 'export const version = 2')
+			await writeFile(app, imported + '\nthrow Error("rejected " + version)')
+			await expect.poll(() => updates.length).toBeGreaterThanOrEqual(3)
+			expect(updates.at(-1)).toMatchObject({
+				outcome: 'retained-previous',
+				error: { message: 'rejected 2' },
+			})
+			await writeFile(fixture.getPath('dependency.ts'), 'export const version = 3')
+			await writeFile(app, imported)
+			await expect.poll(() => updates.length).toBeGreaterThanOrEqual(4)
+			expect(updates.at(-1)).toMatchObject({ outcome: 'applied', error: null })
+			expect(versions).toEqual([1, 3])
+			expect(identities.size).toBe(1)
+		} finally {
+			await server.close()
+		}
+	})
+
+	it('reevaluates static importers without discarding their transforms and always transforms direct roots', async () => {
+		await using fixture = await createDiskFixture({
+			'entry.ts': "import { message } from './middle'; export const value = { message }",
+			'middle.ts': "import { name } from './leaf'; export const message = 'hello ' + name",
+			'leaf.ts': "export const name = 'one'",
+		})
+		const entry = fixture.getPath('entry.ts')
+		const middle = fixture.getPath('middle.ts')
+		const leaf = fixture.getPath('leaf.ts')
+		const files = new Set([entry, middle, leaf])
+		const transforms: string[] = []
+		await withTestViteServer(
+			{
+				root: fixture.path,
+				server: { middlewareMode: true, watch: null },
+				plugins: [
+					...hostSourcePlugins(),
+					{
+						name: 'test:record-transforms',
+						transform(_code, id) {
+							if (files.has(id)) transforms.push(id)
+						},
+					},
+				],
+			},
+			async (server) => {
+				const load = () => importHostModule<{ value: { message: string } }>(server, entry)
+				const update = async (changed: string[], recovery?: 'resolution' | 'candidate') => {
+					transforms.length = 0
+					invalidateHostChangedModules({
+						server,
+						changes: changed.map((file) => ({ file, type: 'update', allowMissing: false })),
+						applicationFiles: files,
+						recoverMissingImports: recovery === 'resolution',
+						recovering: recovery === 'candidate',
+					})
+					const { value } = await load()
+					return value
+				}
+				const { value: initial } = await load()
+				expect(initial.message).toBe('hello one')
+				await writeFile(leaf, "export const name = 'two'")
+				const next = await update([leaf])
+				expect(next.message).toBe('hello two')
+				expect(next).not.toBe(initial)
+				expect(transforms).toEqual([leaf])
+				await writeFile(leaf, "export const name = 'three'")
+				await writeFile(
+					middle,
+					"import { name } from './leaf'; export const message = 'bye ' + name",
+				)
+				expect(await update([leaf, middle])).toEqual({ message: 'bye three' })
+				expect(transforms.sort()).toEqual([middle, leaf].sort())
+				await update([leaf], 'candidate')
+				expect(transforms.sort()).toEqual([...files].sort())
+				await update([leaf], 'resolution')
+				expect(transforms.sort()).toEqual([...files].sort())
+
+				// New source can opt a formerly local module back into cross-file checks.
+				await writeFile(
+					middle,
+					"import { name } from './leaf'; export const message = { configs: name }.configs",
+				)
+				await update([middle])
+				await writeFile(leaf, "export const name = 'four'")
+				expect(await update([leaf])).toEqual({ message: 'four' })
+				expect(transforms.sort()).toEqual([middle, leaf].sort())
+			},
+		)
+	})
+
+	it('reuses Vite canonical filesystem URLs while rechecking their module format', async () => {
+		await using fixture = await createDiskFixture({
+			'web/entry.ts': "export { value } from '../shared.js'",
+			'shared.js': "export const value = { version: 'esm' }",
+			'package.json': '{"type":"commonjs"}',
+		})
+		const entry = fixture.getPath('web/entry.ts')
+		const shared = fixture.getPath('shared.js')
+		const resolutions: string[] = []
+		await withTestViteServer(
+			{
+				root: fixture.getPath('web'),
+				server: { middlewareMode: true, watch: null },
+				plugins: [
+					{
+						name: 'test:resolve',
+						enforce: 'pre',
+						resolveId(source) {
+							if (source.startsWith('/@fs/')) resolutions.push(source)
+							return null
+						},
+					},
+				],
+			},
+			async (server) => {
+				const load = () => importHostModule<{ value: { version: string } }>(server, entry)
+				const first = await load()
+				expect(first.value.version).toBe('esm')
+				const graph = server.environments[HOST_VITE_ENVIRONMENT].moduleGraph
+				const url = graph.getModuleById(shared)?.url
+				expect(url).toMatch(/^\/@fs\//)
+				resolutions.length = 0
+				invalidateHostModule(server, entry)
+				const retained = await load()
+				expect(retained.value).toBe(first.value)
+				expect(resolutions).not.toContain(url)
+				await writeFile(shared, "exports.value = {version: 'commonjs'}")
+				invalidateHostChangedModules({
+					server,
+					changes: [{ file: shared, type: 'update', allowMissing: false }],
+					applicationFiles: new Set([entry, shared]),
+					recoverMissingImports: false,
+				})
+				const updated = await load()
+				expect(updated.value.version).toBe('commonjs')
+			},
+		)
+	})
+
+	it('builds a client app using a config that also registers a development Host', async () => {
+		await using fixture = await createDiskFixture({
+			'index.html': '<script type="module" src="/entry.ts"></script>',
+			'entry.ts': "document.title = 'built client'",
+		})
+		await expect(
+			build({
+				root: fixture.path,
+				configFile: false,
+				logLevel: 'silent',
+				plugins: hostVite({ entry: './host.ts' }),
+				build: { write: false },
+			}),
+		).resolves.toBeDefined()
+	})
+
 	it('rejects unknown Host options rather than silently ignoring misspelled configuration', () => {
 		const options = { entry: 'app.ts', devConsol: true }
-		expect(() => host(options)).toThrow('[host-vite] unsupported devConsol')
-		expect(() => host({ entry: 'app.ts', onUpdateSettled: null })).toThrow(
+		expect(() => hostVite(options)).toThrow('[host-vite] unsupported devConsol')
+		expect(() => hostVite({ entry: 'app.ts', onUpdateSettled: null })).toThrow(
 			'[host-vite] onUpdateSettled must be a function',
 		)
 	})
@@ -98,7 +348,7 @@ describe('host-vite Vite plugin stack', () => {
 							expect(mod.token).toBe(native.token)
 						},
 					},
-					hostSingletons({ packages: ['@acme/services'] }),
+					hostViteSingletons({ packages: ['@acme/services'] }),
 				],
 			},
 			async (server) => {
@@ -127,11 +377,11 @@ describe('host-vite Vite plugin stack', () => {
 			await writePackage(
 				root,
 				name,
-				{ name, version: '1.0.0', type: 'module', exports: './index.js' },
+				{ name, version: '1.0.0', type: 'module', exports: './index.js', pluxel: {} },
 				'export const token = {}',
 			)
 		const packages = ['fixture-shared']
-		const singletons = hostSingletons({ packages })
+		const singletons = hostViteSingletons({ packages })
 		packages.length = 0
 		const entry = join(root, 'entry.ts')
 		const lateEntry = join(root, 'late.ts')
@@ -195,11 +445,7 @@ describe('host-vite Vite plugin stack', () => {
 		await withTestViteServer(
 			{
 				root,
-				plugins: hostSourcePlugins({
-					packageMode: 'distribution',
-					lintGuard: false,
-					configSource: false,
-				}),
+				plugins: hostSourcePlugins('distribution'),
 			},
 			async (server) => {
 				const mod = await importHostModule<{ branch: string; selected: string }>(server, modulePath)
@@ -244,12 +490,7 @@ describe('host-vite Vite plugin stack', () => {
 				environments: {
 					[HOST_VITE_ENVIRONMENT]: { resolve: { external: ['fixture-bundler-condition'] } },
 				},
-				plugins: [
-					...hostSourcePlugins({
-						lintGuard: false,
-						configSource: false,
-					}),
-				],
+				plugins: [...hostSourcePlugins()],
 			},
 			async (server) => {
 				const mod = await importHostModule<{ selected: string }>(server, entryPath)
@@ -258,10 +499,11 @@ describe('host-vite Vite plugin stack', () => {
 		)
 	})
 
-	it('classifies CommonJS and native packages for Node externalization', async () => {
+	it('classifies CommonJS, native, and pure third-party ESM packages for Node externalization', async () => {
 		await using fixture = await createDiskFixture()
 		const root = fixture.path
 		const legacyEsmRoot = join(root, 'node_modules', 'fixture-legacy-esm')
+		const workspacePkg = join(root, 'workspace-pkg')
 		await Promise.all([
 			writePackage(
 				root,
@@ -271,12 +513,66 @@ describe('host-vite Vite plugin stack', () => {
 			),
 			writePackage(root, 'fixture-misleading-module', { main: './index.js', module: './index.js' }),
 			writePackage(root, 'fixture-native', { type: 'module', napi: { name: 'fixture-native' } }),
-			writePackage(root, 'fixture-esm', { type: 'module', main: './index.js' }),
+			writePackage(root, 'fixture-esm', {
+				name: 'fixture-esm',
+				type: 'module',
+				main: './index.js',
+			}),
+			writePackage(root, 'fixture-pluxel', {
+				name: 'fixture-pluxel',
+				type: 'module',
+				main: './index.js',
+				pluxel: {},
+			}),
+			writePackage(root, 'fixture-pluxel-dep', {
+				name: 'fixture-pluxel-dep',
+				type: 'module',
+				main: './index.js',
+				dependencies: { '@pluxel/core': '^1.0.0' },
+			}),
+			writePackage(root, 'fixture-transitive-protected', {
+				name: 'fixture-transitive-protected',
+				type: 'module',
+				main: './index.js',
+				dependencies: { 'fixture-protected-leaf': '^1.0.0' },
+			}),
+			writePackage(root, 'fixture-protected-leaf', {
+				name: 'fixture-protected-leaf',
+				type: 'module',
+				main: './index.js',
+				peerDependencies: { 'fixture-singleton': '^1.0.0' },
+			}),
+			writePackage(root, 'fixture-bundler-export', {
+				name: 'fixture-bundler-export',
+				type: 'module',
+				exports: { module: './index.js', default: './index.js' },
+			}),
+			writePackage(
+				root,
+				'fixture-undeclared-abi',
+				{ name: 'fixture-undeclared-abi', type: 'module', exports: './index.js' },
+				"import { __setPluginDefinition } from '@pluxel/core/toolchain'\nexport const x = __setPluginDefinition\n",
+			),
+			writePackage(
+				root,
+				'fixture-undeclared-singleton-import',
+				{ name: 'fixture-undeclared-singleton-import', type: 'module', exports: './index.js' },
+				"export { token } from 'fixture-singleton'\n",
+			),
 			writePackage(root, 'fixture-legacy-esm', {
 				type: 'commonjs',
 				main: './build/src/index.js',
 				module: './build/esm/index.js',
 			}),
+			mkdir(workspacePkg, { recursive: true }).then(() =>
+				Promise.all([
+					writeFile(
+						join(workspacePkg, 'package.json'),
+						JSON.stringify({ name: 'workspace-pkg', type: 'module', main: './index.js' }),
+					),
+					writeFile(join(workspacePkg, 'index.js'), 'export default true\n'),
+				]),
+			),
 			mkdir(join(legacyEsmRoot, 'build', 'src'), { recursive: true }).then(() =>
 				writeFile(join(legacyEsmRoot, 'build', 'src', 'index.js'), 'module.exports = true\n'),
 			),
@@ -288,23 +584,44 @@ describe('host-vite Vite plugin stack', () => {
 				]),
 			),
 		])
+		await symlink(workspacePkg, join(root, 'node_modules', 'workspace-pkg'), 'dir')
 		await writeFile(
 			join(root, 'node_modules', 'fixture-misleading-module', 'index.js'),
 			'exports.value = true\n',
 		)
-		const classifier = createHostModuleClassifier()
+		const classifier = createHostModuleClassifier({
+			protectedPackages: new Set(['fixture-singleton']),
+		})
 		expect(
 			await Promise.all([
 				classifier.classifyFile(join(root, 'node_modules/fixture-commonjs/index.js')),
 				classifier.classifyFile(join(root, 'node_modules/fixture-misleading-module/index.js')),
 				classifier.classifyFile(join(root, 'node_modules/fixture-native/index.js')),
 				classifier.classifyFile(join(root, 'node_modules/fixture-esm/index.js')),
+				classifier.classifyFile(join(root, 'node_modules/fixture-pluxel/index.js')),
+				classifier.classifyFile(join(root, 'node_modules/fixture-pluxel-dep/index.js')),
+				classifier.classifyFile(join(root, 'node_modules/fixture-transitive-protected/index.js')),
+				classifier.classifyFile(join(root, 'node_modules/fixture-bundler-export/index.js')),
+				classifier.classifyFile(join(root, 'node_modules/fixture-undeclared-abi/index.js')),
+				classifier.classifyFile(
+					join(root, 'node_modules/fixture-undeclared-singleton-import/index.js'),
+				),
+				classifier.classifyFile(join(root, 'node_modules/workspace-pkg/index.js')),
+				classifier.classifyFile(join(root, 'node_modules/fixture-esm/package.json')),
 				classifier.classifyFile(join(legacyEsmRoot, 'build/esm/index.js')),
 			]),
 		).toEqual([
 			expect.objectContaining({ format: 'commonjs', reason: 'commonjs' }),
 			expect.objectContaining({ format: 'commonjs', reason: 'commonjs' }),
 			expect.objectContaining({ reason: 'native' }),
+			expect.objectContaining({ format: 'module', reason: 'third-party' }),
+			null,
+			null,
+			null,
+			null,
+			null,
+			null,
+			null,
 			null,
 			null,
 		])
@@ -333,6 +650,72 @@ describe('host-vite Vite plugin stack', () => {
 		)
 	})
 
+	it('follows pnpm canonical dependency roots, transitive peers, and node_modules boundaries', async () => {
+		await using fixture = await createDiskFixture()
+		const root = fixture.path
+		await writeFile(join(root, 'package.json'), JSON.stringify({ type: 'module', napi: true }))
+		const pnpmRoot = join(root, 'node_modules', '.pnpm')
+		const outerStore = join(pnpmRoot, 'outer@1.0.0', 'node_modules', 'outer')
+		const midStore = join(pnpmRoot, 'mid@1.0.0', 'node_modules', 'mid')
+		const leafStore = join(pnpmRoot, 'leaf@1.0.0', 'node_modules', 'leaf')
+		const workspacePeer = join(root, 'packages', 'workspace-peer')
+		const peerConsumer = join(root, 'node_modules', 'peer-consumer')
+		const manifestless = join(root, 'node_modules', 'manifestless')
+		await Promise.all([
+			mkdir(outerStore, { recursive: true }),
+			mkdir(midStore, { recursive: true }),
+			mkdir(leafStore, { recursive: true }),
+			mkdir(workspacePeer, { recursive: true }),
+			mkdir(peerConsumer, { recursive: true }),
+			mkdir(manifestless, { recursive: true }),
+		])
+		await Promise.all([
+			writeFile(
+				join(outerStore, 'package.json'),
+				JSON.stringify({ name: 'outer', type: 'module', dependencies: { mid: '^1.0.0' } }),
+			),
+			writeFile(join(outerStore, 'index.js'), 'export const outer = 1\n'),
+			writeFile(
+				join(midStore, 'package.json'),
+				JSON.stringify({ name: 'mid', type: 'module', dependencies: { leaf: '^1.0.0' } }),
+			),
+			writeFile(join(midStore, 'index.js'), 'export const mid = 1\n'),
+			writeFile(
+				join(leafStore, 'package.json'),
+				JSON.stringify({ name: 'leaf', type: 'module', pluxel: {} }),
+			),
+			writeFile(join(leafStore, 'index.js'), 'export const leaf = 1\n'),
+			writeFile(
+				join(workspacePeer, 'package.json'),
+				JSON.stringify({ name: 'workspace-peer', type: 'module', main: './index.js' }),
+			),
+			writeFile(join(workspacePeer, 'index.js'), 'export const peer = 1\n'),
+			writeFile(
+				join(peerConsumer, 'package.json'),
+				JSON.stringify({
+					name: 'peer-consumer',
+					type: 'module',
+					peerDependencies: { 'workspace-peer': '^1.0.0' },
+				}),
+			),
+			writeFile(join(peerConsumer, 'index.js'), 'export const consumer = 1\n'),
+			writeFile(join(manifestless, 'index.js'), 'export const bare = 1\n'),
+		])
+		await Promise.all([
+			symlink(midStore, join(pnpmRoot, 'outer@1.0.0', 'node_modules', 'mid'), 'dir'),
+			symlink(leafStore, join(pnpmRoot, 'mid@1.0.0', 'node_modules', 'leaf'), 'dir'),
+			symlink(workspacePeer, join(root, 'node_modules', 'workspace-peer'), 'dir'),
+		])
+
+		const classifier = createHostModuleClassifier()
+		// mid's leaf dependency lives only under mid@1.0.0/node_modules, not outer@1.0.0/node_modules.
+		expect(await classifier.classifyFile(join(outerStore, 'index.js'))).toBeNull()
+		// Transitive peer pointing at workspace source must stay in Vite.
+		expect(await classifier.classifyFile(join(peerConsumer, 'index.js'))).toBeNull()
+		// A manifestless package inside node_modules must never inherit the consumer's outer package.json.
+		expect(await classifier.classifyFile(join(manifestless, 'index.js'))).toBeNull()
+	})
+
 	it('isolates Host source conditions from default SSR loading', async () => {
 		await using fixture = await createDiskFixture()
 		const root = fixture.path
@@ -351,7 +734,7 @@ describe('host-vite Vite plugin stack', () => {
 		await withTestViteServer(
 			{
 				root,
-				plugins: hostSourcePlugins({ lintGuard: false, configSource: false }),
+				plugins: hostSourcePlugins(),
 			},
 			async (server) => {
 				const mod = await importHostModule<{ answer: number }>(server, entryPath)
@@ -459,11 +842,7 @@ describe('host-vite Vite plugin stack', () => {
 								expect(mod.name).toBe('value')
 							},
 						},
-						...hostSourcePlugins({
-							packageMode,
-							lintGuard: false,
-							configSource: false,
-						}),
+						...hostSourcePlugins(packageMode),
 					],
 				},
 				async (server) => {
@@ -480,7 +859,7 @@ describe('host-vite Vite plugin stack', () => {
 			{
 				root,
 				resolve: { tsconfigPaths: false, alias: { 'node:path': join(root, 'browser-path.ts') } },
-				plugins: hostSourcePlugins({ lintGuard: false, configSource: false }),
+				plugins: hostSourcePlugins(),
 			},
 			async (server) => {
 				await expect(importHostModule(server, entryPath)).rejects.toThrow(/local-commonjs/)
@@ -570,7 +949,7 @@ export function readDeclaration() { return consumePluginDefinitionCandidate(Cons
 		await withTestViteServer(
 			{
 				root: fixture.path,
-				plugins: [hostSingletons(), ...hostSourcePlugins({ lintGuard: false })],
+				plugins: [hostViteSingletons(), ...hostSourcePlugins()],
 			},
 			async (server) => {
 				const { readDeclaration } = await importHostModule<{
@@ -599,6 +978,76 @@ export function readDeclaration() { return consumePluginDefinitionCandidate(Cons
 				])
 			},
 		)
+	})
+
+	it('externalizes pure third-party node_modules ESM graphs to Node while keeping query imports in Vite', async () => {
+		await using fixture = await createDiskFixture()
+		const root = fixture.path
+		const pkgRoot = join(root, 'node_modules', 'fixture-third-party-graph')
+		await writePackage(
+			root,
+			'fixture-third-party-graph',
+			{
+				name: 'fixture-third-party-graph',
+				type: 'module',
+				exports: { '.': './index.js', './raw-target.js': './raw-target.js' },
+			},
+			"export { inner } from './internal.js'\n",
+		)
+		await Promise.all([
+			writeFile(join(pkgRoot, 'internal.js'), "export const inner = { origin: 'node' }\n"),
+			writeFile(join(pkgRoot, 'raw-target.js'), "export const rawTarget = 'vite-raw'\n"),
+		])
+		const entryPath = join(root, 'entry.ts')
+		await writeFile(
+			entryPath,
+			[
+				"import { inner } from 'fixture-third-party-graph'",
+				"import raw from 'fixture-third-party-graph/raw-target.js?raw'",
+				'export { inner, raw }',
+			].join('\n'),
+		)
+		const nativeMod = await import(/* @vite-ignore */ pathToFileURL(join(pkgRoot, 'index.js')).href)
+
+		await withTestViteServer(
+			{
+				root,
+				plugins: [...hostSourcePlugins()],
+			},
+			async (server) => {
+				const loaded = await importHostModule<{ inner: object; raw: string }>(server, entryPath)
+				expect(loaded.inner).toBe(nativeMod.inner)
+				expect(loaded.raw).toContain("rawTarget = 'vite-raw'")
+				expect(isHostNativeModule(server, join(pkgRoot, 'index.js'))).toBe(true)
+				const graph = server.environments[HOST_VITE_ENVIRONMENT]!.moduleGraph
+				// Entry is externalized before Vite transform; internal submodules never enter Vite's graph.
+				expect(graph.getModuleById(join(pkgRoot, 'index.js'))?.transformResult).toBeNull()
+				expect([...graph.idToModuleMap.keys()]).not.toContain(join(pkgRoot, 'internal.js'))
+			},
+		)
+	})
+
+	it('resolves PLUXEL_HOST_BIND and PLUXEL_HOST_PORT in hostVite config hook with safe defaults', () => {
+		const [lifecycle] = hostVite({ entry: './src/app.ts' })
+		const configHook = (lifecycle as { config?: (config: InlineConfig) => InlineConfig }).config!
+		try {
+			vi.stubEnv('PLUXEL_HOST_BIND', undefined)
+			vi.stubEnv('HOST', undefined)
+			vi.stubEnv('PLUXEL_HOST_PORT', undefined)
+			vi.stubEnv('PORT', undefined)
+			expect(configHook({})).toEqual({ server: { host: '127.0.0.1' } })
+			expect(configHook({ server: { host: '0.0.0.0', port: 4310 } })).toEqual({
+				server: { host: '0.0.0.0' },
+			})
+
+			vi.stubEnv('PLUXEL_HOST_BIND', '0.0.0.0')
+			vi.stubEnv('PLUXEL_HOST_PORT', '4555')
+			expect(configHook({ server: { host: '127.0.0.1', port: 4310 } })).toEqual({
+				server: { host: '0.0.0.0', port: 4555, strictPort: true },
+			})
+		} finally {
+			vi.unstubAllEnvs()
+		}
 	})
 })
 

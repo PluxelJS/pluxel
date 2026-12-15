@@ -1,6 +1,6 @@
 # Workbench 与 Node 制品编译
 
-Rolldown 将 server 声明编译为 browser producer/Content 和 Node artifact，Host 按已接纳 definition 读取制品。公开用法见 [Workbench](../docs/workbench/index.md) 与 [Node artifacts](../docs/plugin-development/node-artifacts.md)，运行/更新见 [Workbench](WORKBENCH.md) 与 [HMR](HMR.md)。UI build primitive 位于 `@pluxel/rolldown/vite/workbench-ui`。
+Rolldown 将 server 声明编译为 browser producer/Content 和 Node artifact，Host 按已接纳 definition 读取制品。公开用法见 [Workbench](../docs/workbench/index.md) 与 [Node artifacts](../docs/plugin-development/node-artifacts.md)，运行/更新见 [Workbench](WORKBENCH.md) 与 [HMR](HMR.md)。Workbench 通过 `@pluxel/rolldown/internal/workbench-ui` 构建 UI 制品。
 
 ## Workbench source declaration
 
@@ -10,6 +10,8 @@ Markdown 由 build-time CommonMark/GFM+directive compiler 生成有界 portable 
 
 同 definition 的 renderer 合为一个 `WorkbenchFederationProducerPlan`，每项生成稳定 `./views/<key>` expose 与 React Bridge。Content 独立成为 definition-scoped immutable set；Content-only 不启动 MF builder、不检查 React/Mantine。生成器拥有 owner/remote/expose/public path/manifest/shared/Bridge，作者只声明业务。
 
+同一次 Workbench 语义编译内，`WorkbenchGraphInputs` 按路径共享 realpath、文件字节和 renderer 分析，按导入目录和请求分别记录运行时与类型解析。每个 producer 独立遍历依赖，单独维护跳过的 definition、包解析记录和 revision。下次编译重新读取文件、解析依赖并计算版本。只有规范路径和源码全文都相同的模块可以复用上次的导入分类、位置和渲染器调用标记。候选接纳时替换这份记录，回滚时保留原记录。回归见 [workbench-semantic-lowering-unit.test.ts](../packages/rolldown/tests/workbench-semantic-lowering-unit.test.ts)。
+
 Mixed Content/View 的 Bridge 只 import renderer identity projection。renderer 直接静态 import definition 时改写到 projection，dynamic/间接 import 拒绝。sentinel 检查 JS、source map、dynamic types，确保 schema/handler 不泄漏。UI entry 不进 server；browser graph 仅用 browser-safe definition、capnweb 类型、Workbench/react 和 UI peers，不带 Plugin implementation、Context、database 或 Node API。
 
 ### Node declarations 与 native owner
@@ -18,11 +20,15 @@ module-level `defineNodeModule(import.meta.url, literal)` 和 `defineWorkerTask<
 
 Node artifact 为单文件 ESM：普通 JS/TS 依赖内联，拒绝 Pluxel runtime/Core value import、CSS/browser asset 和嵌套声明。受控 native residual 必须由发出 import 的最近 package 在 direct dependencies/optionalDependencies 声明，并具有 napi/binary/gypfile 或 .node entry 证据。未声明与同名多 entry 解析拒绝。
 
-static default/named native import 转为 owner-aware bridge：定位 entry package，沿源码 package chain 找实际 owner，再从 owner manifest createRequire。dynamic/namespace/export * native import 拒绝，最终静态 import 只留 Node builtins，`onNativeResidual` 向部署报告 binding。workspace 选 `@pluxel/hmr`、发布包选 publishConfig default，同用 validator。Worker 的 default export 与调度协议由 services/workers 拥有。
+JSX/TSX 的依赖分析和构建使用相同的 OXC 生产模式。分析保留作者源码和显式导入，将 JSX 转换新增的运行时导入纳入同一份依赖快照、哈希与构建。回归见 [node-module.test.ts](../packages/rolldown/tests/vite/node-module.test.ts)。
 
-实现位于 [`plugin-artifact/`](../packages/rolldown/src/plugin-artifact/)、[`workbench/`](../packages/rolldown/src/workbench/) 与 [`vite/`](../packages/rolldown/src/vite/)。
+static default/named native import 转为 owner-aware bridge：定位 entry package，沿源码 package chain 逐层将包清单解析为物理路径，再从实际 owner manifest 调用 createRequire。声明按包名校验，桥接与部署追踪都保留导入的完整子路径。这样在 pnpm 隔离安装下，每层都能找到自己声明的依赖。拒绝通过 `require()`、动态导入、命名空间导入或 `export *` 引用 native 依赖，最终静态 import 只留 Node builtins，`onNativeResidual` 向部署报告 binding。workspace 选 `@pluxel/hmr`、发布包选 publishConfig default，同用 validator。Worker 的 default export 与调度协议由 services/workers 拥有。
+
+[`artifacts/`](../packages/rolldown/src/artifacts/) 构建独立制品，[`workbench/`](../packages/rolldown/src/workbench/) 负责 producer 与 Content 编译。
 
 ## Development compiler
+
+Vite 附件按插件定义复用上一批已接纳的编译结果。声明模块与其引用的编译事实必须仍然相同，且本批变更未命中 renderer 的运行或类型输入、翻译、样式和 Markdown。命中后重新分析该插件的所有入口。新增或删除路径、未知输入、完整更新和缺少来源清单的内容会扩大验证范围。新候选按当前选中的发布声明合并复用项与新结果，因此只撤回真正消失的定义。候选失败不发布缓存，重试会重读受影响的磁盘声明。
 
 Workbench 编译仅消费 shared semantic pass 的完整 plan：
 
@@ -34,7 +40,9 @@ Workbench 编译仅消费 shared semantic pass 的完整 plan：
 
 同 cache root 的 DTS/Vite transaction 串行，producer 成功提交使 session epoch 失效并整页 reload。building/failed 状态可轻量刷新；Content 不另设 reconnect 或页内 remote replacement。并发 slot/cohort 与接纳时点见 [HMR](HMR.md#构建并发与发布权限)。
 
-Node 有独立 watcher、content-addressed build、staged setup 和 last-known-good。并发消费者可共享编译，每个消费构建仍独立写自己的输出并报告 residual。bridge 相对路径按最终 artifact 位置计算，output 到 package root 的布局进入缓存签名。
+Node 的 OXC 源码图同时给出可达源码、i18n 项目和 native owner。静态可解析的 `import` 与 `require` 分别按对应条件选择依赖入口。显式 JS 路径优先匹配原文件，缺失时按目标分析共用的扩展名映射查找 TS 源码。[createOxcFileResolver](../packages/rolldown/src/resolver/oxc.ts) 的文件解析结果在单次源码分析内复用。普通解析未命中时，按导入方文件查找 TypeScript 路径映射。制品缓存键包含源码、各导入方按请求种类选中的入口和 i18n 指纹。打包使用同次分析得到的入口与源码，原生桥接按所有者路径和完整导入路径合并具名导出。如果打包时解析到了分析之外的物理文件，构建失败，避免将未计入指纹的内容写入缓存。Vite Host 观察这些源码和 i18n 的权威输入，在 HMR 批次内接纳制品。独立 Host 可启用自己的文件监听。并发消费者可共享编译，每个消费构建仍独立写自己的输出并报告 residual。bridge 相对路径按最终 artifact 位置计算，output 到 package root 的布局进入缓存签名。
+
+开发和测试宿主显式配置 `nodeModules({ root })` 或 `nodeModules({ resolve })` 时不接源码编译器。默认装配优先使用 Host 已登记的 loaded owner。直接导入发行包时，声明中已写入的 `artifactKey` 选择该声明模块物理包的 Node inventory。绑定时核对已知的 Plugin 包名，复用[生产制品清单校验](../packages/services/src/node/packaged-artifacts.ts)并验证制品的物理归属。并发绑定共享正在进行的清单读取，后续新绑定重新校验。此路径不导入编译工具、不监听源码，也不在失败时尝试源码。仅未写入 key 的声明进入源码 HMR。
 
 standalone 的 source resolution 选择 `@pluxel/hmr` 后仍执行 production lowering/conditions。部署根拥有已追踪 residual，bridge 从发行 root manifest 解析；普通包/开发继续 package owner chain。owner 模式和相对布局都进入签名。
 
@@ -42,7 +50,7 @@ standalone 的 source resolution 选择 `@pluxel/hmr` 后仍执行 production lo
 
 entry literal 相对声明模块解析；lowering 在 owning package 的 `.pluxel/workbench-generated` 生成 Bridge，plan 保存 package-relative path。producer root 解析源码/依赖；application root 是 Vite root，决定 shared winner、compatibility signature、MF export detection；两者最小公共祖先作为声明 rootDir。入口、source graph 和 root 均来自真实解析，不接受第二套目录发现或 runtime fallback。
 
-source graph 在解析包内 `#i18n` 前准备该包的 Paraglide 产物。制品 revision 包含实际参与的 inlang 设置和消息指纹，watcher 跟踪同批输入和已配置但尚未创建的文件。 `.pluxel/i18n` 文件是可重建的编译缓存。producer 构建以绝对 producer root 准备生成模块，并复核所用输入指纹与计划一致。
+源码图通过 `ensureParaglideForImport` 校验包清单并在解析前准备 Paraglide 产物。制品 revision 包含实际参与的 inlang 设置和消息指纹，watcher 跟踪同批输入和已配置但尚未创建的文件。`.pluxel/i18n` 是可重建缓存，进程内合并同包编译，成功后逐文件替换有变化的输出。producer 构建以绝对 producer root 准备生成模块，并复核所用输入指纹与计划一致。
 
 ## Production build
 
@@ -52,17 +60,17 @@ source graph 在解析包内 `#i18n` 前准备该包的 Paraglide 产物。制�
 | Content plan                                       | `dist/workbench/content/<definition-digest>/<content-set-digest>/content-plan.json` |
 | 根索引                                             | `dist/workbench/pluxel-workbench-producers.json`、`pluxel-workbench-content.json`   |
 
-发布包和应用直接消费预编译 Content，不需 src/*.md。cache/build revision 包含已解析 UI 图、实际 metadata/subpath、fixed shared compatibility、compiler version，无关 lockfile 不参与。类型专用依赖以 manifest 参与，无需 JS 根；声明了 runtime 根则必须可解析。未安装 optionalDependencies（含断链）可跳过 runtime 解析但声明仍入 revision，实际源码 import 缺失仍报错。
+发布包和应用直接消费预编译 Content，不需 src/*.md。cache/build revision 包含已解析 UI 图、实际 metadata/subpath、fixed shared compatibility、compiler version，无关 lockfile 不参与。依赖声明按包追踪。仅有 CLI、类型、子路径或平台二进制的包也将 manifest、实际版本和传递依赖计入 revision。声明了 runtime 根的包必须能解析该入口。未安装的 optional dependency 和可选 peer（含断链）在图中记录缺席，源码直接导入不可用的已安装包入口则报错。
 
 standalone 选择精确固定 catalog：parser 保留 constructor lexical binding，semantic pass 从源码/已编译 ABI 映射 canonical definition，缺失或歧义失败。renderer/Markdown 读取前及 final assembly 都按该集合筛选；依赖 inventory 只接纳最终 server 模块中有 compiled ABI 的定义。本轮源码输出拥有对应 definition，其他 built definition 仍读其真实 owner，可在同包并存。未选 definition 不读取或复制制品树，已选 inventory 仍完整解析并验证 digest/collision；modules/插件包交付各自公开定义。
 
 fixed shared/React ancestry/CSS 由 [Workbench](WORKBENCH.md#mf2-与-react-bridge)维护。application root 解析全部 Shell peers，producer 的 React/Workbench/Mantine 精确匹配 winner。开发用 source+development，生产源码用 source+production，distribution 用 built exports；builder 的 `packageMode: source` 明确选择路径，不按 dist 是否存在猜测。低层 builder 固定 Vite/shared/Bridge/并发/cache policy。
 
-Rolldown 发布制品内联 Workbench transport 纯规则和 Host internal/shared-runtime metadata 叶子，不加载其 runtime。叶子检查 manifest/catalog/实际精确版本；Workbench target 与显式 TinyBase peer 的原生 Store 使用者生成版本事实，单用 Core 固定能力不标记。compile inputs 包含两个叶子与 owner manifest；能力 owner 的 manifest 定位 native 安装，无需其 JS 已构建。装配验证后共享 import 接 owner copy（TinyBase 为 Core），保留上游 subpath/环境条件。
+Rolldown 发布制品内联 Workbench transport 规则和 Host shared-runtime metadata 叶子。Workbench target 通过 manifest、catalog 与实际安装版本检查后生成 Cap’n Web 版本事实。compile 的输入包含这两个叶子和 Host manifest，静态应用与 native 装配按能力准入绑定 Host 的运行时。
 
 全部 fixed shared 为 `import: false`，无 producer fallback。MF Vite used-export facade 曾遗漏真实 Mantine named exports：builder 在 expose analysis 前加内部 marker 的 bare side-effect import，后置删除，完整 shared surface/marker 均不打包。移除适配须以真实 Mantine producer 验证，即使升级上游也保留此边界。
 
-Dynamic types 使用 MF 默认 tsc。开发默认省略，只验证 browser runtime；production/required 生成并验证 api/zip，缺 types/manifest/asset 即失败。required DTS 使用 producer-scoped `tsBuildInfoFile` 和串行 cache transaction。production 无 `sourcesContent` 内嵌源码 map，host-vite 保留开发 map。
+Dynamic types 使用 MF 默认 tsc。开发默认省略，只验证 browser runtime；production/required 生成并验证 api/zip，缺 types/manifest/asset 即失败。required DTS 使用 producer-scoped `tsBuildInfoFile` 和串行 cache transaction；源码编译构建默认复用持久化 Vite/MF 增量缓存，并将校验通过的不可变 producer 产出缓存在 `.pluxel/plugin-artifacts/workbench/`，在 `clean: true` 清空 `dist/` 后无需重跑嵌套 Vite 与 MF DTS。production 无 `sourcesContent` 内嵌源码 map，host-vite 保留开发 map。
 
 Fonts 根入口保留静态 definition/publication，server DTO 仅在 RPC 快照读取时加载。纯 snapshot 类型单独维护，声明 shared chunk 不连 RPC；Typst 的 Fonts required constructor 仍为 direct value import。
 

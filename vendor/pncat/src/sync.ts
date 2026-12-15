@@ -2,11 +2,11 @@ import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'pathe'
 import { resolveConfig } from './config'
-import { DEPS_FIELDS } from './constants'
-import { parseDependencies } from './utils'
+import { COMMON_DEPS_FIELDS, DEPS_FIELDS } from './constants'
+import { createDependenciesFilter, createDepCatalogIndex, getCwd, isDepFieldEnabled, parseDependencies } from './utils'
 import { findPackageJsonPaths } from './io/workspace'
 import { isCatalogSpecifier, parseCatalogSpecifier } from './utils/catalog'
-import { WorkspaceManager } from './workspace-manager'
+import { PnpmCatalog } from './catalog-handler/pnpm-workspace'
 
 export interface CatalogSyncOptions {
   root: string
@@ -30,7 +30,7 @@ export interface CatalogSyncPlan {
   conflicts: string[]
 }
 interface PendingPlan {
-  workspace: WorkspaceManager
+  catalog: PnpmCatalog
   snapshots: Map<string, string | undefined>
   memberPaths: string[]
   conflicts: string[]
@@ -47,36 +47,51 @@ export async function planCatalogSync(input: CatalogSyncOptions): Promise<Catalo
   const workspaceFile = resolve(root, 'pnpm-workspace.yaml')
   const snapshots = new Map<string, string | undefined>()
   if (!existsSync(workspaceFile)) return { changes: [], conflicts: [`Catalog synchronization requires ${workspaceFile}; declare the pnpm workspace first`] }
-  snapshots.set(workspaceFile, await readFile(workspaceFile, 'utf8'))
+  const yaml = await readFile(workspaceFile, 'utf8')
+  snapshots.set(workspaceFile, yaml)
   const configFile = resolve(root, 'pncat.config.ts')
   snapshots.set(configFile, existsSync(configFile) ? await readFile(configFile, 'utf8') : undefined)
-  const options = await resolveConfig({ cwd: root, recursive: true }, true, input.configModule)
+  const options = await resolveConfig({ cwd: root, recursive: true, agent: 'pnpm' }, true, input.configModule)
   const configFingerprint = fingerprintConfig(options)
-  // Membership is authoritative. Explicit vendor members remain members even if
-  // their upstream source contains a nested workspace/Git marker.
+  // Use the same inputs for discovery, dependency checks and the pre-write comparison.
   options.agent = 'pnpm'
-  // Always inspect peers even when excluded from migration by local config.
-  options.depFields = { ...options.depFields, peerDependencies: true }
-  options.recursive = true
   options.ignoreOtherWorkspaces = false
-  const workspace = new WorkspaceManager(options)
-  await workspace.loadPackages()
-  const index = await workspace.getCatalogIndex()
+  const handler = new PnpmCatalog(options)
+  handler.loadWorkspaceFile(workspaceFile, yaml)
+  const workspace = await handler.toJSON()
+  const index = createDepCatalogIndex(workspace)
+  const memberPaths = await findPackageJsonPaths(options, workspace)
+  const files = memberPaths.filter(path => path !== 'pnpm-workspace.yaml')
+  const manifests = await Promise.all(files.map(async (path) => {
+    const file = resolve(root, path)
+    return [file, await readFile(file, 'utf8')] as const
+  }))
+  const shouldCatalog = createDependenciesFilter(options.include, options.exclude, options.allowedProtocols, options.specifierOptions)
   const plan: CatalogSyncPlan = { changes: [], conflicts: [] }
   const changes = new Map<string, CatalogSyncChange>()
-  const peerReferences = new Map<string, number>()
+  const peerReferences = new Set<string>()
   const regularReferences = new Set<string>()
   const key = (catalog: string, name: string) => `${catalog}\0${name}`
-  for (const pkg of workspace.listProjectPackages()) {
-    snapshots.set(pkg.filepath, await readFile(pkg.filepath, 'utf8'))
-    for (const dep of DEPS_FIELDS.flatMap(field => parseDependencies(pkg.raw, field, () => true, options))) {
-      if (!isCatalogSpecifier(dep.specifier)) continue
-      const catalog = parseCatalogSpecifier(dep.specifier)
-      if (!index.get(dep.name)?.some(entry => entry.catalogName === catalog))
-        plan.conflicts.push(`${pkg.filepath}: unresolved ${dep.name} ${dep.specifier}`)
-      const id = key(catalog, dep.name)
-      if (dep.source === 'peerDependencies') peerReferences.set(id, (peerReferences.get(id) ?? 0) + 1)
-      else regularReferences.add(id)
+  const migrationConflicts: string[] = []
+  for (const [file, text] of manifests) {
+    snapshots.set(file, text)
+    const raw = JSON.parse(text)
+    // Excluded fields still own catalog references, but never require migration.
+    for (const field of DEPS_FIELDS) {
+      const migrate = field !== 'peerDependencies' && COMMON_DEPS_FIELDS.some(key => key === field) && isDepFieldEnabled(options, field)
+      for (const dep of parseDependencies(raw, field, shouldCatalog, options)) {
+        if (!isCatalogSpecifier(dep.specifier)) {
+          if (migrate && dep.catalogable && simpleRange.test(dep.specifier))
+            migrationConflicts.push(`${file}: ${field}.${dep.name} uses bare range ${dep.specifier}; run ${input.command ?? 'pncat'} migrate --yes --no-install before catalog synchronization`)
+          continue
+        }
+        const name = parseCatalogSpecifier(dep.specifier)
+        if (!index.get(dep.name)?.some(entry => entry.catalogName === name))
+          plan.conflicts.push(`${file}: unresolved ${dep.name} ${dep.specifier}`)
+        const id = key(name, dep.name)
+        if (field === 'peerDependencies') peerReferences.add(id)
+        else regularReferences.add(id)
+      }
     }
   }
   for (const [name, specifier] of Object.entries(input.versions)) {
@@ -92,7 +107,7 @@ export async function planCatalogSync(input: CatalogSyncOptions): Promise<Catalo
       return
     }
     changes.set(id, { file: workspaceFile, field: catalog === 'default' ? 'catalog' : `catalogs.${catalog}`, name, before, after: specifier })
-    await workspace.catalog.setPackage(catalog, name, specifier)
+    await handler.setPackage(catalog, name, specifier)
   }
   for (const [name, entries] of index) {
     const version = input.versions[name]
@@ -108,17 +123,9 @@ export async function planCatalogSync(input: CatalogSyncOptions): Promise<Catalo
       await setCatalog(entry.catalogName, name, version)
     }
   }
-  for (const pkg of workspace.listProjectPackages()) {
-    for (const dep of pkg.deps) {
-      if (!['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'].includes(dep.source)) continue
-      if (isCatalogSpecifier(dep.specifier)) continue
-      if (dep.source !== 'peerDependencies' && dep.catalogable && simpleRange.test(dep.specifier))
-        plan.conflicts.push(`${pkg.filepath}: ${dep.source}.${dep.name} uses bare range ${dep.specifier}; run ${input.command ?? 'pncat'} migrate --yes --no-install before catalog synchronization`)
-    }
-  }
-
+  plan.conflicts.push(...migrationConflicts)
   plan.changes.unshift(...changes.values())
-  pending.set(plan, { workspace, snapshots, catalogChanged: changes.size > 0, configModule: input.configModule, configFingerprint, memberPaths: await findPackageJsonPaths(options), conflicts: [...plan.conflicts] })
+  pending.set(plan, { catalog: handler, snapshots, catalogChanged: changes.size > 0, configModule: input.configModule, configFingerprint, memberPaths, conflicts: [...plan.conflicts] })
   return plan
 }
 
@@ -126,18 +133,18 @@ export async function planCatalogSync(input: CatalogSyncOptions): Promise<Catalo
 export async function applyCatalogSync(plan: CatalogSyncPlan): Promise<void> {
   const state = pending.get(plan)
   if (!state) throw new Error('Unknown or already applied catalog plan')
+  pending.delete(plan)
   if (state.conflicts.length) throw new Error(state.conflicts.join('\n'))
-  const members = await findPackageJsonPaths(state.workspace.getOptions())
+  const members = await findPackageJsonPaths(state.catalog.options)
   if (JSON.stringify(members) !== JSON.stringify(state.memberPaths)) throw new Error('Workspace members changed; plan again')
   for (const [file, before] of state.snapshots) {
     if ((existsSync(file) ? await readFile(file, 'utf8') : undefined) !== before) throw new Error(`Catalog input changed; plan again: ${file}`)
   }
   // unconfig disables module caching, so re-evaluating also observes imported
   // rule helpers that are not exposed in its dependency list.
-  const config = await resolveConfig({ cwd: state.workspace.getCwd(), recursive: true }, true, state.configModule)
+  const config = await resolveConfig({ cwd: getCwd(state.catalog.options), recursive: true }, true, state.configModule)
   if (fingerprintConfig(config) !== state.configFingerprint) throw new Error('Catalog config input changed; plan again')
-  if (state.catalogChanged) await state.workspace.catalog.writeWorkspace()
-  pending.delete(plan)
+  if (state.catalogChanged) await state.catalog.writeWorkspace()
 }
 
 function fingerprintConfig(config: unknown): string {

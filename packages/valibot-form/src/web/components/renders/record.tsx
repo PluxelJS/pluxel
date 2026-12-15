@@ -1,3 +1,6 @@
+import { SecretFields } from '../internal/secretDraft'
+import { readPath } from '../internal/fieldPath'
+import { isRecord } from '../../../core/fieldInput'
 import {
 	ActionIcon,
 	Button,
@@ -10,10 +13,15 @@ import {
 	TextInput,
 } from '@mantine/core'
 import { IconArrowDown, IconArrowUp, IconPlus, IconTrash } from '@tabler/icons-react'
-import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { FormResetVersion } from '../internal/formContext'
-import { DEFAULT_TEXTS } from '../../../core/constants'
-import type { FieldNode, PicklistFieldNode, RecordFieldNode } from '../../../core/fields'
+import { useFormTexts } from '../internal/formTexts'
+import {
+	fieldContains,
+	type FieldNode,
+	type PicklistFieldNode,
+	type RecordFieldNode,
+} from '../../../core/fields'
 import { FieldChrome } from '../chrome/FieldChrome'
 import { useFieldRenderer } from '../internal/fieldRendererContext'
 import { cleanProps } from '../../utils/propHelpers'
@@ -43,6 +51,8 @@ function resolvePicklistDefault(meta?: PicklistFieldNode | null): unknown {
 function resolveDefaultValueForNode(node?: FieldNode | null): unknown {
 	if (!node) return ''
 	switch (node.kind) {
+		case 'secret':
+			return undefined
 		case 'string':
 			return ''
 		case 'number':
@@ -96,7 +106,7 @@ function inferValueKind(value: unknown): ValueKind {
 	return null
 }
 
-export function RecordField(props: RendererProps) {
+export function RecordField(props: RendererProps): ReactElement {
 	const resetVersion = useContext(FormResetVersion)
 	return <RecordFieldEditor key={resetVersion} {...props} />
 }
@@ -109,7 +119,17 @@ function RecordFieldEditor(props: RendererProps) {
 
 	const rowIdRef = useRef(0)
 	const recordValue = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
-	const keys = Object.keys(recordValue)
+	const inherited = useContext(SecretFields)?.effectiveInput
+	const inheritedRecord =
+		info.value && fieldContains(info.value, (field) => field.kind === 'secret')
+			? readPath(inherited, path)
+			: undefined
+	const keys = [
+		...new Set([
+			...Object.keys(recordValue),
+			...Object.keys(isRecord(inheritedRecord) ? inheritedRecord : {}),
+		]),
+	]
 	// Rows own identity/order only; field values always come from the form store.
 	const [rowState, setRows] = useState<RecordRow[]>(() =>
 		keys.map((key) => ({ id: `row_${rowIdRef.current++}`, key })),
@@ -140,8 +160,9 @@ function RecordFieldEditor(props: RendererProps) {
 	const canReorder = info.reorderable !== false && rows.length > 1
 	const editableKey = info.editableKey !== false
 
-	const keyLabel = info.key?.label ?? 'Key'
-	const valueLabel = info.valueMeta?.label ?? 'Value'
+	const texts = useFormTexts()
+	const keyLabel = info.key?.label ?? texts.record.keyLabel
+	const valueLabel = info.valueMeta?.label ?? texts.record.valueLabel
 	const keyPlaceholder = info.key?.placeholder
 	const valuePlaceholder = info.valueMeta?.placeholder
 	const valueNode = info.value ?? null
@@ -156,7 +177,9 @@ function RecordFieldEditor(props: RendererProps) {
 			valueKind === 'number' ||
 			valueKind === 'boolean' ||
 			valueKind === 'picklist')
-	const addLabel = info.addLabel ?? (node.meta.label ? `添加${node.meta.label}` : '添加记录')
+	const addLabel =
+		info.addLabel ??
+		(node.meta.label ? texts.record.addNamedRecord(node.meta.label) : texts.record.addRecord)
 
 	const [draftKey, setDraftKey] = useState('')
 	const [draftValue, setDraftValue] = useState<unknown>()
@@ -176,7 +199,7 @@ function RecordFieldEditor(props: RendererProps) {
 	}, [inlineAddEnabled, rows.length])
 
 	const baseErrors = normalizeErrorMessages(errors)
-	const [jsonErrors, setJsonErrors] = useState<Record<string, string | undefined>>({})
+	const [jsonErrors, setJsonErrors] = useState<Record<string, boolean | undefined>>({})
 
 	const commitRows = (nextRows: RecordRow[], nextValues: Record<string, unknown>) => {
 		setRows(nextRows)
@@ -188,7 +211,11 @@ function RecordFieldEditor(props: RendererProps) {
 	const existingKeySet = new Set(rows.map((row) => row.key))
 	const draftKeyTrimmed = draftKey.trim()
 	const draftKeyError =
-		draftKeyTrimmed.length === 0 ? null : existingKeySet.has(draftKeyTrimmed) ? 'Key 已存在' : null
+		draftKeyTrimmed.length === 0
+			? null
+			: existingKeySet.has(draftKeyTrimmed)
+				? texts.record.duplicateKey
+				: null
 	const draftKeyValid = draftKeyTrimmed.length > 0 && !draftKeyError
 
 	const resolveDraftValue = () => {
@@ -209,7 +236,8 @@ function RecordFieldEditor(props: RendererProps) {
 
 	const handleKeyChange = (index: number, nextKey: string) => {
 		const current = rows[index]
-		if (!current || isLocked || nextKey === current.key) return
+		if (!current || isLocked || !Object.hasOwn(recordValue, current.key) || nextKey === current.key)
+			return
 		if (existingKeySet.has(nextKey)) return
 		const next = rows.map((row, idx) => (idx === index ? { ...row, key: nextKey } : row))
 		commitRows(
@@ -224,7 +252,7 @@ function RecordFieldEditor(props: RendererProps) {
 	}
 
 	const handleRemove = (index: number) => {
-		if (!canRemove || isLocked) return
+		if (!canRemove || isLocked || !Object.hasOwn(recordValue, rows[index]?.key ?? '')) return
 		if (rows.length <= minItems) return
 		const nextValues = { ...recordValue }
 		delete nextValues[rows[index]!.key]
@@ -247,7 +275,7 @@ function RecordFieldEditor(props: RendererProps) {
 
 	const handleAdd = () => {
 		if (!canAdd || isLocked) return
-		const baseKey = (keyPlaceholder ?? keyLabel ?? 'key').replaceAll(/\s+/g, '_')
+		const baseKey = (keyPlaceholder ?? info.key?.label ?? 'key').replaceAll(/\s+/g, '_')
 		let index = rows.length + 1
 		let nextKey = `${baseKey}_${index}`
 		while (existingKeySet.has(nextKey)) {
@@ -330,7 +358,7 @@ function RecordFieldEditor(props: RendererProps) {
 						autosize
 						error={joinErrorMessages([
 							...(bound.errors ?? []),
-							...(jsonErrors[row.id] ? [jsonErrors[row.id]!] : []),
+							...(jsonErrors[row.id] ? [texts.validation.jsonError] : []),
 						])}
 						onBlur={(event) => {
 							if (isLocked) return
@@ -342,7 +370,7 @@ function RecordFieldEditor(props: RendererProps) {
 								)
 								setJsonErrors((prev) => ({ ...prev, [row.id]: undefined }))
 							} catch {
-								setJsonErrors((prev) => ({ ...prev, [row.id]: DEFAULT_TEXTS.validation.jsonError }))
+								setJsonErrors((prev) => ({ ...prev, [row.id]: true }))
 							}
 						}}
 						disabled={inputProps.disabled ?? false}
@@ -362,8 +390,8 @@ function RecordFieldEditor(props: RendererProps) {
 						variant="subtle"
 						onClick={() => handleMove(idx, -1)}
 						disabled={idx === 0 || isLocked}
-						aria-label="上移"
-						title="在当前表单中上移"
+						aria-label={texts.actions.moveUp}
+						title={texts.actions.moveUpLocalTitle}
 						type="button"
 					>
 						<IconArrowUp size={16} />
@@ -372,21 +400,21 @@ function RecordFieldEditor(props: RendererProps) {
 						variant="subtle"
 						onClick={() => handleMove(idx, 1)}
 						disabled={idx === rows.length - 1 || isLocked}
-						aria-label="下移"
-						title="在当前表单中下移"
+						aria-label={texts.actions.moveDown}
+						title={texts.actions.moveDownLocalTitle}
 						type="button"
 					>
 						<IconArrowDown size={16} />
 					</ActionIcon>
 				</>
 			) : null}
-			{canRemove ? (
+			{canRemove && Object.hasOwn(recordValue, rows[idx]!.key) ? (
 				<ActionIcon
 					variant="subtle"
 					color="red"
 					onClick={() => handleRemove(idx)}
 					disabled={isLocked || rows.length <= minItems}
-					aria-label="删除"
+					aria-label={texts.actions.remove}
 					type="button"
 				>
 					<IconTrash size={16} />
@@ -435,7 +463,7 @@ function RecordFieldEditor(props: RendererProps) {
 							}
 						}}
 						onBlur={handleBlur}
-						placeholder={keyPlaceholder ?? keyLabel ?? 'Key'}
+						placeholder={keyPlaceholder ?? keyLabel}
 						disabled={isLocked}
 						readOnly={inputProps.readOnly ?? false}
 						ref={draftKeyRef}
@@ -461,7 +489,7 @@ function RecordFieldEditor(props: RendererProps) {
 						variant="light"
 						onClick={handleInlineAdd}
 						disabled={!draftKeyValid || isLocked}
-						aria-label="添加"
+						aria-label={texts.actions.add}
 						type="button"
 					>
 						<IconPlus size={16} />
@@ -500,7 +528,7 @@ function RecordFieldEditor(props: RendererProps) {
 					<tr>
 						<th style={keyWidth ? { width: keyWidth } : undefined}>{keyLabel}</th>
 						<th style={valueWidth ? { width: valueWidth } : undefined}>{valueLabel}</th>
-						<th>操作</th>
+						<th>{texts.actions.actionsHeader}</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -510,7 +538,7 @@ function RecordFieldEditor(props: RendererProps) {
 						<tr>
 							<td colSpan={3}>
 								<Text size="sm" c="dimmed" py={6}>
-									{info.emptyHint ?? '暂无配置项'}
+									{info.emptyHint ?? texts.record.emptyHint}
 								</Text>
 							</td>
 						</tr>
@@ -520,7 +548,7 @@ function RecordFieldEditor(props: RendererProps) {
 		) : rows.length === 0 ? (
 			<Card withBorder shadow="xs" p="md">
 				<Text size="sm" c="dimmed">
-					{info.emptyHint ?? '暂无配置项'}
+					{info.emptyHint ?? texts.record.emptyHint}
 				</Text>
 			</Card>
 		) : (

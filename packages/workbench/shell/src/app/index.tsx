@@ -269,7 +269,11 @@ function defaultDocumentTitle(snapshot: WorkbenchTargetSnapshot, url: URL, basep
 				candidate.descriptor.key === key &&
 				candidate.placement.kind === 'tab',
 		)
-		if (entry?.placement.kind === 'tab') return entry.placement.label ?? entry.descriptor.key
+		if (entry?.placement.kind === 'tab') {
+			const tabLabel = entry.placement.label ?? entry.descriptor.key
+			const ownerName = entry.target.displayName
+			return ownerName && ownerName !== tabLabel ? `${ownerName} · ${tabLabel}` : tabLabel
+		}
 		return entries.find((candidate) => pluginNodeAddressEqual(candidate.target.node, detail.target))
 			?.target.displayName
 	}

@@ -1,6 +1,6 @@
 {
 	"extends": "../../tsconfig.json",
-	"include": ["src", "tests", "scripts", "tsdown.config.ts"],
+	"include": ["src", "tests", "scripts"],
 	"compilerOptions": {
 		"types": ["node"],
 		"customConditions": ["@pluxel/source"],

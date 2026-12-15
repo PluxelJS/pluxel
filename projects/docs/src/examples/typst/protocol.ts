@@ -1,3 +1,6 @@
+// Allow cold downloads on slower connections.
+export const startupTimeoutMs = 240_000
+
 /** Top-level editor blocks, tied to the exact compiled draft revision. */
 export interface ExampleBlock {
 	id: string
@@ -7,6 +10,7 @@ export interface ExampleBlock {
 }
 
 export type ThemeVersion = 'classic' | 'color'
+export type ExampleFont = 'example' | 'full' | File
 
 export interface ExampleDraft {
 	source: string
@@ -14,7 +18,7 @@ export interface ExampleDraft {
 }
 
 export type ExampleRequest =
-	| { type: 'start' }
+	| { type: 'start'; font: ExampleFont }
 	| ({ type: 'compile' } & ExampleDraft)
 	| { type: 'replace'; theme: ThemeVersion }
 	| { type: 'stop' }

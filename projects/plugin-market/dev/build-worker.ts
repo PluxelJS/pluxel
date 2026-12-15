@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
-import { createPluginSemanticsPlugin } from '@pluxel/rolldown/plugins'
-import { build, type Plugin } from 'vite-plus'
+import { pluxelVite } from '@pluxel/rolldown/vite'
+import { build } from 'vite-plus'
 import { projectRoot } from './session.ts'
 
 export const workerModule = 'market.mjs'
@@ -12,9 +12,8 @@ export async function buildMarketWorker(): Promise<string> {
 		configFile: false,
 		root: projectRoot,
 		logLevel: 'silent',
-		oxc: { decorator: { legacy: true } },
 		resolve: { conditions: ['workerd', 'worker', 'browser', 'module', 'production'] },
-		plugins: [createPluginSemanticsPlugin({ root: projectRoot }).plugin as unknown as Plugin],
+		plugins: [pluxelVite({ target: 'cloudflare' })],
 		build: {
 			write: false,
 			target: 'esnext',

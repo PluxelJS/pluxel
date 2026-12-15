@@ -1,4 +1,5 @@
 import type { WorkbenchContentPlan } from '@pluxel/core/internal'
+import type { Subscription } from '@pluxel/core/store'
 import { extractField, extractFormFields, type FieldNode } from 'valibot-form'
 import { parseWorkbenchContentPresentation } from '../../workbench/client-validation.ts'
 import {
@@ -12,6 +13,7 @@ import type {
 	WorkbenchContentDataPresentation,
 	WorkbenchContentPresentation,
 } from '../../workbench/client-protocol.ts'
+import { readWorkbenchStore } from './WorkbenchStateTarget.ts'
 
 export type WorkbenchContentActionHandler = (
 	input?: unknown,
@@ -25,7 +27,7 @@ export type WorkbenchContentContract = Readonly<{
 
 export type WorkbenchContentRuntimeBinding = Readonly<{
 	load?: () => unknown | Promise<unknown>
-	subscribe?: (changed: () => void) => Disposable
+	subscribe?: (changed: () => void) => Disposable | (() => void) | Subscription
 	actions?: ReadonlyMap<string, WorkbenchContentActionHandler>
 }>
 
@@ -117,10 +119,13 @@ export function validateWorkbenchContentBinding(
 	input: unknown,
 ): WorkbenchContentRuntimeBinding {
 	const binding = plainRecord(input, 'Content factory result')
+	const hasStore = contract.data.size > 0 && Object.hasOwn(binding, 'store')
 	const expected = [
 		...(contract.actions.size === 0 ? [] : ['actions']),
-		...(contract.data.size === 0 ? [] : ['load']),
-		...(contract.data.size > 0 && Object.hasOwn(binding, 'subscribe') ? ['subscribe'] : []),
+		...(contract.data.size === 0 ? [] : hasStore ? ['store'] : ['load']),
+		...(!hasStore && contract.data.size > 0 && Object.hasOwn(binding, 'subscribe')
+			? ['subscribe']
+			: []),
 	].sort()
 	const actual = Object.keys(binding).sort()
 	if (!sameStrings(expected, actual)) {
@@ -128,11 +133,12 @@ export function validateWorkbenchContentBinding(
 			`[workbench] Content factory result must contain exactly ${expected.join(', ') || 'no fields'}`,
 		)
 	}
-	const load = binding.load
+	const store = hasStore ? readWorkbenchStore(binding.store) : undefined
+	const load = store ? () => store.get() : binding.load
 	if (contract.data.size > 0 && typeof load !== 'function') {
 		throw new TypeError('[workbench] Content factory load must be a function')
 	}
-	const subscribe = binding.subscribe
+	const subscribe = store ? (changed: () => void) => store.subscribe(changed) : binding.subscribe
 	if (Object.hasOwn(binding, 'subscribe') && typeof subscribe !== 'function') {
 		throw new TypeError('[workbench] Content factory subscribe must be a function')
 	}
@@ -157,7 +163,7 @@ export function validateWorkbenchContentBinding(
 		...(load === undefined ? {} : { load: load as () => unknown | Promise<unknown> }),
 		...(subscribe === undefined
 			? {}
-			: { subscribe: subscribe as (changed: () => void) => Disposable }),
+			: { subscribe: subscribe as NonNullable<WorkbenchContentRuntimeBinding['subscribe']> }),
 		...(actions === undefined ? {} : { actions }),
 	})
 }

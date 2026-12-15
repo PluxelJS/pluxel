@@ -1,23 +1,21 @@
-import type { Workbench } from '@pluxel/workbench'
-import { assertWorkbenchDto, createWorkbenchWatch } from '@pluxel/workbench/server'
+import {
+	type Workbench,
+	assertWorkbenchPortableValue,
+	createWorkbenchWatch,
+} from '@pluxel/workbench'
+
 import { ElysiaApp } from '@pluxel/services/elysia'
-import { Commands } from '@pluxel/services/commands'
+import { Commands, defineCommandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
 import { Workers, defineWorkerTask } from '@pluxel/services/workers'
-import { Cache, type CacheNamespace, type CacheStats } from '@pluxel/plugin-cache'
+import { Cache, type CacheScope, type CacheStats } from '@pluxel/plugin-cache'
 import { CanvasPlugin } from '@pluxel/plugin-canvas'
 import { FontsPlugin, type PortableFontsSnapshot } from '@pluxel/plugin-fonts'
-import { defineCommand, Result } from '@pluxel/commands'
-import { Type, obj } from '@pluxel/commands/typebox'
+import { Result } from '@pluxel/core/better-result'
+import { Type } from '@pluxel/commands/typebox'
 import { EChartsPlugin } from '@pluxel/plugin-echarts'
 import { Otel } from '@pluxel/plugin-otel'
 import { Rates, type RateDecision, type RateLimiter } from '@pluxel/plugin-rates'
-import {
-	BasePlugin,
-	EvtChannel,
-	formatPluginNodeReference,
-	Plugin,
-	defineServiceRef,
-} from '@pluxel/core'
+import { BasePlugin, formatPluginNodeReference, Plugin, defineServiceRef } from '@pluxel/core'
 import * as f from 'valibot-form'
 import * as v from 'valibot'
 import { RpcTarget } from 'capnweb'
@@ -88,8 +86,8 @@ const StudioConfig = v.object({
 export class ReportStudioPlugin extends BasePlugin {
 	private readonly config = this.configs.use(StudioConfig)
 	/** Emits the artifact after the draft and release writes succeed. */
-	readonly generated = new EvtChannel<readonly [artifact: ShowcaseArtifact]>(this.ctx)
-	private cache?: CacheNamespace
+	readonly generated = this.ctx.events.channel<readonly [artifact: ShowcaseArtifact]>()
+	private cache?: CacheScope
 	private limiter?: RateLimiter
 	private markdownRenderer?: MarkdownRenderer
 	private fontSnapshot?: Readonly<{
@@ -141,31 +139,13 @@ export class ReportStudioPlugin extends BasePlugin {
 		this.renderCounter = meter.createCounter('showcase.report.generated', { unit: '{report}' })
 		this.renderDuration = meter.createHistogram('showcase.report.duration', { unit: 'ms' })
 
-		this.ctx.service(Commands).register(
-			defineCommand({
-				name: 'showcase.report.generate',
-				description: 'Render, cache and publish one Report Studio preview.',
-				input: obj({
-					title: Type.String({ minLength: 1, maxLength: MAX_TITLE_LENGTH }),
-					engine: Type.Union(SHOWCASE_ENGINES.map((engine) => Type.Literal(engine))),
-				}),
-				execute: async (request) => {
-					const artifact = await this.generate(request)
-					return Result.ok(pickCommandArtifact(artifact))
-				},
-			}),
-		)
-		this.ctx.service(Commands).register(
-			defineCommand({
-				name: 'showcase.cache.clear',
-				description: 'Clear the Report Studio caller-owned preview cache.',
-				input: obj({}),
-				execute: async () => {
-					await this.clearCache()
-					return Result.ok()
-				},
-			}),
-		)
+		this.ctx.service(Commands).register(reportStudioCommands, {
+			generate: async (request) => Result.ok(pickCommandArtifact(await this.generate(request))),
+			clearCache: async () => {
+				await this.clearCache()
+				return Result.ok(null)
+			},
+		})
 
 		this.ctx
 			.service(ElysiaApp)
@@ -472,7 +452,7 @@ $$
 		return data
 	}
 
-	private requireCache(): CacheNamespace {
+	private requireCache(): CacheScope {
 		if (!this.cache) throw new Error('Report Studio is not running')
 		return this.cache
 	}
@@ -484,6 +464,28 @@ $$
 	}
 }
 
+export const reportStudioCommands = definePluginCommands(ReportStudioPlugin, {
+	generate: defineCommandSpec({
+		description: 'Render, cache and publish one Report Studio preview.',
+		input: Type.Object({
+			title: Type.String({ minLength: 1, maxLength: MAX_TITLE_LENGTH }),
+			engine: Type.Union(SHOWCASE_ENGINES.map((engine) => Type.Literal(engine))),
+		}),
+		output: Type.Object({
+			id: Type.String(),
+			engine: Type.Union(SHOWCASE_ENGINES.map((engine) => Type.Literal(engine))),
+			byteLength: Type.Integer(),
+			objectKey: Type.String(),
+			cacheHit: Type.Boolean(),
+		}),
+	}),
+	clearCache: defineCommandSpec({
+		description: 'Clear the Report Studio caller-owned preview cache.',
+		input: Type.Object({}),
+		output: Type.Null(),
+	}),
+})
+
 class ReportStudioTarget extends RpcTarget implements ReportStudioApi {
 	constructor(
 		private readonly studio: ReportStudioPlugin,
@@ -494,7 +496,7 @@ class ReportStudioTarget extends RpcTarget implements ReportStudioApi {
 
 	snapshotDto(): ShowcaseSnapshot {
 		const snapshot = this.studio.snapshot()
-		assertWorkbenchDto(snapshot)
+		assertWorkbenchPortableValue(snapshot)
 		return snapshot
 	}
 
@@ -508,19 +510,19 @@ class ReportStudioTarget extends RpcTarget implements ReportStudioApi {
 
 	async generateDto(request: ShowcaseRenderRequest): Promise<ShowcaseArtifact> {
 		const result = await this.studio.generate(request)
-		assertWorkbenchDto(result)
+		assertWorkbenchPortableValue(result)
 		return result
 	}
 
 	async probeOutboundDto(): Promise<NonNullable<ShowcaseSnapshot['lastOutbound']>> {
 		const result = await this.studio.probeOutbound()
-		assertWorkbenchDto(result)
+		assertWorkbenchPortableValue(result)
 		return result
 	}
 
 	async clearCacheDto(): Promise<ShowcaseCacheStats> {
 		const result = await this.studio.clearCache()
-		assertWorkbenchDto(result)
+		assertWorkbenchPortableValue(result)
 		return result
 	}
 }

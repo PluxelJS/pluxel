@@ -7,7 +7,7 @@ description: 掌握 Pluxel 中的必需依赖、可选集成、拓扑关系与�
 
 ## 插件之间怎样协作
 
-根据谁拥有状态和资源，选择对应的声明。
+根据谁拥有状态和资源，选择对应的声明。跨包引用还需同步填写必需或可选 peer。[源码与清单对照示例](../development/plugin-package.md#声明插件与依赖)
 
 | 组成方式                 | 适用场景                                                   | 声明方式                                 |
 | ------------------------ | ---------------------------------------------------------- | ---------------------------------------- |
@@ -315,7 +315,7 @@ export class GreetingPlugin extends BasePlugin {
 
 使用中心注册表模式时，需要明确承担因去掉直接 DI 边而带来的三项契约责任：
 
-1. **缺失与动态上下线是常态**：查询方法应返回 `T | undefined`（必要时配合中心插件的 `EvtChannel` 通知平台上线/下线），消费方不得假定某扩展始终可用。
+1. **缺失与动态上下线是常态**：查询方法应返回 `T | undefined`（必要时配合中心插件的 `EventChannel` 通知平台上线/下线），消费方不得假定某扩展始终可用。
 2. **注册清理必须幂等并绑定到扩展生命周期**：扩展在 `init()` 中完成注册后，应立即将注销函数通过 `init()` 返回值或 `this.ctx.effects.defer()` 托管，并在注销时按引用比对，避免重复注销误删新实例。
 3. **扩展侧自行保护在途调用与失效状态**：业务插件通过注册表拿到的对象不是 Core 的依赖代理视图（Facade），扩展停机后框架不会自动拦截调用。暴露给注册表的异步方法或长生命周期句柄应结合 `AbortSignal` 或内部状态位拒绝已停机后的调用，详见[生命周期与资源清理](./lifecycle.md)和[契约、数据与资源](./contracts.md)。
 
@@ -332,6 +332,6 @@ export class GreetingPlugin extends BasePlugin {
 - **定义地址（Definition Address）**：由包名（或源码路径）与导出的类名唯一确定（如 `@acme/billing::BillingPlugin`）。
 - **节点地址（Node Address）**：区分默认实例与多实例分叉（Fork）。如果一个插件支持多实例并配置了 `@Plugin({ forkable: true })`，它的不同分叉拥有独立的节点地址（例如 `...#fork=east`），各自管理独立的配置与运行生命周期。
 
-Plugin class 和构建生成的控制入口都通过 `address()`、`nodeAddress()` 和 `nodeAddress('east')` 提供地址。应用使用 `plugins: [{ plugin: PluginClass }]` 接纳固定实现，并在同一项声明配置、启动意图和 fork。自动化脚本通过节点地址选择实际目标。必需依赖通过构造函数和值导入声明。
+Plugin class 和构建生成的控制入口都通过 `address()`、`nodeAddress()` 和 `nodeAddress('east')` 提供地址。应用使用 `plugins: [plugin(PluginClass)]` 接纳固定实现，并在同一项声明配置、启动意图和 fork。自动化脚本通过节点地址选择实际目标。必需依赖通过构造函数和值导入声明。
 
 调用 `sdk.plugin(PluginClass.nodeAddress())` 时，地址保留原 class 的实例类型与实现校验。生成控制入口还提供配置输入、输出和源码说明。保留框架返回的原地址用于类型化操作，JSON 保存的地址用于动态配置和生命周期管理；完整调用见[插件控制类型与实例调用](../development/plugin-control.md)。

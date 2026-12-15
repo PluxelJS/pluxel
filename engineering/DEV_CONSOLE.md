@@ -4,13 +4,13 @@ Host-vite 负责在项目模块图中加载脚本、等待源码更新并绑定�
 
 ## Ownership 与包边界
 
-`host({ entry, scripts: true })` 启用私有本地通道。项目脚本使用 `@pluxel/agent-sdk/host` 的同一套 `Script` / `ScriptSdk`，通过现有 `pluxel` environment 的唯一 `ModuleRunner` 加载；通道可用于没有 Services、Management 或 Workbench 的 Host。
+`hostVite({ entry, scripts: true })` 启用私有本地通道。项目脚本使用 `@pluxel/agent-sdk/host` 的同一套 `Script` / `ScriptSdk`，通过现有 `pluxel` environment 的唯一 `ModuleRunner` 加载；通道可用于没有 Services、Management 或 Workbench 的 Host。
 
 项目和上传执行共用 Host 的 ScriptExecutor，统一接纳、主体、预算、去重、取消和结算。脚本与 HMR 各有一个串行执行位置，使等待更新的脚本不会阻塞 apply。Host-vite 借用现有 Host、Context 和日志设施。
 
 ## 提交与执行
 
-客户端在提交前生成 run ID、请求摘要和 v3 receipt。查询和取消由 `script result/cancel` 按原 receipt 连接，回执保存 root、instanceId、serviceId 和请求摘要。通用协议、输出与错误见 [Agent Workflow](AGENT_WORKFLOW.md#运行身份失败和预算)。Unix carrier 使用原生 RpcTransport/RpcSession；长度前缀只负责 framing、字节预算、背压和关闭。
+客户端在提交前生成 run ID、请求摘要和 v3 receipt。查询和取消由 `agent get-script-result` 或 `agent cancel-script` 按原 receipt 连接，回执保存 root、instanceId、serviceId 和请求摘要。通用协议、输出与错误见 [Agent Workflow](AGENT_WORKFLOW.md#运行身份失败和预算)。Unix carrier 使用原生 RpcTransport/RpcSession；长度前缀只负责 framing、字节预算、背压和关闭。
 
 实例描述位于 `.pluxel/dev-console`：目录权限 0700、文件 0600，短 socket 的临时父目录也是 0700。握手验证 protocol、instanceId、nonce 后授予共享控制 target；nonce/socket 不进入 receipt 或公开状态。启动时捕获 project/profile/Pitchfork qualified serviceId，连接时连同 root 和实例核对归属。发现和执行直接使用这些记录。
 
@@ -21,6 +21,8 @@ Host-vite 负责在项目模块图中加载脚本、等待源码更新并绑定�
 ## Vite 更新与执行边界
 
 执行顺序为 prepare → watcher 更新屏障 → 绑定当前 Host epoch → load → 身份与摘要复核。prepare 后才选择 Host；绑定后 replacement 会撤回原 run，调用不能转到新 root。
+
+控制台每个 attachment 持有一个 `createProjectScriptChecker()`。它只保留最近一次成功检查的入口、导出名、控制入口使用标志和输入记录。下次调用用新的 `ScriptInputs` 分批重读成功和失败的文件查询、目录存在性、符号链接解析及 SHA-256。全部一致才复用检查结果，返回本次重读的源码。原生目录枚举的结果由 TypeScript 持有，触发该回调时整次检查不可复用。运行代、Host epoch、模块载入、调用和回执仍每次独立。上传编译不共享该缓存。
 
 每个已运行入口保留有界依赖 hash。后续加载发现变动时，先等待真实 watcher 在 route 同步 admission 确认，再等待有限更新屏障，均受 signal/deadline 控制。首次加载使用当前已提交 Host 和已观察更新；屏障覆盖已接纳序列，不提供整个文件系统快照。
 

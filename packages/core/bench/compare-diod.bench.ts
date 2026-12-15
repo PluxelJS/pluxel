@@ -9,7 +9,7 @@ import type * as CoreDi from '../src/internal/di/index'
 const diodBundle = new URL('./vendor/diod/dist/index.mjs', import.meta.url)
 const { ContainerBuilder }: typeof Diod = await import(diodBundle.href)
 const coreBundle = new URL('../dist/bench/index.mjs', import.meta.url)
-const { DraftGraph, Runtime, classProvider }: typeof CoreDi = await import(coreBundle.href)
+const { DraftGraph, Runtime }: typeof CoreDi = await import(coreBundle.href)
 
 type BenchCase = {
 	id: string
@@ -54,55 +54,53 @@ const mustDiodBuild = (builder: Diod.ContainerBuilder) => {
 	return built.val
 }
 
-const createCoreChain = (count: number, cache: 'retain' | 'fresh') => {
-	const ctors = Array.from({ length: count }, (_, i) => namedClass(`CoreChain${i}`) as ClassCtor)
+const createCoreChain = (count: number) => {
+	const ctors = Array.from({ length: count }, (_, i) => namedClass(`CoreChain${i}`))
 	const draft = new DraftGraph()
 	for (let i = 0; i < ctors.length; i++) {
 		const Ctor = ctors[i]!
-		draft.put(
-			classProvider({
-				key: Ctor,
-				use: Ctor,
-				cache,
-				deps: i === 0 ? [] : [ctors[i - 1]!],
-			}),
-		)
+		draft.put({
+			key: Ctor,
+			deps: i === 0 ? [] : [ctors[i - 1]!],
+			create: (...args) => new Ctor(...args),
+		})
 	}
 	return { draft, ctors, root: ctors[ctors.length - 1]! }
 }
 
-const createDiodChain = (count: number, scope: 'singleton' | 'transient') => {
-	const ctors = Array.from({ length: count }, (_, i) => namedClass(`DiodChain${i}`) as ClassCtor)
+const createDiodChain = (count: number) => {
+	const ctors = Array.from({ length: count }, (_, i) => namedClass(`DiodChain${i}`))
 	const builder = new ContainerBuilder()
 	for (let i = 0; i < ctors.length; i++) {
 		const Ctor = ctors[i]!
-		const reg = builder.registerAndUse(Ctor).withDependencies(i === 0 ? [] : [ctors[i - 1]!])
-		if (scope === 'singleton') reg.asSingleton()
-		else reg.asTransient()
+		builder
+			.registerAndUse(Ctor)
+			.withDependencies(i === 0 ? [] : [ctors[i - 1]!])
+			.asSingleton()
 	}
 	return { builder, ctors, root: ctors[ctors.length - 1]! }
 }
 
 const createCoreStar = (count: number) => {
-	const Base = namedClass('CoreBase') as ClassCtor
-	const RootA = namedClass('CoreRootA', Base as any) as ClassCtor
-	const RootB = namedClass('CoreRootB', Base as any) as ClassCtor
-	const leafs = Array.from({ length: count }, (_, i) => namedClass(`CoreLeaf${i}`) as ClassCtor)
-	const extraLeaf = namedClass('CoreExtraLeaf') as ClassCtor
+	const Base = namedClass('CoreBase')
+	const RootA = namedClass('CoreRootA', Base)
+	const RootB = namedClass('CoreRootB', Base)
+	const leafs = Array.from({ length: count }, (_, i) => namedClass(`CoreLeaf${i}`))
+	const extraLeaf = namedClass('CoreExtraLeaf')
 	const draft = new DraftGraph()
-	draft.put(classProvider({ key: RootA, tokens: [Base], use: RootA, deps: [] }))
+	draft.put({ key: RootA, tokens: [Base], create: () => new RootA() })
 	for (const Leaf of leafs) {
-		draft.put(classProvider({ key: Leaf, use: Leaf, deps: [Base] }))
+		draft.put({ key: Leaf, deps: [Base], create: (root) => new Leaf(root) })
 	}
 	return { draft, Base, RootA, RootB, leafs, extraLeaf }
 }
 
 const createDiodStar = (count: number) => {
-	const Base = namedClass('DiodBase') as ClassCtor
-	const RootA = namedClass('DiodRootA', Base as any) as ClassCtor
-	const RootB = namedClass('DiodRootB', Base as any) as ClassCtor
-	const leafs = Array.from({ length: count }, (_, i) => namedClass(`DiodLeaf${i}`) as ClassCtor)
-	const extraLeaf = namedClass('DiodExtraLeaf') as ClassCtor
+	const Base = namedClass('DiodBase')
+	const RootA = namedClass('DiodRootA', Base)
+	const RootB = namedClass('DiodRootB', Base)
+	const leafs = Array.from({ length: count }, (_, i) => namedClass(`DiodLeaf${i}`))
+	const extraLeaf = namedClass('DiodExtraLeaf')
 	const builder = new ContainerBuilder()
 	builder.registerAndUse(RootA).withDependencies([]).asSingleton().addAlias(Base)
 	for (const Leaf of leafs) {
@@ -111,41 +109,11 @@ const createDiodStar = (count: number) => {
 	return { builder, Base, RootA, RootB, leafs, extraLeaf }
 }
 
-const createCoreReplaceAliasStar = (count: number) => {
-	const RootA = namedClass('CoreReplaceRootA') as ClassCtor
-	const RootB = namedClass('CoreReplaceRootB') as ClassCtor
-	const leafs = Array.from(
-		{ length: count },
-		(_, i) => namedClass(`CoreReplaceLeaf${i}`) as ClassCtor,
-	)
-	const draft = new DraftGraph()
-	draft.put(classProvider({ key: RootA, use: RootA, deps: [] }))
-	for (const Leaf of leafs) {
-		draft.put(classProvider({ key: Leaf, use: Leaf, deps: [RootA] }))
-	}
-	return { draft, RootA, RootB, leafs }
-}
-
-const createDiodReplaceAliasStar = (count: number) => {
-	const RootA = namedClass('DiodReplaceRootA') as ClassCtor
-	const RootB = namedClass('DiodReplaceRootB') as ClassCtor
-	const leafs = Array.from(
-		{ length: count },
-		(_, i) => namedClass(`DiodReplaceLeaf${i}`) as ClassCtor,
-	)
-	const builder = new ContainerBuilder()
-	builder.registerAndUse(RootA).withDependencies([]).asSingleton()
-	for (const Leaf of leafs) {
-		builder.registerAndUse(Leaf).withDependencies([RootA]).asSingleton()
-	}
-	return { builder, RootA, RootB, leafs }
-}
-
 const createCases = (): BenchCase[] => {
-	const noOpCore = createCoreChain(CHAIN_SIZE, 'retain')
+	const noOpCore = createCoreChain(CHAIN_SIZE)
 	mustCoreBuild(noOpCore.draft).commit()
 
-	const noOpDiod = createDiodChain(CHAIN_SIZE, 'singleton')
+	const noOpDiod = createDiodChain(CHAIN_SIZE)
 	mustDiodBuild(noOpDiod.builder)
 
 	const addRemoveCore = createCoreStar(STAR_SIZE)
@@ -164,40 +132,33 @@ const createCases = (): BenchCase[] => {
 	mustDiodBuild(replaceDiod.builder)
 	let diodCurrentRoot = replaceDiod.RootA
 
-	const replaceAliasCore = createCoreReplaceAliasStar(STAR_SIZE)
-	mustCoreBuild(replaceAliasCore.draft).commit()
-	let coreCurrentAliasRoot = replaceAliasCore.RootA
+	const sameSlotCore = createCoreStar(STAR_SIZE)
+	mustCoreBuild(sameSlotCore.draft).commit()
+	let coreImplementation = sameSlotCore.RootA
 
-	const replaceAliasDiod = createDiodReplaceAliasStar(STAR_SIZE)
-	mustDiodBuild(replaceAliasDiod.builder)
-	let diodCurrentAliasRoot = replaceAliasDiod.RootA
+	const sameSlotDiod = createDiodStar(STAR_SIZE)
+	mustDiodBuild(sameSlotDiod.builder)
+	let diodImplementation = sameSlotDiod.RootA
 
 	const resolveCore = createCoreStar(STAR_SIZE)
 	mustCoreBuild(resolveCore.draft).commit()
-	const resolveCoreRuntime = new Runtime(resolveCore.draft.graph, resolveCore.draft.instances)
-	resolveCoreRuntime.ensureByToken(resolveCore.Base)
+	const resolveCoreRuntime = new Runtime(resolveCore.draft.graph)
+	resolveCoreRuntime.ensureByKey(resolveCore.draft.graph.resolve(resolveCore.Base)!)
 
 	const resolveDiod = createDiodStar(STAR_SIZE)
 	const resolveDiodContainer = mustDiodBuild(resolveDiod.builder)
 	resolveDiodContainer.get(resolveDiod.Base)
-
-	const transientCore = createCoreChain(Math.max(8, Math.floor(CHAIN_SIZE / 2)), 'fresh')
-	mustCoreBuild(transientCore.draft).commit()
-	const transientCoreRuntime = new Runtime(transientCore.draft.graph, transientCore.draft.instances)
-
-	const transientDiod = createDiodChain(Math.max(8, Math.floor(CHAIN_SIZE / 2)), 'transient')
-	const transientDiodContainer = mustDiodBuild(transientDiod.builder)
 
 	return [
 		{
 			id: 'cold-full-build-chain',
 			label: `Cold full build chain x${CHAIN_SIZE}`,
 			runCoreDi: () => {
-				const { draft } = createCoreChain(CHAIN_SIZE, 'retain')
+				const { draft } = createCoreChain(CHAIN_SIZE)
 				mustCoreBuild(draft).commit()
 			},
 			runDiod: () => {
-				const { builder } = createDiodChain(CHAIN_SIZE, 'singleton')
+				const { builder } = createDiodChain(CHAIN_SIZE)
 				mustDiodBuild(builder)
 			},
 		},
@@ -205,13 +166,13 @@ const createCases = (): BenchCase[] => {
 			id: 'cold-build-and-first-resolve-chain',
 			label: `Cold build + first resolve chain x${CHAIN_SIZE}`,
 			runCoreDi: () => {
-				const { draft, root } = createCoreChain(CHAIN_SIZE, 'retain')
+				const { draft, root } = createCoreChain(CHAIN_SIZE)
 				const built = mustCoreBuild(draft)
 				built.commit()
-				new Runtime(draft.graph, draft.instances).ensureByKey(root)
+				new Runtime(draft.graph).ensureByKey(root)
 			},
 			runDiod: () => {
-				const { builder, root } = createDiodChain(CHAIN_SIZE, 'singleton')
+				const { builder, root } = createDiodChain(CHAIN_SIZE)
 				mustDiodBuild(builder).get(root)
 			},
 		},
@@ -230,13 +191,11 @@ const createCases = (): BenchCase[] => {
 			label: `Hot add/remove leaf star x${STAR_SIZE}`,
 			runCoreDi: () => {
 				if (!coreLeafPresent) {
-					addRemoveCore.draft.put(
-						classProvider({
-							key: addRemoveCore.extraLeaf,
-							use: addRemoveCore.extraLeaf,
-							deps: [addRemoveCore.Base],
-						}),
-					)
+					addRemoveCore.draft.put({
+						key: addRemoveCore.extraLeaf,
+						deps: [addRemoveCore.Base],
+						create: (root) => new addRemoveCore.extraLeaf(root),
+					})
 				} else addRemoveCore.draft.remove(addRemoveCore.extraLeaf)
 				mustCoreBuild(addRemoveCore.draft).commit()
 				coreLeafPresent = !coreLeafPresent
@@ -259,14 +218,11 @@ const createCases = (): BenchCase[] => {
 				const nextRoot =
 					coreCurrentRoot === replaceCore.RootA ? replaceCore.RootB : replaceCore.RootA
 				replaceCore.draft.remove(coreCurrentRoot)
-				replaceCore.draft.put(
-					classProvider({
-						key: nextRoot,
-						tokens: [replaceCore.Base],
-						use: nextRoot,
-						deps: [],
-					}),
-				)
+				replaceCore.draft.put({
+					key: nextRoot,
+					tokens: [replaceCore.Base],
+					create: () => new nextRoot(),
+				})
 				mustCoreBuild(replaceCore.draft).commit()
 				coreCurrentRoot = nextRoot
 			},
@@ -284,69 +240,41 @@ const createCases = (): BenchCase[] => {
 			},
 		},
 		{
-			id: 'hot-replace-root-alias-star',
-			label: `Hot replace root with old-token alias star x${STAR_SIZE}`,
+			id: 'hot-replace-same-slot-star',
+			label: `Hot replace implementation in the same slot x${STAR_SIZE}`,
 			runCoreDi: () => {
 				const nextRoot =
-					coreCurrentAliasRoot === replaceAliasCore.RootA
-						? replaceAliasCore.RootB
-						: replaceAliasCore.RootA
-				if (nextRoot === replaceAliasCore.RootA) {
-					replaceAliasCore.draft.replace(
-						coreCurrentAliasRoot,
-						classProvider({
-							key: nextRoot,
-							use: nextRoot,
-							deps: [],
-						}),
-					)
-				} else {
-					replaceAliasCore.draft.replace(
-						coreCurrentAliasRoot,
-						classProvider({
-							key: nextRoot,
-							tokens: [replaceAliasCore.RootA],
-							use: nextRoot,
-							deps: [],
-						}),
-					)
-				}
-				mustCoreBuild(replaceAliasCore.draft).commit()
-				coreCurrentAliasRoot = nextRoot
+					coreImplementation === sameSlotCore.RootA ? sameSlotCore.RootB : sameSlotCore.RootA
+				sameSlotCore.draft.put({
+					key: sameSlotCore.RootA,
+					tokens: [sameSlotCore.Base],
+					create: () => new nextRoot(),
+				})
+				mustCoreBuild(sameSlotCore.draft).commit()
+				coreImplementation = nextRoot
 			},
 			runDiod: () => {
 				const nextRoot =
-					diodCurrentAliasRoot === replaceAliasDiod.RootA
-						? replaceAliasDiod.RootB
-						: replaceAliasDiod.RootA
-				replaceAliasDiod.builder.unregister(diodCurrentAliasRoot)
-				const reg = replaceAliasDiod.builder
-					.registerAndUse(nextRoot)
+					diodImplementation === sameSlotDiod.RootA ? sameSlotDiod.RootB : sameSlotDiod.RootA
+				sameSlotDiod.builder.unregister(sameSlotDiod.RootA)
+				sameSlotDiod.builder
+					.register(sameSlotDiod.RootA)
+					.useClass(nextRoot)
 					.withDependencies([])
 					.asSingleton()
-				if (nextRoot === replaceAliasDiod.RootB) reg.addAlias(replaceAliasDiod.RootA)
-				mustDiodBuild(replaceAliasDiod.builder)
-				diodCurrentAliasRoot = nextRoot
+					.addAlias(sameSlotDiod.Base)
+				mustDiodBuild(sameSlotDiod.builder)
+				diodImplementation = nextRoot
 			},
 		},
 		{
 			id: 'hot-resolve-base-singleton',
 			label: `Hot resolve base singleton star x${STAR_SIZE}`,
 			runCoreDi: () => {
-				resolveCoreRuntime.ensureByToken(resolveCore.Base)
+				resolveCoreRuntime.ensureByKey(resolveCore.draft.graph.resolve(resolveCore.Base)!)
 			},
 			runDiod: () => {
 				resolveDiodContainer.get(resolveDiod.Base)
-			},
-		},
-		{
-			id: 'hot-resolve-transient-chain',
-			label: `Hot resolve transient chain x${Math.max(8, Math.floor(CHAIN_SIZE / 2))}`,
-			runCoreDi: () => {
-				transientCoreRuntime.ensureByKey(transientCore.root)
-			},
-			runDiod: () => {
-				transientDiodContainer.get(transientDiod.root)
 			},
 		},
 	]
@@ -361,7 +289,11 @@ const median = (values: readonly number[]): number => {
 
 const taskPeriod = (task: BenchTask | undefined): number => {
 	const result = task?.result
-	return result && 'period' in result ? result.period : Number.POSITIVE_INFINITY
+	if (!result || !('period' in result) || !Number.isFinite(result.period) || result.period <= 0) {
+		const cause = result && 'error' in result ? result.error : undefined
+		throw new Error(`No valid timing for ${task?.name ?? 'unknown benchmark'}`, { cause })
+	}
+	return result.period
 }
 
 const runRound = async (): Promise<ComparisonRow[]> => {
@@ -383,11 +315,11 @@ const runRound = async (): Promise<ComparisonRow[]> => {
 		const diodTask = taskMap.get(`${testCase.id}:diod`)
 		const corePeriod = taskPeriod(coreTask)
 		const diodPeriod = taskPeriod(diodTask)
-		const coreHz = Number.isFinite(corePeriod) && corePeriod > 0 ? 1_000 / corePeriod : 0
-		const diodHz = Number.isFinite(diodPeriod) && diodPeriod > 0 ? 1_000 / diodPeriod : 0
+		const coreHz = 1_000 / corePeriod
+		const diodHz = 1_000 / diodPeriod
 		const coreLatencyUs = corePeriod * 1_000
 		const diodLatencyUs = diodPeriod * 1_000
-		const speedup = diodHz > 0 ? coreHz / diodHz : Number.POSITIVE_INFINITY
+		const speedup = coreHz / diodHz
 		return {
 			id: testCase.id,
 			label: testCase.label,
@@ -410,7 +342,7 @@ const comparison = rounds[0]!.map((row, index) => {
 	const diodOps = median(samples.map((sample) => sample.diodOps))
 	const coreLatencyUs = median(samples.map((sample) => sample.coreLatencyUs))
 	const diodLatencyUs = median(samples.map((sample) => sample.diodLatencyUs))
-	const speedup = diodOps > 0 ? coreOps / diodOps : Number.POSITIVE_INFINITY
+	const speedup = coreOps / diodOps
 	return {
 		id: row.id,
 		label: row.label,
@@ -439,7 +371,7 @@ console.table(table)
 
 const benchmarksDir = process.env.PLUXEL_DI_BENCH_OUTPUT_DIR
 	? pathToFileURL(`${path.resolve(process.env.PLUXEL_DI_BENCH_OUTPUT_DIR)}${path.sep}`)
-	: new URL('../benchmarks/', import.meta.url)
+	: new URL('../.bench-results/di/', import.meta.url)
 mkdirSync(fileURLToPath(benchmarksDir), { recursive: true })
 
 const jsonReport = {

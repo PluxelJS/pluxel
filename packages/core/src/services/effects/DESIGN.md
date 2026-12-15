@@ -13,7 +13,7 @@
 | `guard.cancel()`                     | 注销尚未运行的条目，不执行 cleanup；调用方接管释放责任                           |
 | `effects.dispose()`                  | 并发、重复调用共享同一 Promise；完成后保留成功或失败结果                         |
 
-Entry 使用 `ACTIVE → RUNNING → DONE`。Guard 保存 id 与 token，复用 id 不会让旧 Guard 操作新资源；结束后清空资源引用并回收 id。并行数组存 entry，三个栈保存带 token 的 handle。
+Entry 使用 `ACTIVE → RUNNING → DONE`。Guard 保存 id 与 token，复用 id 不会让旧 Guard 操作新资源。结束后清空资源引用并回收 id。只有异步释放或重入时才分配共享 Promise。检查返回值时抛出的异常同样结束条目。并行数组存 entry，三个栈保存带 token 的 handle。
 
 子 scope 提前成功释放后撤销父登记。清理进行中，父级仍等待结算。提前释放失败的子 scope 仍由父级汇总失败。phase 栈按当前登记数量定期清理失效 handle，保留在途清理和相对顺序。事务栈同样回收失效 handle。
 
@@ -31,7 +31,7 @@ callback resolve/reject 或 owner dispose 会撤回 tx view，之后操作抛 `E
 
 ## ES 资源管理
 
-Guard 的 `Symbol.dispose` 遇到异步 cleanup 会抛错，要求使用 `await using` 或显式 await；`Symbol.asyncDispose` 等待释放。Effects scope 支持 `await using`。
+Guard 的 `Symbol.dispose` 遇到异步 cleanup 会抛错，要求使用 `await using` 或显式 await。错误的 `cause` 保留清理 Promise，避免遗失清理结果。`Symbol.asyncDispose` 等待释放。Effects scope 支持 `await using`。
 
 ## 修改时验证
 

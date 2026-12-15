@@ -1,6 +1,6 @@
 import { defineServiceRef } from '@pluxel/core'
-import { CatalogLayout, Management } from '@pluxel/services/management/service'
-import { AdminAccess } from '@pluxel/services/management/access'
+import { CatalogLayout, Management } from '@pluxel/services/management'
+import { ManagementAccessAuthority } from '@pluxel/services/management/access'
 import { createServiceInternalTestHost } from '@pluxel/services/internal/test'
 import { describe, expect, it, vi } from 'vitest'
 import { RpcStub, RpcTarget } from 'capnweb'
@@ -9,7 +9,7 @@ import { RuntimeManagementService } from '../../src/management/services/RuntimeM
 import { RuntimeManagementTargetImpl } from '../../src/management/services/management/RuntimeManagementTarget.ts'
 import { RUNTIME_SESSION_PATH } from '../../src/management/web/session/protocol.ts'
 
-const AdminAccessRef = defineServiceRef<AdminAccess>()
+const ManagementAccessAuthorityRef = defineServiceRef<ManagementAccessAuthority>()
 const ManagementRef = defineServiceRef<Management>()
 const CatalogLayoutRef = defineServiceRef<CatalogLayout>()
 describe('runtime Management plane installation', () => {
@@ -38,7 +38,7 @@ describe('runtime Management plane installation', () => {
 	it('allocates no Management endpoint or backend when Management and Workbench are disabled', async () => {
 		await using host = await createServiceInternalTestHost({ workbench: false })
 
-		expect(host.ctx.root.service(AdminAccessRef)).toBeUndefined()
+		expect(host.ctx.root.service(ManagementAccessAuthorityRef)).toBeUndefined()
 		expect(host.ctx.root.service(ManagementRef)).toBeUndefined()
 		expect(host.ctx.root.service(CatalogLayoutRef)).toBeUndefined()
 		const response = await host.http.fetch(
@@ -56,7 +56,7 @@ describe('runtime Management plane installation', () => {
 		)
 		expect(response.status).toBe(400)
 		expect(response.body).not.toBeNull()
-		await expect(host.dispose()).resolves.toBeUndefined()
+		await expect(host.close()).resolves.toBeUndefined()
 	})
 
 	it('rejects unsupported management configuration fields', async () => {

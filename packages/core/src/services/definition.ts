@@ -1,6 +1,6 @@
 import {
 	bindServiceIdentity,
-	createServiceReference as createKernelServiceReference,
+	createServiceDefinition as createKernelServiceDefinition,
 	createServiceRef as createKernelServiceRef,
 	getServiceDefinitionAccess,
 	isServiceRef,
@@ -70,12 +70,15 @@ export function __defineServiceRef<T, A extends ServiceAccess = ServiceAccess>(
 	return ref
 }
 /** Required, typed reference for verified control materials; this never loads a service implementation. */
-export function createServiceReference<T, A extends ServiceAccess = ServiceAccess>(
+export function createServiceDefinition<T, A extends ServiceAccess = ServiceAccess>(
 	input: Readonly<{ definition: ServiceDefinitionAddress; access: A; contract?: string }>,
 ): ServiceDefinition<T, A> {
 	const definition = parsePluginDefinitionAddress(input.definition)
 	if (input.contract !== undefined) assertContract(input.contract)
-	const ref = createKernelServiceReference<T, A>(pluginDefinitionIndexKey(definition), input.access)
+	const ref = createKernelServiceDefinition<T, A>(
+		pluginDefinitionIndexKey(definition),
+		input.access,
+	)
 	records.set(
 		ref,
 		Object.freeze({ definition, ...(input.contract ? { contract: input.contract } : {}) }),

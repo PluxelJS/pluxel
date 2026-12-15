@@ -1,7 +1,10 @@
 import * as nativeFs from 'node:fs'
-import { defineHostApplication, type HostApplication } from '@pluxel/host'
+import { plugin, defineHostApplication, type HostApplication } from '@pluxel/host'
 import { resolveHostEnv } from '@pluxel/host/environment'
 import { servicesPreset } from '@pluxel/services/preset'
+import { permissions } from '@pluxel/services/permissions'
+import { sqlite } from '@pluxel/services/sqlite'
+import { libsql } from '@pluxel/services/sqlite/libsql'
 import { listenElysia } from '@pluxel/services/elysia/node'
 import { Passthrough } from '@pluxel/core/fs'
 import { defineProduct } from '@pluxel/services/management/product'
@@ -16,6 +19,7 @@ import { EChartsPlugin } from '@pluxel/plugin-echarts'
 import { FontsPlugin } from '@pluxel/plugin-fonts'
 import { OtelPlugin } from '@pluxel/plugin-otel'
 import { PackageManagerPlugin } from '@pluxel/plugin-package-manager'
+import { PermissionsPlugin } from '@pluxel/plugin-permissions'
 import { MemoryRatesBackendPlugin, Rates, RatesBackend, RatesPlugin } from '@pluxel/plugin-rates'
 import { RedisCacheBackendPlugin, RedisPlugin, RedisRatesBackendPlugin } from '@pluxel/plugin-redis'
 import { S3, S3Plugin } from '@pluxel/plugin-storage'
@@ -23,6 +27,17 @@ import { TakumiPlugin } from '@pluxel/plugin-takumi'
 import { TakumiMarkdownPlugin } from '@pluxel/plugin-takumi-markdown'
 import { TypstPlugin } from '@pluxel/plugin-typst'
 import { ReportStudioPlugin } from './showcase/ReportStudio'
+import { ConfigPartsShowcasePlugin } from './showcase/ConfigPartsShowcasePlugin'
+import {
+	BillingDemoPlugin,
+	BotAutomationDemoPlugin,
+	DeployOpsDemoPlugin,
+	KnowledgeBaseDemoPlugin,
+	ModerationDemoPlugin,
+	PermissionsShowcasePlugin,
+	ReportPermissionsShowcasePlugin,
+	SecurityAdminDemoPlugin,
+} from './showcase/PermissionsShowcasePlugin'
 
 export const product = defineProduct({
 	displayName: 'Pluxel Architecture Lab',
@@ -35,38 +50,48 @@ export default defineHostApplication(async (startup): Promise<HostApplication> =
 	const dataRoot = resolve(startup.deployment?.root ?? startup.root, environment.dataRoot)
 	const managedPackagesRoot = resolve(dataRoot, 'managed-plugins')
 	const prefix = resolve(dataRoot, 'fs')
+	const sqliteRoot = resolve(dataRoot, 'sqlite')
 	const localStorageRoot = resolve(dataRoot, 'showcase/s3')
 	const workbench = environment.workbench ?? startup.deployment?.variant !== 'headless'
-	await nativeFs.promises.mkdir(prefix, { recursive: true })
+	if (!startup.validateOnly) {
+		await nativeFs.promises.mkdir(prefix, { recursive: true })
+		await nativeFs.promises.mkdir(sqliteRoot, { recursive: true })
+	}
 	return {
 		name: 'pluxel-architecture-lab',
 		plugins: [
-			{ plugin: BotWorkspacePlugin, autoStart: true },
-			{ plugin: TelegramBotPlugin, autoStart: true },
-			{ plugin: DiscordBotPlugin, autoStart: true },
-			{ plugin: WeComBotPlugin, autoStart: true },
-			{ plugin: PackageManagerPlugin, autoStart: true, config: { rootDir: managedPackagesRoot } },
-			{ plugin: AuthPlugin, autoStart: true },
-			{ plugin: VaultAdminPlugin, autoStart: true },
-			{ plugin: MemoryCacheBackendPlugin, autoStart: true },
-			{ plugin: CachePlugin, autoStart: true },
-			{
-				plugin: OtelPlugin,
+			plugin(BotWorkspacePlugin, { autoStart: true }),
+			plugin(TelegramBotPlugin, { autoStart: true }),
+			plugin(DiscordBotPlugin, { autoStart: true }),
+			plugin(WeComBotPlugin, { autoStart: true }),
+			plugin(PackageManagerPlugin, { autoStart: true, config: { rootDir: managedPackagesRoot } }),
+			plugin(PermissionsPlugin, { autoStart: true }),
+			plugin(ModerationDemoPlugin, { autoStart: true }),
+			plugin(ReportPermissionsShowcasePlugin, { autoStart: true }),
+			plugin(BillingDemoPlugin, { autoStart: true }),
+			plugin(DeployOpsDemoPlugin, { autoStart: true }),
+			plugin(BotAutomationDemoPlugin, { autoStart: true }),
+			plugin(KnowledgeBaseDemoPlugin, { autoStart: true }),
+			plugin(SecurityAdminDemoPlugin, { autoStart: true }),
+			plugin(PermissionsShowcasePlugin, { autoStart: true }),
+			plugin(AuthPlugin, { autoStart: true }),
+			plugin(VaultAdminPlugin, { autoStart: true }),
+			plugin(MemoryCacheBackendPlugin, { autoStart: true }),
+			plugin(CachePlugin, { autoStart: true }),
+			plugin(OtelPlugin, {
 				autoStart: true,
 				config: { otlp: [], prometheus: { path: '/showcase/metrics' } },
-			},
-			{ plugin: MemoryRatesBackendPlugin, autoStart: true },
-			{ plugin: RatesPlugin, autoStart: true },
-			{ plugin: RedisPlugin },
-			{ plugin: RedisCacheBackendPlugin },
-			{ plugin: RedisRatesBackendPlugin },
-			{
-				plugin: S3Plugin,
+			}),
+			plugin(MemoryRatesBackendPlugin, { autoStart: true }),
+			plugin(RatesPlugin, { autoStart: true }),
+			plugin(RedisPlugin),
+			plugin(RedisCacheBackendPlugin),
+			plugin(RedisRatesBackendPlugin),
+			plugin(S3Plugin, {
 				autoStart: true,
 				config: {
-					buckets: [
-						{
-							id: 'drafts',
+					buckets: {
+						drafts: {
 							backend: {
 								type: 'local',
 								rootDir: localStorageRoot,
@@ -74,8 +99,7 @@ export default defineHostApplication(async (startup): Promise<HostApplication> =
 								syncWrites: true,
 							},
 						},
-						{
-							id: 'releases',
+						releases: {
 							backend: {
 								type: 'local',
 								rootDir: localStorageRoot,
@@ -83,16 +107,25 @@ export default defineHostApplication(async (startup): Promise<HostApplication> =
 								syncWrites: true,
 							},
 						},
-					],
+					},
 				},
-			},
-			{ plugin: FontsPlugin, autoStart: true },
-			{ plugin: CanvasPlugin, autoStart: true },
-			{ plugin: EChartsPlugin, autoStart: true },
-			{ plugin: TakumiPlugin, autoStart: true },
-			{ plugin: TakumiMarkdownPlugin, autoStart: true },
-			{ plugin: TypstPlugin, autoStart: true },
-			{ plugin: ReportStudioPlugin, autoStart: true },
+			}),
+			plugin(FontsPlugin, { autoStart: true }),
+			plugin(CanvasPlugin, { autoStart: true }),
+			plugin(EChartsPlugin, { autoStart: true }),
+			plugin(TakumiPlugin, { autoStart: true }),
+			plugin(TakumiMarkdownPlugin, { autoStart: true }),
+			plugin(TypstPlugin, { autoStart: true }),
+			plugin(ReportStudioPlugin, { autoStart: true }),
+			plugin(ConfigPartsShowcasePlugin, {
+				autoStart: true,
+				config: {
+					cache: { ttlSeconds: 120 },
+					ingress: {
+						webhook: { endpoint: 'https://hooks.pluxel.local/v1/events' },
+					},
+				},
+			}),
 		],
 		sources: [
 			{
@@ -100,18 +133,28 @@ export default defineHostApplication(async (startup): Promise<HostApplication> =
 				include: ['*.mjs'],
 			},
 		],
-		services: await servicesPreset(startup, {
-			product,
-			workbench: workbench
-				? {
-						service: {
-							initialShortcuts: [
-								{ target: PackageManagerPlugin.nodeAddress(), entryKey: 'marketplace' },
-							],
-						},
-					}
-				: false,
-		}),
+		services: startup.validateOnly
+			? []
+			: [
+					sqlite(libsql({ directory: sqliteRoot })),
+					permissions(),
+					...(await servicesPreset(startup, {
+						product,
+						workbench: workbench
+							? {
+									service: {
+										initialShortcuts: [
+											{ target: ReportStudioPlugin.nodeAddress(), entryKey: 'studio' },
+											{ target: BotWorkspacePlugin.nodeAddress(), entryKey: 'home' },
+											{ target: VaultAdminPlugin.nodeAddress(), entryKey: 'overview' },
+											{ target: PackageManagerPlugin.nodeAddress(), entryKey: 'marketplace' },
+											{ target: PermissionsPlugin.nodeAddress(), entryKey: 'manager' },
+										],
+									},
+								}
+							: false,
+					})),
+				],
 		async launch({ host }) {
 			await listenElysia(host, {
 				hostname: environment.hostBind,
@@ -133,7 +176,7 @@ export default defineHostApplication(async (startup): Promise<HostApplication> =
 			],
 		},
 		coreConfig: {
-			vault: { deployIdentity: startup.env.PLUXEL_VAULT_DEPLOY_IDENTITY },
+			vault: { backend: 'encrypted', deployIdentity: startup.env.PLUXEL_VAULT_DEPLOY_IDENTITY },
 			logtape: {},
 			zenfs: {
 				mounts: { '/': { backend: Passthrough, fs: nativeFs, prefix } },

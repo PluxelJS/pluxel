@@ -5,7 +5,7 @@ description: 使用官方服务预设快速搭建生产服务，或按需挑选�
 
 宿主（Host）除了托管插件的依赖图之外，还可以为插件提供统一的外部基础设施服务，如 HTTP、指令和 Workbench 管理面板。
 
-Core 的 Context 直接提供 `ctx.logger`、`ctx.effects` 和 `ctx.events`。Plugin Context 另有 `ctx.fs()`、`ctx.tinybase`、`ctx.vault`、`ctx.wretch` 和 `ctx.fetch`，配置日志后的根 Context 另有 `root.logging`。应用通过 `coreConfig.zenfs` 选择文件后端，通过 `coreConfig.vault` 配置凭据后端，通过 `coreConfig.logtape` 配置日志。出站策略通过 `coreConfig.http` 声明。 [受管出站 HTTP](../plugin-development/outbound-http.md)
+Core 的 Context 直接提供 `ctx.logger`、`ctx.effects` 和 `ctx.events`。Plugin Context 另有 `ctx.fs()`、`ctx.state`、`ctx.vault`、`ctx.wretch` 和 `ctx.fetch`，配置日志后的根 Context 另有 `root.logging`。应用通过 `coreConfig.zenfs` 选择文件后端，通过 `coreConfig.vault` 配置凭据后端，通过 `coreConfig.logtape` 配置日志。出站策略通过 `coreConfig.http` 声明。 [受管出站 HTTP](../plugin-development/outbound-http.md)
 
 你可以直接使用官方推荐的 `servicesPreset()` 开箱组合，也可以根据特定需求按需挑选服务甚至编写自定义服务。
 
@@ -27,12 +27,14 @@ export default defineHostApplication(async (startup) => ({
 ### 包含的服务模块
 
 - **HTTP 路由**：挂载 Elysia 2 Web 框架，分发插件请求；
-- **Commands 指令系统**：提供命令目录与调度能力；
+- **业务命令目录**　每个 Host 保存已启动插件节点登记的成员，提供目录快照与按节点调用。[使用 Commands](../plugin-development/commands.md#在-host-发布业务命令)
 - **Worker 线程池与 Node 模块加载器**：支持后台计算任务；
-- **管理能力**：认证、运行状态、管理命令与管理 HTTP 入口；
+- **管理能力**：认证、运行状态、插件治理与管理 HTTP 入口；
 - **Workbench 管理后台**：提供位于 `/__pluxel/workbench` 的可视化插件管理与调试页面。
 
-应用在 `services` 中按需安装托管数据库。`postgres(driver)` 提供 `Pg`，可选择 PGlite 或 node-postgres。`sqlite(driver)` 提供 `Sqlite`，可选择本地 libSQL 或 Cloudflare D1。[数据库服务装配](./configuration.md#数据库服务后端选择)
+应用在 `services` 中按需安装托管数据库。`pg(driver)` 提供 `Pg`，可选择 PGlite 或 node-postgres。`sqlite(driver)` 提供 `Sqlite`，可选择本地 libSQL 或 Cloudflare D1。[数据库服务装配](./configuration.md#数据库服务后端选择)
+
+使用 `@pluxel/services/permissions` 的业务插件由应用显式安装 `permissions()`。业务方法使用可信的 `Perm.Context` 裁决，可直接调用。需要发布为命令时再安装 `@pluxel/commands` 并装配 `commands()`，由可信入口注入 `permContext`。需要持久策略时也装配官方 `PermissionsPlugin` 节点和 `sqlite(driver)`。Node modules 模式通过 `serviceSharedPackages` 共享应用安装的服务运行时。Standalone 构建采用应用可解析的同一份 `@pluxel/services`。两种部署的原生权限值都能跨插件传递。[权限装配与裁决](../plugins/permissions.md#装配与裁决状态)
 
 ### 服务选项
 
@@ -41,9 +43,9 @@ export default defineHostApplication(async (startup) => ({
 | 字段             | 配置                                                                                                          |
 | ---------------- | ------------------------------------------------------------------------------------------------------------- |
 | `product`        | 管理面与 Workbench 共用的 `ProductDescriptor`                                                                 |
-| `nodeModules`    | `NodeModuleArtifactHostOptions` 中除 `root` 外的选项                                                          |
-| `workers`        | `WorkersConfig`，包含原生 Worker 选项                                                                         |
-| `management`     | `ManagementServiceOptions` 中除 `application` 和 `workbench` 外的选项                                         |
+| `nodeModules`    | `NodeModulesOptions` 中除 `root` 外的选项                                                                     |
+| `workers`        | `WorkersOptions`，包含原生 Worker 选项                                                                        |
+| `management`     | `ManagementOptions` 中除 `application` 和 `workbench` 外的选项                                                |
 | `managementHttp` | `ManagementHttpOptions` 中除 `bindings` 外的选项，例如 `scripts: true`                                        |
 | `workbench`      | `false`，或包含可选 `service` 和 `http` 的对象。预设负责服务的 `product`、`artifacts` 和 Shell 的 `publicDir` |
 
@@ -69,6 +71,31 @@ services: await servicesPreset(startup, {
 - `entryKey`：插件在 Workbench 声明中定义的稳定视图键；
 - 这些入口仅作为用户的初始布局推荐，用户后续可以自由在界面中取消固定或重新调整。
 
+<span id="vault-管理页"></span>
+
+### Vault 管理页
+
+需要在 Workbench 管理凭据的应用，可在 `plugins` 中显式装配 `VaultAdminPlugin`。该插件启动后在应用目录发布 `overview`。部署方可用 `initialShortcuts` 在首次打开 Workbench 时将 Vault 固定到侧栏。已有布局沿用用户保存的固定项。
+
+```ts
+import { defineHostApplication, plugin } from '@pluxel/host'
+import { VaultAdminPlugin } from '@pluxel/services/plugins'
+import { servicesPreset } from '@pluxel/services/preset'
+
+export default defineHostApplication(async (startup) => ({
+	plugins: [plugin(VaultAdminPlugin, { autoStart: true })],
+	services: await servicesPreset(startup, {
+		workbench: {
+			service: {
+				initialShortcuts: [{ target: VaultAdminPlugin.nodeAddress(), entryKey: 'overview' }],
+			},
+		},
+	}),
+}))
+```
+
+[Vault 页面操作](../workbench/operations.md#管理-vault) · [凭据后端与 Management 操作](./configuration.md#部署凭据与-vault-绑定)
+
 ## 无界面应用与定制宿主
 
 纯后台应用设置 `workbench: false`，保留 HTTP、Commands、Node、Worker 和管理能力。交付为 headless 时启用 Workbench 会报告缺少制品。
@@ -82,7 +109,7 @@ export default defineHostApplication(async (startup) => ({
 }))
 ```
 
-定制宿主与隔离测试直接组合所需的单项安装器，例如 `services: [elysia(), commands()]`，分别从 `@pluxel/services/elysia` 和 `@pluxel/services/commands` 导入。需要 Node 制品或 Worker 时再选择 `nodeModules()` 与 `workers()`；Worker 依赖 Node modules。Vault 是 Core 内建能力，其后端与部署配置见[凭据指南](../plugin-development/vault.md)。
+定制宿主与隔离测试直接组合所需的单项安装器，例如 `services: [elysia(), commands()]`，分别从 `@pluxel/services/elysia` 和 `@pluxel/commands/pluxel` 导入。需要 Node 制品或 Worker 时再选择 `nodeModules()` 与 `workers()`；Worker 依赖 Node modules。Vault 是 Core 内建能力，其后端与部署配置见[凭据指南](../plugin-development/vault.md)。
 
 ## 自定义服务扩展
 
@@ -172,12 +199,12 @@ export class OptionalWorkbenchPlugin extends BasePlugin {
 
 在消费方代码里，`ctx.service(Service)` 与构造函数注入插件看起来很像，但两者的生命周期与治理边界不同：
 
-| 对比项       | 自定义 Host Service                                                                       | Plugin                                                                               |
-| ------------ | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| 生命周期     | 绑定整个 Host 根；在插件启动前 `prepare()`，在所有插件停完后关闭，不支持独立启停或 HMR    | 位于 Core 依赖图内；支持独立启停、重启、动态加载与开发期 HMR                         |
-| 故障影响     | 准备失败导致整个 Host 启动失败                                                            | 启动失败仅阻塞依赖它的下游插件，不影响无关节点                                       |
-| 生态能力     | 通过安装器代码参数配置；无独立 Valibot 配置表单、托管数据库 owner 视图或 Workbench 发布页 | 直接使用 `configs.use()`、`envBindings`、托管 `Sqlite`/`Pg` 与 `WorkbenchRef` 管理页 |
-| 多实例与替换 | 同一个服务声明在单个 Host 内全局唯一                                                      | 支持 `forkable` 多实例隔离、抽象插件令牌与按消费者覆盖实现                           |
+| 对比项       | 自定义 Host Service                                                                       | Plugin                                                                             |
+| ------------ | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| 生命周期     | 绑定整个 Host 根；在插件启动前 `prepare()`，在所有插件停完后关闭，不支持独立启停或 HMR    | 位于 Core 依赖图内；支持独立启停、重启、动态加载与开发期 HMR                       |
+| 故障影响     | 准备失败导致整个 Host 启动失败                                                            | 启动失败仅阻塞依赖它的下游插件，不影响无关节点                                     |
+| 生态能力     | 通过安装器代码参数配置；无独立 Valibot 配置表单、托管数据库 owner 视图或 Workbench 发布页 | 直接使用 `configs.use()`、`fromEnv()`、托管 `Sqlite`/`Pg` 与 `WorkbenchRef` 管理页 |
+| 多实例与替换 | 同一个服务声明在单个 Host 内全局唯一                                                      | 支持 `forkable` 多实例隔离、抽象插件令牌与按消费者覆盖实现                         |
 
 **优先写成自定义服务**的场景：
 

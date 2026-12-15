@@ -10,13 +10,14 @@ description: 区分本地插件方法、RPC 传输数据与远程资源引用，
 
 ## 选择调用边界
 
-| 调用场景               | 通信机制                             | 核心关注点                                 |
-| ---------------------- | ------------------------------------ | ------------------------------------------ |
-| 宿主内插件之间互相调用 | 构造函数依赖注入，直接调用领域方法   | 强类型实例、插件重启时代理视图自动失效     |
-| Workbench 前端调用插件 | 基于 Cap'n Web 的 RPC Target 接口    | 输入参数校验、权限鉴权、页面关闭时自动清理 |
-| 独立外部客户端访问     | HTTP 路由（Elysia）或 WebSocket 通道 | 自定义认证、标准 JSON 响应与错误码规范     |
+| 调用场景                       | 通信机制                                      | 核心关注点                                           |
+| ------------------------------ | --------------------------------------------- | ---------------------------------------------------- |
+| 宿主内插件之间互相调用         | 构造函数依赖注入，直接调用领域方法            | 强类型实例、插件重启时代理视图自动失效               |
+| Workbench 前端调用插件         | 基于 Cap'n Web 的 RPC Target 接口             | 输入参数校验、权限鉴权、页面关闭时自动清理           |
+| 外部客户端调用已导出的业务命令 | 从契约包导入类型，通过 Cap’n Web 调用具名方法 | 端点绑定调用身份，按已公开的输入输出 schema 传递数据 |
+| 外部客户端访问自定义 API       | HTTP 路由（Elysia）或 WebSocket 通道          | 应用定义认证、响应与错误契约                         |
 
-插件之间的本地调用无需经过 RPC 封装或 DTO 序列化，直接调用方法即可；仅当通过 Workbench 暴露给前端时，才需要将其投影为符合 DTO 规范的数据。
+同一 Host 的插件可以直接调用领域方法并保留原生返回值。业务命令按输出 schema 交付 JSON，Workbench 的页面 API 也需要为跨进程传输选择可交付的数据或资源。[业务命令契约](./commands.md#在-host-发布业务命令)
 
 ## 第三方库的版本边界
 
@@ -73,10 +74,10 @@ const { api } = overviewScope.useWorkbench()
 
 服务端在向前端返回数据前，应当完成输入校验、鉴权和数据字段投影。避免直接将数据库原始 ORM 实体或带有敏感私有字段的对象直接传给客户端。
 
-可以使用 `@pluxel/workbench/server` 提供的 `assertWorkbenchDto` 校验数据是否符合传输要求：
+可以使用 `@pluxel/workbench` 提供的 `assertWorkbenchPortableValue` 校验数据是否符合传输要求：
 
 ```ts
-import { assertWorkbenchDto } from '@pluxel/workbench/server'
+import { assertWorkbenchPortableValue } from '@pluxel/workbench'
 import type { OrdersSnapshot } from './workbench.ts'
 
 function projectOrdersDto(snapshot: OrdersSnapshot): OrdersSnapshot {
@@ -84,7 +85,7 @@ function projectOrdersDto(snapshot: OrdersSnapshot): OrdersSnapshot {
 		revision: snapshot.revision,
 		openOrders: snapshot.openOrders,
 	}
-	assertWorkbenchDto(dto, 'Orders snapshot')
+	assertWorkbenchPortableValue(dto, 'Orders snapshot')
 	return dto
 }
 ```

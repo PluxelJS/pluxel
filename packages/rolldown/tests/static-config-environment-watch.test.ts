@@ -5,9 +5,9 @@ import { describe, expect, it } from 'vitest'
 import {
 	renderStaticApplicationEnvironmentExample,
 	writeStaticConfigEnvironmentExample,
-} from '../src/cli/static-config-environment-output'
-import { staticConfigEnvironmentDeclarationPlugin } from '../src/rolldown/plugins/staticConfigEnvironmentPlugin'
-import type { StaticRuntimeDeclarationFacts } from '../src/rolldown/plugins/staticConfigEnvironment'
+} from '../src/tsdown/environment-output'
+import { deployEnvPlugin } from '../src/compiler/deploy-env/plugin'
+import type { StaticRuntimeDeclarationFacts } from '../src/compiler/deploy-env/analyze'
 
 describe('static config environment production watch', () => {
 	it('rewrites the environment example after a dependency outside the bundle graph changes', async () => {
@@ -31,20 +31,16 @@ describe('static config environment production watch', () => {
 				})
 			`,
 			'plugin.ts': `
-				import { envBinding } from '@pluxel/host/bindings'
+				import { plugin, fromEnv } from '@pluxel/host/bindings'
+				import { BasePlugin, Plugin } from '@pluxel/core'
 				import { DemoConfig } from './barrel'
-				export class DemoPlugin {
+				@Plugin() export class DemoPlugin extends BasePlugin {
 					readonly settings = this.configs.use(DemoConfig)
 				}
-				export const plugins = [{
-					plugin: DemoPlugin,
-					envBindings: [
-						envBinding({ config: { schema: DemoConfig, mapping: { port: 'APP_PORT' } } }),
-					],
-				}] as const
+				export const plugins = [plugin(DemoPlugin, { config: { port: fromEnv('APP_PORT') } })] as const
 			`,
 			'entry.ts': `
-				import { defineHostApplication } from '@pluxel/host/application'
+				import { defineHostApplication } from '@pluxel/host'
 				import { plugins } from './plugin'
 				export default defineHostApplication(() => ({
 					name: 'watch-fixture',
@@ -68,7 +64,7 @@ describe('static config environment production watch', () => {
 						return null
 					},
 				},
-				staticConfigEnvironmentDeclarationPlugin({
+				deployEnvPlugin({
 					entry,
 					onDeclaration(facts) {
 						declarations.push(facts)
@@ -112,39 +108,6 @@ describe('static config environment production watch', () => {
 		}
 	})
 
-	it.each(['config', 'vault'])(
-		'locates an unsupported nested %s input in its defining file',
-		async (kind) => {
-			const leaf = "import * as v from 'valibot';\nexport const Input = v.unknown()"
-			await using fixture = await createFixture({
-				'leaf.ts': leaf,
-				'schema.ts':
-					"import * as v from 'valibot'; import { Input } from './leaf'; export const Settings = v.object({ nested: v.object({port:Input}) })",
-				'entry.ts': `import {defineHostApplication, envBinding} from '@pluxel/host'; import {Settings} from './schema'; class Plugin {}
-				export default defineHostApplication(() => ({plugins:[{plugin: Plugin, envBindings: [envBinding({${kind}:{schema:Settings,mapping:{nested:{port:'APP_PORT'}}}})]}]}))`,
-			})
-			const entry = fixture.getPath('entry.ts')
-			const make = () =>
-				rolldown({
-					input: entry,
-					external: isBareImport,
-					plugins: [staticConfigEnvironmentDeclarationPlugin({ entry })],
-				})
-			const build = async () => {
-				const bundle = await make()
-				try {
-					await bundle.generate({ format: 'esm' })
-				} finally {
-					await bundle.close()
-				}
-			}
-			const start = leaf.indexOf('v.unknown()')
-			await expect(build()).rejects.toThrow(
-				`path ["nested","port"] [unsupported_schema] at ${fixture.getPath('leaf.ts')}:2:22 (${start}..${start + 11})`,
-			)
-		},
-	)
-
 	it.each([
 		{
 			expression:
@@ -169,13 +132,12 @@ describe('static config environment production watch', () => {
 		'locates an unsupported schema expression in a build: $operand',
 		async ({ expression, operand, reason }) => {
 			const code = `
-			import { defineHostApplication, envBinding } from '@pluxel/host'
+			import { plugin, defineHostApplication, fromEnv } from '@pluxel/host'
 			import { Schema } from './schema'
-			class DemoPlugin {}
+			import { BasePlugin, Plugin } from '@pluxel/core'
+			@Plugin() class DemoPlugin extends BasePlugin { readonly settings = this.configs.use(Schema) }
 			export default defineHostApplication(() => ({
-				plugins: [{plugin: DemoPlugin, envBindings: [
-					envBinding({config: {schema: Schema, mapping: {port: 'APP_PORT'}}})
-				]}],
+				plugins: [plugin(DemoPlugin, { config: { port: fromEnv('APP_PORT') } })],
 			}))
 		`
 			await using fixture = await createFixture({
@@ -189,7 +151,7 @@ describe('static config environment production watch', () => {
 				const bundle = await rolldown({
 					input: entry,
 					external: isBareImport,
-					plugins: [staticConfigEnvironmentDeclarationPlugin({ entry })],
+					plugins: [deployEnvPlugin({ entry })],
 				})
 				try {
 					await bundle.generate({ format: 'esm' })
@@ -203,9 +165,9 @@ describe('static config environment production watch', () => {
 			expect(failure).toBeInstanceOf(Error)
 			const message = (failure as Error).message
 			expect(message).toContain(entry)
-			expect(message).toContain('plugins[0].envBindings[0].config.mapping cannot bind APP_PORT')
+			expect(message).toContain('cannot bind APP_PORT at port [unsupported_schema]')
 			expect(message).toContain(
-				`path ["port"] [unsupported_schema] at ${id}:2:${column} (${start}..${start + operand.length}): ${reason}`,
+				`at ${id}:2:${column} (${start}..${start + operand.length}): ${reason}`,
 			)
 		},
 	)

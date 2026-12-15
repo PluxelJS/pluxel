@@ -1,6 +1,8 @@
-import { ActionIcon, Group, TextInput } from '@mantine/core'
+import { m } from '#i18n/messages'
+import { ActionIcon, Group, Stack, TextInput } from '@mantine/core'
 import {
 	IconAlertTriangle,
+	IconBellExclamation,
 	IconFilterOff,
 	IconPlayerPlay,
 	IconPlayerStop,
@@ -8,19 +10,9 @@ import {
 	IconX,
 } from '@tabler/icons-react'
 import type React from 'react'
+import { useOptionalAppLocale } from '../../../frames/AppLocaleProvider'
 import type { StatusCounts } from '../catalogOverview'
 import type { StatusFilterState } from '../filterModel'
-
-/** Pixel width of the `xs` ActionIcon; it fits inside the 26px `xs` input with its border visible. */
-const ACTION_SIZE = 22
-const ACTION_GAP = 2
-const STATUS_ACTION_COUNT = 3
-const RIGHT_SECTION_BREATHING_ROOM = 4
-const BASE_RIGHT_SECTION_WIDTH =
-	ACTION_SIZE * STATUS_ACTION_COUNT +
-	ACTION_GAP * (STATUS_ACTION_COUNT - 1) +
-	RIGHT_SECTION_BREATHING_ROOM
-const OPTIONAL_ACTION_WIDTH = ACTION_SIZE + ACTION_GAP
 
 type Props = {
 	value: string
@@ -28,6 +20,7 @@ type Props = {
 	inputRef: React.RefObject<HTMLInputElement | null>
 	statusFilter: StatusFilterState
 	statusCounts: StatusCounts
+	attentionCount?: number
 	onToggleStatus: (key: keyof StatusFilterState) => void
 	onResetStatusFilter: () => void
 	hasActiveStatusFilter: boolean
@@ -39,91 +32,126 @@ export function SearchBar({
 	inputRef,
 	statusFilter,
 	statusCounts,
+	attentionCount = 0,
 	onToggleStatus,
 	onResetStatusFilter,
 	hasActiveStatusFilter,
 }: Props) {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
+	const attentionActive = Boolean(statusFilter.attentionOnly)
+
 	const clearBtn = value ? (
 		<ActionIcon
 			size="xs"
 			variant="subtle"
 			onClick={() => onChange('')}
-			title="清空搜索"
-			aria-label="清空搜索"
+			title={m['catalog.clearSearch']({}, opts)}
+			aria-label={m['catalog.clearSearch']({}, opts)}
 		>
 			<IconX size={13} />
 		</ActionIcon>
 	) : undefined
 
-	const rightSection = (
-		<Group gap={ACTION_GAP} wrap="nowrap">
-			{clearBtn}
-			{hasActiveStatusFilter ? (
-				<ActionIcon
-					size="xs"
-					variant="subtle"
-					onClick={onResetStatusFilter}
-					title="恢复全部状态筛选"
-					aria-label="恢复全部状态筛选"
-				>
-					<IconFilterOff size={12} />
-				</ActionIcon>
-			) : null}
-			<ActionIcon
-				size="xs"
-				variant={statusFilter.running ? 'light' : 'subtle'}
-				color={statusFilter.running ? 'green' : undefined}
-				onClick={() => onToggleStatus('running')}
-				title={`运行中 ${statusCounts.running} 个 · Alt+1`}
-				aria-label={`运行中 ${statusCounts.running} 个`}
-				aria-pressed={statusFilter.running}
-			>
-				<IconPlayerPlay size={12} />
-			</ActionIcon>
-			<ActionIcon
-				size="xs"
-				variant={statusFilter.stopped ? 'light' : 'subtle'}
-				color={statusFilter.stopped ? 'gray' : undefined}
-				onClick={() => onToggleStatus('stopped')}
-				title={`已停止 ${statusCounts.stopped} 个 · Alt+2`}
-				aria-label={`已停止 ${statusCounts.stopped} 个`}
-				aria-pressed={statusFilter.stopped}
-			>
-				<IconPlayerStop size={12} />
-			</ActionIcon>
-			<ActionIcon
-				size="xs"
-				variant={statusFilter.unavailable ? 'light' : 'subtle'}
-				color={statusFilter.unavailable ? 'red' : undefined}
-				onClick={() => onToggleStatus('unavailable')}
-				title={`不可用 ${statusCounts.unavailable} 个 · Alt+3`}
-				aria-label={`不可用 ${statusCounts.unavailable} 个`}
-				aria-pressed={statusFilter.unavailable}
-			>
-				<IconAlertTriangle size={12} />
-			</ActionIcon>
-		</Group>
-	)
+	const runningAria = m['catalog.runningAria']({ count: statusCounts.running }, opts)
+	const stoppedAria = m['catalog.stoppedAria']({ count: statusCounts.stopped }, opts)
+	const unavailableAria = m['catalog.unavailableAria']({ count: statusCounts.unavailable }, opts)
 
 	return (
-		<TextInput
-			ref={inputRef}
-			placeholder="搜索名称 / @包 / ref: / exec:"
-			value={value}
-			onChange={(e) => onChange(e.currentTarget.value)}
-			leftSection={<IconSearch size={14} />}
-			leftSectionPointerEvents="none"
-			rightSection={rightSection}
-			rightSectionWidth={
-				BASE_RIGHT_SECTION_WIDTH +
-				(clearBtn ? OPTIONAL_ACTION_WIDTH : 0) +
-				(hasActiveStatusFilter ? OPTIONAL_ACTION_WIDTH : 0)
-			}
-			rightSectionPointerEvents="auto"
-			size="xs"
-			variant="default"
-			radius="sm"
-			aria-label="搜索插件"
-		/>
+		<Stack gap={5}>
+			<TextInput
+				ref={inputRef}
+				placeholder={m['catalog.searchPlaceholder']({}, opts)}
+				value={value}
+				onChange={(e) => onChange(e.currentTarget.value)}
+				leftSection={<IconSearch size={14} />}
+				leftSectionPointerEvents="none"
+				rightSection={clearBtn}
+				rightSectionPointerEvents="auto"
+				size="xs"
+				variant="default"
+				radius="sm"
+				aria-label={m['catalog.searchAriaLabel']({}, opts)}
+			/>
+			<div
+				className="plx-pluginCatalog__statusStrip"
+				role="group"
+				aria-label={m['catalog.statusFilterBarAria']({}, opts)}
+			>
+				<button
+					type="button"
+					className="plx-pluginCatalog__statusPill"
+					data-tone="running"
+					data-active={statusFilter.running || undefined}
+					data-empty={statusCounts.running === 0 || undefined}
+					onClick={() => onToggleStatus('running')}
+					title={m['catalog.statusRunningHint']({ count: statusCounts.running }, opts)}
+					aria-label={runningAria}
+					aria-pressed={statusFilter.running}
+				>
+					<IconPlayerPlay size={11} aria-hidden />
+					<span>{m['catalog.statusRunningCount']({ count: statusCounts.running }, opts)}</span>
+				</button>
+				<button
+					type="button"
+					className="plx-pluginCatalog__statusPill"
+					data-tone="stopped"
+					data-active={statusFilter.stopped || undefined}
+					data-empty={statusCounts.stopped === 0 || undefined}
+					onClick={() => onToggleStatus('stopped')}
+					title={m['catalog.statusStoppedHint']({ count: statusCounts.stopped }, opts)}
+					aria-label={stoppedAria}
+					aria-pressed={statusFilter.stopped}
+				>
+					<IconPlayerStop size={11} aria-hidden />
+					<span>{m['catalog.statusStoppedCount']({ count: statusCounts.stopped }, opts)}</span>
+				</button>
+				<button
+					type="button"
+					className="plx-pluginCatalog__statusPill"
+					data-tone="unavailable"
+					data-active={statusFilter.unavailable || undefined}
+					data-empty={statusCounts.unavailable === 0 || undefined}
+					onClick={() => onToggleStatus('unavailable')}
+					title={m['catalog.statusUnavailableHint']({ count: statusCounts.unavailable }, opts)}
+					aria-label={unavailableAria}
+					aria-pressed={statusFilter.unavailable}
+				>
+					<IconAlertTriangle size={11} aria-hidden />
+					<span>
+						{m['catalog.statusUnavailableCount']({ count: statusCounts.unavailable }, opts)}
+					</span>
+				</button>
+				{(attentionCount > 0 || attentionActive) && (
+					<button
+						type="button"
+						className="plx-pluginCatalog__statusPill"
+						data-tone="attention"
+						data-active={attentionActive || undefined}
+						data-has-items={attentionCount > 0 || undefined}
+						onClick={() => onToggleStatus('attentionOnly')}
+						title={m['catalog.statusAttentionHint']({ count: attentionCount }, opts)}
+						aria-label={m['catalog.statusAttentionHint']({ count: attentionCount }, opts)}
+						aria-pressed={attentionActive}
+					>
+						<IconBellExclamation size={11} aria-hidden />
+						<span>{m['catalog.statusAttentionCount']({ count: attentionCount }, opts)}</span>
+					</button>
+				)}
+				{hasActiveStatusFilter ? (
+					<Group gap={0} ml="auto">
+						<ActionIcon
+							size="xs"
+							variant="subtle"
+							onClick={onResetStatusFilter}
+							title={m['catalog.resetStatusFilter']({}, opts)}
+							aria-label={m['catalog.resetStatusFilter']({}, opts)}
+						>
+							<IconFilterOff size={12} />
+						</ActionIcon>
+					</Group>
+				) : null}
+			</div>
+		</Stack>
 	)
 }

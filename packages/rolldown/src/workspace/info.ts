@@ -1,7 +1,7 @@
 import { normalize, resolve } from 'pathe'
 import YAML from 'yaml'
 import { nodeWorkspaceFs, readTextFile, type WorkspaceFs } from './fs'
-import { safeReadManifestWithFs } from './manifest'
+import { safeReadManifest } from './manifest'
 import type { WorkspacePackageJson } from './package-json'
 
 export interface WorkspaceInfo {
@@ -13,16 +13,12 @@ export interface WorkspaceInfo {
 	isMonorepo: boolean
 }
 
-export async function loadWorkspaceInfo(root: string): Promise<WorkspaceInfo> {
-	return await loadWorkspaceInfoWithFs(root, nodeWorkspaceFs)
-}
-
-export async function loadWorkspaceInfoWithFs(
+export async function loadWorkspaceInfo(
 	root: string,
 	fs: WorkspaceFs = nodeWorkspaceFs,
 ): Promise<WorkspaceInfo> {
 	root = resolve(root)
-	const manifest = await safeReadManifestWithFs(root, fs)
+	const manifest = await safeReadManifest(root, fs)
 	const manifestPath = resolve(root, 'package.json')
 	if (!manifest)
 		throw new Error(`Workspace root must contain package.json: ${resolve(root, 'package.json')}`)
@@ -45,7 +41,7 @@ export async function loadWorkspaceInfoWithFs(
 		patterns = parsePnpmWorkspace(contents, pnpmWorkspacePath)
 	}
 	for (const pattern of patterns) validateWorkspacePattern(pattern, pnpmWorkspacePath)
-	const packageDirs = await collectPackageDirsWithFs(root, patterns, fs)
+	const packageDirs = await collectPackageDirs(root, patterns, fs)
 
 	const info: WorkspaceInfo = {
 		root: normalize(root),
@@ -58,7 +54,57 @@ export async function loadWorkspaceInfoWithFs(
 	return info
 }
 
-async function collectPackageDirsWithFs(
+/** Check whether one concrete directory is a member of `root`'s pnpm workspace without scanning siblings. */
+export async function isWorkspaceMember(
+	root: string,
+	candidateDir: string,
+	fs: WorkspaceFs = nodeWorkspaceFs,
+): Promise<boolean> {
+	const resolvedRoot = normalize(resolve(root)).replaceAll('\\', '/').replace(/\/+$/, '')
+	const resolvedCandidate = normalize(resolve(candidateDir))
+		.replaceAll('\\', '/')
+		.replace(/\/+$/, '')
+	const rootManifest = await safeReadManifest(resolvedRoot, fs)
+	if (!rootManifest)
+		throw new Error(
+			`Workspace root must contain package.json: ${resolve(resolvedRoot, 'package.json')}`,
+		)
+	if (rootManifest.workspaces !== undefined)
+		throw new Error(
+			`Workspace membership belongs in pnpm-workspace.yaml, not ${resolve(resolvedRoot, 'package.json')}`,
+		)
+	const pnpmWorkspacePath = resolve(resolvedRoot, 'pnpm-workspace.yaml')
+	let contents: string | undefined
+	try {
+		contents = await readTextFile(fs, pnpmWorkspacePath)
+	} catch (cause) {
+		if (isMissing(cause)) return false
+		throw new Error(`Cannot read workspace declaration ${pnpmWorkspacePath}`, { cause })
+	}
+	const patterns = parsePnpmWorkspace(contents, pnpmWorkspacePath)
+	for (const pattern of patterns) validateWorkspacePattern(pattern, pnpmWorkspacePath)
+	if (resolvedCandidate !== resolvedRoot && !resolvedCandidate.startsWith(`${resolvedRoot}/`)) {
+		return false
+	}
+	const rel =
+		resolvedCandidate === resolvedRoot ? '' : resolvedCandidate.slice(resolvedRoot.length + 1)
+	if (rel.split('/').some(shouldSkipGlobDir)) return false
+	const includePatterns = patterns
+		.map((p) => p.trim())
+		.filter((p) => !p.startsWith('!'))
+		.map((p) => normalizeWorkspacePattern(p))
+		.map((p) => (p === '.' ? '' : p))
+	const excludePatterns = patterns
+		.map((p) => p.trim())
+		.filter((p) => p.startsWith('!'))
+		.map((p) => normalizeWorkspacePattern(p.slice(1)))
+		.map((p) => (p === '.' ? '' : p))
+	if (!matchesAnyWorkspacePattern(rel, includePatterns)) return false
+	if (matchesAnyWorkspacePattern(rel, excludePatterns)) return false
+	return (await safeReadManifest(resolvedCandidate, fs)) !== null
+}
+
+async function collectPackageDirs(
 	root: string,
 	patterns: string[],
 	fs: WorkspaceFs,
@@ -75,7 +121,7 @@ async function collectPackageDirsWithFs(
 			const normalized = normalize(pkgDir)
 			if (matchesAnyWorkspacePattern(relativeWorkspacePath(root, normalized), excludePatterns))
 				continue
-			const manifest = await safeReadManifestWithFs(normalized, fs)
+			const manifest = await safeReadManifest(normalized, fs)
 			if (!manifest) {
 				if (!pattern.includes('*')) {
 					throw new Error(`Declared workspace member has no package.json: ${normalized}`)

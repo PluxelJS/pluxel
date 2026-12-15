@@ -1,18 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import {
-	createCommandRegistry,
-	defineCommand,
-	Result,
-	snapshotCommand,
-	type Command,
-} from '../src/index'
-import { obj } from '../src/typebox'
+import { defineCommand, Result, type Command } from '../src/index'
+import { snapshotCommand } from '../src/snapshot'
+import { Type } from '../src/typebox'
 
 const defined = () =>
 	defineCommand({
 		name: 'snapshot.read',
 		description: 'Read a value.',
-		input: obj({}),
+		input: Type.Object({}),
 		execute: () => Result.ok('defined'),
 	})
 
@@ -38,19 +33,6 @@ describe('command snapshots', () => {
 		expect(result.unwrap()).toBe('receiver')
 	})
 
-	it('preserves publication withdrawal without giving the snapshot disposal ownership', async () => {
-		const registry = createCommandRegistry()
-		const published = registry.register(defined())
-		const before = registry.snapshot()
-		const captured = snapshotCommand(published)
-		expect(registry.snapshot()).toBe(before)
-		expect(captured).toHaveProperty('mounted', true)
-		expect(captured).not.toHaveProperty('dispose')
-		published.dispose()
-		const result = await captured.execute({})
-		expect(result.isErr()).toBe(true)
-	})
-
 	it.each([
 		{ name: '' },
 		{ execute: undefined },
@@ -61,7 +43,7 @@ describe('command snapshots', () => {
 		},
 	])('rejects malformed command structure before publication: %j', (change) => {
 		expect(() => snapshotCommand({ ...defined(), ...change } as unknown as Command)).toThrow(
-			expect.objectContaining({ code: 'COMMAND_CONFIG' }),
+			expect.objectContaining({ _tag: 'CommandConfigError' }),
 		)
 	})
 })

@@ -5,6 +5,7 @@ export {
 	type PluginLoweringHeader,
 } from './plugins/runtime/lowering-abi.ts'
 export { isStartTimeoutMs } from './context/plugin-execution'
+export { CONFIG_SCHEMA, type ConfigSchemaCarrier } from './services/config/secret'
 export {
 	__definePluginRef,
 	__setPluginConfig,

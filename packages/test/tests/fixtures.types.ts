@@ -1,4 +1,4 @@
-import { createDiskFixture, createFixture, type TestFixture } from '@pluxel/test/fixtures'
+import { createDiskFixture, createMemoryFixture, type TestFixture } from '@pluxel/test/fixtures'
 
 function fileOperations(fixture: TestFixture) {
 	const path = fixture.getPath('value.txt')
@@ -19,9 +19,9 @@ function fileOperations(fixture: TestFixture) {
 
 function options() {
 	// @ts-expect-error Memory fixtures own their temporary directory.
-	createFixture({}, { tempDir: '/tmp/custom' })
+	createMemoryFixture({}, { tempDir: '/tmp/custom' })
 	// @ts-expect-error Memory fixtures own their filesystem.
-	createFixture({}, { fs: {} })
+	createMemoryFixture({}, { fs: {} })
 	// @ts-expect-error Disk fixtures always use native fs.
 	createDiskFixture({}, { fs: {} })
 	createDiskFixture({}, { tempDir: '/tmp/custom' })

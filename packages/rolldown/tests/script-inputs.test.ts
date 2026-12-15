@@ -1,13 +1,18 @@
 import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
-import { encodeControlData, renderPluginDescriptors } from '@pluxel/host/internal/control-manifest'
+import {
+	PLUGIN_CONTROL_MANIFEST_FORMAT,
+	encodeControlData,
+	renderPluginDescriptors,
+} from '@pluxel/core/internal/control-manifest'
 import { expect, it, vi } from 'vitest'
 import { ScriptInputs } from '../src/script-inputs'
 import { compileScript } from '../src/scripts'
 
 async function fixture() {
-	const directory = await mkdtemp(join(import.meta.dirname, '.script-inputs-'))
+	const directory = await mkdtemp(join(tmpdir(), 'pluxel-script-inputs-'))
 	for (const name of ['a', 'b']) await mkdir(join(directory, name))
 	await writeFile(
 		join(directory, 'package.json'),
@@ -99,7 +104,7 @@ it('rejects package exports switching the checker to another control declaration
 			'index.d.mts': 'export declare const Counter: {readonly format:2}',
 		}
 		const unsigned = {
-			format: 3,
+			format: PLUGIN_CONTROL_MANIFEST_FORMAT,
 			compiler: 'script-input-test',
 			definitions,
 			services: [] as const,

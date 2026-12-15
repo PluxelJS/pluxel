@@ -1,5 +1,18 @@
 {
 	"extends": "./packages/cli/tsconfig.json",
-	"compilerOptions": { "customConditions": ["@pluxel/source"] },
-	"include": ["packages/cli/src", "vendor/pncat/src"]
+	"compilerOptions": {
+		"allowJs": false,
+		"customConditions": ["@pluxel/source"],
+		"noEmit": false,
+		"declaration": true,
+		"emitDeclarationOnly": true,
+		"isolatedDeclarations": true
+	},
+	"include": [
+		"packages/cli/src/workspace/pncat-config.ts",
+		"vendor/pncat/src/index.ts",
+		"vendor/pncat/src/rules.ts",
+		"vendor/pncat/src/utils/merge.ts",
+		"vendor/pncat/src/types"
+	]
 }

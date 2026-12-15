@@ -10,7 +10,7 @@ export type PluginLoweringErrorCode =
 	| 'plugin_declaration_invalid'
 
 export class PluginLoweringError extends Error {
-	readonly name = 'PluginLoweringError'
+	override readonly name = 'PluginLoweringError'
 
 	constructor(
 		readonly code: PluginLoweringErrorCode,

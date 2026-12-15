@@ -32,7 +32,7 @@ export async function materializeScaffoldPlan(
 	} catch (error) {
 		const state = written.length > 0 ? ` Files already written: ${written.join(', ')}.` : ''
 		throw scaffoldError(
-			'TARGET_CONFLICT',
+			'target_conflict',
 			`Failed to materialize scaffold at ${plan.targetDir}.${state}`,
 			error,
 		)
@@ -65,13 +65,13 @@ function preflightDestination(
 		const stats = fileSystem.lstatSync(output.absolutePath)
 		if (stats.isSymbolicLink() || !stats.isFile()) {
 			throw scaffoldError(
-				'TARGET_CONFLICT',
+				'target_conflict',
 				`Target contains a non-file at output path: ${output.relativePath}`,
 			)
 		}
 		if (!overwrite.has(output.relativePath)) {
 			throw scaffoldError(
-				'TARGET_CONFLICT',
+				'target_conflict',
 				`Target contains an existing file: ${output.relativePath}. Use --force to overwrite.`,
 			)
 		}

@@ -1,6 +1,8 @@
+import { fromSecret, plugin } from '@pluxel/host'
+import { parseDeploymentDocument } from '@pluxel/host/internal'
 import { ElysiaApp, elysia } from '@pluxel/services/elysia'
 import { pluginDefinitionIndexKey, parsePluginNodeAddress, BasePlugin, Plugin } from '@pluxel/core'
-import { createPluginControlReference } from '@pluxel/host/internal/control-reference'
+import { createPluginControlReference } from '@pluxel/core/internal/control-reference'
 import { createServiceInternalTestHost } from '@pluxel/services/internal/test'
 import { createTestHost } from '@pluxel/test'
 import { lowerTestReplacement } from '@pluxel/test/unsafe'
@@ -72,13 +74,8 @@ describe('service test host', () => {
 	it('injects read-only Vault records through the public test host with Plugin node isolation', async () => {
 		await using host = await createTestHost({
 			coreConfig: { vault: { backend: 'bindings' } },
-			vaultBindings: [
-				{
-					owner: ForkableFixture.nodeAddress(),
-					key: 'primary',
-					value: { token: 'test-token' },
-					source: 'env',
-				},
+			plugins: [
+				plugin(ForkableFixture, { vault: { primary: fromSecret({ token: 'test-token' }) } }),
 			],
 		})
 		const [owner, fork] = await host.start([
@@ -88,12 +85,12 @@ describe('service test host', () => {
 		expect(await owner.ctx.vault.kv().get('primary')).toMatchObject({
 			exists: true,
 			value: { token: 'test-token' },
-			source: 'env',
+			source: 'code',
 			writable: false,
 		})
 		expect(await fork.ctx.vault.kv().get('primary')).toMatchObject({ exists: false })
 		await expect(owner.ctx.vault.kv().set('primary', {})).rejects.toMatchObject({
-			code: 'READ_ONLY',
+			code: 'read_only',
 		})
 	})
 
@@ -163,9 +160,9 @@ describe('service test host', () => {
 			initialConfig: { text: ' seeded ' },
 		})
 		expect(instance.config).toEqual({ text: 'seeded', fallback: 'default' })
-		const saved = await requireHostDocuments(host.ctx, 'config').getText('config.json')
-		expect(JSON.parse(saved!).json).toMatchObject({
-			plugins: [{ owner: SeedFixture.nodeAddress(), config: { text: ' seeded ' } }],
+		const saved = await requireHostDocuments(host.ctx, 'deployment').getText('pluxel.yaml')
+		expect(parseDeploymentDocument(saved!)).toMatchObject({
+			records: [{ owner: SeedFixture.nodeAddress(), config: { text: ' seeded ' } }],
 		})
 	})
 
@@ -173,13 +170,13 @@ describe('service test host', () => {
 		await using bare = await createTestHost({ services: [] })
 		await bare.start(PublicFixture.nodeAddress())
 		expect(bare.isRunning(PublicFixture.nodeAddress())).toBe(true)
-		expect(() => bare.commands.list()).toThrow(/commands/i)
+		expect(() => bare.commands.snapshot()).toThrow(/commands/i)
 
 		await using httpOnly = await createTestHost({ services: [elysia()] })
 		await httpOnly.start(HttpOnlyFixture.nodeAddress())
 		const response = await httpOnly.http.fetch(new URL('/test-composition', httpOnly.http.origin))
 		expect(await response.text()).toBe('http-only')
-		expect(() => httpOnly.commands.list()).toThrow(/commands/i)
+		expect(() => httpOnly.commands.snapshot()).toThrow(/commands/i)
 	})
 
 	it('starts a typed dependency closure without exposing root authority', async () => {
@@ -285,7 +282,7 @@ describe('service test host', () => {
 
 		expect(failure.lifecycleReport.issues).toHaveLength(1)
 		expect(failure.lifecycleReport.issues[0]).toMatchObject({
-			kind: 'start-failed',
+			kind: 'start_failed',
 			message: 'expected public host rollback',
 		})
 		expect(rollbackCleanup).toHaveBeenCalledOnce()
@@ -298,8 +295,8 @@ describe('service test host', () => {
 
 	it('shares concurrent disposal settlement and rejects later operations', async () => {
 		const host = await createTestHost()
-		const first = host.dispose()
-		const second = host.dispose()
+		const first = host.close()
+		const second = host.close()
 		expect(second).toBe(first)
 		await expect(host.start(PublicFixture.nodeAddress())).rejects.toThrow(/closing or closed/i)
 		await expect(host.http.fetch('/probe')).rejects.toThrow(/closing or closed/i)

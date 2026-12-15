@@ -2,7 +2,10 @@ import { RpcTarget, RpcStub } from 'capnweb'
 import { describe, expect, it, vi } from 'vitest'
 
 import { createRuntimeManagementClient } from '../../../src/management/web/client.ts'
-import { RUNTIME_MANAGEMENT_CAPABILITIES } from '../../../src/management/web/protocol.ts'
+import {
+	RUNTIME_MANAGEMENT_CAPABILITIES,
+	RUNTIME_MANAGEMENT_PROTOCOL_MAJOR,
+} from '../../../src/management/web/protocol.ts'
 import type {
 	RuntimeLogObserver,
 	RuntimeManagementTarget,
@@ -26,7 +29,7 @@ const metadata = Object.freeze({
 	ready: true as const,
 	protocol: Object.freeze({
 		name: 'pluxel.management' as const,
-		major: 17 as const,
+		major: RUNTIME_MANAGEMENT_PROTOCOL_MAJOR,
 		capabilities: RUNTIME_MANAGEMENT_CAPABILITIES,
 	}),
 	application: Object.freeze({ product: null }),
@@ -58,7 +61,7 @@ describe('injected Runtime Management client', () => {
 			pluginCatalogDto: vi.fn(async () => ({
 				plugins: [],
 				sections: [],
-				statePolicy: {
+				policy: {
 					readonly: false,
 					managedRevision: 'policy:test:0',
 					...catalogPolicy,
@@ -97,7 +100,7 @@ describe('injected Runtime Management client', () => {
 		await expect(client.catalog.snapshot()).resolves.toEqual({
 			plugins: [],
 			sections: [],
-			statePolicy: {
+			policy: {
 				readonly: false,
 				managedRevision: 'policy:test:0',
 				...catalogPolicy,
@@ -172,7 +175,7 @@ it('reads a real local RPC result and releases its envelope without retaining tr
 			return {
 				plugins: [] as unknown[],
 				sections: [] as unknown[],
-				statePolicy: {
+				policy: {
 					readonly: false,
 					managedRevision: 'policy:test:0',
 					...catalogPolicy,
@@ -209,7 +212,7 @@ it('releases result envelopes after validation success or failure without invoki
 	const result = {
 		plugins: [] as unknown[],
 		sections: [] as unknown[],
-		statePolicy: {
+		policy: {
 			readonly: false,
 			managedRevision: 'policy:test:0',
 			...catalogPolicy,
@@ -232,4 +235,72 @@ it('releases result envelopes after validation success or failure without invoki
 	await expect(client.catalog.snapshot()).rejects.toThrow(/disposer must be configurable/)
 	expect(dispose).toHaveBeenCalledTimes(3)
 	expect(getter).not.toHaveBeenCalled()
+})
+
+it('round trips rich configuration and ordinary discriminator keys using the management client', async () => {
+	const { readConfigMutation, encodeConfigResult } =
+		await import('../../../src/management/web/config-wire')
+	const owner = {
+		definition: { entry: { kind: 'package-root', packageName: '@acme/test' }, exportName: 'Test' },
+		variant: 'default',
+	} as const
+	const client = createRuntimeManagementClient({
+		async patchPluginConfigDto(_owner: unknown, input: unknown) {
+			const change = await readConfigMutation(input)
+			const fields = change?.set as Record<string, unknown>
+			expect(fields.keys).toEqual(
+				new Map([
+					[1, 'numeric'],
+					['1', 'text'],
+				] as [number | string, string][]),
+			)
+			return encodeConfigResult({
+				ok: true,
+				config: fields,
+				managedInput: fields,
+				effectiveInput: fields,
+				mode: 'saved-first',
+				managedRevision: 'c:1',
+				sources: [],
+				shadowedPaths: [],
+				secrets: [],
+				readonly: false,
+				persistence: { status: 'unchanged' },
+				application: 'deferred',
+				desiredRevision: 1,
+				appliedRevision: null,
+			})
+		},
+	} as unknown as RpcStub<RuntimeManagementTarget>)
+	const set = {
+		keys: new Map<number | string, string>([
+			[1, 'numeric'],
+			['1', 'text'],
+		]),
+		$pluxel: ['undefined'],
+		at: new Date(0),
+		order: new Set(['b', 'a']),
+		file: new File(['hk'], 'hk.txt', { type: 'text/plain', lastModified: 0 }),
+		n: 9n,
+		missing: undefined as undefined,
+		negativeZero: -0,
+		nan: NaN,
+	}
+	const result = await client.config.patch(owner, { set })
+	if (result.ok === false) throw new Error(result.message)
+	expect(result.config.keys).toEqual(set.keys)
+	expect(result.config.$pluxel).toEqual(['undefined'])
+	expect(result.config.at).toEqual(new Date(0))
+	expect(result.config.order).toEqual(new Set(['b', 'a']))
+	expect(result.config.n).toBe(9n)
+	expect(Object.hasOwn(result.config, 'missing')).toBe(true)
+	expect(Object.is(result.config.negativeZero, -0)).toBe(true)
+	expect(result.config.nan).toBeNaN()
+	const file = result.config.file as File
+	expect([await file.text(), file.name, file.type, file.lastModified]).toEqual([
+		'hk',
+		'hk.txt',
+		'text/plain',
+		0,
+	])
 })

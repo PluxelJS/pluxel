@@ -10,13 +10,13 @@ export type PluginLifecycleIssuePhase =
 	| 'attachment'
 
 export const PLUGIN_LIFECYCLE_ISSUE_KIND = {
-	ResolveFailed: 'resolve-failed',
-	ConfigFailed: 'config-failed',
-	StartFailed: 'start-failed',
-	DependencyBlocked: 'dependency-blocked',
-	DrainFailed: 'drain-failed',
-	AttachmentSetupFailed: 'attachment-setup-failed',
-	AttachmentCleanupFailed: 'attachment-cleanup-failed',
+	ResolveFailed: 'resolve_failed',
+	ConfigFailed: 'config_failed',
+	StartFailed: 'start_failed',
+	DependencyBlocked: 'dependency_blocked',
+	DrainFailed: 'drain_failed',
+	AttachmentSetupFailed: 'attachment_setup_failed',
+	AttachmentCleanupFailed: 'attachment_cleanup_failed',
 } as const
 
 export type PluginLifecycleIssueKind =

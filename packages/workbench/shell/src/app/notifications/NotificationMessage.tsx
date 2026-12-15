@@ -1,5 +1,7 @@
+import { m } from '#i18n/messages'
 import { Button, CopyButton, Stack } from '@mantine/core'
 import type { ReactNode } from 'react'
+import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
 
 export function NotificationMessage({
 	message,
@@ -8,6 +10,8 @@ export function NotificationMessage({
 	message: ReactNode
 	copyText: string
 }) {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
 	return (
 		<Stack gap={6}>
 			<div style={{ userSelect: 'text', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
@@ -21,7 +25,7 @@ export function NotificationMessage({
 						onClick={copy}
 						style={{ alignSelf: 'flex-start' }}
 					>
-						{copied ? '已复制' : '复制通知'}
+						{copied ? m['common.copied']({}, opts) : m['nav.copyNotification']({}, { locale })}
 					</Button>
 				)}
 			</CopyButton>

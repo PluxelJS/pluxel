@@ -18,6 +18,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+      - name: Select committed Pluxel archives for Git source projects
+        if: hashFiles('pluxel.sources.jsonc') != ''
+        run: echo "PLUXEL_SOURCE_MODE=archive" >> "$GITHUB_ENV"
       - uses: jdx/mise-action@v5
         with:
           cache: true
@@ -30,24 +33,57 @@ jobs:
         run: echo "path=$(vp exec pnpm store path --silent)" >> "$GITHUB_OUTPUT"
 
       - name: Restore pnpm store
-        uses: actions/cache@v6
+        id: pnpm-store-cache
+        uses: actions/cache/restore@v6
         with:
           path: |
             ${{ steps.pnpm-store.outputs.path }}/files
             ${{ steps.pnpm-store.outputs.path }}/index.db
-          key: ${{ runner.os }}-pnpm-files-v1-${{ hashFiles('pnpm-lock.yaml') }}
+          key: ${{ runner.os }}-pnpm-files-v1-${{ hashFiles('pnpm-lock.yaml', '.ci/pluxel/pnpm-lock.yaml') }}
           restore-keys: ${{ runner.os }}-pnpm-files-v1-
 
-      - run: vp install --frozen-lockfile
+      - name: Install dependencies
+        id: install
+        run: vp install --frozen-lockfile
+      - if: env.PLUXEL_SOURCE_MODE == 'archive'
+        run: vp exec pluxel source doctor
       - run: vp exec pluxel workspace setup
 
       - name: Restore Vite task cache
-        uses: actions/cache@v6
+        id: task-cache
+        uses: actions/cache/restore@v6
         with:
-          path: node_modules/.vite/task-cache
-          key: ${{ runner.os }}-vp-task-v1-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            node_modules/.vite/task-cache
+            plugins/*/.pluxel/plugin-artifacts
+            plugins/*/*/.pluxel/plugin-artifacts
+            host/.pluxel/plugin-artifacts
+          key: ${{ runner.os }}-vp-task-v2-${{ hashFiles('pnpm-lock.yaml', '.ci/pluxel/pnpm-lock.yaml') }}-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            ${{ runner.os }}-vp-task-v1-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}-
-            ${{ runner.os }}-vp-task-v1-${{ hashFiles('pnpm-lock.yaml') }}-
+            ${{ runner.os }}-vp-task-v2-${{ hashFiles('pnpm-lock.yaml', '.ci/pluxel/pnpm-lock.yaml') }}-${{ github.event.pull_request.head.sha || github.sha }}-
+            ${{ runner.os }}-vp-task-v2-${{ hashFiles('pnpm-lock.yaml', '.ci/pluxel/pnpm-lock.yaml') }}-
+            ${{ runner.os }}-vp-task-v2-
 
-      - run: vp run --concurrency-limit=2 workspace:verify
+      - name: Verify workspace
+        id: task-verify
+        run: vp run --concurrency-limit=2 workspace:verify
+
+      - name: Save Vite task cache
+        if: always() && steps.task-cache.outcome == 'success' && steps.task-verify.outcome != 'skipped' && steps.task-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            node_modules/.vite/task-cache
+            plugins/*/.pluxel/plugin-artifacts
+            plugins/*/*/.pluxel/plugin-artifacts
+            host/.pluxel/plugin-artifacts
+          key: ${{ steps.task-cache.outputs.cache-primary-key }}
+
+      - name: Save pnpm store
+        if: always() && steps.install.outcome == 'success' && steps.pnpm-store-cache.outcome == 'success' && steps.pnpm-store-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ${{ steps.pnpm-store.outputs.path }}/files
+            ${{ steps.pnpm-store.outputs.path }}/index.db
+          key: ${{ steps.pnpm-store-cache.outputs.cache-primary-key }}

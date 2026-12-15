@@ -38,11 +38,11 @@ export type PluginSourceImpact = Readonly<{
 }>
 
 export class PluginSourceBusyError extends Error {
-	readonly code = 'HOST_GRAPH_BUSY'
+	override readonly name = 'PluginSourceBusyError'
+	readonly code = 'host_graph_busy'
 
 	constructor() {
 		super('A Host graph operation is pending. Review the publication again after settlement.')
-		this.name = 'PluginSourceBusyError'
 	}
 }
 
@@ -88,21 +88,13 @@ function projectImpact(
 	packages: ReadonlySet<string>,
 	files: ReadonlyMap<string, string>,
 ): PluginSourceImpact {
-	const running = new Set(view.runningNodes.map(pluginNodeIndexKey))
-	const entries = hostPluginCatalogEntriesFromView({
-		catalog: view.catalog,
-		declaredNodes: view.declaredNodes,
-		state: view.runtimeState.state,
-		sessionIntents: view.sessionIntents,
-		desiredControl: view.desiredControl,
-		coreNodes: view.coreAdjacency.nodes,
-		runningNodeKeys: running,
-	})
+	const entries = hostPluginCatalogEntriesFromView(view)
 	const byDefinition = Map.groupBy(entries, ({ address }) =>
 		pluginDefinitionIndexKey(address.definition),
 	)
-	const required = consumersByProvider(view.coreAdjacency.required)
-	const optional = consumersByProvider(view.coreAdjacency.optional)
+	const adjacency = view.readCommittedDependencyAdjacency()
+	const required = consumersByProvider(adjacency.required)
+	const optional = consumersByProvider(adjacency.optional)
 	const definitions: PluginSourceImpact['definitions'][number][] = []
 	for (const { address, indexKey, provenance } of view.catalog.entries) {
 		const owners = new Set<string>()
@@ -123,7 +115,7 @@ function projectImpact(
 				const key = pluginNodeIndexKey(node)
 				return {
 					address: node,
-					running: running.has(key),
+					running: view.isRunning(node),
 					requiredConsumers: required.get(key) ?? [],
 					optionalConsumers: optional.get(key) ?? [],
 				}
@@ -142,7 +134,7 @@ function projectImpact(
 	}
 	return {
 		catalogRevision: view.catalog.revision,
-		policyRevision: view.runtimeState.revision,
+		policyRevision: view.graphPolicy.revision,
 		definitions,
 	}
 }

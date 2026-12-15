@@ -36,18 +36,14 @@ export class Dependent extends BasePlugin {
 }
 `
 
-const applicationSource = `import { defineHostApplication } from '@pluxel/host'
-import { elysia } from '@pluxel/services/elysia'
-import { commands } from '@pluxel/services/commands'
-import { nodeModules } from '@pluxel/services/node'
-import { workers } from '@pluxel/services/workers'
+const applicationSource = `import { plugin, defineHostApplication } from '@pluxel/host'
 import { workbenchService } from '@pluxel/workbench/service'
 import { Owner, Dependent } from './src/index'
 
 export default defineHostApplication((startup) => ({
   name: 'workbench-hmr',
-  plugins: [{ plugin: Owner, autoStart: true }, { plugin: Dependent, autoStart: true }],
-  services: [elysia(), commands(), nodeModules(), workers(), workbenchService()],
+  plugins: [plugin(Owner, { autoStart: true }), plugin(Dependent, { autoStart: true })],
+  services: [workbenchService()],
   prepare({ host }) { startup.bindings.capture(host) },
 }))
 `
@@ -187,7 +183,7 @@ export async function openWorkbenchFixture(root: string) {
 						{ cause: error },
 					)
 			}
-			await delay(50)
+			await delay(20)
 		}
 	}
 }

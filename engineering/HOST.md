@@ -2,15 +2,29 @@
 
 Host 拥有服务安装、应用启动、catalog、运行意图和资源关闭，复用 Core 的 graph/lifecycle。应用用法见 [Host services](../docs/host/services.md)，整体分层与 Core 设施 / Host Service / Plugin 的选型边界见 [Plugin 系统](PLUGIN_SYSTEM.md#能力归属边界)。
 
-`defineHostApplication(factory)` 返回工厂本身，由驱动在启动时求值。Node 应用可用 `servicesPreset()` 和 `vitePreset()` 组合运行时服务及开发附件，使用 `@pluxel/rolldown` 的 `pluxel()` 构建交付。
+`defineHostApplication(factory)` 返回工厂本身，由驱动在启动时求值。Node 应用可用 `servicesPreset()` 和 `vitePreset()` 组合运行时服务及开发附件，使用 `@pluxel/rolldown` 的 `pluxelApplication()` 构建交付。
 
 嵌入式应用拥有 JS 引擎和插件文件，Host 拥有一次启动的 catalog、服务与根。宿主先排空并关闭根，再释放引擎；下一次冷启动从已安装制品重建 catalog。示例同时验收内建能力和通过服务借用的原生能力。 [示例索引](../projects/README.md#cross-platform-host-examples)
 
+## 权限目录与引擎
+
+`permissions({ scopes })` 在 Host 装配时安装权限目录和全局维度。业务插件在初始化期间一次登记该代的动作与维度，Part 和 caller-view 使用同一运行代的 `Perm`。登记和目录以声明表的属性名作为所属插件下的稳定标识。`Perm.register` 将静态动作与范围声明登记到当前代。可信入口用静态维度定义构造 `Perm.Context`，业务方法用它裁决。上下文保存规范维度与原生值，各提交目录按 `scopeId` 和类型投影自己的维度序号，并复用共享作用域值的查表结果。[权限用法](../docs/plugins/permissions.md)
+
+目录按 Core 最终提交的 `started`、`stopped` 发布，撤回未接纳候选的登记。冲突检查限于候选涉及的定义，发布只重建贡献方有变化的动作分组。公开目录变化时，每次提交递增一次 `catalogRevision`。维度序号在提交时分配，已提交的维度类型和序号在 root 寿命内稳定。插件替换可在提交时更新维度的展示文字，并存的声明必须一致。动作在 owner 开始停止时关闭接纳，最后一个贡献方停止后下线。[目录实现](../packages/services/src/permissions/directory.ts) · [Core 提交钩子](CORE_LIFECYCLE_SEMANTICS.md#transition-边界)
+
+`provider` 模式安装仅 owner 可用的 `PermissionEngine`。提供方调用 `slot.provide(runtime)` 预留插槽，激活策略后随运行代提交。返回的 `PermissionEngine.Decisions` 可在本代引擎活动时按地址裁决。停止引擎会取消并排空本代在途读取。官方插件持有 SQLite 策略、写入恢复、解释和 Workbench 管理。[策略提供方](../plugins/permissions/DESIGN.md)
+
+业务检查以静态动作定义解析当前目录。管理入口还可用结构化地址查询。调用者运行代撤回或目标动作离线时，业务检查返回拒绝，静态定义会在目标重新提交后解析到最新登记。引擎实现 `can` 和 `access`，也可通过 `cached.can` 或 `cached.access` 在原始上下文中同步裁决。`false` 表示拒绝，`undefined` 才回到常规异步读取并合并调用方、消费插件和提供方的取消信号。同步缓存命中在复核取消、运行代和目录后直接交付结果，无需额外微任务或排空租约；未注册的合法管理地址直接返回 `false`。同步接口返回非法值会抛 `TypeError`，误返 Promise 的拒绝由 Host 接收。[引擎契约](../packages/services/src/permissions/token.ts)
+
+`Perm.Access<A>` 在绑定时捕获策略修订号和截止时间。`PermissionEngine.View` 的 `isFresh` 和 `can` 必须是无副作用同步读取；Host 在单次 `can` 入口和批量首尾及用户回调后校验取消、运行代、目录、策略新鲜度与截止时间，并逐项校验批量动作。[视图实现](../packages/services/src/permissions/access.ts) · [服务回归](../packages/services/tests/services/permissions-service.test.ts)
+
 ## 应用工厂与运行寿命
 
-`@pluxel/host/application` 提供三端共享的 `defineHostApplication(({ env }) => …)` 和服务安装函数。工厂为每个根返回插件、服务与完整的 `coreConfig`。直接启动的输入是部署变量与已解析的 Vault 记录。每个根用冻结的部署变量选择插件和服务，完成 catalog、fork 和服务依赖校验。`@pluxel/host` 的 Node 入口导出同一个函数对象，工厂参数推断为 `HostStartupContext`，可直接读取启动路径、模式和部署信息。Node 托管加载器另外解析动态来源、文件与环境绑定。Node 与嵌入式入口的 `startHost(application, inputs?)` 返回已验收的根，调用方持有并关闭它。三端共用准备、启动验收和发布钩子。默认验收只在失败时投影完整状态，自定义 `acceptStartup` 始终收到完整快照。 [应用工厂](../packages/host/src/application.ts) · [直接启动](../packages/host/src/embedded-application.ts) · [启动判定](../packages/host/src/application-start.ts)
+`@pluxel/host/application` 提供 `definePortableApplication(({ env }) => …)` 和服务安装函数。工厂为每个根返回插件、服务与完整的 `coreConfig`。直接启动的输入是部署变量与已解析的 Vault 记录。每个根用冻结的部署变量选择插件和服务，完成 catalog、fork 和服务依赖校验。`@pluxel/host` 的 Node 入口提供 `defineHostApplication`，其工厂参数为 `HostStartupContext`，可直接读取启动路径、模式和部署信息。Node 托管加载器另外解析动态来源、文件与环境绑定。Node 的 `startHost(application, inputs?)` 和嵌入式的 `startEmbeddedHost(application, inputs?)` 返回已验收的根，调用方持有并关闭它。三端共用准备、启动验收和发布钩子。默认验收只在失败时投影完整状态，自定义 `acceptStartup` 始终收到完整快照。 [应用工厂](../packages/host/src/application.ts) · [直接启动](../packages/host/src/embedded-application.ts) · [启动判定](../packages/host/src/application-start.ts)
 
-Cloudflare 在模块作用域创建 `createWorkerHost(application)`。首个事件进入 `worker.run({ env, ctx }, callback)` 时启动根，当前事件通过 `ctx.waitUntil` 持有冷启动任务。相同部署变量的并发事件等待同一次启动，后续事件复用已启动的根、服务和插件。部署变量按字符串键值比较。新快照启动成功后接替原根，已接纳的旧事件结算后再关闭原根。新快照启动失败会使等待它的事件失败，下次同配置事件可以重试。平台回收 isolate 后由下一实例重新启动。 [Worker 驱动](../packages/host/src/cloudflare.ts) · [workerd 回归](../packages/host/tests/cloudflare/runtime.test.ts)
+Cloudflare 的两个入口共用 `startApplicationRoot` 和事件驱动。`await startWorkerHost(application, { env })` 在模块求值期间启动固定内存根。平台在此期间持有执行期限，覆盖验收和失败回滚。驱动发布前恢复本根的生命周期计时，其他根始终按各自策略执行。配置和策略存储首次读取管理版本号时才创建随机命名空间。初始文档采用和文件观察跳过管理回执构造。
+
+`createWorkerHost(application)` 在首个事件进入 `worker.run({ env, ctx }, callback)` 时启动根，当前事件通过 `ctx.waitUntil` 持有冷启动任务。相同部署变量的并发事件等待同一次启动，后续事件复用已启动的根、服务和插件。部署变量按字符串键值比较。新快照启动成功后接替原根，已接纳的旧事件结算后再关闭原根。新快照启动失败会使等待它的事件失败，下次同配置事件可以重试。平台回收 isolate 后由下一实例重新启动。 [Worker 驱动](../packages/host/src/cloudflare.ts) · [workerd 回归](../packages/host/tests/cloudflare/runtime-and-state.test.ts)
 
 每次 `run` 建立独立的 SDK scope，持有本次取消信号、插件借用和 effects。原生 Request、事件 bindings 和请求产生的流由 handler 显式传入业务方法。默认在回调结束时释放 scope。依赖插件的响应体以 `responseBody: 'scope'` 和请求 signal 把借用延长到读完、取消或异常。其他事件继续使用常驻根。HTTP 响应完成或客户端断连后，平台为同次事件的全部 `waitUntil` 工作合计最多保留 30 秒。 [Market HTTP 与 Cron](../projects/plugin-market/src/worker.ts) · [Workers 执行上下文](https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil)
 
@@ -22,17 +36,17 @@ Cloudflare 在模块作用域创建 `createWorkerHost(application)`。首个事�
 2. 创建唯一 root，解析文档 factory，读取保存输入，组合八项 policy，一次绑定四项执行参数。
 3. 创建 PluginService/coordinator，按 `requires` 顺序准备服务。
 
-Core 直接装配时立即绑定执行配置；Host 的内部延迟绑定保持 Context shape 不变。同步 service factory 惰性构造 view，异步资源通常由 `prepare({ ctx, dependencies, effects })` 获取。内建 FS/TinyBase/Vault 首次操作共享各自准备任务，独立于服务顺序。准备失败沿同一个 root 清理路径，保留原错误和清理错误。
+Core 直接装配时立即绑定执行配置；Host 的内部延迟绑定保持 Context shape 不变。同步 service factory 惰性构造 view，异步资源通常由 `prepare({ ctx, dependencies, effects })` 获取。内建 FS/托管状态/Vault 首次操作共享各自准备任务，独立于服务顺序。准备失败沿同一个 root 清理路径，保留原错误和清理错误。
 
 每项 service effects 在准备失败或 Host close 时释放；Plugin effects 随 generation 释放。关闭先停止 admission、排空协调操作和 Plugin，再按依赖逆序释放服务。所有清理都会执行，错误聚合。`close()` 和 `Symbol.asyncDispose` 共用幂等任务及失败结果。Host 在 Core shutdown transaction 中先撤销当前 provider-default bindings，再删除节点，保留持久 policy。
 
 service access 区分 `all`、真实 Plugin/Part `owner` 和真实 `root`。`ctx.service(Service)` 保留 missing/access/construction 错误。`ctx.root` 是受信任代码可持有的真实根引用；内部 graph/config/storage authority 留在 framework 入口，Core 固定能力通过 Context 属性提供，见 [Core](CORE.md#context-service-kernel)。
 
-`servicesPreset(startup, options)` 是唯一官方应用组合，安装 HTTP、Commands、Node artifacts、Workers、Management、管理命令及可选 Workbench。`workbench: false` 保留管理能力；定制宿主与隔离测试直接组合单项安装器。Core 的 `coreConfig.logtape`、`coreConfig.zenfs` 和 `coreConfig.vault` 分别选择日志、文件与凭据配置。Pg 单独安装，见 [Pg](DATABASE.md)。未选择的服务不创建 backend、watcher、compiler、route 或状态。
+`servicesPreset(startup, options)` 是唯一官方应用组合，安装 HTTP、Commands、Node artifacts、Workers、Management 及可选 Workbench。`workbench: false` 保留管理能力；定制宿主与隔离测试直接组合单项安装器。Core 的 `coreConfig.logtape`、`coreConfig.zenfs` 和 `coreConfig.vault` 分别选择日志、文件与凭据配置。Commands 由 `@pluxel/commands/pluxel` 安装，目录发布接入 Core 提交阶段。[Commands 集成](COMMANDS.md) · [Pg 独立安装](DATABASE.md)未选择的服务不创建 backend、watcher、compiler、route 或状态。
 
 部署清单决定 Node 制品 owner：standalone 使用应用固定目录；modules 保留已加载模块 owner，Node 服务按各 owner inventory 读取，不能用应用目录覆盖外部 worker。详见[官方默认组合](../docs/host/services.md#官方服务预设servicespreset)。
 
-Node 与嵌入式入口共享 ZenFS 装配，Node 入口额外接入 Undici 代理工厂。Cloudflare 使用根所有的会话文档和只读 Vault bindings。文档、TinyBase 会话数据和 logger 根标识在同一根的各次调用间保留。请求日志可显式用 `ctx.logger.with({ requestId })` 关联到单次事件。所选 Plugin 和 Services 的依赖闭包由应用构建验证。 [嵌入式 Host](../docs/host/configuration.md#嵌入式-host) · [Worker 设施](../packages/core/src/context/core-facilities.ts)
+Node 与嵌入式入口共享 ZenFS 装配，Node 入口额外接入 Undici 代理工厂。Cloudflare 默认使用根所有的会话文档，可用文档适配器接入持久存储。只读 Vault 使用绑定或内嵌密文。Worker 事件释放 scope 后排空已接纳的托管状态写入。请求日志可用 `ctx.logger.with({ requestId })` 关联到事件。[嵌入式 Host](../docs/host/configuration.md#嵌入式-host) · [Worker 持久文档](../docs/host/runtime-portability.md#cloudflare-持久文档)
 
 ## 应用、开发和部署
 
@@ -50,7 +64,7 @@ prepare → host.start / 服务结算 → acceptStartup → launch
 
 Native 与 Vite 将每个动态入口的物理路径登记在提交的 catalog provenance 中，同一个 constructor 可以由多个入口提供。`readPluginSourceImpact` 从协调器同步读取 catalog、策略、节点和 Core 的直接依赖边。已排队或正在执行的图变更返回 `HOST_GRAPH_BUSY`，以免等待一个正在排空调用者的事务。来源路径用于识别发布者，Plugin identity 仍取自声明地址。携带候选声明时，预检与运行接纳共同使用声明级的策略求解；运行接纳单独为选中的节点附加真实实现并生成 Core 操作。[动态来源](../docs/host/configuration.md#动态来源) · [安装预览](https://github.com/PluxelJS/plugins/blob/main/package-manager/DESIGN.md#准备与确认)
 
-Vite 和生产 launcher 共用应用解析。工厂 identity 变化时重新求值并替换 Host，固定 import 更新也可使工厂失效；求值失败保留旧 Host。工厂未变的动态来源更新复用当前配置、提交 catalog。replacement 失败可用最后成功声明创建 fresh Host 补偿，旧 generation 保持退役。Host-vite 驱动 Node 应用开发；Services/Workbench 分别拥有自己的附件，database lowering 属于工具插件。
+Vite 和生产 launcher 共用应用解析。开发时，[Vite 装配边界](HMR.md)把可独立替换的固定插件与来源插件一起提交给当前 Host。变更涉及装配时先求值新工厂，求值失败保留旧 Host。切换失败可用最近接纳的声明和启动快照创建补偿 Host，旧实例保持退役。启动前的配置观察和 start 共用初始 catalog，提交后读取当前 catalog 并释放初始实现。Services 和 Workbench 分别拥有自己的附件，database lowering 属于工具插件。
 
 modules launcher 在全新 Node 进程、业务闭包首次求值前，调用 `runHostApplication(entry, { startup, sharedPackages })`：先建立共享绑定，再求值工厂和 imports。standalone bootstrap 已内联闭包，无需再次发现模块。两者完成 Host/附件接线后共用 `startHostApplication`。应用在自身闭包静态导入 HTTP 服务并在 launch 调用，保持 Host 与 服务声明身份 一致。构建 variant 只选择资源交付方式；原生启动的求值前提见[生产构建](../docs/host/configuration.md#生产构建)。
 
@@ -74,25 +88,39 @@ carrier `url` 保存物理监听地址；显式 `publicOrigin` 用于管理会�
 
 Node 客户端断线由 srvx 原生 `request.signal` 传播，owner lease 合成关闭取消。Host handler 接收 root lease signal，同时保留原 ingress 的地址和 upgrade identity。
 
-Management 拥有认证、状态投影和 RPC session；Workbench 拥有 publication、Shell 和页面。`managementHttp()` 唯一安装管理 endpoint，`workbenchHttp()` 只安装 Shell fallback。preset 用既有 bindings 组合 session/artifact handler，并以 `requires: { workbench: WorkbenchHost }` 声明准备顺序。业务 HTTP 的认证由业务自己选择；`managementCommands()` 是独立 Commands 接入。
+Management 拥有认证、状态投影和 RPC session；Workbench 拥有 publication、Shell 和页面。`managementHttp()` 唯一安装管理 endpoint，`workbenchShellHttp()` 只安装 Shell fallback。preset 用既有 bindings 组合 session/artifact handler，并以 `requires: { workbench: WorkbenchHost }` 声明准备顺序。业务 HTTP 的认证由业务自己选择。插件启停和状态查询通过 Management 或 Script SDK。
 
 `pluginApplyReportOutcome()` 统一归约 Host 操作报告，保留持久化未知、生命周期/协调失败或完成结论及原报告。Script SDK 直接返回成功值，失败抛出携带领域信息的 `ScriptError`；Management 映射 DTO。生命周期失败仍返回操作后的 control 和 report，UI 据此刷新与展示诊断。配置、policy、fork 删除分别保留保存、采用和排空结果。Services `web/control-batch.ts` 共用于执行和 wire 校验；任一项 persistence unknown 使批量摘要为 unknown，逐项结果完整保留。
 
-`status.ts` 分开枚举节点和投影单节点。列表包括已接纳 default、配置 forks，以及仍被 policy/运行状态引用的节点；精确查询和控制回执共用存在性/control 投影。运行状态、诊断和 recent update 每次读取当前 committed view。
+### 依赖选择与协调
 
-实例和 Context 借用、脚本修订号通过 `readCommittedState()` 读取 catalog 与运行策略状态。该读取与 `readCommitted()` 共用协调器队列和同步回调约束。状态和依赖诊断通过 `readCommitted()` 投影 Core 邻接表和运行节点。
+构造 Host 时接纳初始 catalog 声明，启动时在同一份声明上捕获准备阶段提交的 provenance。Core 按已提交图的身份复用节点地址，依赖边在首次读取时投影。
 
-构造 Host 时接纳初始 catalog 声明，启动时在同一份声明上捕获准备阶段提交的 provenance。Core 按已提交图的身份复用节点地址，依赖边在首次读取时投影。每次读取重新判定运行节点，生命周期诊断通过相关地址确认运行状态。
+[消费者详情和依赖图](../packages/services/src/management/api/usecases/pluginDependencies.ts)共用依赖选择规则。节点覆盖优先，继承值依次取直接依赖的默认节点、显式全局默认值、已应用图中的推定绑定。最后一个实现退出目录后，Host 仍保留已确认的抽象角色。提供方策略编辑器只显示显式选择，读取不写回推定结果。修改默认提供者时，在同一次排队操作内确认策略所属节点、校验修订号并提交。
 
-生命周期操作的存在性检查、`session.update(pluginLifecycleUpdate(...))` 与回执投影位于同一次 `runExclusive`，避免后排操作污染回执。批量逐项排队，取消阻止下一项，已接纳项继续结算；auto-start 批量保留整批 CAS 边界。
+[依赖图投影](../packages/services/src/management/api/usecases/pluginDependencyGraph.ts)逐项展示声明的需求。同一条 Core 连接可以满足多项需求。同一消费者对同一定义同时声明必需和可选依赖时，目标相同只显示必需边。必需依赖改绑到 fork 后，另保留指向默认节点的可选边。服务端核对已应用节点集合，并分别核对必需和可选连接。客户端先检查消息大小和字段，再与服务端[共用图校验](../packages/services/src/management/web/dependency-graph.ts)，检查规范顺序、端点、直接依赖目标和生效子图的无环性。
 
-Services label 缓存属于 root，按 catalog、state、sessionIntents、desiredControl、applied.nodes identity 失效。命中时按 address 查表。applied.nodes 与 Core membership 的同集关系由依赖图回归保护。fork 增删、改名 replacement、session 引用、有效图变化会失效。普通读取、配置保存和仅 restart 可复用 label。
+[协调计划](../packages/host/src/reconcile.ts)先校验所有显式绑定，再从自动启动和会话指定的节点展开必需依赖。无效的显式绑定会阻断直接或间接需要它的节点，直到绑定恢复或被清除。没有显式选择时才推定提供者。
+
+Host 按最终节点集合向 Core 逐项提交增删，改绑只提交最终提供者。关闭时也按完整节点清单撤回。Core 在准备阶段检查最终图，按旧图先排空消费者，再停止提供者。单节点级联删除留给未提供完整撤回清单的 Core 调用方。
+
+策略补丁按字段复用已校验的冻结选择，外部输入仍逐项校验。文件观察、预览和提交按规范顺序比较保存值，区分缺省、显式 `false`、清除覆盖的 `null` 与清空默认提供方的 `[]`。协调器用同一份字段差异决定是否持久化并填充回执的 `writtenFields`。[策略比较](../packages/host/src/policy-equality.ts) · [管理回归](../packages/host/tests/policy/management.test.ts)
+
+### 目录与状态读取
+
+[`status.ts`](../packages/host/src/status.ts) 统一判定目录成员和单节点是否存在。目录包括已接纳的默认节点、配置的 fork，以及仍被声明、策略、会话或已应用图引用的节点。节点可以留在目录中并标记为不可用。操作通过 `availablePluginCatalogEntry()` 判断可用性，fork 必须已登记且定义允许 fork。
+
+协调器通过 `readCommitted()` 在变更队列中执行同步读取。回调内可用 `isRunning(address)` 查询选中的节点，依赖图和源码影响分析才调用 `readCommittedDependencyAdjacency()`。回调结束后保留的 Host 快照仍可读，访问实时 Core 的方法会抛错。插件读取自身配置前只检查队列是否空闲。Host、脚本和 Management 通过 `committedHostPluginStatusView()` 读取同一组生命周期诊断。
+
+生命周期操作在一次 `runExclusive` 内检查存在性、提交变更并读取回执。`session.state()` 读取操作前或提交后的 Host 状态，`session.isRunning(address)` 只检查目标节点。控制回执无需遍历 Core 图或调用展示扩展。批量命令逐项排队，取消阻止下一项，已接纳项继续结算。自动启动批量操作保留整批修订号检查。
+
+脚本分页和 Management 标签缓存共用 `captureHostPluginCatalogIdentity()`。它比较目录、声明节点、策略快照、会话意图、目标状态和已应用节点表的对象身份。脚本另外核对查询条件和策略修订号。Host 在目录收录时统一解析并冻结节点地址，脚本分页和 Management 直接复用这些地址。运行状态、诊断和最近更新均按次读取。
 
 ### 状态投影测量
 
-精确查询用稳定 `HostStateSnapshot` 的 WeakMap 索引。新 state 枚举 auto-start/forks 并创建集合。完整 SDK readCommitted 还读取所提交图的节点和当前运行状态。热索引命中与完整调用成本分别测量。
+[`indexHostGraphPolicy()`](../packages/host/src/state-helpers.ts) 按不可变策略快照缓存启动节点、fork、显式绑定及其引用的节点。首次读取建立索引。同一快照上的单节点查询、目录总览和依赖详情复用索引。完整 SDK 调用还会排队并读取目标节点的运行状态，因此单独测量投影和完整调用。
 
-Host 的 `bench/status.bench.mjs` 比较 overview/find 与精确投影；Services 的 `bench/management-status.bench.mjs` 测实际 Management DTO。构建所属包后用 `vp exec node <path>` 执行，历史数值与范围见[测量记录](records/host-deployment.md#状态投影测量2026-11-15)。
+Host 的 `bench/status.bench.mjs` 比较 overview/find 与精确投影；Services 的 `bench/native/management-status.bench.mjs` 测实际 Management DTO。构建所属包后用 `vp exec node <path>` 执行，历史数值与范围见[测量记录](records/host-deployment.md#状态投影测量2026-11-15)。
 
 回归入口是 Host `graph/status.test.ts`、Services `management/catalog-navigation.test.ts` 与 `management/control-receipts.test.ts`。它们分别验证状态投影、精确节点读取和并发操作回执。
 
@@ -108,7 +136,7 @@ Host 的 `bench/status.bench.mjs` 比较 overview/find 与精确投影；Service
 | Node artifacts、Workers              | `packages/services/src/node/`、`workers/`；[Artifact Build](ARTIFACT_BUILD.md)                                                  |
 | Management/Workbench                 | [Workbench](WORKBENCH.md)、[管理接入](../docs/host/management.md)                                                               |
 
-Host 文档默认借用 Core 提供的存储，Node 和嵌入式入口使用 ZenFS，Cloudflare 使用根内会话文档。`config.document` 与 `policy.document` 分别选择 IO、写权限和同步 root storage factory。config v4、state v8 只保存稀疏原始输入；缺失文档不写种子，坏格式保留原文件并拒绝准备。关闭先取消观察、排空本域任务，再由 Core 关闭 backend，见 [Config](CONFIG.md#存储与创建边界)。
+Host 文档默认借用 Core 提供的存储，Node 和嵌入式入口使用 ZenFS，Cloudflare 使用根内会话文档。顶层 `document` 选择部署文档的 I/O、写权限和同步 root storage factory。pluxel.yaml 保存稀疏配置与策略输入；缺失文档不写种子，坏格式保留原文件并拒绝准备。关闭先取消观察、排空本域任务，再由 Core 关闭 backend，见 [Config](CONFIG.md#存储与创建边界)。
 
 Worker caller result 与底层 execution settlement 分开；`settlement: 'execution'` 等到线程可复用或退出再发布结果，供调用方清理文件等资源。
 
@@ -124,12 +152,22 @@ Node srvx/Vite 接线已有覆盖；Bun、Deno、Worker adapter、published Elys
 
 ## Vault 记录与宿主输入
 
-Vault 是 Core 固定能力，Plugin 通过 `ctx.vault` 取得 owner 存储视图；KV 是结构化记录，blobs 保留文件语义。`coreConfig.vault` 选择默认加密 backend 或只读 bindings backend。加密后端按需借用 Core FS，bindings 后端不准备密钥或磁盘。Host 在 Plugin admission 前通过 Core 内部边界安装已校验的 owner/key/value/source；凭据契约和存储实现归 Core，部署 Schema 与 env 解码由三个 Host 的应用启动入口共用。托管 Node 负责相对部署根解析 JSON 文件。Worker 以入口显式传入的部署变量投影选择根，从同一份 env 快照解析绑定；替换成功后旧事件仍使用原根。见[部署输入与启动](../docs/host/configuration.md#绑定部署环境与-json-文件)。
+插件通过 `ctx.vault` 读取本节点的 KV 和 blob。默认来源为部署绑定，`sealed` 读取可内嵌的 age 密文，`encrypted` 在选定的 Core FS 后端按命名空间提交。Host 在 admission 前解析并安装由 `plugin(..., { config, vault })` 声明的 env、file 和 code 输入。精确命中绑定可跳过密钥、磁盘和解锁事件。Worker 支持绑定和只读密文。 [部署输入](../docs/host/configuration.md#绑定部署环境与-json-文件)
 
-创建 Host、读取凭据能力、创建 KV/blob 句柄或管理 describe 不生成密钥；首次数据操作按需初始化新加密库，也可由管理员显式 unlock 初始化。已有库缺少匹配密钥或解密失败时保留错误，不阻止未使用凭据的 Host 启动。能力存在不代表密钥已配置、存储已解锁或记录存在，具体操作报告实际状态；管理面通过 `requireVaultHost(root).admin` 借用根管理接口，所有后端准备、观察和最终释放仍归 Core。
+### 部署绑定的类型契约
 
-KV mutation 在本实例 backend lock 内 clone、检查 revision、加密、原子提交，再交换 snapshot 并通知。失败不推进 revision，删除保留 tombstone。watch/watchPrefix 在同一 lock 读取初值并注册，通知在锁外、owner invocation 内运行。env/file 整记录只读且不落盘，所有写路径检查 overlay。`vault.namespace` 的命名子空间与 default/fork owner 隔离，root 保留管理权限。
+`fromEnv()` 和 `fromFile()` 在引用类型中保留格式字面量。省略 `format` 得到 `'auto'`，由目标位置推断读取方式。文件的 `trimTrailingNewline` 适用于自动和文本选项，JSON 和二进制选项禁止该字段。
 
-同一 owner 复用默认 KV 句柄，显式 namespace 句柄复用自己的后端视图。watch 的 `dispose()` 释放 owner 登记、脚本借用登记和通知快照，已经接纳的回调仍按运行代协议结算。
+| 绑定目标         | Env 格式               | File 格式              |
+| ---------------- | ---------------------- | ---------------------- |
+| 顶层文件配置层   | —                      | `auto`、`json`         |
+| 字符串           | `auto`、`text`、`json` | `auto`、`text`、`json` |
+| Uint8Array       | —                      | `binary`               |
+| 其他已知配置字段 | `auto`、`json`         | `auto`、`json`         |
+| 开放值、vault 键 | 任意合法格式           | 任意合法格式           |
 
-外部加密快照由 Vault 解密校验，在 lock 内交换有效 view、锁外通知；无效更新保留最后有效值和原文件。外部 revision 可重复或回退，本地检查不是跨实例 CAS。格式只接受 version 2 的 KV/revision；加密、轮换和恢复见 [Vault](../docs/plugin-development/vault.md)。后端与原子文件规则见 [FS](FS.md)。
+可选字段的绑定格式由它接受的实际值决定。仅接受 `undefined` 的字段没有外部绑定格式。凭据字段按 `secret()` 内层输入类型选择格式，也可通过 `fromSecret(value)` 提供完整值。`fromSecret()` 在声明时拒绝 `undefined` 实参和凭据值中的绑定引用。实际文件内容和解码值由 Host 和 schema 校验。
+
+Node 入口的 `plugin()` 通过两个重载区分可移植声明和允许文件的声明。两个重载均按插件的 schema 检查对象字面量。应用、Embedded 与 Cloudflare 入口导出同一个 `plugin()` 函数，只接受可移植选项。`PortableApplication`、Embedded Host 和 Worker Host 也只接纳可移植声明。配置层、嵌套字段、fork 与 vault 的文件绑定由 Node 入口接纳。 [Plugin 与 Part 的配置类型](CONFIG.md#typescript-声明与路径)
+
+根管理入口 `requireVaultHost(root).admin` 提供解锁、范围元数据和解锁通知。一次根打开由所有调用方共享。管理面可按 owner、namespace、类别查询名称；KV 元数据只包含 key、存在性、来源、可写性和修订。`$` 前缀命名空间保留给框架，插件访问和 Vault inventory 拒绝该前缀。配置凭据使用 `$config`，由节点配置协调队列读写和投影。 [配置凭据](CONFIG.md#配置凭据)事务、订阅、格式和恢复的实现约束见 [Core Vault](../packages/core/src/vault/加密实现规范.md)，发布和运行用法见[插件指南](../docs/plugin-development/vault.md)。

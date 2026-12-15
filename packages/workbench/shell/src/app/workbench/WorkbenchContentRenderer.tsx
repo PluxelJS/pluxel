@@ -1,4 +1,9 @@
+import { type Locale } from '#i18n'
+import { m } from '#i18n/messages'
+import { ActionIcon, CopyButton, Tooltip } from '@mantine/core'
+import { IconCheck, IconCopy } from '@tabler/icons-react'
 import { ContentOutline } from '../plugins/detail/workbench/ContentOutline'
+import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
 import type {
 	WorkbenchContentBlock,
 	WorkbenchContentInline,
@@ -26,7 +31,8 @@ export function WorkbenchContentRenderer({
 	plan: WorkbenchContentPlan
 	interaction?: WorkbenchContentInteraction | null
 }) {
-	const hostRef = useRef<HTMLDivElement | null>(null)
+	const locale = useOptionalAppLocale()
+	const viewportRef = useRef<HTMLDivElement | null>(null)
 	const instanceId = useId().replaceAll(/[^A-Za-z0-9_-]/g, '')
 	const anchorId = (anchor: string) => `plx-workbench-content-${instanceId}-${anchor}`
 	const state = useSyncExternalStore(
@@ -44,13 +50,15 @@ export function WorkbenchContentRenderer({
 	)
 
 	return (
-		<div className="plx-workbenchContent" ref={hostRef}>
-			<ContentOutline hostRef={hostRef} />
-			<article className="plx-workbenchContent__document">
-				{plan.document.blocks.map((block, index) =>
-					renderBlock(block, index, anchorId, renderSlot),
-				)}
-			</article>
+		<div className="plx-workbenchContent">
+			<ContentOutline hostRef={viewportRef} />
+			<div className="plx-workbenchContent__viewport" ref={viewportRef}>
+				<article className="plx-workbenchContent__document">
+					{plan.document.blocks.map((block, index) =>
+						renderBlock(block, index, anchorId, renderSlot, locale),
+					)}
+				</article>
+			</div>
 		</div>
 	)
 }
@@ -60,6 +68,7 @@ function renderBlock(
 	key: number,
 	anchorId: (anchor: string) => string,
 	renderSlot: (slotKey: string, display: 'inline' | 'block') => ReactNode,
+	locale: Locale,
 ): ReactNode {
 	switch (block.type) {
 		case 'slot':
@@ -77,14 +86,16 @@ function renderBlock(
 		case 'blockquote':
 			return (
 				<blockquote key={key}>
-					{block.children.map((child, index) => renderBlock(child, index, anchorId, renderSlot))}
+					{block.children.map((child, index) =>
+						renderBlock(child, index, anchorId, renderSlot, locale),
+					)}
 				</blockquote>
 			)
 		case 'list': {
 			const children = block.items.map((item, itemIndex) => (
 				<li key={itemIndex}>
 					{item.children.map((child, childIndex) =>
-						renderBlock(child, childIndex, anchorId, renderSlot),
+						renderBlock(child, childIndex, anchorId, renderSlot, locale),
 					)}
 				</li>
 			))
@@ -100,9 +111,7 @@ function renderBlock(
 			return <hr key={key} />
 		case 'code':
 			return (
-				<pre key={key}>
-					<code data-language={block.language}>{block.value}</code>
-				</pre>
+				<ContentCodeBlock key={key} language={block.language} locale={locale} value={block.value} />
 			)
 		case 'table':
 			return (
@@ -192,6 +201,53 @@ function renderInlines(
 				return assertNever(inline)
 		}
 	})
+}
+
+function ContentCodeBlock({
+	value,
+	language,
+	locale,
+}: {
+	value: string
+	language?: string
+	locale: Locale
+}) {
+	const opts = { locale }
+	const copyLabel = m['content.copyCode']({}, opts)
+	const copiedLabel = m['content.copiedCode']({}, opts)
+	const normalizedLanguage = language?.trim() || undefined
+
+	return (
+		<div className="plx-workbenchContent__codeBlock">
+			<div className="plx-workbenchContent__codeHeader">
+				{normalizedLanguage ? (
+					<span className="plx-workbenchContent__codeLanguage">{normalizedLanguage}</span>
+				) : (
+					<span aria-hidden />
+				)}
+				<CopyButton value={value}>
+					{({ copied, copy }) => (
+						<Tooltip label={copied ? copiedLabel : copyLabel}>
+							<ActionIcon
+								aria-label={copied ? copiedLabel : copyLabel}
+								className="plx-workbenchContent__codeCopy"
+								color={copied ? 'teal' : 'gray'}
+								onClick={copy}
+								size="sm"
+								type="button"
+								variant="subtle"
+							>
+								{copied ? <IconCheck aria-hidden size={14} /> : <IconCopy aria-hidden size={14} />}
+							</ActionIcon>
+						</Tooltip>
+					)}
+				</CopyButton>
+			</div>
+			<pre>
+				<code data-language={language}>{value}</code>
+			</pre>
+		</div>
+	)
 }
 
 function alignment(value: WorkbenchContentTableAlignment | undefined) {

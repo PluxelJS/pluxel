@@ -22,9 +22,9 @@ import {
 	resolvePluginTestTarget,
 	type PluginTestDraftAuthority,
 	PluginLifecycleAssertionError,
-	type DependencyOverrideInput,
-	type DependencyOverrideTarget,
-	type LifecycleFailureCommitSummary,
+	type PluginTestDependencyOverride,
+	type PluginTestDependencyOverrideTarget,
+	type PluginTestFailureCommitSummary,
 	type PluginConstructor,
 	type PluginInitialConfigOptions,
 	type PluginInstanceFor,
@@ -33,10 +33,9 @@ import {
 	type PluginTestCommitSummary,
 	type PluginTestTarget,
 	type PluginToken,
-	type ProviderDefaultInput,
-	type RawPluginConfig,
+	type PluginTestProviderDefault,
+	type PluginTestRawConfig,
 } from '@pluxel/core/internal/test'
-import { validateConfigRecord } from '@pluxel/core/services'
 import {
 	removeFork,
 	createPluginCatalogSnapshot,
@@ -44,14 +43,14 @@ import {
 	PluginGraphRejectedError,
 	PluginRestartUnavailableError,
 	PluginStartUnavailableError,
-	HostStateMutationRejectedError,
-	hostStatePatch,
+	HostPolicyMutationRejectedError,
+	hostGraphPolicyPatch,
 	type PluginApplyReport,
 	type PluginCatalogEntryInput,
 	type PluginHostCoordinator,
-	type HostStatePatchOperation,
-	requireHostStateStore,
-	type HostStateStore,
+	type HostGraphPolicyPatchOperation,
+	requireHostPolicyStore,
+	type HostPolicyStore,
 	type HostConfigStore,
 } from '@pluxel/host/internal'
 import { type ServiceInternalTestHostOptions } from './options'
@@ -93,13 +92,13 @@ export interface ServicePluginTestChange {
 		remove(target: PluginTestTarget & PluginForkNodeAddress): undefined
 	}
 	readonly config: {
-		seed(target: PluginTestTarget, value: RawPluginConfig): undefined
+		seed(target: PluginTestTarget, value: PluginTestRawConfig): undefined
 	}
 	readonly dependencies: {
-		setDefault(input: ProviderDefaultInput): undefined
+		setDefault(input: PluginTestProviderDefault): undefined
 		clearDefault(requirement: PluginToken): undefined
-		setOverride(input: DependencyOverrideInput): undefined
-		clearOverride(input: DependencyOverrideTarget): undefined
+		setOverride(input: PluginTestDependencyOverride): undefined
+		clearOverride(input: PluginTestDependencyOverrideTarget): undefined
 	}
 }
 
@@ -121,10 +120,10 @@ export interface ServiceTestHost extends AsyncDisposable {
 	commit(build: (change: ServicePluginTestChange) => undefined): Promise<void>
 	commitExpectFail(
 		build: (change: ServicePluginTestChange) => undefined,
-	): Promise<LifecycleFailureCommitSummary>
+	): Promise<PluginTestFailureCommitSummary>
 	require<TTarget extends PluginTestTarget>(target: TTarget): PluginInstanceFor<TTarget>
 	isRunning(target: PluginTestTarget): boolean
-	dispose(): Promise<void>
+	close(): Promise<void>
 }
 
 export type { ServiceTestHostOptions } from './options'
@@ -136,7 +135,7 @@ export interface ServiceInternalTestHost extends ServiceTestHost {
 	readonly pluginService: PluginService
 	readonly configService: ReturnType<typeof requireConfigService>
 	readonly coordinator: PluginHostCoordinator<CommitSummary>
-	readonly stateStore: HostStateStore
+	readonly stateStore: HostPolicyStore
 }
 
 type CatalogCommand = Readonly<{
@@ -183,7 +182,7 @@ type ServiceDraftPlan = {
 	readonly forkEnsures: Map<string, TargetCommand>
 	readonly forkRemoves: Map<string, TargetCommand>
 	readonly replacements: Map<string, ReplacementCommand>
-	readonly seeds: Map<string, Readonly<{ target: PluginTestTarget; values: RawPluginConfig[] }>>
+	readonly seeds: Map<string, Readonly<{ target: PluginTestTarget; values: PluginTestRawConfig[] }>>
 	readonly defaults: Map<string, DefaultCommand>
 	readonly overrides: Map<string, OverrideCommand>
 	readonly targets: Map<string, PluginTestTarget>
@@ -194,7 +193,7 @@ type PreparedSeed = Readonly<{
 	address: PluginNodeAddress
 	authority: NonNullable<ConcretePluginDefinitionCandidate['declaration']['config']>
 	value: Readonly<Record<string, unknown>>
-	managed: Readonly<Record<string, unknown>>
+	candidate: Awaited<ReturnType<HostConfigStore['prepareConfigEdit']>>
 }>
 
 type RawCommit = Readonly<{
@@ -266,7 +265,7 @@ function createChange(
 		plan.catalogAdds.set(key, Object.freeze({ plugin, candidate }))
 	}
 
-	const recordSeed = (target: PluginTestTarget, value: RawPluginConfig): void => {
+	const recordSeed = (target: PluginTestTarget, value: PluginTestRawConfig): void => {
 		const command = recordTarget(target)
 		const key = pluginNodeIndexKey(command.address)
 		assertNoReplacementConflict(plan, command.address.definition, 'config.seed')
@@ -411,13 +410,13 @@ function createChange(
 		return undefined
 	}
 
-	const seed = (target: PluginTestTarget, value: RawPluginConfig): undefined => {
+	const seed = (target: PluginTestTarget, value: PluginTestRawConfig): undefined => {
 		authority.recordCommand('change.config.seed()')
 		recordSeed(target, value)
 		return undefined
 	}
 
-	const setDefault = (input: ProviderDefaultInput): undefined => {
+	const setDefault = (input: PluginTestProviderDefault): undefined => {
 		authority.recordCommand('change.dependencies.setDefault()')
 		const key = pluginDefinitionIndexKey(input.requirement.address())
 		const previous = plan.defaults.get(key)
@@ -442,12 +441,12 @@ function createChange(
 		return undefined
 	}
 
-	const overrideKey = (input: DependencyOverrideTarget): string => {
+	const overrideKey = (input: PluginTestDependencyOverrideTarget): string => {
 		const consumer = resolvePluginTestTarget(input.consumer).address
 		return `${pluginNodeIndexKey(consumer)}\0${pluginDefinitionIndexKey(input.requirement.address())}`
 	}
 
-	const setOverride = (input: DependencyOverrideInput): undefined => {
+	const setOverride = (input: PluginTestDependencyOverride): undefined => {
 		authority.recordCommand('change.dependencies.setOverride()')
 		const key = overrideKey(input)
 		const previous = plan.overrides.get(key)
@@ -467,7 +466,7 @@ function createChange(
 		return undefined
 	}
 
-	const clearOverride = (input: DependencyOverrideTarget): undefined => {
+	const clearOverride = (input: PluginTestDependencyOverrideTarget): undefined => {
 		authority.recordCommand('change.dependencies.clearOverride()')
 		const key = overrideKey(input)
 		const previous = plan.overrides.get(key)
@@ -505,7 +504,7 @@ async function createServiceHostWorld(
 	const ctx = application.ctx
 	const pluginService = requirePluginService(ctx)
 	const configService = requireConfigService(ctx) as HostConfigStore
-	const stateStore = requireHostStateStore(ctx)
+	const stateStore = requireHostPolicyStore(ctx)
 	const coordinator = requirePluginHostCoordinator(ctx)
 	const enteredLifecycle = new Set<string>()
 	const configuredTargets = new Set<string>()
@@ -564,8 +563,11 @@ async function createServiceHostWorld(
 		assertForkRemoveExclusive(plan)
 		if (plan.forkRemoves.size > 0) return commitForkRemoval(plan)
 
-		return coordinator.runExclusive('service-test', async (session) => {
+		return coordinator.runExclusive('service_test', async (session) => {
 			const catalog = buildCatalog(plan, coordinator)
+			await configService.prepareDefinitions(
+				[...catalog.entries.values()].map(({ candidate }) => candidate.implementation),
+			)
 			validatePlan(plan, catalog.entries, pluginService, stateStore)
 			if (
 				options.rejectRunningStartCatalogChange &&
@@ -589,7 +591,8 @@ async function createServiceHostWorld(
 					authority: seed.authority,
 					expectedRevision: configService.getConfigRevision(seed.address),
 					value: seed.value,
-					managed: seed.managed,
+					managed: seed.candidate.managed,
+					candidate: seed.candidate,
 				})
 				try {
 					await configService.flush()
@@ -606,7 +609,9 @@ async function createServiceHostWorld(
 			try {
 				report = await session.update({
 					...(catalog.snapshot ? { catalog: catalog.snapshot } : {}),
-					...(stateOperations.length > 0 ? { statePatch: hostStatePatch(...stateOperations) } : {}),
+					...(stateOperations.length > 0
+						? { graphPolicyPatch: hostGraphPolicyPatch(...stateOperations) }
+						: {}),
 					...(plan.starts.size > 0 || plan.stops.size > 0
 						? {
 								lifecycleCommands: [
@@ -627,7 +632,7 @@ async function createServiceHostWorld(
 					...(plan.restarts.size > 0
 						? { restartNodes: Array.from(plan.restarts.values(), ({ address }) => address) }
 						: {}),
-					reason: 'service-test',
+					reason: 'service_test',
 					mode: firstCommit ? 'cold-boot' : 'live',
 				})
 			} catch (error) {
@@ -766,12 +771,12 @@ async function createServiceHostWorld(
 
 	const commitExpectFail = (
 		build: (change: ServicePluginTestChange) => undefined,
-	): Promise<LifecycleFailureCommitSummary> =>
+	): Promise<PluginTestFailureCommitSummary> =>
 		runBuild('commitExpectFail', build, (result) => {
 			if (result.summary.lifecycleReport.issues.length === 0) {
 				throw new PluginLifecycleAssertionError('commitExpectFail', result.targets, result.summary)
 			}
-			return result.summary as LifecycleFailureCommitSummary
+			return result.summary as PluginTestFailureCommitSummary
 		})
 
 	const readRequired = <TTarget extends PluginTestTarget>(
@@ -804,7 +809,7 @@ async function createServiceHostWorld(
 		return pluginService.isRunning(resolved.address)
 	}
 
-	const dispose = (): Promise<void> => {
+	const close = (): Promise<void> => {
 		if (disposal) return disposal
 		const scopeDisposal = scope.dispose(async () => {
 			const errors: unknown[] = []
@@ -834,7 +839,7 @@ async function createServiceHostWorld(
 				if (current.entries.length > 0) {
 					const report = await coordinator.update({
 						catalog: createPluginCatalogSnapshot(current.revision + 1, []),
-						reason: 'service-test-dispose',
+						reason: 'service_test_dispose',
 						mode: 'live',
 					})
 					if (report.core.status === 'committed') {
@@ -875,8 +880,8 @@ async function createServiceHostWorld(
 		commitExpectFail,
 		require: requirePlugin,
 		isRunning,
-		dispose,
-		[Symbol.asyncDispose]: dispose,
+		close,
+		[Symbol.asyncDispose]: close,
 	})
 	const internalHost: ServiceInternalTestHost = Object.freeze({
 		...host,
@@ -942,7 +947,7 @@ function validatePlan(
 	plan: ServiceDraftPlan,
 	entries: ReadonlyMap<string, PluginCatalogEntryInput>,
 	registry: PluginService,
-	state: HostStateStore,
+	state: HostPolicyStore,
 ): void {
 	const assertAvailable = (
 		operation: string,
@@ -1017,10 +1022,15 @@ async function prepareSeeds(
 			throw new Error('[pluxel/test] initialConfig/config.seed requires a Plugin config schema')
 		}
 		let normalized: Readonly<Record<string, unknown>> | undefined
+		let preparedInput: PreparedSeed['candidate'] | undefined
 		for (const value of seed.values) {
-			const validation = await validateConfigRecord(
-				authority.schema,
-				configService.composeConfig(resolved.address, value),
+			preparedInput = await configService.prepareConfigEdit(resolved.address, authority, {
+				managed: value,
+			})
+			const validation = await configService.validateEffective(
+				resolved.address,
+				authority,
+				preparedInput.effective,
 			)
 			if (validation.ok === false) {
 				throw Object.assign(new Error('[pluxel/test] initial Plugin config validation failed'), {
@@ -1039,15 +1049,15 @@ async function prepareSeeds(
 				address: resolved.address,
 				authority,
 				value: normalized!,
-				managed: seed.values.at(-1)!,
+				candidate: preparedInput!,
 			}),
 		)
 	}
 	return Object.freeze(prepared)
 }
 
-function statePatchOperations(plan: ServiceDraftPlan): HostStatePatchOperation[] {
-	const operations: HostStatePatchOperation[] = []
+function statePatchOperations(plan: ServiceDraftPlan): HostGraphPolicyPatchOperation[] {
+	const operations: HostGraphPolicyPatchOperation[] = []
 	for (const command of plan.forkEnsures.values()) {
 		if (command.address.variant !== 'fork') continue
 		operations.push({
@@ -1099,7 +1109,7 @@ async function rollbackSeeds(
 	configuredTargets: Set<string>,
 ): Promise<void> {
 	for (const seed of seeds) {
-		await configService.deleteManagedConfig(seed.address)
+		configService.confirmConfigRemoval(seed.address)
 		configuredTargets.delete(seed.key)
 	}
 	await configService.flush()
@@ -1108,14 +1118,14 @@ async function rollbackSeeds(
 function isPreCommitRejection(error: unknown): boolean {
 	return (
 		error instanceof PluginGraphRejectedError ||
-		error instanceof HostStateMutationRejectedError ||
+		error instanceof HostPolicyMutationRejectedError ||
 		error instanceof PluginStartUnavailableError ||
 		error instanceof PluginRestartUnavailableError
 	)
 }
 
 function forkExists(
-	store: HostStateStore,
+	store: HostPolicyStore,
 	address: Extract<PluginNodeAddress, { variant: 'fork' }>,
 ): boolean {
 	const key = pluginDefinitionIndexKey(address.definition)
@@ -1226,11 +1236,11 @@ function snapshotStartOptions(
 	})
 }
 
-function snapshotRawConfig(value: RawPluginConfig): RawPluginConfig {
+function snapshotRawConfig(value: PluginTestRawConfig): PluginTestRawConfig {
 	if (!value || typeof value !== 'object' || Array.isArray(value)) {
 		throw new TypeError('[pluxel/test] Config record must be a plain object')
 	}
-	return clonePortable(value, new Set(), '$') as RawPluginConfig
+	return clonePortable(value, new Set(), '$') as PluginTestRawConfig
 }
 
 function clonePortable(value: unknown, ancestors: Set<object>, path: string): unknown {

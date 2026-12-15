@@ -1,12 +1,15 @@
 import { useLocalStorage } from '@mantine/hooks'
 import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from 'react'
-import { setNotificationCenterPush } from './notifyBridge'
+import { setNotificationCenterPush, type NotificationAction } from './notifyBridge'
+
+export type { NotificationAction }
 
 export type NotificationRecord = {
 	id: string
 	title?: string
 	message?: string
 	color?: string
+	action?: NotificationAction
 	createdAt: number
 	read: boolean
 }
@@ -16,6 +19,7 @@ type NotificationInput = {
 	title?: string
 	message?: string
 	color?: string
+	action?: NotificationAction
 }
 
 type NotificationCenterContextValue = {
@@ -45,11 +49,20 @@ export function NotificationCenterProvider({ children }: { children: ReactNode }
 	const push = useCallback(
 		(input: NotificationInput) => {
 			setItems((prev) => {
+				const action =
+					input.action &&
+					typeof input.action.label === 'string' &&
+					input.action.label.trim() &&
+					typeof input.action.href === 'string' &&
+					input.action.href.trim()
+						? { label: input.action.label, href: input.action.href }
+						: undefined
 				const next: NotificationRecord = {
 					id: input.id ?? genId(),
 					title: input.title,
 					message: input.message,
 					color: input.color,
+					...(action ? { action } : {}),
 					createdAt: Date.now(),
 					read: false,
 				}

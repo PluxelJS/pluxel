@@ -1,6 +1,7 @@
-import type { CommandContext, CommandDescriptor } from '@pluxel/commands'
+import type { Commands } from '@pluxel/commands/pluxel'
 import type { PluginTestTarget } from '@pluxel/core/internal/test'
-import type { HostConfigMutation, HostOperationOptions, HostPluginConfigResult } from '@pluxel/host'
+import type { PluginConfigChange } from '@pluxel/core'
+import type { HostOperationOptions, HostPluginConfigResult } from '@pluxel/host'
 
 export interface ServiceConfigTestDriver<TTarget extends PluginTestTarget = PluginTestTarget> {
 	/**
@@ -9,7 +10,7 @@ export interface ServiceConfigTestDriver<TTarget extends PluginTestTarget = Plug
 	 */
 	patch(
 		target: TTarget,
-		patch: HostConfigMutation,
+		patch: PluginConfigChange,
 		options?: HostOperationOptions,
 	): Promise<HostPluginConfigResult>
 }
@@ -21,9 +22,4 @@ export interface ServiceHttpTestDriver {
 	fetch(input: Request | URL | string, init?: RequestInit): Promise<Response>
 }
 
-export interface ServiceCommandsTestDriver {
-	/** Executes the currently published command through the production command registry. */
-	execute(name: string, input: unknown, context?: CommandContext): Promise<unknown>
-	/** Returns the production registry's current immutable descriptor list. */
-	list(): readonly CommandDescriptor[]
-}
+export type ServiceCommandsTestDriver = Pick<Commands, 'execute' | 'snapshot'>

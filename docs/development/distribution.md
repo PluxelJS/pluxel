@@ -9,7 +9,7 @@ description: 创建、检查并签名验证 standalone 或 modules Node 应用�
 
 ## 快速使用：创建与校验清单
 
-当生产目录（如 `dist/`）构建完成后，执行以下指令生成并核对清单：
+`pluxelApplication()` 会在 `vp pack` 收尾阶段（包含 `pack.copy` 之后）自动生成 `pluxel-distribution.json`。若在打包后又向 `dist/` 写入额外静态资产或发布标记，可重新执行以下指令刷新并核对清单：
 
 ```sh
 # 1. 为产物目录生成确定性文件清单（pluxel-distribution.json）
@@ -20,30 +20,33 @@ vp exec pluxel distribution inspect ./dist
 ```
 
 - `create`：扫描目录下的所有静态文件、服务端代码模块与静态资源，计算 SHA-256 哈希值与文件尺寸并写入清单。
-- `inspect`：比对文件与清单的一致性，返回 `INTACT` 表示目录完整无误。
+- `inspect`：比对文件与清单的一致性，返回 `intact` 表示目录完整无误。
 
 ## 自管数据库与原生依赖打包
 
 在生产构建中（`standalone` 模式），若使用了非托管的嵌入式数据库（如 `@libsql/client`）或包含平台原生 C++ Addons 的依赖，需在构建配置中显式声明：
 
 ```ts no-twoslash
-import { defineConfig } from 'vite-plus/pack'
-import { pluxel } from '@pluxel/rolldown'
+import { pluxelApplication } from '@pluxel/rolldown/config'
+import { defineConfig } from 'vite-plus'
 
 export default defineConfig({
-	entry: './src/app.ts',
-	plugins: [
-		pluxel({
-			variant: 'headless',
-			residualDependencies: {
-				packages: ['@libsql/client'],
-			},
-		}),
-	],
+	pack: {
+		entry: './src/app.ts',
+		plugins: [
+			pluxelApplication({
+				delivery: 'standalone',
+				variant: 'headless',
+				residualDependencies: {
+					packages: ['@libsql/client'],
+				},
+			}),
+		],
+	},
 })
 ```
 
-托管数据库的 standalone 构建按应用导入的驱动子入口追踪依赖。`postgres(pglite())` 带入 PGlite 及其 WASM，`postgres(nodePostgres())` 带入 `pg`，`sqlite(libsql(...))` 带入构建平台的原生 `libsql` 模块。导入多个驱动并在运行时选择时，交付目录会包含这些驱动。[Host 的驱动选择](../host/configuration.md#数据库服务后端选择)
+托管数据库的 standalone 构建按应用导入的驱动子入口追踪依赖。`pg(pglite())` 带入 PGlite 及其 WASM，`pg(nodePostgres())` 带入 `pg`，`sqlite(libsql(...))` 带入构建平台的原生 `libsql` 模块。导入多个驱动并在运行时选择时，交付目录会包含这些驱动。[Host 的驱动选择](../host/configuration.md#数据库服务后端选择)
 
 ## CLI 工具核心命令
 
@@ -66,7 +69,7 @@ vp exec pluxel distribution verify ./dist \
 ```
 
 - `--key`：传入受信任的发布公钥文件路径（支持多次传入多个备用公钥）。
-- 校验通过后，返回 `VERIFIED` 状态并生成结构化验证报告。
+- 校验通过后，返回 `verified` 状态并生成结构化验证报告。
 
 ### 发布标记与批次追踪（Mark / Correlate）
 

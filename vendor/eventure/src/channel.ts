@@ -1,21 +1,33 @@
 import { ChannelListenerScope, type EvtChannelPosition, type EvtChannelScope } from './channelScope'
 import {
 	copyWithoutIndex,
-	createWrapHelper,
 	insertListenerCopy,
+	createWrapHelper,
+	resolveEventureOptions,
+	EMPTY_LISTENERS,
 	ORIGFUNC,
 	onSyncError,
 } from './core/listener'
 import {
 	encodeListenerPosition,
+	subscriptionSignal,
 	normalizeMaxListeners,
 	noopSubscription,
 	POS_BACK,
 	POS_FRONT,
 	type PositionKind,
-	resolveInsertIndex,
-	Subscription,
+	resolveListenerPosition,
+	type Subscription,
+	type Subscriptions,
+	createSubscription,
+	locateSubscription,
+	insertSubscription,
+	withoutSubscription,
+	registrationAt,
+	endSubscription,
+	endSubscriptions,
 } from './core/registration'
+import { runChain, type ChainResult } from './ext/chain'
 import { emitAllFromListeners, emitSettledFromListeners } from './ext/emitShared'
 import {
 	type FireAsyncRecord,
@@ -23,19 +35,17 @@ import {
 	fireAsyncFromListeners,
 	fireFromListeners,
 } from './ext/fireShared'
-import { createLimitedListener, type GuardPredicate, normalizeTimes } from './ext/limitSingle'
 import {
-	type CancellablePromise,
-	type WaitForSingleOptions,
-	waitForSingle,
-} from './ext/waitForSingle'
-import {
-	type SplitWaterfall as CoreSplitWaterfall,
-	runWaterfall,
-	type WFResult,
-} from './ext/waterfallShared'
-import { defaultLogger, type Logger } from './logger'
+	assertGuardPredicate,
+	createLimitedListener,
+	type GuardPredicate,
+	normalizeTimes,
+} from './ext/limitSingle'
+import { waitForSingle, type WaitForOptions, type WaitForPromise } from './ext/waitForSingle'
+import { runWaterfall, type WaterfallArgs, type WaterfallResult } from './ext/waterfallShared'
+import type { Logger } from './logger'
 import type {
+	Awaitable,
 	ErrorPolicy,
 	EventArgs,
 	EventDescriptor,
@@ -47,24 +57,11 @@ import type {
 	Unsubscribe,
 } from './types'
 
-export type EvtChannelOptions<D extends EventDescriptor> = Omit<
-	EventureOptions<Record<string | symbol, D>>,
-	'preallocateEvents'
->
-
-export type EvtChannelFireSyncResult<D extends EventDescriptor> = FireSyncRecord<D>
-export type EvtChannelFireAsyncResult<D extends EventDescriptor> = FireAsyncRecord<D>
-export type EvtChannelSplit<D extends EventDescriptor> = CoreSplitWaterfall<D>
-export type EvtChannelWFResult<D extends EventDescriptor> =
-	EvtChannelSplit<D> extends never ? WFResult<never> : WFResult<EvtChannelSplit<D>['ret']>
-export type EvtChannelWaitForOptions<D extends EventDescriptor> = WaitForSingleOptions<D>
-export type EvtChannelWaitForPromise<D extends EventDescriptor> = CancellablePromise<EventArgs<D>>
-
 export type { EvtChannelPosition, EvtChannelScope } from './channelScope'
 
 export class EvtChannel<D extends EventDescriptor = EventDescriptor> {
-	protected _listeners: EventListener<D>[] = []
-	private subscriptions: Subscription[] = []
+	#listeners: readonly EventListener<D>[] = EMPTY_LISTENERS
+	#subscriptions?: Subscriptions
 
 	protected _maxListeners = 10
 	get maxListeners(): number {
@@ -79,18 +76,11 @@ export class EvtChannel<D extends EventDescriptor = EventDescriptor> {
 
 	protected _wrap: <T extends (...args: any[]) => any>(listener: T) => T
 
-	constructor(options?: EvtChannelOptions<D>) {
-		this._logger = options?.logger ?? defaultLogger
-		const captureRejections = options?.captureRejections ?? true
-		const captureReturnedPromises = options?.captureReturnedPromises ?? false
-		this._errorPolicy = options?.errorPolicy ?? 'log'
-
-		this._wrap = createWrapHelper({
-			logger: this._logger,
-			captureRejections,
-			captureReturnedPromises,
-			errorPolicy: this._errorPolicy,
-		})
+	constructor(options?: EventureOptions) {
+		const resolved = resolveEventureOptions(options)
+		this._logger = resolved.logger
+		this._errorPolicy = resolved.errorPolicy
+		this._wrap = createWrapHelper(resolved)
 	}
 
 	protected _onSyncError(err: unknown): void {
@@ -104,9 +94,9 @@ export class EvtChannel<D extends EventDescriptor = EventDescriptor> {
 		signal?: AbortSignal,
 	): Unsubscribe {
 		if (posKind === POS_BACK) return this._append(fn, signal)
-		if (signal?.aborted) return noopSubscription
-		const count = this._listeners.length
-		const position = posKind === POS_FRONT ? 0 : resolveInsertIndex(count, posValue, { count })
+		if (signal?.aborted === true) return noopSubscription
+		const count = this.#listeners.length
+		const position = posKind === POS_FRONT ? 0 : resolveListenerPosition(posValue, { count })
 		return this.registerListener(fn, position, signal)
 	}
 
@@ -119,16 +109,13 @@ export class EvtChannel<D extends EventDescriptor = EventDescriptor> {
 		position: number | undefined,
 		signal?: AbortSignal,
 	): Unsubscribe {
-		if (signal?.aborted) return noopSubscription
-		const count = this._listeners.length
+		if (signal?.aborted === true) return noopSubscription
+		const count = this.#listeners.length
 		const index = position === undefined ? count : Math.min(position, count)
-		const subscription = new Subscription((registration) => {
-			const currentIndex = this.subscriptions.indexOf(registration)
-			if (currentIndex >= 0) this.removeListener(currentIndex)
-		}, signal)
-		this.subscriptions.splice(index, 0, subscription)
-		const next = insertListenerCopy(this._listeners, index, fn)
-		this._listeners = next
+		const subscription = createSubscription(this.removeSubscription, undefined, signal)
+		const next = insertListenerCopy(this.#listeners, index, fn)
+		this.#subscriptions = insertSubscription(this.#subscriptions, index, subscription)
+		this.#listeners = next
 
 		const maxListeners = this._maxListeners
 		if (maxListeners !== 0 && next.length > maxListeners) {
@@ -137,12 +124,12 @@ export class EvtChannel<D extends EventDescriptor = EventDescriptor> {
 					`MaxListenersExceededWarning(remind memory leak): channel has ${next.length} listeners that exceed ${this._maxListeners}`,
 				)
 			} catch (error) {
-				subscription.unsubscribe()
+				subscription()
 				throw error
 			}
 		}
 
-		return subscription.unsubscribe
+		return subscription
 	}
 
 	protected _add(
@@ -163,17 +150,18 @@ export class EvtChannel<D extends EventDescriptor = EventDescriptor> {
 		}
 
 		// A warning can emit before the registration method hands back its unsubscribe handle.
-		let unsubscribe: Unsubscribe = () => {
+		let unsubscribe = () => {
 			this._offRegistered(fn)
 		}
 		const fn = createLimitedListener(wrapped, times, predicate, () => unsubscribe())
 		Object.defineProperty(fn, ORIGFUNC, { value: listener, writable: false })
-		unsubscribe = this._insert(fn, posKind, posValue, signal)
-		return unsubscribe
+		const subscription = this._insert(fn, posKind, posValue, signal)
+		unsubscribe = subscription
+		return subscription
 	}
 
 	public on(listener: EventListener<D>, options?: SubscriptionOptions): Unsubscribe {
-		return this._append(this._wrap(listener), options?.signal)
+		return this._append(this._wrap(listener), subscriptionSignal(options))
 	}
 
 	public off(listener: EventListener<D>): boolean {
@@ -185,125 +173,96 @@ export class EvtChannel<D extends EventDescriptor = EventDescriptor> {
 	}
 
 	protected _offBy(listener: EventListener<D>, exact: boolean): boolean {
-		const prev = this._listeners
+		const prev = this.#listeners
 		for (let i = 0; i < prev.length; i++) {
 			const fn = prev[i] as any
 			if (fn === listener || (!exact && fn[ORIGFUNC] === listener)) {
-				this.removeListener(i)
+				const removed = registrationAt(this.#subscriptions!, i)
+				this.detachListener(i)
+				endSubscription(removed)
 				return true
 			}
 		}
 		return false
 	}
 
-	private removeListener(index: number): void {
-		this._listeners = copyWithoutIndex(this._listeners, index)
-		this.subscriptions.splice(index, 1)[0]?.end()
+	private readonly removeSubscription = (_key: undefined, subscription: Subscription): void => {
+		const index = locateSubscription(this.#subscriptions, subscription)
+		if (index >= 0) this.detachListener(index)
+	}
+
+	private detachListener(index: number): void {
+		const handles = this.#subscriptions!
+		this.#listeners =
+			this.#listeners.length === 1 ? EMPTY_LISTENERS : copyWithoutIndex(this.#listeners, index)
+		this.#subscriptions = withoutSubscription(handles, index)
 	}
 
 	public clear(): void {
-		const subscriptions = this.subscriptions
-		this._listeners = []
-		this.subscriptions = []
-		for (const subscription of subscriptions) subscription.end()
+		const previous = this.#subscriptions
+		this.#listeners = EMPTY_LISTENERS
+		this.#subscriptions = undefined
+		if (previous) endSubscriptions(previous)
 	}
 
 	public emit(...args: EventArgs<D>): number {
-		const fns = this._listeners
-		if (fns.length === 0) return 0
-		const len = fns.length
-		switch (args.length) {
-			case 0:
-				for (let i = 0; i < len; i++) {
-					try {
-						;(fns[i] as any)()
-					} catch (err) {
-						this._onSyncError(err)
-					}
-				}
-				break
-			case 1: {
-				const arg0 = args[0]!
-				for (let i = 0; i < len; i++) {
-					try {
-						;(fns[i] as any)(arg0)
-					} catch (err) {
-						this._onSyncError(err)
-					}
-				}
-				break
+		const listeners: readonly ((...payload: any[]) => unknown)[] = this.#listeners
+		const count = listeners.length
+		if (count === 0) return 0
+		if (count === 1) {
+			const listener = listeners[0]!
+			try {
+				if (args.length === 1) listener(args[0])
+				else listener(...args)
+			} catch (err) {
+				this._onSyncError(err)
 			}
-			case 2: {
-				const arg0 = args[0]!
-				const arg1 = args[1]!
-				for (let i = 0; i < len; i++) {
-					try {
-						;(fns[i] as any)(arg0, arg1)
-					} catch (err) {
-						this._onSyncError(err)
-					}
-				}
-				break
-			}
-			case 3: {
-				const arg0 = args[0]!
-				const arg1 = args[1]!
-				const arg2 = args[2]!
-				for (let i = 0; i < len; i++) {
-					try {
-						;(fns[i] as any)(arg0, arg1, arg2)
-					} catch (err) {
-						this._onSyncError(err)
-					}
-				}
-				break
-			}
-			case 4: {
-				const arg0 = args[0]!
-				const arg1 = args[1]!
-				const arg2 = args[2]!
-				const arg3 = args[3]!
-				for (let i = 0; i < len; i++) {
-					try {
-						;(fns[i] as any)(arg0, arg1, arg2, arg3)
-					} catch (err) {
-						this._onSyncError(err)
-					}
-				}
-				break
-			}
-			default:
-				for (let i = 0; i < len; i++) {
-					try {
-						;(fns[i] as any)(...args)
-					} catch (err) {
-						this._onSyncError(err)
-					}
-				}
+			return 1
 		}
-		return len
+
+		// Advance before invoking so a handled error resumes at the next listener in this snapshot.
+		let nextIndex = 0
+		do {
+			try {
+				if (args.length === 1) {
+					const arg = args[0]
+					while (nextIndex < count) {
+						const listener = listeners[nextIndex++]!
+						listener(arg)
+					}
+				} else {
+					while (nextIndex < count) {
+						const listener = listeners[nextIndex++]!
+						listener(...args)
+					}
+				}
+			} catch (err) {
+				this._onSyncError(err)
+			}
+		} while (nextIndex < count)
+		return count
 	}
 
 	public emitAll(...args: EventArgs<D>): Promise<Awaited<EventResult<D>>[]> {
-		return emitAllFromListeners(this._listeners, args)
+		return emitAllFromListeners(this.#listeners, args)
 	}
 
 	public emitSettled(
 		...args: EventArgs<D>
 	): Promise<EmitSettledRecord<EventListener<D>, Awaited<EventResult<D>>>[]> {
-		return emitSettledFromListeners(this._listeners, args)
+		return emitSettledFromListeners(this.#listeners, args)
 	}
 
 	public count(): number {
-		return this._listeners.length
+		return this.#listeners.length
 	}
 
 	public listeners(): EventListener<D>[] {
-		return this._listeners.slice()
+		return this.#listeners.slice()
 	}
 
 	public once(listener: EventListener<D>, options?: SubscriptionOptions): Unsubscribe {
-		return this._add(listener, 1, POS_BACK, 0, undefined, options?.signal)
+		return this._add(listener, 1, POS_BACK, 0, undefined, subscriptionSignal(options))
 	}
 
 	public many(
@@ -312,7 +271,7 @@ export class EvtChannel<D extends EventDescriptor = EventDescriptor> {
 		options?: SubscriptionOptions,
 	): Unsubscribe {
 		normalizeTimes(times)
-		return this._add(listener, times, POS_BACK, 0, undefined, options?.signal)
+		return this._add(listener, times, POS_BACK, 0, undefined, subscriptionSignal(options))
 	}
 
 	protected _scope(
@@ -328,10 +287,11 @@ export class EvtChannel<D extends EventDescriptor = EventDescriptor> {
 			scopePredicate?: GuardPredicate<D>,
 			signal?: AbortSignal,
 		) => this._add(listener, times, scopePosKind, scopePosValue, scopePredicate, signal)
-		return new ChannelListenerScope(add, posKind, posValue, predicate) as EvtChannelScope<D>
+		return new ChannelListenerScope(add, posKind, posValue, predicate)
 	}
 
 	public when(predicate: GuardPredicate<D>): EvtChannelScope<D> {
+		assertGuardPredicate(predicate)
 		return this._scope(POS_BACK, 0, predicate)
 	}
 
@@ -340,62 +300,25 @@ export class EvtChannel<D extends EventDescriptor = EventDescriptor> {
 		return this._scope(encodedKind, encodedValue)
 	}
 
-	public waitFor(options?: EvtChannelWaitForOptions<D>): EvtChannelWaitForPromise<D> {
-		const register = (listener: EventListener<D>) => this._append(listener)
-		return waitForSingle(this._wrap, register, options, 'channel')
+	public waitFor(options?: WaitForOptions<D>): WaitForPromise<D> {
+		const register = (listener: EventListener<D>, signal?: AbortSignal) =>
+			this._append(listener, signal)
+		return waitForSingle(register, options, 'channel')
 	}
 
-	public fire(...args: EventArgs<D>): Generator<EvtChannelFireSyncResult<D>>
-	public fire(...args: EventArgs<D>): Generator<EvtChannelFireSyncResult<D>> {
-		return fireFromListeners(this._listeners, args)
+	public chain(...args: EventArgs<D>): Awaitable<ChainResult<D>> {
+		return runChain<D>(this.#listeners, args)
 	}
 
-	public fireFrom(
-		listeners: EventListener<D>[],
-		...args: EventArgs<D>
-	): Generator<EvtChannelFireSyncResult<D>> {
-		return fireFromListeners(listeners, args)
+	public fire(...args: EventArgs<D>): Generator<FireSyncRecord<D>> {
+		return fireFromListeners(this.#listeners, args)
 	}
 
-	public fireAsync(...args: EventArgs<D>): AsyncGenerator<EvtChannelFireAsyncResult<D>>
-	public fireAsync(...args: EventArgs<D>): AsyncGenerator<EvtChannelFireAsyncResult<D>> {
-		return fireAsyncFromListeners(this._listeners, args)
+	public fireAsync(...args: EventArgs<D>): AsyncGenerator<FireAsyncRecord<D>> {
+		return fireAsyncFromListeners(this.#listeners, args)
 	}
 
-	public fireAsyncFrom(
-		listeners: EventListener<D>[],
-		...args: EventArgs<D>
-	): AsyncGenerator<EvtChannelFireAsyncResult<D>>
-	public fireAsyncFrom(
-		listeners: EventListener<D>[],
-		...args: EventArgs<D>
-	): AsyncGenerator<EvtChannelFireAsyncResult<D>> {
-		return fireAsyncFromListeners(listeners, args)
-	}
-
-	public waterfall(
-		...args: EvtChannelSplit<D> extends never
-			? never[]
-			: [...EvtChannelSplit<D>['args'], EvtChannelSplit<D>['next']]
-	): EvtChannelWFResult<D>
-	public waterfall(
-		...args: EvtChannelSplit<D> extends never ? never[] : EvtChannelSplit<D>['args']
-	): EvtChannelWFResult<D>
-	public waterfall(...args: any[]): EvtChannelWFResult<D> {
-		return runWaterfall(this._listeners, args) as any
-	}
-
-	public waterfallFrom(
-		listeners: EventListener<D>[],
-		...args: EvtChannelSplit<D> extends never ? never[] : EvtChannelSplit<D>['args']
-	): EvtChannelWFResult<D>
-	public waterfallFrom(
-		listeners: EventListener<D>[],
-		...args: EvtChannelSplit<D> extends never
-			? never[]
-			: [...EvtChannelSplit<D>['args'], EvtChannelSplit<D>['next']]
-	): EvtChannelWFResult<D>
-	public waterfallFrom(listeners: EventListener<D>[], ...args: any[]): EvtChannelWFResult<D> {
-		return runWaterfall(listeners, args) as any
+	public waterfall(...args: WaterfallArgs<D>): WaterfallResult<D> {
+		return runWaterfall<D>(this.#listeners, args)
 	}
 }

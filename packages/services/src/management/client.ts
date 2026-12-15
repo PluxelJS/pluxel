@@ -1,16 +1,18 @@
 export {
 	createRuntimeManagementClient,
 	type RuntimeLogClient,
+	type RuntimeLogFollowInput,
 	type RuntimeLogRangeQuery,
 	type RuntimeLogStreamsIndex,
 	type RuntimeManagementClient,
 } from './web/client'
 export {
-	type AdminAccessOverview,
+	type ManagementAccessOverview,
 	type SecurityAuditEvent,
 	type SecurityOverview,
 	type RuntimeSecurityClient,
 	type VaultAdminState,
+	type VaultScopeUsage,
 } from './web/security'
 export type {
 	LogFilter,
@@ -24,21 +26,13 @@ export type {
 	LogStreamMeta,
 	RuntimeLogError,
 	RuntimeLogLine,
-} from '@pluxel/core/logging/protocol'
+} from '@pluxel/core/logging'
 export * from './web/protocol'
 export { OutboundHttpRevisionConflictError } from './web/management-validation'
-export type {
-	PluginControlManifestIndex,
-	PluginControlManifestRequest,
-	PluginControlFileRequest,
-	PluginControlFileChunk,
-} from '@pluxel/host/internal/agent/runtime'
 export {
 	parseConfigFieldPathSegments,
-	parseConfigPresentationPlanV3,
+	parseConfigPresentationPlan,
 	parseRuntimeMeta,
 	parseRuntimePortableData,
 	RuntimeProtocolValidationError,
 } from './web/validation'
-
-export type { RuntimeUpdateSnapshot, RuntimeUpdateError } from '@pluxel/host/internal/protocol'

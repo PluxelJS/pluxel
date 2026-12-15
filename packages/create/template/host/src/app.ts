@@ -1,5 +1,5 @@
 import * as nativeFs from 'node:fs'
-import { defineHostApplication } from '@pluxel/host'
+import { plugin, defineHostApplication } from '@pluxel/host'
 import { resolveHostEnv } from '@pluxel/host/environment'
 import { servicesPreset } from '@pluxel/services/preset'
 import { listenElysia } from '@pluxel/services/elysia/node'
@@ -18,23 +18,22 @@ export default defineHostApplication(async (startup) => {
 	const dataRoot = resolve(startup.deployment?.root ?? startup.root, environment.dataRoot)
 	const { env } = startup
 	const prefix = resolve(dataRoot, 'fs')
-	await nativeFs.promises.mkdir(prefix, { recursive: true })
+	if (!startup.validateOnly) await nativeFs.promises.mkdir(prefix, { recursive: true })
 	return {
 		name: 'pluxel-example',
 		config: { mode: 'saved-first' },
 		policy: { mode: 'saved-first' },
 		plugins: [
-			{ plugin: AuditPlugin, autoStart: true },
-			{
-				plugin: TodoPlugin,
+			plugin(AuditPlugin, { autoStart: true }),
+			plugin(TodoPlugin, {
 				config: {
 					maxItems:
 						env.EXAMPLE_TODO_MAX_ITEMS === undefined ? 12 : Number(env.EXAMPLE_TODO_MAX_ITEMS),
 					seedTitle: 'Trace a Todo from React to a Plugin',
 				},
-			},
-			{ plugin: HttpPlugin, autoStart: true },
-			{ plugin: VaultAdminPlugin, autoStart: true },
+			}),
+			plugin(HttpPlugin, { autoStart: true }),
+			plugin(VaultAdminPlugin, { autoStart: true }),
 		],
 		sources: [
 			{
@@ -42,11 +41,15 @@ export default defineHostApplication(async (startup) => {
 				include: ['*.mjs'],
 			},
 		],
-		services: await servicesPreset(startup, {
-			product,
-			workbench:
-				(environment.workbench ?? startup.deployment?.variant !== 'headless') ? undefined : false,
-		}),
+		services: startup.validateOnly
+			? []
+			: await servicesPreset(startup, {
+					product,
+					workbench:
+						(environment.workbench ?? startup.deployment?.variant !== 'headless')
+							? undefined
+							: false,
+				}),
 		async launch({ host }) {
 			await listenElysia(host, {
 				hostname: environment.hostBind,
@@ -56,7 +59,7 @@ export default defineHostApplication(async (startup) => {
 			})
 		},
 		coreConfig: {
-			vault: { deployIdentity: startup.env.PLUXEL_VAULT_DEPLOY_IDENTITY },
+			vault: { backend: 'encrypted', deployIdentity: startup.env.PLUXEL_VAULT_DEPLOY_IDENTITY },
 			logtape: {},
 			zenfs: {
 				mounts: { '/': { backend: Passthrough, fs: nativeFs, prefix } },

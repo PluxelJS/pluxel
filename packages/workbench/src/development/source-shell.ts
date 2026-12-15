@@ -4,12 +4,14 @@ import type { Plugin } from 'vite'
 import type { HostVitePluginApi } from '@pluxel/host-vite'
 import { attachWorkbenchSourceShell } from '../shell/mount'
 
+export type WorkbenchSourceShellOptions = Readonly<{
+	/** File path relative to Vite root, or an absolute file path. */
+	entry: string
+}>
+
 /** Serve an explicit Workbench browser entry through the existing Vite server. React/CSS transforms stay application-owned. */
 export function workbenchSourceShell(
-	options: Readonly<{
-		/** File path relative to Vite root, or an absolute file path. Required; no workspace guessing. */
-		entry: string
-	}>,
+	options: WorkbenchSourceShellOptions,
 ): Plugin<HostVitePluginApi> {
 	if (!options || typeof options.entry !== 'string' || !options.entry.trim())
 		throw new TypeError('[workbench] source Shell entry must be a non-empty file path')

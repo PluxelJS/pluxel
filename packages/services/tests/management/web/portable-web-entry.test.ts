@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { parseRuntimeMeta, type RuntimeMeta } from '@pluxel/services/management/client'
+import {
+	parseRuntimeMeta,
+	RUNTIME_MANAGEMENT_PROTOCOL_MAJOR,
+	type RuntimeMeta,
+} from '@pluxel/services/management/client'
 
 describe('@pluxel/services/management/client framework boundary', () => {
 	it('loads without React, Mantine, fetch, or a transport constructor', async () => {
@@ -21,7 +25,7 @@ describe('@pluxel/services/management/client framework boundary', () => {
 			ready: true,
 			protocol: {
 				name: 'pluxel.management',
-				major: 17,
+				major: RUNTIME_MANAGEMENT_PROTOCOL_MAJOR,
 				capabilities: ['plugin-catalog'],
 			},
 			application: { product: null },
@@ -35,8 +39,11 @@ describe('@pluxel/services/management/client framework boundary', () => {
 		}
 		expect(parseRuntimeMeta(metadata)).toEqual(metadata)
 		expect(() =>
-			parseRuntimeMeta({ ...metadata, protocol: { ...metadata.protocol, major: 16 } }),
-		).toThrow('runtime metadata.protocol.major must be 17')
+			parseRuntimeMeta({
+				...metadata,
+				protocol: { ...metadata.protocol, major: RUNTIME_MANAGEMENT_PROTOCOL_MAJOR - 1 },
+			}),
+		).toThrow(`runtime metadata.protocol.major must be ${RUNTIME_MANAGEMENT_PROTOCOL_MAJOR}`)
 		expect(() =>
 			parseRuntimeMeta({ ...metadata, platform: { ...metadata.platform, mode: ['test'] } }),
 		).toThrow(/platform.mode/)
@@ -51,7 +58,7 @@ describe('@pluxel/services/management/client framework boundary', () => {
 			ready: true,
 			protocol: {
 				name: 'pluxel.management',
-				major: 17,
+				major: RUNTIME_MANAGEMENT_PROTOCOL_MAJOR,
 				capabilities: ['plugin-catalog'],
 			},
 			application: { product: null },

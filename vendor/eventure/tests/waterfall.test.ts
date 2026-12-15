@@ -1,5 +1,5 @@
 import { Eventure } from 'eventure'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, expectTypeOf, it } from 'vitest'
 
 import { silentLogger } from './testUtils'
 
@@ -34,6 +34,14 @@ describe('Eventure.waterfall (number pipeline)', () => {
 
 		expect(calls).toEqual(['first', 'second', 'inner'])
 		expect(res).toEqual({ ok: true, value: 9 }) // (5+1)*2-3 = 9
+	})
+
+	it('passes the current arguments over unmatched listeners and preserves onion returns', () => {
+		emitter.on('numEvent', (v, next) => next(v + 1) * 2)
+		emitter.when('numEvent', (v) => v < 0).once(() => -100)
+		emitter.on('numEvent', (v, next) => next(v * 3))
+		expect(emitter.waterfall('numEvent', 1, (v) => v + 1)).toEqual({ ok: true, value: 14 })
+		expect(emitter.waterfall('numEvent', -2, (v) => v)).toEqual({ ok: false, value: -200 })
 	})
 
 	it('runs inner only when there are no listeners', () => {
@@ -85,7 +93,7 @@ describe('Eventure.waterfall (void pipeline)', () => {
 			next(text + ':step2')
 		})
 
-		const res = emitter.waterfall('voidEvent', 'start')
+		const res = emitter.waterfall('voidEvent', 'start', () => {})
 		expect(calls).toEqual(['L1:start', 'L2:start:step1'])
 		expect(res).toEqual({ ok: true, value: undefined })
 	})
@@ -101,13 +109,13 @@ describe('Eventure.waterfall (void pipeline)', () => {
 			next(_text)
 		})
 
-		const res = emitter.waterfall('voidEvent', 'X')
+		const res = emitter.waterfall('voidEvent', 'X', () => {})
 		expect(calls).toEqual(['X'])
 		expect(res).toEqual({ ok: false, value: undefined })
 	})
 
 	it('returns ok=true when there are no listeners', () => {
-		const res = emitter.waterfall('voidEvent', 'nothing')
+		const res = emitter.waterfall('voidEvent', 'nothing', () => {})
 		expect(res).toEqual({ ok: true, value: undefined })
 	})
 })
@@ -133,4 +141,108 @@ describe('runWaterfall implementation details', () => {
 		})
 		expect(res).toEqual({ ok: true, value: 1 + 1 + 2 + 2 + 3 + 4 + 5 })
 	})
+})
+
+it('passes a function payload to the required terminal', () => {
+	type Calculate = (get: () => number, next: (get: () => number) => string | number) => number
+	const events = new Eventure<{ calculate: Calculate }>()
+	const get = () => 3
+	const result = events.waterfall('calculate', get, (read) => String(read()))
+	expectTypeOf(result.value).toEqualTypeOf<string | number>()
+	expect(result).toEqual({ ok: true, value: '3' })
+	events.on('calculate', (read) => read() + 2)
+	expect(events.waterfall('calculate', get, (read) => String(read()))).toEqual({
+		ok: false,
+		value: 5,
+	})
+})
+
+it('requires a terminal before invoking middleware', () => {
+	const events = new Eventure<NumberPipelineEvents>()
+	let calls = 0
+	events.on('numEvent', () => ++calls)
+	// @ts-expect-error A 0.6 waterfall always takes a terminal callback.
+	expect(() => events.waterfall('numEvent', 1)).toThrow(TypeError)
+	expect(calls).toBe(0)
+})
+
+it('propagates original captured failures through next and preserves returned errors as values', async () => {
+	type Value = Error | Promise<Error>
+	type Pipeline = { run: (next: () => Value) => Value }
+	const events = new Eventure<Pipeline>({ captureRejections: 'all', errorPolicy: 'silent' })
+	const reason = new Error('listener failed')
+	const end = () => new Error('terminal value')
+	events.on('run', (next) => next())
+	events.once('run', () => {
+		throw reason
+	})
+	events.once('run', async () => {
+		throw reason
+	})
+	events.once('run', () => reason)
+	events.once('run', async () => reason)
+	expect(() => events.waterfall('run', end)).toThrow(reason)
+	await expect(events.waterfall('run', end).value).rejects.toBe(reason)
+	expect(events.waterfall('run', end).value).toBe(reason)
+	await expect(events.waterfall('run', end).value).resolves.toBe(reason)
+})
+
+it('rejects a second next before running the terminal again', () => {
+	const events = new Eventure<NumberPipelineEvents>()
+	let calls = 0
+	events.on('numEvent', (n, next) => {
+		next(n)
+		return next(n)
+	})
+	expect(() => events.waterfall('numEvent', 1, () => ++calls)).toThrow(/next\(\)/)
+	expect(calls).toBe(1)
+})
+
+it('expires next before an async listener can resume dispatch', async () => {
+	type Events = { run: (next: () => number) => Promise<number> }
+	const events = new Eventure<Events>({ errorPolicy: 'silent' })
+	let calls = 0
+	events.on('run', async (next) => {
+		await Promise.resolve()
+		return next()
+	})
+	const result = events.waterfall('run', () => ++calls)
+	expect(result.ok).toBe(false)
+	await expect(result.value).rejects.toThrow(/next\(\)/)
+	expect(calls).toBe(0)
+})
+
+it('expires a saved next when a listener throws, even while its caller handles the failure', () => {
+	const events = new Eventure<NumberPipelineEvents>()
+	const failure = new Error('broken')
+	let saved!: (value: number) => number
+	let calls = 0
+	events.on('numEvent', (n, next) => {
+		expect(() => next(n)).toThrow(failure)
+		expect(() => saved(n)).toThrow(/next\(\)/)
+		return n
+	})
+	events.on('numEvent', (_n, next) => {
+		saved = next
+		throw failure
+	})
+	expect(events.waterfall('numEvent', 1, () => ++calls)).toEqual({ ok: false, value: 1 })
+	expect(calls).toBe(0)
+})
+
+it('reads a listener result’s then method only once', async () => {
+	let reads = 0
+	const promise = Promise.resolve(7)
+	const thenable: PromiseLike<number> = {
+		get then() {
+			if (++reads > 1) throw new Error('then read twice')
+			return promise.then.bind(promise)
+		},
+	}
+	type Events = { run: (next: () => PromiseLike<number>) => PromiseLike<number> }
+	const events = new Eventure<Events>({ captureRejections: 'none' })
+	events.on('run', () => thenable)
+	const result = events.waterfall('run', () => Promise.resolve(0))
+	expect(await result.value).toBe(7)
+	expect(reads).toBe(1)
 })

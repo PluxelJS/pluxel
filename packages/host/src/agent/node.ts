@@ -3,8 +3,9 @@ import { SourceMap, type SourceMapPayload } from 'node:module'
 import { compileFunction } from 'node:vm'
 import type { RootContext } from '@pluxel/core'
 import * as sharedBetterResult from '@pluxel/core/better-result'
-import * as sharedControl from '../control-reference'
+import * as sharedControl from '@pluxel/core/internal/control-reference'
 import * as sharedHost from '../agent-host'
+import { prepareHostControls } from '../install'
 import { executeHostScript } from './execute'
 import { ScriptExecutor } from './runtime'
 import { ScriptExecutionError, type ScriptArtifact } from './protocol'
@@ -43,6 +44,8 @@ export function createNodeScriptOwner(
 				)
 			run.signal.throwIfAborted()
 			run.hostEpoch(hostEpoch)
+			// Uploaded code may carry plugin descriptors and synchronous service references.
+			await prepareHostControls(ctx, run.signal)
 			const artifact = input.code
 			const filename = `pluxel-script-${artifact.sourceHash}.js`
 			const sourceMap = readSourceMap(artifact)

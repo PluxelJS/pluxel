@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { createHost, type HostService } from '@pluxel/host'
-import { createPluginSemanticsPlugin, pluginArtifactBuildPlugin } from '@pluxel/rolldown/plugins'
+import { pluxelVite } from '@pluxel/rolldown/vite'
 import { sqlite } from '@pluxel/services/sqlite'
 import { d1 } from '@pluxel/services/sqlite/d1'
 import { migrateD1 } from '@pluxel/services/sqlite/d1/migrate'
@@ -9,7 +9,7 @@ import { libsql } from '@pluxel/services/sqlite/libsql'
 import { createTestHost } from '@pluxel/test'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { Miniflare } from 'miniflare'
-import { build, type Plugin } from 'vite'
+import { build } from 'vite'
 import { expect, expectTypeOf, it } from 'vitest'
 
 const first = [
@@ -38,7 +38,7 @@ it('rejects configuring both libSQL and D1 for the Sqlite service', async () => 
 	await expect(
 		createHost({ services: [sqlite(libsql({ directory: '.' })), sqlite(d1({}))] }),
 	).rejects.toMatchObject({
-		code: 'DUPLICATE_SERVICE',
+		code: 'duplicate_service',
 	})
 })
 
@@ -80,12 +80,8 @@ it('uses the same SQLite plugin with a local file and a deployed D1 binding acro
 		configFile: false,
 		root,
 		logLevel: 'silent',
-		oxc: { decorator: { legacy: true } },
 		resolve: { conditions: ['@pluxel/source', 'workerd', 'worker', 'browser', 'production'] },
-		plugins: [
-			createPluginSemanticsPlugin({ root }).plugin as unknown as Plugin,
-			pluginArtifactBuildPlugin({ root }) as unknown as Plugin,
-		],
+		plugins: [pluxelVite({ target: 'cloudflare', database: true })],
 		build: {
 			write: false,
 			target: 'esnext',

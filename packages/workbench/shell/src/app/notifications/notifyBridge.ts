@@ -2,11 +2,17 @@ import { createElement } from 'react'
 import { NotificationMessage } from './NotificationMessage'
 import { type NotificationData, notifications } from '@mantine/notifications'
 
+export type NotificationAction = {
+	label: string
+	href: string
+}
+
 type NotificationCenterPush = (input: {
 	id?: string
 	title?: string
 	message?: string
 	color?: string
+	action?: NotificationAction
 }) => void
 
 let pushToCenter: NotificationCenterPush | null = null
@@ -29,8 +35,10 @@ function getText(value: NotificationData['message']) {
 	return ''
 }
 
-export function notifyAndRecord(payload: NotificationData & { diagnosticText?: string }) {
-	const { diagnosticText, ...notification } = payload
+export function notifyAndRecord(
+	payload: NotificationData & { diagnosticText?: string; action?: NotificationAction },
+) {
+	const { diagnosticText, action, ...notification } = payload
 	const message = getText(payload.message)
 	const title = typeof payload.title === 'string' ? payload.title : ''
 	const copyText = [title, message, diagnosticText].filter(Boolean).join('\n\n')
@@ -54,6 +62,7 @@ export function notifyAndRecord(payload: NotificationData & { diagnosticText?: s
 		title: typeof payload.title === 'string' ? payload.title : undefined,
 		message: getText(payload.message),
 		color: typeof payload.color === 'string' ? payload.color : undefined,
+		...(action ? { action: { label: action.label, href: action.href } } : {}),
 	})
 
 	return displayedId

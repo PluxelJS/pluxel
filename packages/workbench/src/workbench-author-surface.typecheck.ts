@@ -17,6 +17,9 @@ type ContentAction = import('@pluxel/workbench').WorkbenchContentAction
 type ContentData = import('@pluxel/workbench').WorkbenchContentData<never>
 type Definition = import('@pluxel/workbench').WorkbenchDefinition<{}>
 
+// @ts-expect-error State transport is internal to the entry lease.
+type StateTransport = import('@pluxel/workbench/client').WorkbenchOpenedLocalView['state']
+
 // @ts-expect-error Implementation-level definition types are inferred by workbench.define().
 type AnyDefinition = import('@pluxel/workbench').AnyWorkbenchDefinition
 // @ts-expect-error PluginWorkbench is a Context service contract, not an author helper.
@@ -71,6 +74,7 @@ void (null as unknown as ContentSchema)
 void (null as unknown as ContentSlot)
 void (null as unknown as ContentSlotMap)
 void (null as unknown as Definition)
+void (null as unknown as StateTransport)
 void (null as unknown as Entry)
 void (null as unknown as EntryMap)
 void (null as unknown as Content)

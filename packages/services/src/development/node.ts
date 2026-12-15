@@ -1,70 +1,61 @@
 import { readLoadedNodeArtifacts } from '../node/packaged-artifacts'
-import type { Context } from '@pluxel/core'
-import { NodeModuleHost } from '../node/token'
+import { resolveNodeModuleHost } from '@pluxel/services/internal'
 import type { Plugin } from 'vite'
 import type { HostVitePluginApi, HostViteCandidate } from '@pluxel/host-vite'
-import { NodeArtifactCompiler, type NodeArtifactCompilerOptions } from './node-compiler'
+import { attachNodeSourceCompiler } from './node-compiler'
 
-export { NodeArtifactCompiler, type NodeArtifactCompilerOptions } from './node-compiler'
+export {
+	NodeArtifactCompiler,
+	attachNodeArtifactCompiler,
+	type NodeArtifactCandidate,
+	type NodeArtifactCompilerAttachment,
+	type NodeArtifactCompilerOptions,
+} from './node-compiler'
 
-/** Attaches one shared source compiler to an installed NodeModules backend. The caller owns disposal. */
-export function attachNodeArtifactCompiler(
-	ctx: Context,
-	options: NodeArtifactCompilerOptions = {},
-): Readonly<{ dispose(): Promise<void> }> {
-	if (ctx !== ctx.root) throw new TypeError('Node artifact host requires a root Context')
-	const backend = ctx.root.service(NodeModuleHost)
-	if (backend.hasArtifactConfiguration)
-		throw new TypeError('Node source compilation conflicts with explicit artifact configuration')
-	const compiler = new NodeArtifactCompiler(ctx, options)
-	const detach = backend.attachSourceBinder((declaration, onUpdate, onError) =>
-		compiler.watchNodeModule(declaration, onUpdate, onError),
-	)
-	let closeTask: Promise<void> | undefined
-	return Object.freeze({
-		dispose: () => {
-			if (!closeTask) {
-				detach()
-				closeTask = compiler.dispose()
-			}
-			return closeTask
-		},
-	})
-}
+export type NodeArtifactsOptions = Readonly<{ cacheDir?: string }>
 
-/** Explicit Node artifact development support for hosts assembled by host(). */
-export function nodeArtifacts(
-	options: Readonly<{ cacheDir?: string }> = {},
-): Plugin<HostVitePluginApi> {
+/** Explicit Node artifact development support for hosts assembled by hostVite(). */
+export function nodeArtifacts(options: NodeArtifactsOptions = {}): Plugin<HostVitePluginApi> {
 	return {
 		name: 'pluxel:node-artifacts',
 		apply: 'serve',
 		api: {
 			pluxelHost: {
 				async attach(input) {
-					const backend = input.host.ctx.service(NodeModuleHost)
+					const backend = resolveNodeModuleHost(input.host.ctx)
 					if (backend.hasArtifactConfiguration) return undefined
 					const { host, server, catalog } = input
-					const compiler = attachNodeArtifactCompiler(host.ctx, { ...options, viteServer: server })
+					backend.installLoadedArtifacts(await readLoadedNodeArtifacts(catalog.plugins))
+					const watched = new Set<string>()
+					const { compiler, dispose } = attachNodeSourceCompiler(
+						host.ctx,
+						{ ...options, root: server.config.root, watch: false },
+						(paths) => {
+							const fresh = paths.filter((path) => !watched.has(path))
+							if (fresh.length === 0) return
+							for (const path of fresh) watched.add(path)
+							server.watcher.add(fresh)
+						},
+					)
 					const prepareCandidate = async (
 						candidate: typeof catalog,
 					): Promise<HostViteCandidate> => {
 						const artifacts = await readLoadedNodeArtifacts(candidate.plugins)
+						const sources = await compiler.prepareCandidate()
 						return {
 							commit() {
 								backend.installLoadedArtifacts(artifacts)
+								sources.commit()
 							},
-							rollback() {},
+							afterCommit: sources.afterCommit,
+							rollback: sources.rollback,
 						}
 					}
-					try {
-						const initial = await prepareCandidate(catalog)
-						initial.commit()
-					} catch (error) {
-						await compiler.dispose()
-						throw error
+					return {
+						prepareCandidate,
+						dispose,
+						tracks: (file: string) => compiler.tracks(file),
 					}
-					return { prepareCandidate, dispose: compiler.dispose }
 				},
 			},
 		},

@@ -3,11 +3,11 @@ import {
 	parsePluginNodeReference,
 	pluginNodeAddressEqual,
 } from '@pluxel/core'
+import type { WorkbenchEntryLink } from '@pluxel/workbench'
 import {
 	readWorkbenchShortcuts,
 	readWorkbenchEntryLink,
 	type WorkbenchLayoutEntry,
-	type WorkbenchEntryLink,
 } from '@pluxel/workbench/client'
 import {
 	panelIdentity,
@@ -36,6 +36,7 @@ import { createAppRouter, readWorkbenchUiBasePath } from '../router'
 import { WorkbenchDocumentRoot, type WorkbenchDocumentState } from './document'
 import { PluginTool } from './PluginTools'
 import { PluginNavigation } from './PluginNavigation'
+import { ConsoleLogsTool } from './ConsoleLogsTool'
 import { notifyAndRecord } from '../notifications/notifyBridge'
 import { WorkspaceSnapshotStorage, WorkspaceRestoreError, workspaceStorageKey } from './snapshot'
 import { sidebarShortcutId } from '../../workbench/entry-link'
@@ -57,12 +58,19 @@ export const pluginInspectorTab = {
 	name: '插件面板',
 	component: 'pluxel.inspector',
 }
+export const consoleLogsTab = {
+	...navigationTab,
+	id: 'console-logs',
+	name: '实时日志',
+	component: 'pluxel.console-logs',
+}
 
 /** Documents stay in the center; auxiliary tools belong to their declared region. */
 function allowWorkspaceDrop(tabs: readonly TabNode[], target: Node, location: DockLocation) {
 	const regions: Record<string, string> = {
 		navigation: 'border_left',
 		'plugin-inspector': 'border_right',
+		'console-logs': 'border_bottom',
 	}
 	return tabs.every((tab) => {
 		const panel = readPanelIdentity(tab.toJson())
@@ -83,6 +91,7 @@ function validPanelLayout(model: Model) {
 		for (const [side, id] of [
 			['left', 'navigation'],
 			['right', 'plugin-inspector'],
+			['bottom', 'console-logs'],
 		] as const) {
 			const border = model.getNodeById(`border_${side}`)
 			if (!(border instanceof BorderNode) || border.getChildren()[0]?.getId() !== id) return false
@@ -143,7 +152,11 @@ function validPanelLayout(model: Model) {
 					selected !== undefined &&
 					!ids.has(selected) &&
 					selected !==
-						(side === 'left' ? 'navigation' : side === 'right' ? 'plugin-inspector' : undefined)
+						(side === 'left'
+							? 'navigation'
+							: side === 'right'
+								? 'plugin-inspector'
+								: 'console-logs')
 				)
 					return false
 			}
@@ -175,12 +188,20 @@ const panelLayoutPolicy = {
 		}
 	},
 	allowsDrop(_model: Model, _drag: Node, target: Node, _location: DockLocation, index?: number) {
-		return !(['border_left', 'border_right'].includes(target.getId()) && index === 0)
+		if (['border_left', 'border_right'].includes(target.getId()) && index === 0) return false
+		if (
+			target.getId() === 'border_bottom' &&
+			index === 0 &&
+			target instanceof BorderNode &&
+			target.getChildren()[0]?.getId() === 'console-logs'
+		)
+			return false
+		return true
 	},
 }
 
 export function defaultWorkspaceLayout(
-	compact = window.innerWidth <= 680,
+	_compact = window.innerWidth <= 680,
 	shortcuts: readonly WorkbenchEntryLink[] = [],
 ): IJsonModel {
 	return {
@@ -202,7 +223,7 @@ export function defaultWorkspaceLayout(
 				size: 340,
 				className: 'plx-navigation-border',
 				config: { navigationMode: 'icons', shortcuts },
-				selected: compact ? -1 : 0,
+				selected: -1,
 				enableDrop: true,
 				children: [{ ...navigationTab }],
 			},
@@ -218,11 +239,11 @@ export function defaultWorkspaceLayout(
 			{
 				type: 'border',
 				location: 'bottom',
-				show: false,
-				size: 240,
+				show: true,
+				size: 280,
 				selected: -1,
 				enableDrop: true,
-				children: [],
+				children: [{ ...consoleLogsTab }],
 			},
 		],
 		layout: {
@@ -293,6 +314,7 @@ export class WorkspaceSession {
 				tools: {
 					'pluxel.navigation': { render: () => <PluginNavigation /> },
 					'pluxel.inspector': { render: () => <PluginTool /> },
+					'pluxel.console-logs': { render: () => <ConsoleLogsTool /> },
 				},
 				onIssue: ({ code, error }) => {
 					this.report(new Error(`${code}: ${String(error)}`, { cause: error }))
@@ -389,12 +411,17 @@ export class WorkspaceSession {
 							const archives: Record<string, { tabs: IJsonTabNode[]; selected?: string }> = {
 								...config.panelArchives,
 							}
+							const previousSelectedId = border.getSelectedNode()?.getId()
+							const wasConsoleSelected = side === 'bottom' && previousSelectedId === 'console-logs'
 							const tabs = border
 								.getChildren()
 								.filter((node) => node instanceof TabNode && readPanelIdentity(node.toJson()))
 								.map((node) => (node as TabNode).toJson())
 							if (config.panelOwner)
-								archives[config.panelOwner] = { tabs, selected: border.getSelectedNode()?.getId() }
+								archives[config.panelOwner] = {
+									tabs,
+									selected: wasConsoleSelected ? undefined : previousSelectedId,
+								}
 							const restore = owner ? archives[owner] : undefined
 							if (owner) delete archives[owner]
 							for (const tab of tabs) {
@@ -413,15 +440,17 @@ export class WorkspaceSession {
 							}
 							const expanded = border.getSelected() >= 0
 							const updatedBorder = this.workbench.model.getNodeById(border.getId()) as BorderNode
-							const selectedId = restore
-								? restore.selected
-								: expanded
-									? side === 'right'
-										? 'plugin-inspector'
-										: side === 'left'
-											? 'navigation'
-											: undefined
-									: undefined
+							const selectedId = wasConsoleSelected
+								? 'console-logs'
+								: restore
+									? restore.selected
+									: expanded
+										? side === 'right'
+											? 'plugin-inspector'
+											: side === 'left'
+												? 'navigation'
+												: undefined
+										: undefined
 							this.check(
 								await this.workbench.dispatch(
 									Actions.updateNodeAttributes(updatedBorder.getId(), {
@@ -437,12 +466,26 @@ export class WorkspaceSession {
 								),
 							)
 						}
-						const show = this.panelAvailable(side)
 						const current = this.workbench.model.getNodeById(`border_${side}`) as BorderNode
-						if (current.isShowing() !== show)
+						if (
+							side === 'left' &&
+							this.activeWorkspace() !== 'plugins' &&
+							current.getSelected() === 0
+						) {
 							this.check(
 								await this.workbench.dispatch(
-									Actions.updateNodeAttributes(current.getId(), { show }),
+									Actions.updateNodeAttributes(current.getId(), {
+										selected: current.getChildren().length > 1 ? 1 : -1,
+									}),
+								),
+							)
+						}
+						const refreshed = this.workbench.model.getNodeById(`border_${side}`) as BorderNode
+						const show = this.panelAvailable(side)
+						if (refreshed.isShowing() !== show)
+							this.check(
+								await this.workbench.dispatch(
+									Actions.updateNodeAttributes(refreshed.getId(), { show }),
 								),
 							)
 					}
@@ -528,6 +571,12 @@ export class WorkspaceSession {
 		if (side === 'right') return !!owner
 		if (side === 'left' && this.activeWorkspace() === 'plugins') return true
 		const border = this.workbench.model.getNodeById(`border_${side}`)
+		if (
+			side === 'bottom' &&
+			border instanceof BorderNode &&
+			border.getChildren().some((node) => node.getId() === 'console-logs')
+		)
+			return true
 		return (
 			!!owner &&
 			border instanceof BorderNode &&
@@ -559,6 +608,19 @@ export class WorkspaceSession {
 				}),
 			),
 		)
+		await this.syncWorkspacePanels()
+	}
+	async openConsoleLogs(): Promise<void> {
+		const border = this.workbench.model.getNodeById('border_bottom')
+		if (!(border instanceof BorderNode)) return
+		const index = border.getChildren().findIndex((child) => child.getId() === 'console-logs')
+		if (index < 0) return
+		this.check(
+			await this.workbench.dispatch(
+				Actions.updateNodeAttributes('border_bottom', { show: true, selected: index }),
+			),
+		)
+		await this.syncWorkspacePanels()
 	}
 	async toggleBorder(side: 'left' | 'right' | 'bottom') {
 		if (!this.panelAvailable(side)) return
@@ -567,10 +629,19 @@ export class WorkspaceSession {
 		const container = model.getNodeById(id)
 		if (!(container instanceof BorderNode))
 			throw new Error('保存的布局缺少工具区域，请恢复默认布局。')
+		const nextSelected =
+			container.getSelected() >= 0
+				? -1
+				: side === 'left' &&
+					  this.activeWorkspace() !== 'plugins' &&
+					  container.getChildren().length > 1
+					? 1
+					: 0
 		this.check(
 			await this.workbench.dispatch(
 				Actions.updateNodeAttributes(id, {
-					selected: container.getSelected() >= 0 ? -1 : 0,
+					selected: nextSelected,
+					...(side === 'bottom' ? { show: true } : {}),
 				}),
 			),
 		)

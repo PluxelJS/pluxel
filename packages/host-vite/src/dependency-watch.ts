@@ -26,7 +26,6 @@ export function createHostDependencyWatch(options: {
 				[...input].filter((file) => isAbsolute(file) && !file.includes('\0')).map(normalizePath),
 			)
 			if (next.size === files.size && [...next].every((file) => files.has(file))) return
-			const policy = next.size > 0 ? hostFileWatchOptions() : undefined
 			const previous = watcher
 			if (next.size === 0) {
 				files = next
@@ -34,8 +33,10 @@ export function createHostDependencyWatch(options: {
 				await previous?.close()
 				return
 			}
+			// Chokidar only signals readiness once. Keep the current set live until the
+			// entire replacement has opened successfully, including newly added paths.
 			const candidate = watch([...next], {
-				...policy,
+				...hostFileWatchOptions(),
 				ignoreInitial: true,
 				followSymlinks: false,
 			})
@@ -58,8 +59,13 @@ export function createHostDependencyWatch(options: {
 			try {
 				await new Promise<void>((resolve, reject) => {
 					settleReady = resolve
-					candidate.once('ready', resolve)
-					candidate.once('error', reject)
+					// Multiple paths may fail in the same acquisition, even while close drains.
+					candidate.on('error', reject)
+					candidate.once('ready', () => {
+						candidate.off('error', reject)
+						candidate.on('error', options.onError)
+						resolve()
+					})
 				})
 			} catch (error) {
 				// Keep the accepted observer live until its replacement is actually ready.
@@ -79,7 +85,6 @@ export function createHostDependencyWatch(options: {
 			if (closed) return
 			watcher = candidate
 			files = next
-			candidate.on('error', options.onError)
 			await previous?.close()
 		},
 		close: (): Promise<void> =>

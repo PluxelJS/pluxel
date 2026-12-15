@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 
+import { EditorView } from '@codemirror/view'
 import { MantineProvider } from '@mantine/core'
 import type { PluginNodeAddress } from '@pluxel/core'
-import type { ConfigResult } from '@pluxel/services/management/client'
+import type { ConfigPresentationResult, ConfigResult } from '@pluxel/services/management/client'
 import { RuntimeManagementClientProvider } from '@pluxel/services/management/react'
 import { Workbench } from '@worksplit/react'
 import { useQuery } from '@tanstack/react-query'
@@ -11,12 +12,16 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { extractFormFields } from 'valibot-form'
 import * as v from 'valibot'
+import { AppLocaleProvider, useAppLocale } from '../../../src/app/frames/AppLocaleProvider'
 import { managementQueryKeys, ManagementQueryProvider } from '../../../src/app/managementQuery'
 import * as notifyBridge from '../../../src/app/notifications/notifyBridge'
+import { ConfigYamlEditor } from '../../../src/app/plugins/config/ConfigYamlEditor'
 import { ConfigForm } from '../../../src/app/plugins/config/ConfigForm'
 import type { PluginConfigSnapshot } from '../../../src/app/plugins/config/usePluginConfig'
 import { WorkspaceSession } from '../../../src/app/workbench/session'
 import type { RuntimeManagementClient } from '../../../src/runtime'
+import { buildPluginDetailHref } from '../../../src/workbench/paths'
+import { controlCatalog, controlStatus } from '../../fixtures/plugin-controls'
 import { configSnapshot, savedConfig } from './fixtures'
 import {
 	openDocument,
@@ -24,7 +29,10 @@ import {
 	WorkspaceProviders,
 } from '../../fixtures/native-workbench'
 
-vi.mock('../../../src/app/log_viewer/LogsPage', () => ({ LogsPage: Editor }))
+vi.mock('../../../src/workbench/runtime', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../../src/workbench/runtime')>()),
+	useWorkbenchTabs: () => ({ entries: [], snapshot: {} }),
+}))
 
 const owner: PluginNodeAddress = {
 	definition: {
@@ -48,17 +56,6 @@ const snapshot = configSnapshot(initial, {
 	effectiveInput: { ...initial, destination: 'deployment-default' },
 })
 
-function Editor() {
-	return (
-		<ConfigForm
-			owner={owner}
-			displayName="Alerts"
-			sections={sections.slice(0, 1)}
-			snapshot={snapshot}
-		/>
-	)
-}
-
 const cleanups: Array<() => void | Promise<void>> = []
 beforeEach(prepareNativeWorkbenchDom)
 afterEach(async () => {
@@ -72,7 +69,13 @@ afterEach(async () => {
 })
 
 function surface(config: Partial<RuntimeManagementClient['config']>) {
-	const client = { config } as RuntimeManagementClient
+	const status = controlStatus(owner)
+	const client = {
+		config: { validate: async () => configSnapshot({}), ...config },
+		catalog: { snapshot: async () => controlCatalog([status]) },
+		dependencies: { graph: async () => ({ nodes: [{ status, effective: true }], edges: [] }) },
+		security: { vault: { scopes: async () => [] } },
+	} as unknown as RuntimeManagementClient
 	const container = document.body.appendChild(document.createElement('div'))
 	const root = createRoot(container)
 	cleanups.push(() => root.unmount())
@@ -101,9 +104,12 @@ function managedRadio(scope: ParentNode, name: string, value: string) {
 	return control
 }
 
-async function edit(control: HTMLInputElement, value: string) {
+async function edit(control: HTMLInputElement | HTMLTextAreaElement, value: string) {
 	await act(async () => {
-		Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(control, value)
+		Object.getOwnPropertyDescriptor(Object.getPrototypeOf(control), 'value')!.set!.call(
+			control,
+			value,
+		)
 		control.dispatchEvent(new Event('input', { bubbles: true }))
 		control.dispatchEvent(new Event('change', { bubbles: true }))
 	})
@@ -146,9 +152,37 @@ function invalidConfig(message: string): Extract<ConfigResult, { code: 'validati
 		effectiveInput: snapshot.effectiveInput,
 		sources: [],
 		shadowedPaths: [],
+		secrets: [],
 		managedRevision: snapshot.managedRevision,
 		errors: { _root: { destination: [{ path: ['destination'], message }] } },
 	}
+}
+
+function saveButton(container: HTMLElement) {
+	const control = [...container.querySelectorAll<HTMLButtonElement>('button')].find((node) => {
+		const text = node.textContent?.trim() ?? ''
+		return text === '保存' || /^保存 \(\d+\)$/.test(text)
+	})
+	if (!control) throw new Error('Missing 保存 control')
+	return control
+}
+
+async function clickSave(container: HTMLElement) {
+	await act(async () => saveButton(container).click())
+}
+
+async function clickMoreMenuItem(container: HTMLElement, label: string) {
+	const trigger = container.querySelector<HTMLButtonElement>('[aria-label="更多操作"]')
+	if (!trigger) throw new Error('Missing 更多操作 trigger')
+	await act(async () => trigger.click())
+	const item = await vi.waitFor(() => {
+		const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+			(node) => node.textContent?.trim() === label,
+		)
+		if (!found) throw new Error(`Missing menuitem ${label}`)
+		return found
+	})
+	await act(async () => item.click())
 }
 
 it('submits only editable changes to the selected fork and keeps input while the operator corrects a rejected field', async () => {
@@ -165,13 +199,13 @@ it('submits only editable changes to the selected fork and keeps input while the
 	expect(destination.value).toBe('on-call')
 	await edit(destination, 'spelling-error')
 	await act(async () => urgent.click())
-	await click(container, '全部保存')
+	await clickSave(container)
 	expect(container.textContent).toContain('Unknown destination')
 	expect(destination.value).toBe('spelling-error')
 	expect(urgent.checked).toBe(true)
 
 	await edit(destination, 'dispatch')
-	await click(container, '全部保存')
+	await clickSave(container)
 	expect(patch).toHaveBeenLastCalledWith(
 		owner,
 		{
@@ -179,7 +213,7 @@ it('submits only editable changes to the selected fork and keeps input while the
 		},
 		{ expectedManagedRevision: 'config:initial' },
 	)
-	expect(button(container, '全部保存').disabled).toBe(true)
+	expect(saveButton(container).disabled).toBe(true)
 })
 
 it('keeps a dirty section until its own native submit can use the preceding write revision', async () => {
@@ -222,6 +256,53 @@ it('keeps a dirty section until its own native submit can use the preceding writ
 	)
 })
 
+it('saves just the active section with Mod+S and all modified sections with Mod+Shift+S', async () => {
+	const first = { ...initial, destination: 'dispatch' }
+	const patch = vi
+		.fn<RuntimeManagementClient['config']['patch']>()
+		.mockResolvedValueOnce(savedConfig(first))
+		.mockResolvedValueOnce(savedConfig({ destination: 'backup', delivery: { urgent: true } }))
+	const { container, render } = surface({ patch })
+	await render(showConfig(snapshot, true))
+	const destination = input(container)
+	const urgent = managedRadio(container, 'urgent', 'on')
+	const shortcut = (shiftKey: boolean) =>
+		act(async () => {
+			destination.focus()
+			destination.dispatchEvent(
+				new KeyboardEvent('keydown', {
+					key: shiftKey ? 'S' : 's',
+					ctrlKey: true,
+					shiftKey,
+					bubbles: true,
+					cancelable: true,
+				}),
+			)
+		})
+	await edit(destination, 'dispatch')
+	await act(async () => urgent.click())
+	expect(saveButton(container).title).toContain('全部保存')
+	await shortcut(false)
+	expect(patch).toHaveBeenCalledExactlyOnceWith(
+		owner,
+		{ set: { destination: 'dispatch' } },
+		{ expectedManagedRevision: 'config:initial' },
+	)
+	expect(urgent.checked).toBe(true)
+	expect(container.textContent).toContain('待保存 1')
+	await shortcut(false)
+	expect(patch).toHaveBeenCalledOnce()
+	await edit(destination, 'backup')
+	await shortcut(true)
+	expect(patch).toHaveBeenNthCalledWith(
+		2,
+		owner,
+		{ set: { destination: 'backup', delivery: { urgent: true } } },
+		{ expectedManagedRevision: 'config:saved' },
+	)
+	expect(saveButton(container).disabled).toBe(true)
+})
+
 it('does not apply validation errors from a submitted value after the operator has already corrected it', async () => {
 	const pending = Promise.withResolvers<ConfigResult>()
 	const patch = vi
@@ -231,14 +312,14 @@ it('does not apply validation errors from a submitted value after the operator h
 	const { container, render } = surface({ patch })
 	await render(showConfig(snapshot, true))
 	await edit(input(container), 'mistake')
-	await click(container, '全部保存')
+	await clickSave(container)
 	expect(patch).toHaveBeenCalledOnce()
 	await edit(input(container), 'corrected')
 	await act(async () => pending.resolve(invalidConfig('Earlier validation failure')))
 	expect(container.textContent).not.toContain('Earlier validation failure')
 	expect(input(container).value).toBe('corrected')
-	await vi.waitFor(() => expect(button(container, '全部保存').disabled).toBe(false))
-	await click(container, '全部保存')
+	await vi.waitFor(() => expect(saveButton(container).disabled).toBe(false))
+	await clickSave(container)
 	expect(patch).toHaveBeenNthCalledWith(
 		2,
 		owner,
@@ -348,18 +429,18 @@ it('adopts an external value when its draft is reverted while another section ke
 	await render(showConfig(external, true))
 	await edit(input(container), initial.destination)
 	expect(input(container).value).toBe('external')
-	expect(button(container, '保存').disabled).toBe(true)
+	expect(saveButton(container).disabled).toBe(false)
 	expect(container.textContent).toContain('待保存 1')
-	await click(container, '全部保存')
+	await clickSave(container)
 	expect(patch).toHaveBeenCalledExactlyOnceWith(
 		owner,
 		{ set: { delivery: { urgent: true } } },
 		{ expectedManagedRevision: snapshot.managedRevision },
 	)
 	await act(async () => managedRadio(container, 'urgent', 'off').click())
-	expect(button(container, '全部保存').disabled).toBe(true)
+	expect(saveButton(container).disabled).toBe(true)
 	await edit(input(container), 'next')
-	await click(container, '保存')
+	await clickSave(container)
 	expect(patch).toHaveBeenLastCalledWith(
 		owner,
 		{ set: { destination: 'next' } },
@@ -440,12 +521,12 @@ it('restores inheritance for visible settings without copying the effective valu
 	)
 	const { container, render } = surface({ reset })
 	await render(showConfig(snapshot))
-	await click(container, '恢复继承')
+	await clickMoreMenuItem(container, '恢复继承')
 	expect(reset).toHaveBeenCalledExactlyOnceWith(owner, [['destination']], {
 		expectedManagedRevision: 'config:initial',
 	})
 	expect(input(container).value).toBe('')
-	expect(button(container, '保存').disabled).toBe(true)
+	expect(saveButton(container).disabled).toBe(true)
 })
 
 it('shows inherited, shadowed off, and inherited again for a managed boolean', async () => {
@@ -469,6 +550,7 @@ it('shows inherited, shadowed off, and inherited again for a managed boolean', a
 		{
 			...origin,
 			shadowedPaths: [['ignoreScripts']],
+			secrets: [],
 		},
 	)
 	const inherited = savedConfig(managed, { ...origin, managedRevision: 'config:inherited' })
@@ -548,7 +630,7 @@ it.each([null, {}])(
 			</MantineProvider>,
 		)
 		expect(container.textContent).toContain('无法编辑的子项')
-		await click(container, '恢复继承')
+		await clickMoreMenuItem(container, '恢复继承')
 		expect(reset).toHaveBeenCalledExactlyOnceWith(owner, [['feature', 'opts']], {
 			expectedManagedRevision: 'config:initial',
 		})
@@ -595,7 +677,7 @@ it('attaches a Part issue to its own occurrence and summarizes a literal path on
 	)
 	await edit(east!, 'edited east')
 	await edit(west!, 'edited west')
-	await click(container, '全部保存')
+	await clickSave(container)
 	expect(east!.getAttribute('aria-invalid')).not.toBe('true')
 	expect(west!.getAttribute('aria-invalid')).toBe('true')
 	expect(container.textContent?.match(/West host is invalid/g)).toHaveLength(1)
@@ -608,19 +690,39 @@ it('attaches a Part issue to its own occurrence and summarizes a literal path on
 	)
 })
 
-async function workspaceEditor(patch: RuntimeManagementClient['config']['patch']) {
+async function workspaceEditor(config: Partial<RuntimeManagementClient['config']>, mode = 'form') {
 	const session = new WorkspaceSession({ basepath: '/' })
-	const { container, render } = surface({ patch })
+	let setLocale!: ReturnType<typeof useAppLocale>['setLocale']
+	function Workspace() {
+		setLocale = useAppLocale().setLocale
+		return <Workbench instance={session.workbench} />
+	}
+	const { container, render } = surface({
+		get: async () => snapshot,
+		follow: async () => ({ [Symbol.dispose]() {} }),
+		presentation: async () => ({
+			ok: true,
+			plan: { version: 3, sections: mode === 'form' ? sections.slice(0, 1) : [] },
+		}),
+		...config,
+	})
 	cleanups.push(() => session.dispose())
 	await render(
 		<WorkspaceProviders session={session}>
-			<Workbench instance={session.workbench} />
+			<AppLocaleProvider>
+				<Workspace />
+			</AppLocaleProvider>
 		</WorkspaceProviders>,
 	)
-	const id = await openDocument(session, '/logs')
+	const id = await openDocument(session, buildPluginDetailHref(owner))
 	const control = (documentId: string) =>
 		input(container.querySelector(`[data-worksplit-content="${documentId}"]`)!)
-	return { session, id, control }
+	const panel = container.querySelector<HTMLElement>(`[data-worksplit-content="${id}"]`)!
+	const view = mode === 'YAML' ? await waitYamlEditor(panel) : undefined
+	await vi.waitFor(() =>
+		expect(view?.state.doc.toString() ?? control(id).value).toContain('on-call'),
+	)
+	return { session, id, control, panel, view, setLocale }
 }
 
 async function confirmClose() {
@@ -630,7 +732,7 @@ async function confirmClose() {
 
 it('closes a reverted document directly without issuing a save', async () => {
 	const patch = vi.fn<RuntimeManagementClient['config']['patch']>()
-	const { session, id, control } = await workspaceEditor(patch)
+	const { session, id, control } = await workspaceEditor({ patch })
 	await edit(control(id), 'temporary')
 	await edit(control(id), initial.destination)
 	expect(session.documents.get(id)?.isDirty()).toBe(false)
@@ -645,8 +747,8 @@ it('closes a changed copy only after its write is acknowledged and leaves the ot
 		.fn<RuntimeManagementClient['config']['patch']>()
 		.mockRejectedValueOnce(new Error('connection interrupted'))
 		.mockResolvedValueOnce(savedConfig({ ...initial, destination: 'dispatch' }))
-	const { session, id, control } = await workspaceEditor(patch)
-	const copy = await openDocument(session, '/logs', true)
+	const { session, id, control } = await workspaceEditor({ patch })
+	const copy = await openDocument(session, buildPluginDetailHref(owner), true)
 	await edit(control(id), 'operator notes')
 	await edit(control(copy), 'dispatch')
 	expect(control(id).id).not.toBe(control(copy).id)
@@ -672,7 +774,7 @@ it('closes a changed copy only after its write is acknowledged and leaves the ot
 it('blocks close when a user edits again before the earlier save settles', async () => {
 	const pending = Promise.withResolvers<ConfigResult>()
 	const patch = vi.fn(() => pending.promise)
-	const { session, id, control } = await workspaceEditor(patch)
+	const { session, id, control } = await workspaceEditor({ patch })
 	await edit(control(id), 'initial correction')
 	let closing!: ReturnType<typeof session.workbench.close>
 	await act(async () => {
@@ -687,4 +789,357 @@ it('blocks close when a user edits again before the earlier save settles', async
 	})
 	expect(control(id).value).toBe('newer correction')
 	expect(session.documents.get(id)?.isDirty()).toBe(true)
+})
+
+async function waitYamlEditor(container: ParentNode) {
+	let view: EditorView | null = null
+	await vi.waitFor(() => {
+		const cm = container.querySelector<HTMLElement>('.cm-editor')
+		view = cm ? EditorView.findFromDOM(cm) : null
+		expect(view).not.toBeNull()
+	})
+	return view!
+}
+
+async function editYaml(view: EditorView, value: string) {
+	await act(async () => {
+		view.dispatch({
+			changes: { from: 0, to: view.state.doc.length, insert: value },
+		})
+	})
+}
+
+it.each(['form', 'YAML'])(
+	'protects a %s draft when follow observes an external revision before the save acknowledgement',
+	async (mode) => {
+		const external = configSnapshot({ destination: 'external' }, { managedRevision: 'external' })
+		const get = vi
+			.fn<RuntimeManagementClient['config']['get']>()
+			.mockResolvedValueOnce(snapshot)
+			.mockResolvedValue(external)
+		const follow = vi
+			.fn<RuntimeManagementClient['config']['follow']>()
+			.mockResolvedValue({ [Symbol.dispose]() {} })
+		const acknowledgement = Promise.withResolvers<ConfigResult>()
+		const patch = vi
+			.fn<RuntimeManagementClient['config']['patch']>()
+			.mockReturnValueOnce(acknowledgement.promise)
+		const { session, id, panel, view } = await workspaceEditor({ get, follow, patch }, mode)
+		const draft = view ? 'destination: submitted' : 'newer draft'
+		if (view) await editYaml(view, draft)
+		else await edit(input(panel), 'submitted')
+		await click(panel, view ? '保存 YAML' : '保存')
+		expect(patch).toHaveBeenCalledOnce()
+		if (!view) await edit(input(panel), draft)
+		await act(async () => follow.mock.calls[0]![1](external))
+		await vi.waitFor(() => expect(panel.textContent).toContain('保存层修订冲突'))
+		await act(async () => acknowledgement.resolve(savedConfig({ destination: 'submitted' })))
+		expect(get).toHaveBeenCalledTimes(3)
+		expect(view?.state.doc.toString() ?? input(panel).value).toBe(draft)
+		expect(session.documents.get(id)?.isDirty()).toBe(true)
+		await click(panel, '放弃草稿并加载最新')
+		await vi.waitFor(() =>
+			expect(view?.state.doc.toString() ?? input(panel).value).toContain('external'),
+		)
+		expect(patch).toHaveBeenCalledOnce()
+	},
+)
+
+it('ignores a late presentation after switching back to the original language', async () => {
+	const late = Promise.withResolvers<ConfigPresentationResult>()
+	const presentation = vi
+		.fn<RuntimeManagementClient['config']['presentation']>()
+		.mockResolvedValueOnce({ ok: true, plan: { version: 3, sections: sections.slice(0, 1) } })
+		.mockReturnValueOnce(late.promise)
+	const { panel, setLocale } = await workspaceEditor({ presentation })
+	const editor = input(panel)
+	await edit(editor, 'keep this draft')
+	await act(async () => setLocale('en'))
+	expect(presentation).toHaveBeenLastCalledWith(owner, { locale: 'en' })
+	expect(button(panel, 'Save').disabled).toBe(true)
+	await act(async () => setLocale('zh-CN'))
+	await act(async () => late.resolve({ ok: true, plan: { version: 3, sections: [] } }))
+	expect(input(panel)).toBe(editor)
+	expect(editor.value).toBe('keep this draft')
+	expect(saveButton(panel).disabled).toBe(false)
+	expect(presentation).toHaveBeenCalledTimes(2)
+})
+
+it.each(['form', 'YAML'])(
+	'keeps the %s draft and close guard through a failed language change and pending retry',
+	async (mode) => {
+		const plan = (title: string): ConfigPresentationResult => ({
+			ok: true,
+			plan: {
+				version: 3,
+				sections: mode === 'form' ? [{ ...sections[0]!, title }] : [],
+			},
+		})
+		const retry = Promise.withResolvers<ConfigPresentationResult>()
+		const presentation = vi
+			.fn<RuntimeManagementClient['config']['presentation']>()
+			.mockResolvedValueOnce(plan('值班通知'))
+			.mockRejectedValueOnce(new Error('Translation unavailable'))
+			.mockReturnValueOnce(retry.promise)
+		const patch = vi.fn<RuntimeManagementClient['config']['patch']>()
+		const { session, id, panel, view, setLocale } = await workspaceEditor(
+			{ presentation, patch },
+			mode,
+		)
+		const editor = view?.dom ?? input(panel)
+		const draft = view ? 'destination: local draft' : 'local draft'
+		if (view) await editYaml(view, draft)
+		else await edit(input(panel), draft)
+		await act(async () => setLocale('en'))
+		await vi.waitFor(() => expect(panel.textContent).toContain('Translation unavailable'))
+		expect(presentation).toHaveBeenLastCalledWith(owner, { locale: 'en' })
+		expect(editor.isConnected).toBe(true)
+		expect(session.documents.get(id)?.isDirty()).toBe(true)
+		const save = () => button(panel, view ? 'Save YAML' : 'Save')
+		expect(save().disabled).toBe(true)
+		await click(panel, 'Retry')
+		expect(presentation).toHaveBeenCalledTimes(3)
+		expect(save().disabled).toBe(true)
+		await act(async () => session.documents.get(id)?.editor?.save?.())
+		expect(patch).not.toHaveBeenCalled()
+		await act(async () => retry.resolve(plan('On call')))
+		await vi.waitFor(() => expect(save().disabled).toBe(false))
+		expect(editor.isConnected).toBe(true)
+		expect(view?.state.doc.toString() ?? input(panel).value).toBe(draft)
+		expect(session.documents.get(id)?.isDirty()).toBe(true)
+		expect(panel.textContent).not.toContain('Translation unavailable')
+		expect(patch).not.toHaveBeenCalled()
+	},
+)
+
+it.each(['form', 'YAML'])(
+	'keeps the %s draft and close guard when an uncertain save and its reread both fail',
+	async (mode) => {
+		const external = configSnapshot({ destination: 'external' }, { managedRevision: 'external' })
+		const get = vi
+			.fn<RuntimeManagementClient['config']['get']>()
+			.mockResolvedValueOnce(snapshot)
+			.mockRejectedValueOnce(new Error('Cannot read configuration'))
+			.mockResolvedValue(external)
+		const patch = vi
+			.fn<RuntimeManagementClient['config']['patch']>()
+			.mockRejectedValueOnce(new Error('Lost acknowledgement'))
+			.mockResolvedValue(savedConfig({ destination: 'dispatch' }))
+		const { session, id, panel, view } = await workspaceEditor({ get, patch }, mode)
+		const editor = view?.dom ?? input(panel)
+		const draft = view ? 'destination: dispatch' : 'dispatch'
+		if (view) await editYaml(view, draft)
+		else await edit(input(panel), draft)
+		const save = () => (view ? button(panel, '保存 YAML') : saveButton(panel))
+		await act(async () => save().click())
+		await vi.waitFor(() => expect(panel.textContent).toContain('Cannot read configuration'))
+		expect(session.documents.get(id)?.isDirty()).toBe(true)
+		expect(save().matches(':disabled')).toBe(true)
+		let closing!: ReturnType<typeof session.workbench.close>
+		await act(async () => {
+			closing = session.workbench.close(id)
+		})
+		await confirmClose()
+		await act(async () => expect(await closing).toMatchObject({ status: 'denied' }))
+		expect(patch).toHaveBeenCalledOnce()
+		await click(panel, '重试')
+		await vi.waitFor(() => expect(panel.textContent).toContain('保存层修订冲突'))
+		expect(editor.isConnected).toBe(true)
+		expect(view?.state.doc.toString() ?? input(panel).value).toBe(draft)
+		expect(patch).toHaveBeenCalledOnce()
+		await click(panel, '基于最新修订重新提交')
+		expect(patch).toHaveBeenLastCalledWith(
+			owner,
+			expect.objectContaining({ set: { destination: 'dispatch' } }),
+			{ expectedManagedRevision: 'external' },
+		)
+		await vi.waitFor(() => expect(session.documents.get(id)?.isDirty()).toBe(false))
+	},
+)
+
+it('edits rich YAML using the revision and keys of its original saved layer', async () => {
+	const savedInput = { threshold: 12n, oldField: true }
+	const next = { threshold: 9007199254740995n }
+	const patch = vi
+		.fn<RuntimeManagementClient['config']['patch']>()
+		.mockResolvedValue(savedConfig(next))
+	const { container, render } = surface({ patch })
+	const onDirtyChange = vi.fn()
+	const editor = (state: PluginConfigSnapshot) => (
+		<MantineProvider env="test">
+			<ConfigYamlEditor owner={owner} snapshot={state} onDirtyChange={onDirtyChange} />
+		</MantineProvider>
+	)
+	await render(editor(configSnapshot(savedInput)))
+	const view = await waitYamlEditor(container)
+	await vi.waitFor(() => expect(view.state.doc.toString()).toContain('!bigint'))
+	await editYaml(view, 'threshold: !bigint 9007199254740995')
+	await render(
+		editor(configSnapshot({ ...savedInput, concurrent: 'keep' }, { managedRevision: 'external' })),
+	)
+	expect(view.state.doc.toString()).toBe('threshold: !bigint 9007199254740995')
+	await click(container, '保存 YAML')
+	expect(patch).toHaveBeenCalledExactlyOnceWith(
+		owner,
+		{
+			set: next,
+			remove: [['oldField']],
+		},
+		{ expectedManagedRevision: 'config:initial' },
+	)
+	expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+})
+
+it('lets the operator explicitly submit a draft against the newer saved revision', async () => {
+	const external = configSnapshot(
+		{ ...initial, destination: 'external' },
+		{ managedRevision: 'config:external' },
+	)
+	const patch = vi
+		.fn<RuntimeManagementClient['config']['patch']>()
+		.mockResolvedValueOnce({
+			ok: false,
+			code: 'revision_conflict',
+			state: 'unchanged',
+			message: 'Reload required',
+			managedRevision: external.managedRevision,
+		})
+		.mockResolvedValueOnce(savedConfig({ ...initial, destination: 'draft' }))
+	const { container, render } = surface({ patch })
+	await render(showConfig(snapshot))
+	await edit(input(container), 'draft')
+	await click(container, '保存')
+	await render(showConfig(external))
+	expect(input(container).value).toBe('draft')
+	await click(container, '基于最新修订重新提交')
+	expect(patch).toHaveBeenLastCalledWith(
+		owner,
+		{ set: { destination: 'draft' } },
+		{ expectedManagedRevision: external.managedRevision },
+	)
+})
+
+it('reloads the latest YAML baseline on discard, then restores inheritance explicitly', async () => {
+	const reset = vi
+		.fn<RuntimeManagementClient['config']['reset']>()
+		.mockResolvedValue(savedConfig({}, { managedInput: null }))
+	const { container, render } = surface({ reset })
+	const onDirtyChange = vi.fn()
+	const editor = (state: PluginConfigSnapshot) => (
+		<MantineProvider env="test">
+			<ConfigYamlEditor owner={owner} snapshot={state} onDirtyChange={onDirtyChange} />
+		</MantineProvider>
+	)
+	await render(editor(snapshot))
+	const view = await waitYamlEditor(container)
+	await vi.waitFor(() => expect(view.state.doc.toString()).toContain('on-call'))
+	await editYaml(view, 'destination: local draft')
+	await render(
+		editor(configSnapshot({ destination: 'external' }, { managedRevision: 'config:external' })),
+	)
+	await click(container, '放弃草稿并加载最新')
+	await vi.waitFor(() => expect(view.state.doc.toString()).toContain('external'))
+	await clickMoreMenuItem(container, '恢复继承')
+	expect(reset).toHaveBeenCalledExactlyOnceWith(owner, undefined, {
+		expectedManagedRevision: 'config:external',
+	})
+	await vi.waitFor(() => expect(view.state.doc.toString().trim()).toBe('{}'))
+})
+
+it('uses each adoption receipt without replacing it with a stale or failed read', async () => {
+	const pending = configSnapshot(initial, {
+		desiredRevision: 2,
+		application: 'saved-not-applied',
+		applyFailure: { code: 'listener_failed', message: 'Token missing' },
+	})
+	const get = vi
+		.fn<RuntimeManagementClient['config']['get']>()
+		.mockResolvedValueOnce(pending)
+		.mockRejectedValue(new Error('Read unavailable'))
+	const apply = vi
+		.fn<RuntimeManagementClient['config']['apply']>()
+		.mockResolvedValueOnce({
+			...pending,
+			applyFailure: { code: 'listener_failed', message: 'Token expired' },
+		})
+		.mockResolvedValueOnce(configSnapshot(initial, { desiredRevision: 2, appliedRevision: 2 }))
+	const { panel } = await workspaceEditor({ get, apply })
+	await click(panel, '重试采用')
+	await vi.waitFor(() => expect(panel.textContent).toContain('Token expired'))
+	expect(apply).toHaveBeenCalledExactlyOnceWith(owner, 2)
+	await click(panel, '重试采用')
+	await vi.waitFor(() => expect(panel.textContent).not.toContain('重试采用'))
+	expect(panel.textContent).not.toContain('Token expired')
+	expect(panel.textContent).not.toContain('Read unavailable')
+	expect(get).toHaveBeenCalledOnce()
+})
+
+it('closes a dirty YAML draft on Save and continue once the write succeeds', async () => {
+	const patch = vi
+		.fn<RuntimeManagementClient['config']['patch']>()
+		.mockResolvedValue(savedConfig({ ...initial, destination: 'yaml-closed' }))
+	const { session, id, view } = await workspaceEditor({ patch }, 'YAML')
+	await editYaml(view!, 'destination: yaml-closed\n')
+	await vi.waitFor(() => expect(session.documents.get(id)?.isDirty()).toBe(true))
+
+	let closing!: ReturnType<typeof session.workbench.close>
+	await act(async () => {
+		closing = session.workbench.close(id)
+	})
+	await confirmClose()
+	await act(async () => expect(await closing).toMatchObject({ status: 'applied' }))
+	expect(patch).toHaveBeenCalledOnce()
+	expect(session.workbench.getDocuments()).toEqual([])
+})
+
+it('keeps mode switching interactive on read-only plugin configs while disabling field inputs', async () => {
+	const get = vi
+		.fn<RuntimeManagementClient['config']['get']>()
+		.mockResolvedValue(configSnapshot(initial, { readonly: true }))
+	const { id, panel, control } = await workspaceEditor({ get })
+	expect(control(id).matches(':disabled')).toBe(true)
+	const yamlRadio = panel.querySelector<HTMLInputElement>('input[type="radio"][value="yaml"]')
+	expect(yamlRadio).not.toBeNull()
+	expect(yamlRadio!.matches(':disabled')).toBe(false)
+	await act(async () => {
+		yamlRadio!.click()
+	})
+	const view = await waitYamlEditor(panel)
+	await vi.waitFor(() => expect(view.state.doc.toString()).toContain('on-call'))
+})
+
+it('keeps YAML schema diagnostics after a failed replace submit without wiping them on settle', async () => {
+	const patch = vi.fn<RuntimeManagementClient['config']['patch']>().mockResolvedValue({
+		ok: false,
+		code: 'validation_failed',
+		message: 'Invalid destination',
+		errors: {
+			nested: {
+				destination: [
+					{
+						path: ['destination'],
+						message: 'Destination is reserved',
+					},
+				],
+			},
+		},
+	} as never)
+	const { container, render } = surface({ patch })
+	const editor = (state: PluginConfigSnapshot) => (
+		<MantineProvider env="test">
+			<ConfigYamlEditor owner={owner} snapshot={state} onDirtyChange={vi.fn()} />
+		</MantineProvider>
+	)
+	await render(editor(snapshot))
+	const view = await waitYamlEditor(container)
+	await vi.waitFor(() => expect(view.state.doc.toString()).toContain('on-call'))
+	await editYaml(view, 'destination: forbidden\n')
+	await render(
+		editor(configSnapshot({ destination: 'external' }, { managedRevision: 'config:external' })),
+	)
+	await click(container, '基于最新修订重新提交')
+	await vi.waitFor(() => expect(container.textContent).toContain('Destination is reserved'))
+	await new Promise((resolve) => setTimeout(resolve, 350))
+	expect(container.textContent).toContain('Destination is reserved')
+	expect(container.textContent).toContain('1 处错误')
 })

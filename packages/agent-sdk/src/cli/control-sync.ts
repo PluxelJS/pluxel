@@ -1,9 +1,17 @@
+import { resolve } from 'node:path'
+import { define, type Command } from 'gunshi'
 import { parsePluginDefinitionReference } from '@pluxel/core'
-import { ScriptExecutionError } from '@pluxel/host/internal/agent/runtime'
-import { parseControlSyncSelection, type ControlSyncSelection } from '../client/materials'
+import { ScriptExecutionError, scriptFailure } from '@pluxel/host/internal/agent/runtime'
+import { HostClientError, syncControl } from '../client'
+import { parseControlSyncSelection, type ControlSyncSelection } from '../client/control-selection'
+import { resolveDevSelection } from '../client/project'
+import { controlSyncDefinition } from './manifest'
+import { validateCommandOptions } from './options'
+import { printFailure, printValue } from './output'
+import { readHostTarget } from './target'
 
 /** CLI references are the text representation of the client's standard definition addresses. */
-export function parseControlSyncArgs(
+function parseControlSyncArgs(
 	values: Readonly<{ 'package-name'?: string; definition?: string }>,
 ): ControlSyncSelection {
 	let definition
@@ -18,3 +26,35 @@ export function parseControlSyncArgs(
 	}
 	return parseControlSyncSelection({ packageName: values['package-name'], definition })
 }
+
+export const controlSyncCommand: Command<{ args: typeof controlSyncDefinition.args }> = define<{
+	args: typeof controlSyncDefinition.args
+}>({
+	...controlSyncDefinition,
+	async run(ctx) {
+		try {
+			await validateCommandOptions(ctx)
+			const selection = parseControlSyncArgs(ctx.values)
+			let target = await readHostTarget(ctx.values)
+			let out = ctx.values.out
+			if (target.endpoint === undefined && out === undefined) {
+				const dev = await resolveDevSelection(target)
+				target = {
+					root: target.root ?? dev.project.workspace,
+					profile: target.profile,
+					instance: target.instance,
+				}
+				out = resolve(dev.root, '.pluxel/control')
+			}
+			const value = await syncControl({ ...selection, target, out: out ?? '.pluxel/control' })
+			printValue(ctx.log, value)
+		} catch (error) {
+			printFailure(
+				ctx.log,
+				error instanceof HostClientError
+					? error.failure
+					: scriptFailure(error, 'control_sync_failed'),
+			)
+		}
+	},
+})

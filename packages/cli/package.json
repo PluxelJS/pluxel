@@ -18,6 +18,10 @@
 	],
 	"type": "module",
 	"exports": {
+		"./internal/doctor": {
+			"types": "./dist/doctor.d.mts",
+			"default": "./dist/doctor.mjs"
+		},
 		"./pncat": {
 			"types": "./dist/pncat-config.d.mts",
 			"default": "./dist/pncat-config.mjs"
@@ -26,6 +30,10 @@
 	},
 	"publishConfig": {
 		"exports": {
+			"./internal/doctor": {
+				"types": "./dist/doctor.d.mts",
+				"default": "./dist/doctor.mjs"
+			},
 			"./pncat": {
 				"types": "./dist/pncat-config.d.mts",
 				"default": "./dist/pncat-config.mjs"
@@ -44,8 +52,12 @@
 	"dependencies": {
 		"@clack/prompts": "catalog:prod",
 		"@pluxel/agent-sdk": "workspace:^",
+		"@pluxel/commands": "workspace:^",
+		"@pluxel/core": "workspace:^",
+		"capnweb": "catalog:prod",
 		"gunshi": "catalog:prod",
 		"jsonc-parser": "catalog:prod",
+		"modern-tar": "catalog:prod",
 		"package-manager-detector": "catalog:prod",
 		"pathe": "catalog:node",
 		"picomatch": "catalog:prod",
@@ -55,6 +67,7 @@
 	},
 	"devDependencies": {
 		"@pluxel-internal/pncat": "workspace:*",
+		"@pluxel/host": "workspace:*",
 		"@pluxel/rolldown": "workspace:*",
 		"@pluxel/services": "workspace:*",
 		"@pluxel/test": "workspace:*",
@@ -77,6 +90,6 @@
 		}
 	},
 	"engines": {
-		"node": ">=24"
+		"node": ">=26"
 	}
 }

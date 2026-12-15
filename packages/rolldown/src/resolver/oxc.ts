@@ -1,11 +1,13 @@
 import { lstatSync, readFileSync } from 'node:fs'
 import { ResolverFactory } from 'oxc-resolver'
 import { dirname, resolve } from 'pathe'
+import { findInstalledPackageRoot, getRequestedPackageName } from './installed-package'
 
-export interface OxcToolchainResolveOptions {
+export interface OxcResolveOptions {
 	conditionNames?: readonly string[]
 	mainFields?: readonly string[] | string
 	extensions?: readonly string[]
+	extensionAlias?: Record<string, string[]>
 	tsconfig?: 'auto' | false | { configFile: string; references?: 'auto' }
 	preserveSymlinks?: boolean
 	aliasFields?: readonly (string | string[])[]
@@ -13,24 +15,25 @@ export interface OxcToolchainResolveOptions {
 	importsFields?: readonly (string | string[])[]
 }
 
-export interface OxcResolveHit {
+export interface OxcResolveResult {
 	path: string
 	packageJsonPath?: string
 	moduleType?: string
 }
 
-type OxcResolveResult = {
+type NativeResolveResult = {
 	path?: string
 	error?: string
 	packageJsonPath?: string
 	moduleType?: string
 }
 
-type OxcResolveOptions = {
+type NativeResolveOptions = {
 	tsconfig?: 'auto' | { configFile: string; references?: 'auto' }
 	conditionNames?: string[]
 	mainFields?: string | string[]
 	extensions?: string[]
+	extensionAlias?: Record<string, string[]>
 	symlinks?: boolean
 	aliasFields?: (string | string[])[]
 	exportsFields?: (string | string[])[]
@@ -39,7 +42,8 @@ type OxcResolveOptions = {
 }
 
 type OxcResolverFactory = {
-	sync(directory: string, request: string): OxcResolveResult
+	sync(directory: string, request: string): NativeResolveResult
+	resolveFileSync(file: string, request: string): NativeResolveResult
 }
 
 const DEFAULT_CONDITIONS = ['import', 'module', 'browser', 'default'] as const
@@ -58,20 +62,54 @@ const DEFAULT_EXTENSIONS = [
 const resolverCache = new Map<string, OxcResolverFactory>()
 
 /** Discard cached package metadata and resolutions after a producer republishes installed packages. */
-export function clearOxcResolutionCache(): void {
+export function clearOxcResolveCache(): void {
 	resolverCache.clear()
 }
 
 export function resolveWithOxc(
 	directory: string,
 	request: string,
-	options: OxcToolchainResolveOptions = {},
-): OxcResolveHit | null {
+	options: OxcResolveOptions = {},
+): OxcResolveResult | null {
 	const importer = resolve(directory)
-	const resolver = getOxcResolver(options, importer, request)
-	let result: OxcResolveResult
+	const normalized = normalizeOxcOptions(options)
+	const key = JSON.stringify(normalized)
+	let resolver = resolverCache.get(key)
+	if (!resolver) {
+		resolver = createNativeResolver(normalized, importer, request)
+		resolverCache.set(key, resolver)
+	}
+	return resolveRequest(resolver, importer, request, normalized)
+}
+
+/** Resolve from source files within one build. Drop this resolver when inputs change. */
+export function createOxcFileResolver(
+	options: OxcResolveOptions = {},
+): (file: string, request: string) => OxcResolveResult | null {
+	const normalized = normalizeOxcOptions(options)
+	let resolver: OxcResolverFactory | undefined
+	return (file, request) => {
+		file = resolve(file)
+		const importer = dirname(file)
+		resolver ??= createNativeResolver(normalized, importer, request)
+		return resolveRequest(resolver, importer, request, normalized, file)
+	}
+}
+
+function resolveRequest(
+	resolver: OxcResolverFactory,
+	importer: string,
+	request: string,
+	options: NativeResolveOptions,
+	file?: string,
+): OxcResolveResult | null {
+	let result: NativeResolveResult
 	try {
 		result = resolver.sync(importer, request)
+		// The Node build checks installed packages before falling back to TS paths.
+		// OXC needs the actual importing file for automatic tsconfig discovery.
+		if (!result.path && file && options.tsconfig === 'auto')
+			result = resolver.resolveFileSync(file, request)
 	} catch (cause) {
 		throw new Error(
 			`OXC resolution failed for ${JSON.stringify(request)} from ${importer} with conditions ${JSON.stringify(options.conditionNames ?? DEFAULT_CONDITIONS)}`,
@@ -121,7 +159,7 @@ export function resolveWithOxc(
 export function resolvePackageJsonPathWithOxc(
 	root: string,
 	packageName: string,
-	options: OxcToolchainResolveOptions = {},
+	options: OxcResolveOptions = {},
 ): string | null {
 	const entry = resolveWithOxc(root, packageName, options)
 	if (entry?.packageJsonPath) return entry.packageJsonPath
@@ -184,64 +222,13 @@ function validatePackageManifest(
 	return value as Record<string, unknown>
 }
 
-function getRequestedPackageName(request: string): string | null {
-	const segments = request.split('/')
-	const packageName = request.startsWith('@')
-		? segments.length >= 2 && segments[1]
-			? `${segments[0]}/${segments[1]}`
-			: null
-		: segments[0]
-	if (!packageName || !/^(?:@[a-zA-Z0-9_.-]+\/)?[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(packageName))
-		return null
-	return packageName
-}
-
-/** OXC exposes one string error for misses and malformed installed packages. A physical
- * package directory proves this is an installed-package failure, not an absent package. */
-function findInstalledPackageRoot(importer: string, request: string): string | null {
-	if (request.startsWith('.') || request.startsWith('/') || request.startsWith('#')) return null
-	const packageName = getRequestedPackageName(request)
-	if (!packageName) return null
-	let current = importer
-	for (;;) {
-		const candidate = resolve(current, 'node_modules', packageName)
-		try {
-			lstatSync(candidate)
-			return candidate
-		} catch (cause) {
-			if (
-				!(
-					cause instanceof Error &&
-					'code' in cause &&
-					(cause.code === 'ENOENT' || cause.code === 'ENOTDIR')
-				)
-			) {
-				throw new Error(
-					`Cannot inspect installed package ${candidate} while resolving ${JSON.stringify(request)} from ${importer}`,
-					{ cause },
-				)
-			}
-		}
-		const parent = dirname(current)
-		if (parent === current) return null
-		current = parent
-	}
-}
-
-function getOxcResolver(
-	options: OxcToolchainResolveOptions,
+function createNativeResolver(
+	normalized: NativeResolveOptions,
 	importer: string,
 	request: string,
 ): OxcResolverFactory {
-	const normalized = normalizeOxcOptions(options)
-	const key = JSON.stringify(normalized)
-	const cached = resolverCache.get(key)
-	if (cached) return cached
-
 	try {
-		const resolver = new ResolverFactory(normalized)
-		resolverCache.set(key, resolver)
-		return resolver
+		return new ResolverFactory(normalized)
 	} catch (cause) {
 		throw new Error(
 			`Cannot initialize OXC resolver for ${JSON.stringify(request)} from ${importer} with conditions ${JSON.stringify(normalized.conditionNames)}`,
@@ -250,8 +237,8 @@ function getOxcResolver(
 	}
 }
 
-function normalizeOxcOptions(options: OxcToolchainResolveOptions): OxcResolveOptions {
-	const out: OxcResolveOptions = {
+function normalizeOxcOptions(options: OxcResolveOptions): NativeResolveOptions {
+	const out: NativeResolveOptions = {
 		conditionNames: [...(options.conditionNames ?? DEFAULT_CONDITIONS)],
 		extensions: [...(options.extensions ?? DEFAULT_EXTENSIONS)],
 		mainFields: options.mainFields
@@ -263,6 +250,7 @@ function normalizeOxcOptions(options: OxcToolchainResolveOptions): OxcResolveOpt
 	if (options.tsconfig !== false) {
 		out.tsconfig = options.tsconfig ?? 'auto'
 	}
+	if (options.extensionAlias) out.extensionAlias = options.extensionAlias
 	if (options.aliasFields) out.aliasFields = options.aliasFields.map((item) => toFieldPath(item))
 	if (options.exportsFields)
 		out.exportsFields = options.exportsFields.map((item) => toFieldPath(item))

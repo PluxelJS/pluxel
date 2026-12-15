@@ -19,7 +19,7 @@ export async function commitHostedRelease(
 	// R2 is written before the transaction. A lost D1 acknowledgement must not delete a referenced object.
 	const saved = await archives.put(archiveKey, bytes)
 	if (!saved)
-		throw new MarketError('archive-unavailable', 'The package archive could not be stored', 503)
+		throw new MarketError('archive_unavailable', 'The package archive could not be stored', 503)
 	const won = exists(
 		db
 			.select({ one: sql`1` })
@@ -59,6 +59,6 @@ export async function commitHostedRelease(
 	])
 	if (inserted.length === 0) {
 		await archives.delete(archiveKey).catch(() => {})
-		throw new MarketError('immutable-release-conflict', 'This version is already published', 409)
+		throw new MarketError('immutable_release_conflict', 'This version is already published', 409)
 	}
 }

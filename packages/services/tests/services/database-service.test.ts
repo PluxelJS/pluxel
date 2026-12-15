@@ -1,25 +1,24 @@
-import {
-	Pg,
-	defineDatabase,
-	postgres,
-	type DatabaseDefinition,
-	type PluginDatabaseHandle,
-} from '@pluxel/services/pg'
-import { pglite } from '@pluxel/services/pg/pglite'
+import { createHash } from 'node:crypto'
+import { EventEmitter } from 'node:events'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { PGlite } from '@electric-sql/pglite'
 import { citext } from '@electric-sql/pglite/contrib/citext'
 import { hstore } from '@electric-sql/pglite/contrib/hstore'
 import { ltree } from '@electric-sql/pglite/contrib/ltree'
+import { createHost, plugin } from '@pluxel/host'
+import { generateDatabaseMigrations } from '@pluxel/rolldown/database'
+import { Pg, definePgDatabase, pg } from '@pluxel/services/pg'
+import { pglite } from '@pluxel/services/pg/pglite'
 import { createTestHost } from '@pluxel/test'
-import { createHash } from 'node:crypto'
-import { EventEmitter } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { sql } from 'drizzle-orm'
+import { relations, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/pglite'
+import { migrate } from 'drizzle-orm/pglite/migrator'
 import { customType, pgTable, text } from 'drizzle-orm/pg-core'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { createFixture } from 'fs-fixture'
+import { afterAll, beforeAll, describe, expect, expectTypeOf, it, vi } from 'vitest'
 
 import {
 	createServiceInternalTestHarness,
@@ -54,10 +53,10 @@ function migration(folderMillis: number, source: string) {
 }
 
 // The server compiler supplies the second argument at the plugin's declaration.
-const compiledDatabase = defineDatabase as <Schema extends Record<string, unknown>>(
-	input: Parameters<typeof defineDatabase<Schema>>[0],
+const compiledDatabase = definePgDatabase as <Schema extends Record<string, unknown>>(
+	input: Parameters<typeof definePgDatabase<Schema>>[0],
 	artifact: DatabaseArtifact,
-) => DatabaseDefinition<Schema>
+) => Pg.Definition<Schema>
 
 function databaseFixture(lineage = 'main', migrations = [migration(1000, migrationSql)]) {
 	const items = pgTable('items', {
@@ -117,16 +116,21 @@ async function resetRuntimeHost(host: ServiceInternalTestHarness): Promise<void>
 }
 
 describe('DatabaseService', () => {
+	let sharedPglite: PGlite
 	let databaseHost: ServiceInternalTestHarness
 
 	beforeAll(async () => {
+		sharedPglite = await PGlite.create({ extensions: { citext, hstore, ltree } })
 		databaseHost = await createServiceInternalTestHarness({
 			workbench: false,
-			services: [postgres(pglite({ dataDir: 'memory://' }))],
+			services: [pg(pglite(sharedPglite))],
 		})
-	})
+	}, 30_000)
 
-	afterAll(() => databaseHost.dispose())
+	afterAll(async () => {
+		await databaseHost?.dispose()
+		await sharedPglite?.close()
+	})
 
 	it('contains idle PostgreSQL pool errors at the database service boundary', () => {
 		const pool = new EventEmitter()
@@ -151,7 +155,7 @@ describe('DatabaseService', () => {
 		try {
 			@Plugin({ displayName: 'QueuedDatabasePlugin', startTimeoutMs: 30_000 })
 			class QueuedDatabasePlugin extends BasePlugin {
-				db!: PluginDatabaseHandle<typeof definition.database>
+				db!: Pg.Handle<typeof definition.database>
 				override async init() {
 					this.db = await this.ctx.service(Pg).use(definition.database)
 				}
@@ -197,7 +201,7 @@ describe('DatabaseService', () => {
 		try {
 			@Plugin({ displayName: 'CachedDatabaseHandlePlugin' })
 			class CachedDatabaseHandlePlugin extends BasePlugin {
-				db!: PluginDatabaseHandle<typeof definition.database>
+				db!: Pg.Handle<typeof definition.database>
 				override async init() {
 					this.db = await this.ctx.service(Pg).use(definition.database)
 				}
@@ -244,7 +248,7 @@ describe('DatabaseService', () => {
 		try {
 			@Plugin({ displayName: 'DatabaseLeft' })
 			class DatabaseLeft extends BasePlugin {
-				db!: PluginDatabaseHandle<typeof definition.database>
+				db!: Pg.Handle<typeof definition.database>
 				override async init() {
 					this.db = await this.ctx.service(Pg).use(definition.database)
 				}
@@ -252,7 +256,7 @@ describe('DatabaseService', () => {
 
 			@Plugin({ displayName: 'DatabaseRight' })
 			class DatabaseRight extends BasePlugin {
-				db!: PluginDatabaseHandle<typeof definition.database>
+				db!: Pg.Handle<typeof definition.database>
 				override async init() {
 					this.db = await this.ctx.service(Pg).use(definition.database)
 				}
@@ -338,7 +342,7 @@ describe('DatabaseService', () => {
 		try {
 			@Plugin({ displayName: 'ReadOnlyDatabasePlugin' })
 			class ReadOnlyDatabasePlugin extends BasePlugin {
-				db!: PluginDatabaseHandle<typeof definition.database>
+				db!: Pg.Handle<typeof definition.database>
 				override async init() {
 					this.db = await this.ctx.service(Pg).use(definition.database)
 				}
@@ -383,21 +387,21 @@ describe('DatabaseService', () => {
 		expect(host.isRunning(DisabledDatabasePlugin)).toBe(false)
 	})
 
-	it('reuses persisted PGlite instance metadata on a clean root restart', async () => {
+	it('creates a nested PGlite directory and reuses persisted instance metadata on a clean root restart', async () => {
 		const definition = databaseFixture('persistent')
 		const root = await mkdtemp(join(tmpdir(), 'pluxel-database-instance-'))
-		const dataDir = join(root, 'pglite')
+		const dataDir = join(root, 'nested', 'persistence', 'pglite')
 		let instanceId: string
 		try {
 			{
 				await using firstHost = await createServiceInternalTestHarness({
 					workbench: false,
-					services: [postgres(pglite({ dataDir }))],
+					services: [pg(pglite({ dataDir }))],
 				})
 
 				@Plugin({ displayName: 'PersistentDatabasePlugin' })
 				class FirstProcessPlugin extends BasePlugin {
-					db!: PluginDatabaseHandle<typeof definition.database>
+					db!: Pg.Handle<typeof definition.database>
 					override async init() {
 						this.db = await this.ctx.service(Pg).use(definition.database)
 						await this.db.transaction((tx) =>
@@ -415,12 +419,12 @@ describe('DatabaseService', () => {
 
 			await using secondHost = await createServiceInternalTestHarness({
 				workbench: false,
-				services: [postgres(pglite({ dataDir }))],
+				services: [pg(pglite({ dataDir }))],
 			})
 
 			@Plugin({ displayName: 'PersistentDatabasePlugin' })
 			class SecondProcessPlugin extends BasePlugin {
-				db!: PluginDatabaseHandle<typeof definition.database>
+				db!: Pg.Handle<typeof definition.database>
 				override async init() {
 					this.db = await this.ctx.service(Pg).use(definition.database)
 				}
@@ -440,33 +444,6 @@ describe('DatabaseService', () => {
 		}
 	}, 30_000)
 
-	it('creates the explicitly selected PGlite directory under a new persistence root', async () => {
-		const definition = databaseFixture('default-persistence')
-		const root = await mkdtemp(join(tmpdir(), 'pluxel-database-default-'))
-		const persistence = join(root, 'nested', 'persistence')
-		const host = await createServiceInternalTestHarness({
-			workbench: false,
-			services: [postgres(pglite({ dataDir: join(persistence, 'database') }))],
-		})
-		try {
-			@Plugin({ displayName: 'DefaultPersistenceDatabasePlugin' })
-			class DefaultPersistenceDatabasePlugin extends BasePlugin {
-				override async init() {
-					await this.ctx.service(Pg).use(definition.database)
-				}
-			}
-			lowerTestPlugin(DefaultPersistenceDatabasePlugin)
-			host.add(DefaultPersistenceDatabasePlugin)
-			host.cfg(DefaultPersistenceDatabasePlugin).setAutoStart(true)
-			host.start(DefaultPersistenceDatabasePlugin)
-			await host.commit()
-			expect(host.isRunning(DefaultPersistenceDatabasePlugin)).toBe(true)
-		} finally {
-			await host.dispose()
-			await rm(root, { recursive: true, force: true })
-		}
-	}, 30_000)
-
 	it('upgrades the active instance in place when lineage is unchanged', async () => {
 		const initial = databaseFixture('incremental')
 		const upgraded = upgradedDatabaseFixture('incremental')
@@ -474,7 +451,7 @@ describe('DatabaseService', () => {
 		try {
 			@Plugin({ displayName: 'IncrementalDatabasePlugin' })
 			class InitialPlugin extends BasePlugin {
-				db!: PluginDatabaseHandle<typeof initial.database>
+				db!: Pg.Handle<typeof initial.database>
 				override async init() {
 					this.db = await this.ctx.service(Pg).use(initial.database)
 					await this.db.transaction((tx) =>
@@ -502,9 +479,9 @@ describe('DatabaseService', () => {
 			host.cfg(UpgradedPlugin).setAutoStart(true)
 			host.start(UpgradedPlugin)
 			await host.commit()
-			const pg = host.require(UpgradedPlugin).pg
+			const databaseService = host.require(UpgradedPlugin).pg
 			const rewritten = databaseFixture('incremental', [migration(1000, migrationSql + '\n')])
-			await expect(pg.use(rewritten.database)).rejects.toThrow(/immutable prefix/)
+			await expect(databaseService.use(rewritten.database)).rejects.toThrow(/immutable prefix/)
 
 			// Installing a trigger for this absent table fails after Drizzle has executed and
 			// journaled the ALTER/UPDATE. Retrying must apply both exactly once.
@@ -513,8 +490,8 @@ describe('DatabaseService', () => {
 				{ schema: { items: upgraded.items, missing } },
 				upgraded.artifact,
 			)
-			await expect(pg.use(invalid)).rejects.toThrow(/missing/)
-			const beforeRetry = await pg.use(initial.database)
+			await expect(databaseService.use(invalid)).rejects.toThrow(/missing/)
+			const beforeRetry = await databaseService.use(initial.database)
 			await expect(beforeRetry.read((db) => db.query.items.findMany())).resolves.toEqual([
 				{ id: 'kept', value: 'before' },
 			])
@@ -532,51 +509,46 @@ describe('DatabaseService', () => {
 	it('rejects superseded handles across Hosts borrowing one PGlite database', async () => {
 		const first = databaseFixture('release-a')
 		const second = databaseFixture('release-b')
-		const client = await PGlite.create()
-		try {
-			const options = { workbench: false as const, services: [postgres(pglite(client))] }
-			await using firstHost = await createServiceInternalTestHarness(options)
-			await using secondHost = await createServiceInternalTestHarness(options)
-			@Plugin()
-			class RebasedPlugin extends BasePlugin {
-				get pg() {
-					return this.ctx.service(Pg)
-				}
+		const options = { workbench: false as const, services: [pg(pglite(sharedPglite))] }
+		await using firstHost = await createServiceInternalTestHarness(options)
+		await using secondHost = await createServiceInternalTestHarness(options)
+		@Plugin()
+		class RebasedPlugin extends BasePlugin {
+			get pg() {
+				return this.ctx.service(Pg)
 			}
-			lowerTestPlugin(RebasedPlugin)
-			for (const host of [firstHost, secondHost]) {
-				host.add(RebasedPlugin)
-				host.start(RebasedPlugin)
-				await host.commit()
-			}
-			const previous = await firstHost.require(RebasedPlugin).pg.use(first.database)
-			await previous.transaction((tx) =>
-				tx.insert(first.items).values({ id: 'old', value: 'archived' }),
-			)
-			const next = await secondHost.require(RebasedPlugin).pg.use(second.database)
-			await expect(next.read((db) => db.select().from(second.items))).resolves.toEqual([])
-			const callback = vi.fn()
-			await expect(previous.read(callback)).rejects.toThrow(
-				'database handle instance has been replaced',
-			)
-			await expect(previous.transaction(callback)).rejects.toThrow(
-				'database handle instance has been replaced',
-			)
-			expect(callback).not.toHaveBeenCalled()
-			await next.transaction((tx) => tx.insert(second.items).values({ id: 'new', value: 'active' }))
-			expect(await next.read((db) => db.query.items.findMany())).toEqual([
-				{ id: 'new', value: 'active' },
-			])
-		} finally {
-			await client.close()
 		}
+		lowerTestPlugin(RebasedPlugin)
+		for (const host of [firstHost, secondHost]) {
+			host.add(RebasedPlugin)
+			host.start(RebasedPlugin)
+			await host.commit()
+		}
+		const previous = await firstHost.require(RebasedPlugin).pg.use(first.database)
+		await previous.transaction((tx) =>
+			tx.insert(first.items).values({ id: 'old', value: 'archived' }),
+		)
+		const next = await secondHost.require(RebasedPlugin).pg.use(second.database)
+		await expect(next.read((db) => db.select().from(second.items))).resolves.toEqual([])
+		const callback = vi.fn()
+		await expect(previous.read(callback)).rejects.toThrow(
+			'database handle instance has been replaced',
+		)
+		await expect(previous.transaction(callback)).rejects.toThrow(
+			'database handle instance has been replaced',
+		)
+		expect(callback).not.toHaveBeenCalled()
+		await next.transaction((tx) => tx.insert(second.items).values({ id: 'new', value: 'active' }))
+		expect(await next.read((db) => db.query.items.findMany())).toEqual([
+			{ id: 'new', value: 'active' },
+		])
 	}, 30_000)
 
 	it('shares declared PostgreSQL extensions across forks while keeping private schemas isolated', async () => {
-		const client = await PGlite.create({ extensions: { citext, hstore, ltree } })
+		const client = sharedPglite
 		try {
 			await client.exec(
-				`CREATE SCHEMA "app types"; CREATE EXTENSION hstore WITH SCHEMA "app types"; CREATE EXTENSION ltree WITH SCHEMA public`,
+				`CREATE SCHEMA IF NOT EXISTS "app types"; CREATE EXTENSION IF NOT EXISTS hstore WITH SCHEMA "app types"; CREATE EXTENSION IF NOT EXISTS ltree WITH SCHEMA public`,
 			)
 			const items = pgTable('items', {
 				id: customType<{ data: string }>({ dataType: () => 'citext' })().primaryKey(),
@@ -596,7 +568,7 @@ describe('DatabaseService', () => {
 				}
 			}
 			lowerTestPlugin(ExtensionOwner)
-			await using host = await createTestHost({ services: [postgres(pglite(client))] })
+			await using host = await createTestHost({ services: [pg(pglite(client))] })
 			const [owner, fork, another] = await host.start([
 				ExtensionOwner.nodeAddress(),
 				ExtensionOwner.nodeAddress('tenant'),
@@ -640,7 +612,9 @@ describe('DatabaseService', () => {
 			const unchanged = await namespaces()
 			expect(unchanged.rows[0]?.schema).toBe(row!.schema)
 		} finally {
-			await client.close()
+			await client
+				.exec('ALTER EXTENSION citext SET SCHEMA pluxel_extensions')
+				.catch((): undefined => undefined)
 		}
 	}, 30_000)
 
@@ -651,7 +625,7 @@ describe('DatabaseService', () => {
 		try {
 			@Plugin({ displayName: 'ResetDatabasePlugin' })
 			class InitialPlugin extends BasePlugin {
-				db!: PluginDatabaseHandle<typeof initial.database>
+				db!: Pg.Handle<typeof initial.database>
 				override async init() {
 					this.db = await this.ctx.service(Pg).use(initial.database)
 					await this.db.transaction((tx) =>
@@ -670,7 +644,7 @@ describe('DatabaseService', () => {
 
 			@Plugin({ displayName: 'ResetDatabasePlugin' })
 			class RebuiltPlugin extends BasePlugin {
-				db!: PluginDatabaseHandle<typeof rebuilt.database>
+				db!: Pg.Handle<typeof rebuilt.database>
 				override async init() {
 					this.db = await this.ctx.service(Pg).use(rebuilt.database)
 				}
@@ -697,7 +671,7 @@ describe('DatabaseService', () => {
 		try {
 			@Plugin({ displayName: 'AtomicReplacementPlugin' })
 			class StableRelease extends BasePlugin {
-				db!: PluginDatabaseHandle<typeof stable.database>
+				db!: Pg.Handle<typeof stable.database>
 				override async init() {
 					this.db = await this.ctx.service(Pg).use(stable.database)
 					await this.db.transaction((tx) =>
@@ -730,7 +704,7 @@ describe('DatabaseService', () => {
 
 			@Plugin({ displayName: 'AtomicReplacementPlugin' })
 			class RecoveredRelease extends BasePlugin {
-				db!: PluginDatabaseHandle<typeof stable.database>
+				db!: Pg.Handle<typeof stable.database>
 				override async init() {
 					this.db = await this.ctx.service(Pg).use(stable.database)
 				}
@@ -749,4 +723,318 @@ describe('DatabaseService', () => {
 			await resetRuntimeHost(host)
 		}
 	}, 30_000)
+
+	it('runs generated enum, sequence and foreign key migrations in each owner schema', async () => {
+		await using fixture = await createFixture({ 'package.json': '{"type":"module"}' })
+		const modules = join(fixture.path, 'node_modules')
+		await mkdir(join(modules, '@pluxel'), { recursive: true })
+		await symlink(
+			fileURLToPath(new URL('../../node_modules/drizzle-orm', import.meta.url)),
+			join(modules, 'drizzle-orm'),
+		)
+		await symlink(
+			fileURLToPath(new URL('../../', import.meta.url)),
+			join(modules, '@pluxel/services'),
+		)
+		const client = sharedPglite
+		const db = drizzle(client)
+		const out = join(fixture.path, 'drizzle')
+		const generate = async (values?: string[]) => {
+			const source = [
+				"import { pgEnum, pgSequence, pgTable, integer, text } from 'drizzle-orm/pg-core'",
+				"import { definePgDatabase } from '@pluxel/services/pg'",
+				values && `export const state = pgEnum('state', ${JSON.stringify(values)})`,
+				values && "export const counter = pgSequence('counter')",
+				"export const parents = pgTable('parents', { id: integer().primaryKey() })",
+				`export const jobs = pgTable('jobs', { id: integer().primaryKey(), parent: integer().references(() => parents.id), title: text().default('public.example'), ${values ? "state: state().notNull().default('open')" : ''} })`,
+				`export const definition = definePgDatabase({ schema: { parents, jobs, ${values ? 'state, counter' : ''} } })`,
+			]
+				.filter(Boolean)
+				.join('\n')
+			await writeFile(join(fixture.path, 'database.ts'), source)
+			await generateDatabaseMigrations({ root: fixture.path, schema: 'database.ts', name: 'jobs' })
+			for (const owner of ['gen_one', 'gen_two']) {
+				await client.exec(`SET search_path TO ${owner}, pg_catalog`)
+				await migrate(db, { migrationsFolder: out, migrationsSchema: owner })
+			}
+		}
+		try {
+			// Kit evaluates the fixture in its own Node process. Exercise this checkout's source export.
+			vi.stubEnv(
+				'NODE_OPTIONS',
+				[process.env.NODE_OPTIONS, '--conditions=@pluxel/source'].filter(Boolean).join(' '),
+			)
+			await client.exec('CREATE SCHEMA gen_one; CREATE SCHEMA gen_two;')
+			await generate(['open', 'closed'])
+			const first = await readFile(join(out, '0000_jobs.sql'))
+			await client.exec('INSERT INTO gen_one.parents VALUES (3)')
+			const inserted = await client.query(
+				'INSERT INTO gen_one.jobs (id, parent) VALUES (1, 3) RETURNING title, state',
+			)
+			expect(inserted.rows).toEqual([{ title: 'public.example', state: 'open' }])
+			await expect(
+				client.exec('INSERT INTO gen_two.jobs (id, parent) VALUES (1, 3)'),
+			).rejects.toThrow(/foreign key/i)
+			const publicObjects = await client.query(
+				"SELECT to_regtype('public.state') AS state, to_regclass('public.counter') AS counter",
+			)
+			expect(publicObjects.rows).toEqual([{ state: null, counter: null }])
+			await generate(['open', 'closed', 'archived'])
+			await client.exec("UPDATE gen_one.jobs SET state = 'archived'")
+			await generate(['open', 'archived'])
+			const jobs = await client.query('SELECT state FROM gen_one.jobs')
+			expect(jobs.rows).toEqual([{ state: 'archived' }])
+			await generate()
+			const removed = await client.query(
+				"SELECT to_regtype('gen_one.state') AS state, to_regclass('gen_two.counter') AS counter",
+			)
+			expect(removed.rows).toEqual([{ state: null, counter: null }])
+			expect(await readFile(join(out, '0000_jobs.sql'))).toEqual(first)
+		} finally {
+			vi.unstubAllEnvs()
+			await client
+				.exec('SET search_path TO public; DROP SCHEMA IF EXISTS gen_one, gen_two CASCADE')
+				.catch((): undefined => undefined)
+		}
+	}, 30_000)
+
+	it.each(['owned', 'borrowed'] as const)(
+		'opens the %s backend lazily and drains accepted transactions before Host releases it',
+		async (ownership) => {
+			const hostItems = pgTable('items', { id: text('id').primaryKey() })
+			const hostLabels = pgTable('labels', {
+				id: text('id').primaryKey(),
+				itemId: text('item_id')
+					.notNull()
+					.references(() => hostItems.id),
+			})
+			const itemRelations = relations(hostItems, ({ many }) => ({ labels: many(hostLabels) }))
+			const labelRelations = relations(hostLabels, ({ one }) => ({
+				item: one(hostItems, { fields: [hostLabels.itemId], references: [hostItems.id] }),
+			}))
+			const statements = [
+				'CREATE TABLE items (id text PRIMARY KEY)',
+				'CREATE TABLE labels (id text PRIMARY KEY, item_id text NOT NULL REFERENCES items(id))',
+			]
+			const hostArtifact: DatabaseArtifact = {
+				evolution: 'migrations',
+				lineage: `host-${ownership}`,
+				migrations: [
+					{
+						folderMillis: 1000,
+						bps: true,
+						sql: statements,
+						hash: createHash('sha256')
+							.update(statements.join('--> statement-breakpoint'))
+							.digest('hex'),
+					},
+				],
+			}
+			const hostDef = compiledDatabase(
+				{ schema: { items: hostItems, labels: hostLabels, itemRelations, labelRelations } },
+				hostArtifact,
+			)
+			let handle!: Pg.Handle<typeof hostDef>
+			@Plugin({ startTimeoutMs: 15_000 })
+			class HostOwner extends BasePlugin {
+				async init() {
+					handle = await this.ctx.service(Pg).use(hostDef)
+				}
+			}
+			lowerTestPlugin(HostOwner, { id: `HostOwner-${ownership}` })
+
+			const close = vi.fn(async () => {})
+			const setup = vi.fn(async () => ({ close }))
+			const options = { extensions: { probe: { name: 'probe', setup } } }
+			const borrowedClient = ownership === 'borrowed' ? sharedPglite : undefined
+			const host = await createHost({
+				plugins: [plugin(HostOwner)],
+				services: [pg(pglite(borrowedClient ?? options))],
+			})
+			const entered = Promise.withResolvers<void>()
+			const release = Promise.withResolvers<void>()
+			try {
+				expect(setup).toHaveBeenCalledTimes(0)
+				const started = await host.startNode(HostOwner.nodeAddress())
+				expect(started.core).toMatchObject({
+					status: 'committed',
+					summary: { lifecycleReport: { ok: true } },
+				})
+				expect(setup).toHaveBeenCalledTimes(ownership === 'owned' ? 1 : 0)
+				const operation = handle.transaction(async (tx) => {
+					await tx.insert(hostItems).values({ id: 'before-close' })
+					entered.resolve()
+					await release.promise
+					return await tx.select().from(hostItems)
+				})
+				await entered.promise
+				const closing = host.close()
+				expect(close).not.toHaveBeenCalled()
+				release.resolve()
+				await expect(operation).resolves.toEqual([{ id: 'before-close' }])
+				await closing
+				expect(close).toHaveBeenCalledTimes(ownership === 'owned' ? 1 : 0)
+				const nativeRead = await borrowedClient?.query('select 1 as answer')
+				expect(nativeRead?.rows ?? []).toEqual(ownership === 'borrowed' ? [{ answer: 1 }] : [])
+				await expect(handle.read((db) => db.select().from(hostItems))).rejects.toThrow(
+					/stopped|closed|withdrawn|inactive/i,
+				)
+			} finally {
+				release.resolve()
+				await host.close()
+			}
+		},
+		30_000,
+	)
+
+	it('supports relational queries on a borrowed PGlite backend across isolated schemas', async () => {
+		const hostItems = pgTable('items', { id: text('id').primaryKey() })
+		const hostLabels = pgTable('labels', {
+			id: text('id').primaryKey(),
+			itemId: text('item_id').notNull(),
+		})
+		const itemRelations = relations(hostItems, ({ many }) => ({
+			labels: many(hostLabels),
+		}))
+		const labelRelations = relations(hostLabels, ({ one }) => ({
+			item: one(hostItems, { fields: [hostLabels.itemId], references: [hostItems.id] }),
+		}))
+		const statements = [
+			'CREATE TABLE "items" ("id" text PRIMARY KEY NOT NULL);',
+			'CREATE TABLE "labels" ("id" text PRIMARY KEY NOT NULL, "item_id" text NOT NULL);',
+		]
+		const hostArtifact: DatabaseArtifact = {
+			evolution: 'migrations',
+			lineage: 'host-borrowed-relations',
+			migrations: [
+				{
+					folderMillis: 1000,
+					bps: true,
+					sql: statements,
+					hash: createHash('sha256')
+						.update(statements.join('--> statement-breakpoint'))
+						.digest('hex'),
+				},
+			],
+		}
+		const hostDef = compiledDatabase(
+			{ schema: { items: hostItems, labels: hostLabels, itemRelations, labelRelations } },
+			hostArtifact,
+		)
+		let relationHandle!: Pg.Handle<typeof hostDef>
+		@Plugin({ startTimeoutMs: 15_000 })
+		class RelationOwner extends BasePlugin {
+			async init() {
+				relationHandle = await this.ctx.service(Pg).use(hostDef)
+			}
+		}
+		let pgService!: Pg
+		@Plugin()
+		class RelationDeferredOwner extends BasePlugin {
+			override init() {
+				pgService = this.ctx.service(Pg)
+			}
+		}
+		lowerTestPlugin(RelationOwner, { id: 'HostRelationOwner' })
+		lowerTestPlugin(RelationDeferredOwner, { id: 'HostRelationDeferredOwner' })
+		const relationHost = await createHost({
+			plugins: [plugin(RelationOwner), plugin(RelationDeferredOwner)],
+			services: [pg(pglite(sharedPglite))],
+		})
+		try {
+			await relationHost.startNode(RelationOwner.nodeAddress())
+			await relationHost.startNode(RelationDeferredOwner.nodeAddress())
+			const other = await pgService.use(
+				compiledDatabase(
+					{
+						schema: {
+							inventory: hostItems,
+							labels: hostLabels,
+							itemRelations,
+							labelRelations,
+						},
+					},
+					hostArtifact,
+				),
+			)
+			await relationHandle.transaction(async (tx) => {
+				await tx.insert(hostItems).values({ id: 'left' })
+				await tx.insert(hostLabels).values({ id: 'tag', itemId: 'left' })
+			})
+			const left = await relationHandle.read((db) =>
+				db.query.items.findMany({ with: { labels: true } }),
+			)
+			expectTypeOf(left).toEqualTypeOf<{ id: string; labels: { id: string; itemId: string }[] }[]>()
+			expect(left).toEqual([{ id: 'left', labels: [{ id: 'tag', itemId: 'left' }] }])
+
+			const right = await other.transaction(async (tx) => {
+				await tx.insert(hostItems).values({ id: 'right' })
+				return tx.query.inventory.findMany({ with: { labels: true } })
+			})
+			expectTypeOf(right).toEqualTypeOf<typeof left>()
+			expect(right).toEqual([{ id: 'right', labels: [] }])
+			expect(await relationHandle.read((db) => db.query.items.findMany())).toEqual([{ id: 'left' }])
+		} finally {
+			await relationHost.close()
+		}
+	}, 30_000)
+
+	it.each(['driver', 'metadata'] as const)(
+		'allows another use after a transient %s initialization failure in the same Host',
+		async (stage) => {
+			const retryItems = pgTable('items', { id: text('id').primaryKey() })
+			const retryStatements = ['CREATE TABLE items (id text PRIMARY KEY)']
+			const retryDef = compiledDatabase(
+				{ schema: { items: retryItems } },
+				{
+					evolution: 'migrations',
+					lineage: `host-retry-${stage}`,
+					migrations: [
+						{
+							folderMillis: 1000,
+							bps: true,
+							sql: retryStatements,
+							hash: createHash('sha256')
+								.update(retryStatements.join('--> statement-breakpoint'))
+								.digest('hex'),
+						},
+					],
+				},
+			)
+			let pgService!: Pg
+			@Plugin()
+			class RetryOwner extends BasePlugin {
+				override init() {
+					pgService = this.ctx.service(Pg)
+				}
+			}
+			lowerTestPlugin(RetryOwner, { id: `HostRetryOwner-${stage}` })
+			const failure = new Error('temporary initialization failure')
+			const setup = vi.fn(async () => ({})).mockRejectedValueOnce(failure)
+			const client = stage === 'metadata' ? sharedPglite : undefined
+			const querySpy = client ? vi.spyOn(client, 'query').mockRejectedValueOnce(failure) : undefined
+			const host = await createHost({
+				plugins: [plugin(RetryOwner)],
+				services: [pg(pglite(client ?? { extensions: { probe: { name: 'probe', setup } } }))],
+			})
+			try {
+				await host.startNode(RetryOwner.nodeAddress())
+				const failures = await Promise.allSettled([
+					pgService.use(retryDef),
+					pgService.use(retryDef),
+				])
+				expect(failures).toEqual([
+					{ status: 'rejected', reason: expect.objectContaining({ cause: failure }) },
+					{ status: 'rejected', reason: expect.objectContaining({ cause: failure }) },
+				])
+				const database = await pgService.use(retryDef)
+				expect(await database.read((db) => db.select().from(retryItems))).toEqual([])
+				expect(setup).toHaveBeenCalledTimes(stage === 'driver' ? 2 : 0)
+			} finally {
+				querySpy?.mockRestore()
+				await host.close()
+			}
+		},
+		30_000,
+	)
 })

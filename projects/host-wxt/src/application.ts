@@ -1,6 +1,11 @@
 import { installOwnerViewService } from '@pluxel/core/host'
 import { pluginDefinitionIndexKey, pluginNodeAddressEqual } from '@pluxel/core'
-import { startHost, type PluginApplyReport, type PluginHost } from '@pluxel/host/embedded'
+import {
+	portablePlugin,
+	startEmbeddedHost,
+	type PluginApplyReport,
+	type PluginHost,
+} from '@pluxel/host/embedded'
 import { rules as initialRules } from './catalog'
 import { LinkCleaner } from './cleaner'
 import { createConfigStorage } from './config-storage'
@@ -17,7 +22,7 @@ function checkReport(report: PluginApplyReport) {
 
 let rules = initialRules
 const start = () =>
-	startHost(async () => {
+	startEmbeddedHost(async () => {
 		const choices = await readPreferences()
 		return {
 			services: [
@@ -31,9 +36,8 @@ const start = () =>
 					],
 				},
 			],
-			plugins: ruleKeys.map((key) => ({ plugin: rules[key], autoStart: choices[key] })),
-			config: { document: { storage: createConfigStorage } },
-			policy: { document: false },
+			plugins: ruleKeys.map((key) => portablePlugin(rules[key], { autoStart: choices[key] })),
+			document: { storage: createConfigStorage },
 			// Keep individual switches available so a user can repair a rule that failed on startup.
 			acceptStartup: ({ report, status }) =>
 				report.catalogRevision > 0 &&
@@ -43,7 +47,7 @@ const start = () =>
 						rule.desiredState === 'stopped' ||
 						rule.lifecycleState === 'running' ||
 						(rule.issues.length > 0 &&
-							rule.issues.every(({ code }) => code === 'start-failed' || code === 'config-failed')),
+							rule.issues.every(({ code }) => code === 'start_failed' || code === 'config_failed')),
 				),
 		}
 	})

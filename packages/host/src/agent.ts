@@ -1,4 +1,4 @@
-/** Portable script SDK. Importing this entry installs no execution backend or transport. */
+/** Shared type declarations for the public Script SDK namespace. */
 export type {
 	Script,
 	ScriptSdk,
@@ -31,4 +31,4 @@ export type {
 	PluginConfigInput,
 	PluginConfigOutput,
 	PluginInstance,
-} from './agent/control'
+} from '@pluxel/core/internal/control-reference'

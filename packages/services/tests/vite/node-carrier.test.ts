@@ -96,7 +96,8 @@ describe('Vite Node carrier boundaries', () => {
 			configFile: false,
 			appType: 'custom',
 			logLevel: 'silent',
-			server: { host: '127.0.0.1' },
+			optimizeDeps: { noDiscovery: true, include: [] },
+			server: { host: '127.0.0.1', port: 0, watch: null },
 			plugins: [
 				{
 					name: 'test-html-transform',
@@ -145,7 +146,7 @@ describe('Vite Node carrier boundaries', () => {
 		} finally {
 			await server.close()
 		}
-	})
+	}, 15_000)
 
 	it('normalizes and handles a rejected handler without a reason', async () => {
 		const { error, server, ssrFixStacktrace } = createServer()

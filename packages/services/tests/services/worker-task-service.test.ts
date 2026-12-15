@@ -1,7 +1,7 @@
 import { nodeModules } from '@pluxel/services/node'
 import {
 	workers,
-	type WorkersConfig,
+	type WorkersOptions,
 	Workers,
 	defineWorkerTask,
 	type WorkerTaskError,
@@ -97,7 +97,7 @@ class WorkerTaskConsumerB extends BasePlugin {
 	}
 }
 
-async function createWorkerHost(workerOptions: WorkersConfig = {}) {
+async function createWorkerHost(workerOptions: WorkersOptions = {}) {
 	return await createServiceInternalTestHarness({
 		workbench: false,
 		services: [nodeModules({ root: artifactRoot }), workers(workerOptions)],
@@ -193,7 +193,7 @@ describe('WorkerTaskService', () => {
 				label: 'bad',
 				delay: (() => 0) as unknown as number,
 			}),
-		).rejects.toMatchObject<Partial<WorkerTaskError>>({ code: 'INVALID_INPUT' })
+		).rejects.toMatchObject<Partial<WorkerTaskError>>({ code: 'invalid_input' })
 	})
 
 	it('moves explicitly transferred buffers without changing the shared pool contract', async () => {
@@ -251,7 +251,7 @@ describe('WorkerTaskService', () => {
 		await host.commit()
 		await expect(host.require(WorkerTaskConsumerA).prepareWithTransfer()).rejects.toMatchObject<
 			Partial<WorkerTaskError>
-		>({ code: 'INVALID_INPUT' })
+		>({ code: 'invalid_input' })
 	})
 
 	it('validates transfer ownership before detaching caller buffers', async () => {
@@ -266,7 +266,7 @@ describe('WorkerTaskService', () => {
 
 			await expect(
 				host.require(WorkerTaskConsumerA).transfer({ bytes }, [buffer, buffer]),
-			).rejects.toMatchObject<Partial<WorkerTaskError>>({ code: 'INVALID_INPUT' })
+			).rejects.toMatchObject<Partial<WorkerTaskError>>({ code: 'invalid_input' })
 			expect(buffer.byteLength).toBe(16)
 		} finally {
 			await resetWorkerHost(host)
@@ -358,7 +358,7 @@ describe('WorkerTaskService', () => {
 
 			await expect(consumer.run({ label: 'rejected', delay: 0 })).rejects.toMatchObject<
 				Partial<WorkerTaskError>
-			>({ code: 'QUEUE_FULL' })
+			>({ code: 'queue_full' })
 			releaseRoute()
 			await expect(Promise.all([reserved, queued])).resolves.toHaveLength(2)
 		} finally {
@@ -384,7 +384,7 @@ describe('WorkerTaskService', () => {
 		const queued = consumer.run({ label: 'queued', delay: 0 })
 		await expect(consumer.run({ label: 'rejected', delay: 0 })).rejects.toMatchObject<
 			Partial<WorkerTaskError>
-		>({ code: 'OWNER_QUEUE_FULL' })
+		>({ code: 'owner_queue_full' })
 		await Promise.all([running, queued])
 	})
 
@@ -407,11 +407,11 @@ describe('WorkerTaskService', () => {
 		const queued = a.run({ label: 'queued', delay: 0 })
 		await expect(b.run({ label: 'rejected', delay: 0 })).rejects.toMatchObject<
 			Partial<WorkerTaskError>
-		>({ code: 'QUEUE_FULL' })
+		>({ code: 'queue_full' })
 		const bytes = new Uint8Array(16)
 		await expect(a.transfer({ bytes }, [bytes.buffer as ArrayBuffer])).rejects.toMatchObject<
 			Partial<WorkerTaskError>
-		>({ code: 'QUEUE_FULL' })
+		>({ code: 'queue_full' })
 		expect(bytes.byteLength).toBe(16)
 		await Promise.all([running, queued])
 	})
@@ -441,7 +441,7 @@ describe('WorkerTaskService', () => {
 				preparations += 1
 				return { label: 'rejected', delay: 0 }
 			}),
-		).rejects.toMatchObject<Partial<WorkerTaskError>>({ code: 'QUEUE_FULL' })
+		).rejects.toMatchObject<Partial<WorkerTaskError>>({ code: 'queue_full' })
 
 		await Promise.resolve()
 		expect(preparations).toBe(0)
@@ -472,7 +472,7 @@ describe('WorkerTaskService', () => {
 
 		host.remove(WorkerTaskConsumerA)
 		await host.commit()
-		await expect(task).rejects.toMatchObject<Partial<WorkerTaskError>>({ code: 'NOT_RUNNING' })
+		await expect(task).rejects.toMatchObject<Partial<WorkerTaskError>>({ code: 'not_running' })
 	})
 
 	it('removes a cancelled queue slot so the owner can submit again', async () => {
@@ -612,7 +612,7 @@ describe('WorkerTaskService', () => {
 			await new Promise<void>((resolve) => setImmediate(resolve))
 			expect(settled).toBe(false)
 			releaseTermination()
-			expect(await observed).toMatchObject({ code: 'NOT_RUNNING' })
+			expect(await observed).toMatchObject({ code: 'not_running' })
 			await committing
 		} finally {
 			releaseTermination()
@@ -649,9 +649,9 @@ describe('WorkerTaskService', () => {
 			})
 			await expect(
 				view.run(declaration, { label: 'unsafe', delay: 0 }, { settlement: 'execution' }),
-			).rejects.toMatchObject({ code: 'EXECUTION_UNSETTLED', cause })
+			).rejects.toMatchObject({ code: 'execution_unsettled', cause })
 			await expect(view.run(declaration, { label: 'ordinary', delay: 0 })).rejects.toMatchObject({
-				code: 'TASK_FAILED',
+				code: 'task_failed',
 			})
 		} finally {
 			restore()
@@ -675,7 +675,7 @@ describe('WorkerTaskService', () => {
 			let commitSettled = false
 			const committing = host.commit().finally(() => void (commitSettled = true))
 			await expect(task).rejects.toMatchObject<Partial<WorkerTaskError>>({
-				code: 'NOT_RUNNING',
+				code: 'not_running',
 			})
 			await Promise.resolve()
 			expect(commitSettled).toBe(false)

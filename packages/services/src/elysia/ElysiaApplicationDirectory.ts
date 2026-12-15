@@ -1,6 +1,6 @@
+import { enterOwnerInvocation } from '@pluxel/core/invocation'
 import { requestWithSignal } from './request'
 import {
-	enterOwnerInvocation,
 	type CoreCommitPublication,
 	type CoreGenerationFinalization,
 	type CoreGenerationRejection,

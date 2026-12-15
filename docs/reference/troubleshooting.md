@@ -48,7 +48,7 @@ description: 按构建、依赖图、配置、生命周期和宿主边界定位 
 
 - **原因**：Plugin 源码未经过 Pluxel 的专用编译插件（`@pluxel/rolldown` 或 `@pluxel/host-vite`）进行语义降阶。
 - **解决方案**：
-  - 构建插件时请使用 `pluxel build`，避免使用裸 `tsc` 编译；
+  - 构建插件时请使用 `vp pack`（在 `vite.config.ts#pack` 挂载 `pluginPackage()`），避免使用裸 `tsc` 编译；
   - 运行单元测试时使用 `@pluxel/test` 提供的专用宿主容器；
   - 在 Vite 中开发时，确保宿主工程配置了 `@pluxel/host-vite` 插件。
 

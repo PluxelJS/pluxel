@@ -2,7 +2,7 @@ import type { Config } from '@logtape/logtape'
 import { defaultLoggingConfig } from './default'
 import type { RuntimeLoggingInput } from './logging'
 import { normalizePluginLogPolicySnapshot } from './policy'
-import { assertLoggingOptions, type LoggingOptions } from './service'
+import { assertRuntimeLoggingHostOptions, type RuntimeLoggingHostOptions } from './service'
 import { assertRuntimeLoggingInput } from './validation'
 
 /** Use the Core preset or supply native input, optionally with independent policy options. */
@@ -10,7 +10,7 @@ export type LogTapeConfig =
 	| RuntimeLoggingInput
 	| Readonly<{
 			input?: RuntimeLoggingInput
-			options?: LoggingOptions
+			options?: RuntimeLoggingHostOptions
 			sinks?: never
 			loggers?: never
 	  }>
@@ -18,7 +18,7 @@ export type LogTapeConfig =
 /** Captured native input; resources remain borrowed until Core prepares this owner. */
 export type ResolvedLogTapeConfig = Readonly<{
 	input: RuntimeLoggingInput
-	options: LoggingOptions
+	options: RuntimeLoggingHostOptions
 }>
 
 function snapshotNativeConfig(config: Config<string, string>): Config<string, string> {
@@ -48,10 +48,10 @@ function snapshotNativeConfig(config: Config<string, string>): Config<string, st
 /** Capture the declaration while keeping native resources and callbacks borrowed. */
 function snapshotLogTapeConfig(
 	input: RuntimeLoggingInput = defaultLoggingConfig,
-	options: LoggingOptions = {},
+	options: RuntimeLoggingHostOptions = {},
 ): ResolvedLogTapeConfig {
 	assertRuntimeLoggingInput(input, '[core.logtape] config')
-	assertLoggingOptions(options)
+	assertRuntimeLoggingHostOptions(options)
 	const initialPluginPolicy = options.initialPluginPolicy
 		? normalizePluginLogPolicySnapshot(options.initialPluginPolicy)
 		: undefined

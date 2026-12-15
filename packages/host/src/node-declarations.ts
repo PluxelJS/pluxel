@@ -1,3 +1,4 @@
+import { snapshotHostDocument, type HostDocumentOptions } from './document-storage'
 import {
 	formatPluginDefinitionReference,
 	parsePluginDefinitionAddress,
@@ -10,13 +11,21 @@ import {
 	type PluginForkNodeAddress,
 	type PluginNodeAddress,
 } from '@pluxel/core'
+import { CONFIG_SCHEMA, type ConfigSchemaCarrier } from '@pluxel/core/toolchain'
 import {
 	assertStartTimeoutMs,
 	consumePluginDefinitionCandidate,
 	type PreparedCoreFacilities,
 } from '@pluxel/core/internal'
-import type { VaultBindingRecord } from '@pluxel/core/vault'
-import type { HostEnvironmentBinding, HostFileBinding, OwnedInputBindings } from './bindings'
+import { snapshotVaultInventory } from './vault-inventory'
+import type { VaultMetadataScope } from '@pluxel/core/vault'
+import type {
+	ConfigDeclarationInput,
+	FileValueRef,
+	HostConfigDeclaration,
+	InputValueRef,
+} from './input-refs'
+import { snapshotNodeInputs, type NodeInputs } from './input-bindings'
 import {
 	assertDataObject,
 	snapshotHostConfig,
@@ -35,22 +44,29 @@ import type {
 } from './policy'
 import { snapshotHostPolicy, snapshotPolicyArray, type ResolvedHostPolicy } from './policy-input'
 
-export type HostPluginNodeOptions = Readonly<{
+type FileLayer<AllowFile extends boolean> = AllowFile extends false
+	? never
+	: FileValueRef<'auto' | 'json'>
+type ConfigLayers<Declaration, AllowFile extends boolean> = [Declaration] extends [never]
+	? never
+	: Declaration | FileLayer<AllowFile> | readonly (Declaration | FileLayer<AllowFile>)[]
+type VaultInputRef<AllowFile extends boolean> = AllowFile extends false
+	? Exclude<InputValueRef, FileValueRef>
+	: InputValueRef
+
+export type HostPluginNodeOptions<
+	Declaration = HostConfigDeclaration,
+	AllowFile extends boolean = boolean,
+> = Readonly<{
 	autoStart?: boolean
-	config?: Readonly<Record<string, unknown>>
+	config?: ConfigLayers<Declaration, AllowFile>
 	configMode?: HostInputMode
 	policyMode?: HostInputMode
 	startTimeoutMs?: number
-	envBindings?: readonly HostEnvironmentBinding[]
-	fileBindings?: readonly HostFileBinding[]
-	dependencyOverrides?: readonly Pick<
-		HostDependencyOverrideChoice,
-		'requirementAddress' | 'providerAddress'
-	>[]
+	vault?: Readonly<Record<string, VaultInputRef<AllowFile>>>
+	dependencyOverrides?: readonly Pick<HostDependencyOverrideChoice, 'requirement' | 'provider'>[]
 }>
 
-type UnboundNodeOptions = Omit<HostPluginNodeOptions, 'envBindings' | 'fileBindings'> &
-	Readonly<{ envBindings?: never; fileBindings?: never }>
 type HostPluginForkOptions<Node> = Omit<Node, 'autoStart' | 'dependencyOverrides'> &
 	(
 		| (Pick<HostPluginNodeOptions, 'autoStart' | 'dependencyOverrides'> &
@@ -59,45 +75,93 @@ type HostPluginForkOptions<Node> = Omit<Node, 'autoStart' | 'dependencyOverrides
 	)
 type WithForks<Node> = Node &
 	Readonly<{ forks?: Readonly<Record<string, HostPluginForkOptions<Node>>> }>
-export type HostPluginDeclaration<Node = HostPluginNodeOptions> = WithForks<Node> &
-	Readonly<{ plugin: PluginConstructor }>
+
+type PluginNodeOptionsFor<P extends PluginConstructor, AllowFile extends boolean> = WithForks<
+	HostPluginNodeOptions<
+		P extends ConfigSchemaCarrier
+			? ConfigDeclarationInput<P[typeof CONFIG_SCHEMA], AllowFile>
+			: HostConfigDeclaration<AllowFile>,
+		AllowFile
+	>
+>
+export type PortablePluginNodeOptionsFor<P extends PluginConstructor> = PluginNodeOptionsFor<
+	P,
+	false
+>
+export type HostPluginNodeOptionsFor<P extends PluginConstructor> = PluginNodeOptionsFor<P, true>
+
+declare const PLUGIN_DECLARATION: unique symbol
+declare const PLUGIN_USES_FILE: unique symbol
+const declarations = new WeakSet<object>()
+export type HostPluginDeclaration<
+	P extends PluginConstructor = PluginConstructor,
+	UsesFile extends boolean = boolean,
+> = WithForks<HostPluginNodeOptions> &
+	Readonly<{ plugin: P; [PLUGIN_DECLARATION]: true; [PLUGIN_USES_FILE]?: UsesFile }>
+
+export function plugin<P extends PluginConstructor>(
+	target: P,
+	options?: PortablePluginNodeOptionsFor<NoInfer<P>>,
+): HostPluginDeclaration<P, false>
+export function plugin<P extends PluginConstructor>(
+	target: P,
+	options: HostPluginNodeOptionsFor<NoInfer<P>>,
+): HostPluginDeclaration<P, true>
+export function plugin<P extends PluginConstructor>(
+	target: P,
+	options?: object,
+): HostPluginDeclaration<P> {
+	if (typeof target !== 'function')
+		throw new TypeError('[host] plugin() requires a Plugin constructor')
+	if (options !== undefined) assertDataObject(options, 'plugin() options', ['forks', ...nodeFields])
+	const declaration = Object.freeze({ ...options, plugin: target })
+	declarations.add(declaration)
+	return declaration as HostPluginDeclaration<P>
+}
+
 export type HostPluginNodesDeclaration<Node = HostPluginNodeOptions> = WithForks<Node> &
 	Readonly<{ definition: PluginDefinitionAddress }>
 
-export type HostDeclarations<Node = HostPluginNodeOptions> = Readonly<{
+export type HostDeclarations<AllowFile extends boolean = boolean> = Readonly<{
 	name?: string
-	plugins?: readonly HostPluginDeclaration<Node>[]
-	pluginNodes?: readonly HostPluginNodesDeclaration<Node>[]
+	document?: false | HostDocumentOptions
+	vaultInventory?: readonly VaultMetadataScope[]
+	plugins?: readonly HostPluginDeclaration<PluginConstructor, AllowFile>[]
+	pluginNodes?: readonly HostPluginNodesDeclaration<
+		HostPluginNodeOptions<HostConfigDeclaration<AllowFile>, AllowFile>
+	>[]
 	services?: readonly HostService[]
 	coreConfig?: CoreFacilitiesConfig
 	policy?: HostPolicyOptions
 	config?: HostConfigOptions
 }>
 
-export type HostOptions = HostDeclarations<UnboundNodeOptions> &
+export type HostOptions<AllowFile extends boolean = boolean> = HostDeclarations<AllowFile> &
 	Readonly<{
-		/** Complete already-resolved read-only Vault records. Application factories declare node bindings. */
-		vaultBindings?: readonly VaultBindingRecord[]
+		env?: Readonly<Record<string, string | undefined>>
 	}>
 
 export type SnapshotCoreFacilities = (input?: CoreFacilitiesConfig) => PreparedCoreFacilities
 
 export type ResolvedHostOptions = Readonly<{
 	name?: string
+	document?: false | HostDocumentOptions
+	vaultInventory?: readonly VaultMetadataScope[]
 	plugins: readonly PluginConstructor[]
 	declaredNodes: readonly PluginNodeAddress[]
 	services?: readonly HostService[]
 	coreConfig: PreparedCoreFacilities
 	policy: ResolvedHostPolicy
 	config: ResolvedHostConfigOptions
-	vaultBindings?: readonly VaultBindingRecord[]
 	nodeStartTimeoutMs: ReadonlyMap<string, number>
 }>
 
 export const HOST_DECLARATION_FIELDS = [
 	'name',
+	'document',
 	'plugins',
 	'pluginNodes',
+	'vaultInventory',
 	'services',
 	'coreConfig',
 	'policy',
@@ -109,7 +173,7 @@ const managedFields = [...applicationFields, 'sources']
 
 export function assertApplicationShape(
 	input: unknown,
-	driver: 'embedded' | 'managed',
+	driver: 'direct' | 'managed',
 ): asserts input is HostApplication {
 	assertDataObject(input, 'Application', driver === 'managed' ? managedFields : applicationFields)
 	for (const key of lifecycleFields)
@@ -123,15 +187,14 @@ const nodeFields = [
 	'configMode',
 	'policyMode',
 	'startTimeoutMs',
-	'envBindings',
-	'fileBindings',
+	'vault',
 	'dependencyOverrides',
 ] as const
 
 /** Both application drivers and portable Hosts interpret the same code declarations. */
 export function snapshotHostDeclarations(input: HostDeclarations): {
 	options: Omit<ResolvedHostOptions, 'coreConfig'>
-	bindings: OwnedInputBindings
+	bindings: readonly NodeInputs[]
 } {
 	if (input.name !== undefined && (typeof input.name !== 'string' || !input.name.trim()))
 		throw new TypeError('[host] name must be a non-empty string')
@@ -144,8 +207,7 @@ export function snapshotHostDeclarations(input: HostDeclarations): {
 	const nodeModes: HostNodePolicyMode[] = []
 	const records: ResolvedHostConfigOptions['records'][number][] = []
 	const nodeStartTimeoutMs = new Map<string, number>()
-	const envBindings: OwnedInputBindings['envBindings'][number][] = []
-	const fileBindings: OwnedInputBindings['fileBindings'][number][] = []
+	const bindings: NodeInputs[] = []
 
 	const addNode = (
 		owner: PluginNodeAddress,
@@ -159,8 +221,9 @@ export function snapshotHostDeclarations(input: HostDeclarations): {
 				throw new TypeError(`[host] ${label}.autoStart must be a boolean`)
 			autoStart.push({ node: owner, autoStart: declaration.autoStart })
 		}
-		if (config !== undefined || declaration.configMode !== undefined) {
-			records.push({ owner, mode: declaration.configMode, config })
+		if (declaration.configMode !== undefined) records.push({ owner, mode: declaration.configMode })
+		if (config !== undefined || declaration.vault !== undefined) {
+			bindings.push(snapshotNodeInputs(owner, config, declaration.vault))
 		}
 		if (declaration.policyMode !== undefined) {
 			nodeModes.push(
@@ -178,19 +241,8 @@ export function snapshotHostDeclarations(input: HostDeclarations): {
 			declaration.dependencyOverrides,
 			`${label}.dependencyOverrides`,
 		)) {
-			assertDataObject(entry, `${label}.dependencyOverrides entry`, [
-				'requirementAddress',
-				'providerAddress',
-			])
-			dependencyOverrides.push({ consumerAddress: owner, ...entry })
-		}
-		for (const binding of optionalArray(declaration.envBindings, `${label}.envBindings`)) {
-			assertDataObject(binding, `${label}.envBindings entry`, ['config', 'vault'])
-			envBindings.push({ ...binding, plugin: owner })
-		}
-		for (const binding of optionalArray(declaration.fileBindings, `${label}.fileBindings`)) {
-			assertDataObject(binding, `${label}.fileBindings entry`, ['config', 'vault'])
-			fileBindings.push({ ...binding, plugin: owner })
+			assertDataObject(entry, `${label}.dependencyOverrides entry`, ['requirement', 'provider'])
+			dependencyOverrides.push({ consumer: owner, ...entry })
 		}
 	}
 
@@ -234,15 +286,16 @@ export function snapshotHostDeclarations(input: HostDeclarations): {
 
 	for (const [index, entry] of optionalArray(input.plugins, 'plugins').entries()) {
 		const label = `plugins[${index}]`
-		assertDataObject(entry, label, ['plugin', 'forks', ...nodeFields])
-		const plugin = entry.plugin
-		if (typeof plugin !== 'function')
+		if (!declarations.has(entry))
+			throw new TypeError(`[host] ${label} must be created with plugin()`)
+		const ctor = entry.plugin
+		if (typeof ctor !== 'function')
 			throw new TypeError(`[host] ${label}.plugin must be a Plugin constructor`)
-		const { declaration } = consumePluginDefinitionCandidate(plugin)
+		const { declaration } = consumePluginDefinitionCandidate(ctor)
 		addDeclaration(declaration.address, entry, label)
 		if (!declaration.forkable && entry.forks !== undefined && Object.keys(entry.forks).length > 0)
 			throw new TypeError(`[host] ${label}.forks requires a forkable Plugin`)
-		plugins.push(plugin)
+		plugins.push(ctor)
 	}
 	for (const [index, entry] of optionalArray(input.pluginNodes, 'pluginNodes').entries()) {
 		const label = `pluginNodes[${index}]`
@@ -260,6 +313,8 @@ export function snapshotHostDeclarations(input: HostDeclarations): {
 	return {
 		options: Object.freeze({
 			name: input.name,
+			document: snapshotHostDocument(input.document, 'document'),
+			vaultInventory: snapshotVaultInventory(input.vaultInventory),
 			plugins: Object.freeze(plugins),
 			declaredNodes: Object.freeze(declaredNodes),
 			services:
@@ -272,7 +327,7 @@ export function snapshotHostDeclarations(input: HostDeclarations): {
 			),
 			nodeStartTimeoutMs,
 		}),
-		bindings: { envBindings, fileBindings },
+		bindings: Object.freeze(bindings),
 	}
 }
 

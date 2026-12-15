@@ -1,52 +1,128 @@
-import { CommandError, type ArgumentSyntaxReason } from '../types'
-import type { ArgvToken } from './types'
+import { ArgumentSyntaxError, type ArgumentSyntaxReason } from '../failures'
+import type { ArgvInput, ArgvLiteralSpan, ArgvToken } from './types'
 
-export function tokenizeArgv(input: string): ArgvToken[] {
-	const output: ArgvToken[] = []
-	let index = 0
-	while (index < input.length) {
-		while (index < input.length && /\s/.test(input[index]!)) index += 1
-		if (index >= input.length) break
-		const start = index
-		let value = ''
-		let quote: "'" | '"' | undefined
-		while (index < input.length) {
-			const current = input[index]!
-			if (!quote && /\s/.test(current)) break
-			if (!quote && (current === "'" || current === '"')) {
-				quote = current
-				index += 1
-				continue
-			}
-			if (quote === current) {
-				quote = undefined
-				index += 1
-				continue
-			}
-			if (current === '\\' && quote !== "'") {
-				index += 1
-				if (index >= input.length) {
-					throw syntaxError(
-						'Dangling escape in command input',
-						'dangling_escape',
-						input,
-						start,
-						index,
-					)
+export class ArgvCursor {
+	position = 0
+	readonly source: string
+	readonly #tokens?: readonly ArgvToken[]
+
+	readonly #literals?: ReadonlyMap<number, number>
+
+	constructor(input: ArgvInput, literals?: readonly ArgvLiteralSpan[]) {
+		if (literals?.length) {
+			const spans = new Map<number, number>()
+			let previousEnd = 0
+			for (const { start, end } of literals) {
+				if (
+					typeof input !== 'string' ||
+					!Number.isSafeInteger(start) ||
+					!Number.isSafeInteger(end) ||
+					start < previousEnd ||
+					start >= end ||
+					end > input.length
+				) {
+					throw new ArgumentSyntaxError({
+						message: 'Invalid literal span',
+						details: { reason: 'invalid_literal_span' },
+					})
 				}
-				value += input[index]!
-				index += 1
-				continue
+				spans.set(start, end)
+				previousEnd = end
 			}
-			value += current
-			index += 1
+			this.#literals = spans
 		}
-		if (quote) {
-			throw syntaxError('Unterminated quoted string', 'unterminated_quote', input, start, index)
+		if (typeof input === 'string') {
+			this.source = input
+			return
 		}
-		output.push({ value, raw: input.slice(start, index), start, end: index })
+		this.source = input.join(' ')
+		let start = 0
+		this.#tokens = input.map((value) => {
+			const end = start + value.length
+			const token = { value, raw: value, start, end }
+			start = end + 1
+			return token
+		})
 	}
-	return output
+
+	next(): ArgvToken | undefined {
+		if (this.#tokens) {
+			const token = this.#tokens[this.position]
+			if (token) this.position++
+			return token
+		}
+		const start = this.#textStart()
+		if (start === this.source.length) return undefined
+		const token = tokenize(this.source, start, this.#literals)
+		this.position = token.end
+		return token
+	}
+
+	get rest(): string | undefined {
+		if (this.#tokens) {
+			const token = this.#tokens[this.position]
+			return token && this.source.slice(token.start)
+		}
+		const start = this.#textStart()
+		return start < this.source.length ? this.source.slice(start) : undefined
+	}
+
+	#textStart(): number {
+		let start = this.position
+		while (
+			start < this.source.length &&
+			/\s/.test(this.source[start]!) &&
+			!this.#literals?.has(start)
+		)
+			start++
+		return start
+	}
+}
+
+function tokenize(input: string, start: number, literals?: ReadonlyMap<number, number>): ArgvToken {
+	let index = start
+	let segment = start
+	let cooked = ''
+	let quote: "'" | '"' | undefined
+	while (index < input.length) {
+		const end = literals?.get(index)
+		if (end !== undefined) {
+			index = end
+			continue
+		}
+		const current = input[index]!
+		if (!quote && /\s/.test(current)) break
+		if (quote === current || (!quote && (current === "'" || current === '"'))) {
+			cooked += input.slice(segment, index)
+			quote = quote ? undefined : current
+			segment = ++index
+			continue
+		}
+		if (current === '\\' && quote !== "'") {
+			cooked += input.slice(segment, index)
+			segment = ++index
+			if (literals?.has(index)) continue
+			if (index >= input.length) {
+				throw syntaxError(
+					'Dangling escape in command input',
+					'dangling_escape',
+					input,
+					start,
+					index,
+				)
+			}
+		}
+		index++
+	}
+	if (quote)
+		throw syntaxError('Unterminated quoted string', 'unterminated_quote', input, start, index)
+	const raw = input.slice(start, index)
+	return {
+		value: segment === start ? raw : cooked + input.slice(segment, index),
+		raw,
+		start,
+		end: index,
+	}
 }
 
 function syntaxError(
@@ -55,8 +131,8 @@ function syntaxError(
 	input: string,
 	start: number,
 	end: number,
-): CommandError<'ARGUMENT_SYNTAX'> {
-	return new CommandError('ARGUMENT_SYNTAX', 'Invalid command input', {
+): ArgumentSyntaxError {
+	return new ArgumentSyntaxError({
 		message,
 		details: { reason, at: { start, end, raw: input.slice(start, end) } },
 	})

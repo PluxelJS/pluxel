@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { BasePlugin, Plugin } from '@pluxel/core'
-import { createHost } from '../../src'
+import { plugin, createHost } from '../../src'
 import { setHostCatalogProvenance } from '../../src/internal'
 import {
 	createPluginControlMaterialReader,
@@ -11,6 +11,7 @@ import {
 	type PluginControlMaterialsSnapshot,
 } from '../../src/agent-runtime'
 import {
+	PLUGIN_CONTROL_MANIFEST_FORMAT,
 	controlSha256,
 	encodeControlData,
 	renderPluginDescriptors,
@@ -47,7 +48,7 @@ async function snapshot(
 		})),
 	)
 	const unsigned = {
-		format: 3 as const,
+		format: PLUGIN_CONTROL_MANIFEST_FORMAT,
 		compiler: 'material-reader-test',
 		definitions: [
 			{ definition, module: 'index.mjs', exportName: 'Counter', contracts, source: 'index.d.mts' },
@@ -78,17 +79,8 @@ it('reads the committed candidate material and ignores uncommitted route provena
 	const material = source.materials[0]
 	const contracts = material.manifest.definitions[0].contracts
 	await using host = await createHost({
-		plugins: [
-			{
-				plugin: MaterialPlugin,
-			},
-		],
-		policy: {
-			document: false,
-		},
-		config: {
-			document: false,
-		},
+		plugins: [plugin(MaterialPlugin)],
+		document: false,
 	})
 	setHostCatalogProvenance(
 		host.ctx,

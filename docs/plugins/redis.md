@@ -7,9 +7,30 @@ description: 访问多连接 Redis 连接池、执行类型安全的 Lua 脚本�
 
 ## 连接目录与生命周期
 
-`RedisPlugin` 的 `connections` 配置包含 1–64 个唯一 ID。初始化并行连接各项，任一连接失败会使整个 provider 初始化失败，并清理已取得资源。`connectionIds()` 返回当前目录；业务通过 `connection('queue')` 显式选择，省略参数等同于选择 `default`，没有对应项时抛出 `RedisConnectionNotFoundError`。
+`connections` 是以稳定 ID 为键的 1–64 项对象。每项独立连接、重试和采用配置更新。`connectionIds()` 返回期望目录，`connection('queue')` 选择具名连接，省略参数时选择 `default`。未知 ID 抛出 `RedisConnectionNotFoundError`，正在启动或失败的项抛出 `KeyedItemUnavailableError`。
 
-连接由 provider 创建和关闭，consumer 借用连接 handle。consumer 或 provider 停止后，旧 handle 的 `client` 访问和 `scripts` 调用抛出 `RedisNotRunningError`；consumer 不应调用共享 client 的 `close()` 或 `destroy()`。已取出的原生 client 保留 SDK 自身行为，调用方应让使用它的工作随自身生命周期结束。
+连接由 provider 创建和关闭，consumer 借用句柄。consumer 或 provider 停止后，旧句柄的 `client` 访问和脚本调用会失败。已取出的原生 client 保留 SDK 的生命周期语义。
+
+```ts no-twoslash
+import { defineHostApplication, fromEnv, plugin } from '@pluxel/host'
+import { RedisPlugin } from '@pluxel/plugin-redis'
+
+export default defineHostApplication(() => ({
+	plugins: [
+		plugin(RedisPlugin, {
+			autoStart: true,
+			config: {
+				connections: {
+					queue: { url: fromEnv('REDIS_URL'), password: fromEnv('REDIS_PASSWORD') },
+					default: {},
+				},
+			},
+		}),
+	],
+}))
+```
+
+`url` 使用无凭据的 Redis URL，数据库编号通过 `database` 配置。可选的 `password` 使用 `secret()`。Connections 页面展示连接状态，提供 PING 和重试。 [配置凭据](../plugin-development/configuration.md#配置凭据)
 
 ## 直接使用 Redis 客户端
 

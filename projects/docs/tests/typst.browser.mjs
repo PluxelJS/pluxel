@@ -34,7 +34,7 @@ try {
 		viewport: { width: 1440, height: 900 },
 		colorScheme: 'light',
 	})
-	const wasmPattern = /\.wasm(?:\?|$)/
+	const wasmPattern = /typst_ts_web_compiler_bg[^/]*\.wasm(?:\?|$)/
 	let delayedWasmRequests = 0
 	/** @param {import('playwright').Route} route */
 	async function delayWasm(route) {
@@ -46,14 +46,14 @@ try {
 			!url.searchParams.has('url')
 		) {
 			delayedWasmRequests += 1
-			await delay(2_000)
+			await delay(31_000)
 		}
 		await route.continue()
 	}
 	await context.route(wasmPattern, delayWasm)
 	const page = await context.newPage()
 	failurePage = page
-	/** @type {{ url: string, method: string }[]} */
+	/** @type {{ url: string, method: string, resourceType: string }[]} */
 	const requests = []
 	/** @type {import('playwright').Worker[]} */
 	const workers = []
@@ -64,7 +64,11 @@ try {
 	page.on('worker', (worker) => workers.push(worker))
 	context.on('request', (request) => {
 		pendingRequests.add(request)
-		requests.push({ url: request.url(), method: request.method() })
+		requests.push({
+			url: request.url(),
+			method: request.method(),
+			resourceType: request.resourceType(),
+		})
 	})
 	context.on('requestfinished', (request) => pendingRequests.delete(request))
 	context.on('requestfailed', (request) => {
@@ -72,6 +76,9 @@ try {
 		failedRequests.push(`${request.url()}: ${request.failure()?.errorText}`)
 	})
 	await page.goto(values.url, { waitUntil: 'domcontentloaded' })
+	const initialPreview = page.getByRole('img', { name: '初始文档的 Typst 排版结果' })
+	await initialPreview.waitFor()
+	await initialPreview.evaluate((image) => /** @type {HTMLImageElement} */ (image).decode())
 	const editor = page.getByRole('textbox', {
 		name: 'Typst 源文件 main.typ',
 		exact: true,
@@ -141,6 +148,14 @@ try {
 	const preview = page.frameLocator('iframe[title="Typst 排版结果"]')
 	const status = page.locator('.typst-example-toolbar [role="status"]')
 	const paragraphLink = preview.locator('a[aria-label="返回正文：正文 2"]').first()
+	assert.equal(workers.length, 0, 'Reading the example does not start a compiler Worker.')
+	assert.ok(
+		requests.every(
+			({ url }) => !/typst_ts_(?:web_compiler|renderer)_bg|LXGWWenKai-Regular/.test(url),
+		),
+		'The initial document renders without fetching the compiler, renderer or font.',
+	)
+	await page.getByRole('button', { name: '运行示例', exact: true }).click()
 
 	/** @param {string | null} [previousBlock] */
 	async function waitCurrent(previousBlock) {
@@ -159,15 +174,26 @@ try {
 	await context.unroute(wasmPattern, delayWasm)
 	assert.ok(
 		delayedWasmRequests > 0,
-		'Cold startup tolerates a real WASM fetch delayed beyond 1.5 seconds.',
+		'Cold startup tolerates a compiler download longer than 30 seconds.',
 	)
 	assert.ok(
 		(await preview.locator('svg path').count()) > 30,
 		'The Chinese example renders glyph paths.',
 	)
-	const assets = () =>
-		requests.filter((request) => /\.wasm(?:\?|$)|LXGWWenKai-Regular[^/]*\.ttf/.test(request.url))
-	assert.ok(assets().length >= 3, 'Compiler, renderer, and font assets are requested.')
+	const assets = () => requests.filter((request) => /\.wasm(?:\?|$)/.test(request.url))
+	const networkFonts = () =>
+		requests.filter(
+			({ url, resourceType }) =>
+				/^https?:/.test(url) &&
+				resourceType !== 'script' &&
+				/\.(?:woff2?|[to]tf|ttc)(?:\?|$)/.test(url),
+		)
+	assert.ok(assets().length >= 2, 'The real compiler and renderer are requested.')
+	assert.equal(
+		networkFonts().length,
+		0,
+		'The page and running Chinese example need no font download.',
+	)
 	for (const request of assets()) {
 		assert.equal(new URL(request.url).origin, new URL(values.url).origin)
 		assert.equal(request.method, 'GET')
@@ -271,6 +297,11 @@ try {
 	await page.keyboard.insertText(' 离线富文本修改。')
 	assert.match(await paragraph.innerText(), /离线富文本修改/)
 	await waitCurrent(originalBlock)
+	assert.equal(
+		await page.locator('.typst-example-font-notice').count(),
+		0,
+		'The sample supports offline rich text edits.',
+	)
 	const updatedBlock = await selectEditorBlock(paragraph, '正文 2')
 	assert.notEqual(
 		updatedBlock,
@@ -465,6 +496,93 @@ try {
 	assert.match(await paragraph.innerText(), /离线富文本修改/, 'Restart preserves the document.')
 	await page.getByRole('button', { name: '停止', exact: true }).click()
 	await page.getByRole('button', { name: '重新启动', exact: true }).waitFor()
+	await page.reload({ waitUntil: 'domcontentloaded' })
+	await initialPreview.waitFor()
+	await page.getByRole('tab', { name: 'Typst 源码', exact: true }).click()
+	assert.equal(page.workers().length, 0, 'Reading the source after reload stays lightweight.')
+	await source.fill(template)
+	await waitCurrent()
+	assert.ok(
+		(await previewWidth()) > originalWidth,
+		'The first edit starts and compiles the edited draft.',
+	)
+	await page.reload({ waitUntil: 'domcontentloaded' })
+	await hmrExample.click()
+	await waitCurrent()
+	assert.ok(await theme.isEnabled(), 'Opening the HMR demo directly starts the live Host.')
+	await typstExample.click()
+	await page.getByRole('tab', { name: 'Typst 源码', exact: true }).click()
+	// Generate a character absent from the source itself. Detection follows the typeset text.
+	const extendedSource = originalTemplate + '\n#str.from-unicode(0x9f98)\n'
+	await source.fill(extendedSource)
+	const notice = page.locator('.typst-example-font-notice').filter({ hasText: '龘' })
+	await notice.waitFor()
+	assert.equal(
+		networkFonts().length,
+		0,
+		'Out-of-subset text never starts a font download automatically.',
+	)
+	async function rareGlyphPath() {
+		return preview
+			.locator('.typst-text')
+			.filter({ hasText: '龘' })
+			.last()
+			.evaluate((group) => {
+				const href = group.querySelector('use')?.getAttribute('href')
+				return href
+					? (group.ownerDocument.getElementById(href.slice(1))?.getAttribute('d') ?? '')
+					: ''
+			})
+	}
+	const missingPath = await rareGlyphPath()
+	await page
+		.getByLabel('本地排版字体', { exact: true })
+		.setInputFiles(resolve(import.meta.dirname, '../src/assets/fonts/LXGWWenKai-Regular.ttf'))
+	await waitCurrent()
+	await preview.locator('.typst-text').filter({ hasText: '龘' }).last().waitFor()
+	const localPath = await rareGlyphPath()
+	assert.ok(
+		localPath.length > 0 && localPath !== missingPath,
+		'The local file supplies the actual missing glyph.',
+	)
+	assert.equal(networkFonts().length, 0, 'Using a local font makes no font download.')
+	await page.locator('.typst-example-help summary').click()
+	const fullFont = /LXGWWenKai-Regular[^/]*\.ttf(?:\?|$)/
+	const transfer = Promise.withResolvers()
+	await context.route(fullFont, async (route) => {
+		await transfer.promise
+		await route.continue()
+	})
+	try {
+		await page.getByRole('button', { name: '下载完整文楷（25.6 MB）', exact: true }).click()
+		await status.filter({ hasText: '正在加载编译器和完整字库' }).waitFor()
+		await preview.locator('a[aria-disabled="true"]').first().waitFor()
+		assert.equal(
+			await rareGlyphPath(),
+			localPath,
+			'The edited preview remains visible during download.',
+		)
+	} finally {
+		transfer.resolve(undefined)
+	}
+	await waitCurrent()
+	await context.unroute(fullFont)
+	await preview.locator('.typst-text').filter({ hasText: '龘' }).last().waitFor()
+	assert.equal(
+		await rareGlyphPath(),
+		localPath,
+		'The downloaded font renders the same glyph as its local copy.',
+	)
+	assert.equal(await source.inputValue(), extendedSource)
+	await page.getByRole('button', { name: '切回示例字库', exact: true }).click()
+	await waitCurrent()
+	await notice.waitFor()
+	assert.equal(
+		await rareGlyphPath(),
+		missingPath,
+		'Restoring the subset restores the missing glyph notice.',
+	)
+	assert.equal(networkFonts().length, 1, 'Only the explicit full-font action downloads the font.')
 	assert.deepEqual(errors, [])
 	assert.equal(
 		requests.filter((request) => request.method !== 'GET').length,
@@ -472,7 +590,7 @@ try {
 		'Compilation does not submit source to a server.',
 	)
 	console.log(
-		'PASS: delayed WASM cold startup, automatic compilation, real plugin replacement, Worker/WASM/font reuse, shared rich editor and undo, paragraph/table navigation, stale preview guard, offline error/recovery, stop/restart, desktop/mobile.',
+		'PASS: precompiled preview, on-demand startup by run/edit/HMR, delayed WASM cold startup, zero default font requests, local and opt-in font glyphs, preview continuity, real plugin replacement, offline editing and undo, paragraph/table navigation, stale preview guard, error recovery, stop/restart, desktop/mobile.',
 	)
 } catch (error) {
 	console.error(

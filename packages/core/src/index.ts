@@ -6,18 +6,24 @@ export type {
 	RootContext,
 } from './context/Context'
 export type { CoreExecutionConfig } from './context/plugin-execution'
-export type { ContextLogger } from './logger/LoggerService'
-export { TinyBaseError } from './tinybase/error'
+export {
+	defineCallContext,
+	type CallContextKey,
+	type CallContextEntry,
+} from './internal/call-context'
+export type { ContextLogger } from './logging/LoggerService'
+export { StateError } from './state/error'
 export type {
-	TinyBaseService,
-	TinyBaseHostService,
-	TinyBaseOptions,
-	TinyBaseIdentity,
-	TinyBaseStatus,
-} from './tinybase/types'
-export type { HostDocumentStorage } from './storage/documents'
+	StateService,
+	StateInitial,
+	OpenStateOptions,
+	StateHostService,
+	StateConfig,
+	StateIdentity,
+	StateStatus,
+} from './state/types'
 export { OutboundHttpError, type OutboundHttpErrorCode } from './http/admission'
-export type { OutboundFetch, OutboundHttpOptions, OutboundHttpRecords } from './http/types'
+export type { OutboundFetch, OutboundHttpConfig, OutboundHttpRecords } from './http/types'
 
 export {
 	ContextServiceMissingError,
@@ -38,7 +44,13 @@ export {
 export type {
 	ConfigUpdate,
 	ConfigUpdateListener,
+	ConfigApplyFailure,
+	ConfigHandle,
+	ConfigPath,
 	ConfigSnapshot,
+	ConfigInputPatch,
+	PluginConfigChange,
+	PluginOwnConfigResult,
 	PluginCleanup,
 	PluginConstructor,
 	PluginContextOf,
@@ -106,8 +118,8 @@ export type {
 	RuntimeUpdateCommitSummary,
 } from './plugins'
 
-export { EvtChannel } from './services'
-export type { Events, EventsService, EventsServiceConfig, EventsWhenGuard } from './services'
+export { PASS, type ChainResult, type EventChannel } from './services'
+export type { Events, EventsService, EventsConfig } from './services'
 export type { Cleanup, DisposableLike, Effects, EffectsScope } from './services'
 
 export {
@@ -118,3 +130,19 @@ export {
 
 export { defineServiceRef } from './services/definition'
 export type { ServiceDefinitionAddress } from './services/definition'
+
+export {
+	secret,
+	type CompositeConfigSchema,
+	type SecretInput,
+	type SecretSchema,
+} from './services/config/secret'
+export {
+	createKeyedReconciler,
+	KeyedItemUnavailableError,
+	type KeyedItemContext,
+	type KeyedReconciler,
+	type KeyedReconcilerOptions,
+	type ReconciledItemStatus,
+	type ReconcileReport,
+} from './plugins/keyed-reconciler'

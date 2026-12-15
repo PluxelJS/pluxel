@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { BasePlugin, Plugin, parsePluginNodeAddress } from '@pluxel/core'
 import { Ok, Panic, Result, TaggedError } from '@pluxel/core/better-result'
 import { snapshotScriptResult } from '../../src/agent/result-codec'
-import { createPluginControlReference } from '../../src/control-reference'
+import { createPluginControlReference } from '@pluxel/core/internal/control-reference'
 import {
 	ScriptExecutor,
 	ScriptExecutionError,

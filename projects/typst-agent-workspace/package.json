@@ -53,6 +53,7 @@
 		"@pluxel/host": "workspace:*",
 		"@pluxel/plugin-fonts": "workspace:*",
 		"@pluxel/plugin-typst": "link:../../plugins/render/typst",
+		"@pluxel/rolldown": "workspace:*",
 		"@pluxel/services": "workspace:*",
 		"@tiptap/core": "catalog:frontend",
 		"@tiptap/extension-image": "catalog:frontend",
@@ -70,6 +71,7 @@
 		"vite-plus": "catalog:build"
 	},
 	"peerDependencies": {
+		"@pluxel/core": "workspace:^",
 		"@pluxel/host": "workspace:^",
 		"@pluxel/plugin-typst": "*"
 	},
@@ -80,6 +82,9 @@
 		"artifactRoot": "dist",
 		"nodeArtifacts": true,
 		"workbenchArtifacts": true,
-		"control": "./dist/control/manifest.json"
+		"control": "./dist/control/manifest.json",
+		"targets": [
+			"node"
+		]
 	}
 }

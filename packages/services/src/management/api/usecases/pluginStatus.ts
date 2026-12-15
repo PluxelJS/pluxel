@@ -1,6 +1,5 @@
 import {
 	parsePluginNodeAddress,
-	pluginNodeIndexKey,
 	type CommitSummary,
 	type Context,
 	type PluginNodeAddress,
@@ -10,17 +9,17 @@ import {
 	PluginGraphRejectedError,
 	PluginRestartUnavailableError,
 	PluginStartUnavailableError,
-	HostStateMutationRejectedError,
-	HostStatePersistenceError,
+	HostPolicyReadOnlyError,
+	HostPolicyPersistenceError,
 	HostPolicyRevisionConflictError,
 	HostPolicyMutationRejectedError,
 	type HostPluginGraphExclusiveSession,
 	requirePluginHostCoordinator,
-	requireHostStateStore,
-	hostStatePatch,
+	requireHostPolicyStore,
+	hostGraphPolicyPatch,
 	projectPluginApplyReport,
 	pluginLifecycleUpdate,
-	hostPluginControlFromView,
+	readHostPluginControl,
 } from '@pluxel/host/internal'
 import { pluginApplyReportOutcome } from '@pluxel/host/internal/protocol'
 import type {
@@ -54,26 +53,6 @@ function controlOf(
 	return control
 }
 
-function readPluginControl(
-	session: HostPluginGraphExclusiveSession<CommitSummary>,
-	address: PluginNodeAddress,
-): PluginControlSnapshot | null {
-	return session.readCommitted((view) =>
-		hostPluginControlFromView(
-			{
-				catalog: view.catalog,
-				declaredNodes: view.declaredNodes,
-				state: view.runtimeState.state,
-				sessionIntents: view.sessionIntents,
-				desiredControl: view.desiredControl,
-				coreNodes: view.coreAdjacency.nodes,
-				runningNodeKeys: new Set(view.runningNodes.map(pluginNodeIndexKey)),
-			},
-			address,
-		),
-	)
-}
-
 async function setOneAutoStart(
 	ctx: Context,
 	address: PluginNodeAddress,
@@ -84,17 +63,17 @@ async function setOneAutoStart(
 		// Enabling is admitted against the pinned catalog inside the coordinator so a stale or
 		// otherwise absent address receives the precise node_unavailable contract. Disabling an
 		// unknown address remains a query-level not-found instead of becoming a successful no-op.
-		if (!readPluginControl(session, address) && !autoStart) return notFound(address)
+		if (!autoStart && !readHostPluginControl(session, address)) return notFound(address)
 		const report = await session.update({
-			statePatch: hostStatePatch({ type: 'set-auto-start', node: address, autoStart }),
-			reason: 'plugin-auto-start-set',
+			graphPolicyPatch: hostGraphPolicyPatch({ type: 'set-auto-start', node: address, autoStart }),
+			reason: 'plugin_auto_start_set',
 			mode: 'live',
 		})
 		return mutationReport(
 			address,
 			projectPluginApplyReport(ctx, report),
 			controlOf(
-				readPluginControl(session, address),
+				readHostPluginControl(session, address),
 				autoStart ? undefined : INHERITED_STOPPED_CONTROL,
 			),
 		)
@@ -113,7 +92,7 @@ async function runLifecycleCommand(
 		return await requirePluginHostCoordinator(ctx).runExclusive(
 			`plugin-${command}`,
 			async (session) => {
-				if (!readPluginControl(session, address)) return notFound(address)
+				if (!readHostPluginControl(session, address)) return notFound(address)
 				const report = await session.update(
 					pluginLifecycleUpdate(command, address, `plugin-${command}`),
 				)
@@ -121,7 +100,7 @@ async function runLifecycleCommand(
 					address,
 					projectPluginApplyReport(ctx, report),
 					controlOf(
-						readPluginControl(session, address),
+						readHostPluginControl(session, address),
 						command === 'stop' ? INHERITED_STOPPED_CONTROL : undefined,
 					),
 				)
@@ -144,7 +123,7 @@ export async function setAutoStart(
 		'plugin-auto-start-batch',
 		async (session) => {
 			try {
-				session.validateRuntimeStatePatch(hostStatePatch(), options?.expectedManagedRevision)
+				session.validateGraphPolicyPatch(hostGraphPolicyPatch(), options?.expectedManagedRevision)
 			} catch (error) {
 				return runBatch(parsed.items, ({ address }) =>
 					Promise.resolve(mutationFailure(address, error)),
@@ -157,7 +136,7 @@ export async function setAutoStart(
 			// A later catalog refresh can already include another client's policy write.
 			return Object.freeze({
 				...result,
-				managedRevision: requireHostStateStore(ctx).managedRevision(),
+				managedRevision: requireHostPolicyStore(ctx).managedRevision(),
 			})
 		},
 		options,
@@ -262,6 +241,7 @@ function parseBatch(
 	label: string,
 ): Readonly<{ ok: true; items: readonly unknown[] }> | Readonly<{ ok: false; error: string }> {
 	if (!Array.isArray(input)) return { ok: false, error: `${label} must be an array` }
+	if (input.length === 0) return { ok: false, error: `${label} must contain at least 1 item` }
 	if (input.length > MAX_CONTROL_BATCH_ITEMS) {
 		return { ok: false, error: `${label} must contain at most ${MAX_CONTROL_BATCH_ITEMS} items` }
 	}
@@ -312,11 +292,11 @@ function mutationFailure(address: PluginNodeAddress, error: unknown): PluginCont
 	const text = error instanceof Error ? error.message : String(error)
 	if (
 		error instanceof HostPolicyRevisionConflictError ||
-		error instanceof HostPolicyMutationRejectedError
+		error instanceof HostPolicyReadOnlyError
 	) {
 		return { address, ok: false, code: error.code, state: 'unchanged', error: text }
 	}
-	if (error instanceof HostStatePersistenceError) {
+	if (error instanceof HostPolicyPersistenceError) {
 		return { address, ok: false, code: error.code, state: error.state, error: text }
 	}
 	if (error instanceof PluginGraphRejectedError) {
@@ -328,7 +308,7 @@ function mutationFailure(address: PluginNodeAddress, error: unknown): PluginCont
 	if (error instanceof PluginStartUnavailableError) {
 		return { address, ok: false, code: error.code, state: error.state, error: text }
 	}
-	if (error instanceof HostStateMutationRejectedError) {
+	if (error instanceof HostPolicyMutationRejectedError) {
 		if (error.issue.code === 'node_unavailable' || error.issue.code === 'policy_shadowed') {
 			return { address, ok: false, code: error.issue.code, state: 'unchanged', error: text }
 		}

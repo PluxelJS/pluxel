@@ -3,7 +3,7 @@ import { createNodeScriptOwner } from '@pluxel/host/internal/agent/node'
 import { ScriptExecutionError } from '@pluxel/host/internal/agent/runtime'
 import { createScriptControlTarget } from '@pluxel/host/internal/agent/transport'
 import type { RuntimeSessionFactories } from './web/session/server'
-import type { AdminAccessPrincipal } from './services/admin-access/types'
+import type { ManagementPrincipal } from './services/management-access/types'
 
 /** Loaded only by an explicitly enabled HTTP attachment; the Host owns every accepted run. */
 export function createManagementScripts(
@@ -75,6 +75,6 @@ export function createManagementScripts(
 	}
 }
 
-function scriptSubject(principal: AdminAccessPrincipal): string {
+function scriptSubject(principal: ManagementPrincipal): string {
 	return JSON.stringify([principal.provider, principal.subject])
 }

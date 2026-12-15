@@ -1,20 +1,15 @@
 import type { Effects } from '@pluxel/core'
-import type {
-	VaultBlobsHandle,
-	VaultKvHandle,
-	VaultNamespace,
-	VaultStorageApi,
-} from '@pluxel/core/vault'
+import type { VaultBlobsHandle, VaultKvHandle, VaultStorage } from '@pluxel/core/vault'
 
 /** Vault returns capabilities whose lifetime also belongs to the borrowing script run. */
 export function createBorrowedVaultView(
-	vault: VaultStorageApi,
-	options: Readonly<{
+	vault: VaultStorage,
+	scope: Readonly<{
 		borrow<T>(value: T): T
 		defer(cleanup: () => void): ReturnType<Effects['defer']>
 	}>,
-): VaultStorageApi {
-	const { borrow, defer } = options
+): VaultStorage {
+	const { borrow, defer } = scope
 	const subscription = <T extends { dispose(): void }>(value: T): T => {
 		let registration: ReturnType<typeof defer>
 		try {
@@ -36,33 +31,24 @@ export function createBorrowedVaultView(
 		borrow(
 			Object.freeze({
 				...handle,
-				batch: (run) => handle.batch((tx) => borrow(() => run(borrow(tx)))()),
-				watch: async (key, listener) => subscription(await handle.watch(key, borrow(listener))),
-				watchPrefix: async (prefix, listener) =>
-					subscription(await handle.watchPrefix(prefix, borrow(listener))),
+				batch: (run, options) => handle.batch((tx) => borrow(() => run(borrow(tx)))(), options),
+				watch: async (key, listener, options) =>
+					subscription(await handle.watch(key, borrow(listener), options)),
+				watchPrefix: async (prefix, listener, options) =>
+					subscription(await handle.watchPrefix(prefix, borrow(listener), options)),
 			} satisfies VaultKvHandle),
 		)
 	const blobs = (handle: VaultBlobsHandle): VaultBlobsHandle =>
 		borrow(
 			Object.freeze({
-				list: () => handle.list(),
+				list: (options) => handle.list(options),
 				open: (name) => borrow(handle.open(name)),
 			} satisfies VaultBlobsHandle),
-		)
-	const namespace = (handle: VaultNamespace): VaultNamespace =>
-		borrow(
-			Object.freeze({
-				name: handle.name,
-				kv: () => kv(handle.kv()),
-				blobs: () => blobs(handle.blobs()),
-			} satisfies VaultNamespace),
 		)
 	return borrow(
 		Object.freeze({
 			kv: (input) => kv(vault.kv(input)),
 			blobs: (input) => blobs(vault.blobs(input)),
-			namespace: (name) => namespace(vault.namespace(name)),
-			flush: () => vault.flush(),
-		} satisfies VaultStorageApi),
+		} satisfies VaultStorage),
 	)
 }

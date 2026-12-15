@@ -15,11 +15,11 @@ import {
 } from '@zenfs/core'
 import { caches } from '@zenfs/core/vfs/vcache.js'
 import { describe, expect, it } from 'vitest'
-import { writeFileAtomic, type FsConfig } from '../../src/fs'
+import { writeFileAtomic, type ZenFsConfig } from '../../src/fs'
 import { createCoreTestHost, getCoreTestHostContext } from '../../src/internal-test'
 import { requireFs } from '../../src/internal/storage'
 
-function filesystem(config: FsConfig) {
+function filesystem(config: ZenFsConfig) {
 	const host = createCoreTestHost({ zenfs: config })
 	return { host, fs: requireFs(getCoreTestHostContext(host)) }
 }

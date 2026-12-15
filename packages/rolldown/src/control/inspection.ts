@@ -12,7 +12,7 @@ import type {
 	ControlCatalogPluginEntry,
 	ControlCatalogServiceEntry,
 	PluginControlManifest,
-} from './manifest'
+} from '@pluxel/core/internal/control-manifest'
 import type { ControlInterface, createControlInspector } from './inspect-interface'
 
 export type {
@@ -65,7 +65,7 @@ export interface ControlCatalog extends Disposable {
 }
 
 /**
- * Open a build's control directory or a synchronized `current` directory.
+ * Open a build directory, the snapshotRoot from a sync, or its current import directory.
  * The first inspection starts a declaration-only TypeScript session, reused until disposal.
  */
 export async function openControl(root: string): Promise<ControlCatalog> {
@@ -142,6 +142,32 @@ export async function openControl(root: string): Promise<ControlCatalog> {
 			kind,
 			member,
 		})
+		const indexed = catalog.summaries.find(
+			(row) => row.kind === kind && row.reference === reference,
+		)?.members
+		if (indexed) {
+			const expected = member === undefined ? indexed : indexed.filter((name) => name === member)
+			const actual = api.members.map((item) => item.name)
+			const listed = new Set(expected)
+			const resolved = new Set(actual)
+			const missing = expected.find((name) => !resolved.has(name))
+			const mismatch = missing ?? actual.find((name) => !listed.has(name))
+			if (mismatch !== undefined) {
+				const source =
+					missing === undefined ? 'the locally resolved declarations' : 'the snapshot member index'
+				const snapshot = catalog.manifest.snapshot
+				throw Object.assign(
+					new Error(
+						`Public ${kind} member ${JSON.stringify(mismatch)} of ${reference} appears only in ${source} for snapshot ${snapshot}. Check the installed package and its public declaration dependencies against the versions used to build this material.`,
+					),
+					{ code: 'control_declaration_mismatch', snapshot, kind, reference, member: mismatch },
+				)
+			}
+		}
+		if (member !== undefined && api.members.length === 0)
+			throw new RangeError(
+				`No public control member named ${JSON.stringify(member)} in ${reference}`,
+			)
 		return {
 			reference,
 			exportName: entry.exportName,

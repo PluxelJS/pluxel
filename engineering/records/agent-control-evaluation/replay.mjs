@@ -11,7 +11,7 @@ const require = createRequire(new URL('../../../packages/host-vite/package.json'
 const { createServer } = await import(require.resolve('vite'))
 const { host } = await import(require.resolve('@pluxel/host-vite'))
 const { controlHmr, runScript, syncPluginControl } = await import(
-	require.resolve('@pluxel/agent-sdk/client')
+	require.resolve('@pluxel/agent-sdk')
 )
 const evidence = JSON.parse(await readFile(new URL('./observations.json', import.meta.url), 'utf8'))
 const workspace = fileURLToPath(new URL('../../../', import.meta.url))

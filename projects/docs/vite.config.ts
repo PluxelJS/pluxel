@@ -9,27 +9,17 @@ const require = createRequire(import.meta.url)
 function examplePlugins(): Plugin[] {
 	// Task discovery precedes compiler artifacts. Fumapress invokes this factory after
 	// closing its config module runner, so use Node's ESM-capable loader here.
-	const { configSourcePlugin, createPluginSemanticsPlugin } =
-		require('@pluxel/rolldown/plugins') as typeof import('@pluxel/rolldown/plugins')
+	const { pluxelVite } = require('@pluxel/rolldown/vite') as typeof import('@pluxel/rolldown/vite')
 	return [
 		exampleThemeVariants(),
-		createPluginSemanticsPlugin({
-			root: fileURLToPath(new URL('.', import.meta.url)),
-			include: [
-				'**/*.ts',
-				'**/*.tsx',
-				'**/*.mts',
-				'**/*.cts',
-				'**/*.js',
-				'**/*.jsx',
-				'**/*.mjs',
-				'**/*.cjs',
-				// Query versions still need lowering before Vite erases their TypeScript.
-				'**/src/examples/typst/theme-plugin.ts?example-theme=*',
+		...pluxelVite({
+			// FlexSearch and the Monaco language worker include guarded Node implementations.
+			exclude: [
+				'**/node_modules/flexsearch/dist/flexsearch.bundle.module.min.mjs',
+				'**/node_modules/typescript/lib/typescript.js',
 			],
-		}).plugin,
-		configSourcePlugin(),
-	] as Plugin[]
+		}),
+	]
 }
 
 function bundleModernMonacoTypeScriptWorker(): Plugin {
@@ -67,38 +57,81 @@ function getWorker`,
 
 export default defineConfig({
 	run: {
-		tasks: {
-			...repositoryTasks({
-				compile: {
-					command: 'cross-env DEBUG= DOCS_TWOSLASH_MODE=production fumapress build',
-					dependsOn: ['prepare:docs'],
-					cache: {
-						input: [
-							{ pattern: 'docs/**', base: 'workspace' },
-							{ pattern: 'plugins/package-manager/src/**', base: 'workspace' },
-							'!dist/**',
-							'!.source/**',
-							'!.vercel/output/**',
-						],
-						output: ['dist/**', '.source/**', '.vercel/output/**'],
-						env: ['VERCEL*', 'VITE_MARKET_URL'],
-					},
+		tasks: repositoryTasks({
+			compile: {
+				command: 'cross-env DEBUG= DOCS_TWOSLASH_MODE=production fumapress build',
+				dependsOn: ['prepare:docs'],
+				cache: {
+					input: [
+						{ auto: false },
+						'src/**',
+						'public/**',
+						'content/**',
+						'.cache/typst-example/**',
+						'scripts/example-theme-variants.ts',
+						'package.json',
+						'vite.config.ts',
+						'source.config.ts',
+						'press.config.tsx',
+						'tsconfig.json',
+						{ pattern: 'docs/**', base: 'workspace' },
+						{
+							pattern:
+								'packages/{context,core,commands,host,rolldown,services,test,valibot-form}/dist/**',
+							base: 'workspace',
+						},
+						{ pattern: 'packages/valibot-form/src/**', base: 'workspace' },
+						{ pattern: 'plugins/package-manager/src/**', base: 'workspace' },
+						{ pattern: 'plugins/package-manager/dist/**', base: 'workspace' },
+						{ pattern: 'plugins/render/typst/dist/**', base: 'workspace' },
+						{ pattern: 'plugins/render/takumi-markdown/dist/**', base: 'workspace' },
+						{ pattern: 'pnpm-lock.yaml', base: 'workspace' },
+					],
+					output: ['dist/**', '.source/**', '.vercel/output/**'],
+					env: ['VERCEL*', 'VITE_MARKET_URL', 'DOCS_TWOSLASH_MODE', 'DEBUG'],
 				},
-				'check-types': {
-					command: 'tsc --noEmit',
-					dependsOn: ['prepare:docs', '@pluxel/rolldown#compile'],
-				},
-			}),
+			},
+			'check-types': {
+				command: 'tsc --noEmit --pretty false',
+				dependsOn: ['prepare:docs'],
+			},
 			'generate:playground-types': {
 				command: 'node scripts/generate-playground-types.mjs',
-				cache: false,
+				cache: {
+					input: [
+						{ auto: false },
+						'scripts/generate-playground-types.mjs',
+						'package.json',
+						'tsconfig.json',
+						{ pattern: 'packages/valibot-form/src/**', base: 'workspace' },
+						{ pattern: 'packages/valibot-form/package.json', base: 'workspace' },
+						{ pattern: 'pnpm-lock.yaml', base: 'workspace' },
+					],
+					output: ['public/playground-types.json', 'public/playground-types/**'],
+				},
+			},
+			'generate:typst-preview': {
+				command: 'node scripts/generate-typst-preview.mjs',
+				cache: {
+					input: [
+						{ auto: false },
+						'scripts/generate-typst-preview.mjs',
+						'src/examples/typst/document.ts',
+						'src/assets/fonts/LXGWWenKai-Regular.ttf',
+						'package.json',
+						{ pattern: 'pnpm-lock.yaml', base: 'workspace' },
+					],
+					output: ['.cache/typst-example/**'],
+				},
 			},
 			'prepare:docs': {
 				command: [],
 				dependsOn: [
 					'generate:playground-types',
+					'generate:typst-preview',
 					'@pluxel/core#compile',
 					'@pluxel/host#compile',
+					'@pluxel/rolldown#compile',
 					'@pluxel/services#compile',
 					// The docs server renders the public Marketplace package before hydration.
 					'@pluxel/plugin-package-manager#compile',
@@ -114,7 +147,7 @@ export default defineConfig({
 				dependsOn: ['prepare:docs'],
 				cache: false,
 			},
-		},
+		}),
 	},
 	worker: {
 		format: 'es',

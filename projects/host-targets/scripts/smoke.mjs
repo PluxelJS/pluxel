@@ -10,6 +10,7 @@ import {
 	symlink,
 	writeFile,
 } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { chromium } from 'playwright'
@@ -17,27 +18,20 @@ import { createServer, preview } from 'vite'
 
 const run = promisify(execFile)
 const root = resolve(import.meta.dirname, '..')
+const repositoryRoot = resolve(root, '../..')
 const targetAddress = (httpServer) => `http://127.0.0.1:${httpServer.address().port}`
 async function waitForResult(page, host, message, visits) {
 	const target = page.locator(`[data-host="${host}"]`)
+	const messagePattern = RegExp.escape(JSON.stringify(message))
+	let ready = target.filter({ hasText: new RegExp(`"message"\\s*:\\s*${messagePattern}`) })
+	if (visits !== undefined) {
+		ready = ready.filter({ hasText: new RegExp(`"visits"\\s*:\\s*${visits}(?=\\s*[,}])`) })
+	}
 	try {
-		await using match = await page.waitForFunction(
-			({ expectedHost, expectedMessage, expectedVisits }) => {
-				const output = document.querySelector(`[data-host="${expectedHost}"]`)?.textContent
-				try {
-					const result = JSON.parse(output)
-					return (
-						result.message === expectedMessage &&
-						(expectedVisits === undefined || result.visits === expectedVisits) &&
-						result
-					)
-				} catch {
-					return false
-				}
-			},
-			{ expectedHost: host, expectedMessage: message, expectedVisits: visits },
-		)
-		return await match.jsonValue()
+		const result = JSON.parse(await ready.textContent())
+		assert.equal(result.message, message)
+		if (visits !== undefined) assert.equal(result.visits, visits)
+		return result
 	} catch (error) {
 		const output = await target.allTextContents()
 		throw new Error(
@@ -62,6 +56,26 @@ async function prepareAppFixture(directory, plugins) {
 	]) {
 		await cp(join(root, path), join(directory, path), { recursive: true })
 	}
+	const viteConfigPath = join(directory, 'vite.config.ts')
+	const viteConfig = await readFile(viteConfigPath, 'utf8')
+	await writeFile(
+		viteConfigPath,
+		viteConfig.replace(
+			"'../../scripts/vite-tasks'",
+			JSON.stringify(resolve(repositoryRoot, 'scripts/vite-tasks')),
+		),
+	)
+	for (const [relativePath, target] of [
+		['tsconfig.json', '../../tsconfig.json'],
+		['src/cloudflare/tsconfig.json', '../../../../tsconfig.json'],
+	]) {
+		const configPath = join(directory, relativePath)
+		const configSource = await readFile(configPath, 'utf8')
+		await writeFile(
+			configPath,
+			configSource.replace(target, resolve(repositoryRoot, 'tsconfig.json')),
+		)
+	}
 	await symlink(join(root, 'plugins/node_modules'), join(plugins, 'node_modules'), 'dir')
 	const modules = join(directory, 'node_modules')
 	const scope = join(modules, '@pluxel-example')
@@ -78,14 +92,64 @@ async function editPlugin(file, source) {
 	await rename(file + '.next', file)
 }
 
+async function prepareAuthProbe(directory) {
+	const auth = resolve(root, '../../plugins/auth')
+	const probe = join(directory, 'src/auth')
+	await mkdir(probe, { recursive: true })
+	for (const file of ['crypto.ts', 'password.ts', 'sessions.ts', 'totp.ts'])
+		await cp(join(auth, 'src', file), join(probe, file))
+	await symlink(join(auth, 'node_modules'), join(probe, 'node_modules'), 'dir')
+	await writeFile(
+		join(probe, 'verify.ts'),
+		`
+import { hashPassword, verifyPassword } from './password'
+import { verifyTotp } from './totp'
+import { SessionStore } from './sessions'
+export async function verifyAuthCrypto() {
+	const password = 'portable smoke credential'
+	const record = await hashPassword(password)
+	if (record.algorithm !== 'pbkdf2-sha256' || !await verifyPassword(password, record) ||
+		await verifyPassword('wrong password', record)) throw new Error('Auth password check failed')
+	const totp = { secret: 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', lastAcceptedCounter: -1 }
+	if (await verifyTotp('287082', totp, 59000) !== 1 ||
+		await verifyTotp('287082', { ...totp, lastAcceptedCounter: 1 }, 59000) !== undefined)
+		throw new Error('Auth TOTP check failed')
+	const sessions = new SessionStore()
+	const { ticket } = sessions.issueCommit({ subject: 'smoke' }, 'password', true)
+	if (!sessions.commit(ticket, true)?.includes('Secure') || sessions.commit(ticket, true))
+		throw new Error('Auth session commit failed')
+}
+`,
+	)
+	const browser = join(directory, 'src/browser.worker.ts')
+	const browserEntry = await readFile(browser, 'utf8')
+	const startup = 'const ready = startEmbeddedHost(demoApplication(plugins), { env })'
+	assert.ok(browserEntry.includes(startup))
+	await writeFile(
+		browser,
+		"import { verifyAuthCrypto } from './auth/verify'\n" +
+			browserEntry.replace(
+				startup,
+				'const ready = verifyAuthCrypto().then(() => startEmbeddedHost(demoApplication(plugins), { env }))',
+			),
+	)
+	const worker = join(directory, 'src/cloudflare/entry.ts')
+	const entry = await readFile(worker, 'utf8')
+	const handler = 'async fetch(request, bindings, ctx) {'
+	assert.ok(entry.includes(handler))
+	await writeFile(
+		worker,
+		"import { verifyAuthCrypto } from '../auth/verify'\n" +
+			entry.replace(handler, handler + '\n\t\tawait verifyAuthCrypto()'),
+	)
+}
+
 process.env.CLOUDFLARE_CF_FETCH_ENABLED ??= 'false'
 
 let browser
 try {
-	// Match the example's directory depth so its config can import the repository tasks.
-	const temporary = resolve(root, '../../.tmp')
-	await mkdir(temporary, { recursive: true })
-	await using release = await mkdtempDisposable(join(temporary, 'host-targets-release-'))
+	const temporary = tmpdir()
+	await using release = await mkdtempDisposable(join(temporary, 'pluxel-host-targets-release-'))
 	const archive = join(release.path, 'plugins.tgz')
 	await run('vp', ['pm', 'pack', '--out', archive], { cwd: join(root, 'plugins') })
 	await run('tar', ['-xzf', archive, '-C', release.path])
@@ -93,6 +157,7 @@ try {
 	const packagedFiles = await readdir(packagedPlugins)
 	assert.ok(!packagedFiles.includes('src'))
 	await prepareAppFixture(release.path, packagedPlugins)
+	await prepareAuthProbe(release.path)
 	await writeFile(join(release.path, '.dev.vars'), 'GREETING_NAME=Kai\n')
 	await run('vp', ['build'], {
 		cwd: release.path,
@@ -140,7 +205,7 @@ try {
 	}
 
 	// The development update edits only a disposable source tree.
-	await using fixture = await mkdtempDisposable(join(temporary, 'host-targets-smoke-'))
+	await using fixture = await mkdtempDisposable(join(temporary, 'pluxel-host-targets-smoke-'))
 	const plugins = join(fixture.path, 'plugins')
 	await cp(join(root, 'plugins'), plugins, {
 		recursive: true,
@@ -244,8 +309,8 @@ try {
 			const configFile = join(fixture.path, 'src/demo-plugins.ts')
 			const config = await readFile(configFile, 'utf8')
 			const configured = config.replace(
-				'{ plugin: Provider, config }',
-				"{ plugin: Provider, config: { ...config, name: 'App reload' } }",
+				'portablePlugin(Provider, { config })',
+				"portablePlugin(Provider, { config: { ...config, name: 'App reload' } })",
 			)
 			assert.notEqual(configured, config)
 			await editPlugin(configFile, configured)

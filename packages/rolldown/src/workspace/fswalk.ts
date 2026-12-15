@@ -36,10 +36,6 @@ function uniqSorted(items: readonly string[]): string[] {
 	return [...new Set(items)].sort((a, b) => a.localeCompare(b))
 }
 
-export async function crawlFilesAbs(opts: CrawlFilesOptions): Promise<string[]> {
-	return await crawlFilesAbsWithFs(opts, nodeWorkspaceFs)
-}
-
 async function visitFiles(params: {
 	dir: string
 	fs: WorkspaceFs
@@ -94,7 +90,7 @@ async function visitFiles(params: {
 	}
 }
 
-export async function crawlFilesAbsWithFs(
+export async function crawlAbsoluteFiles(
 	opts: CrawlFilesOptions,
 	fs: WorkspaceFs = nodeWorkspaceFs,
 ): Promise<string[]> {

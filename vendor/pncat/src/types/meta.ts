@@ -2,6 +2,7 @@ import type { DepType } from './core'
 import type { PackageJson } from './package-json'
 
 export interface WorkspaceSchema {
+  packages?: string | string[]
   catalog?: Record<string, string>
   catalogs?: Record<string, Record<string, string>>
   overrides?: Record<string, string>

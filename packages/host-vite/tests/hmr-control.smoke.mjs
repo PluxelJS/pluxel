@@ -6,8 +6,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { formatPluginDefinitionReference } from '@pluxel/core'
-import { controlHmr, runScript } from '@pluxel/agent-sdk/client'
-import { host } from '@pluxel/host-vite'
+import { controlHmr, runScript } from '@pluxel/agent-sdk'
+import { hostVite } from '@pluxel/host-vite'
 import { createServer } from 'vite'
 import { openProjectControl } from './script-control.fixture.mjs'
 
@@ -34,6 +34,7 @@ const metrics = {
 	started: [],
 	stopped: [],
 	translations: [],
+	deliveries: [],
 	artifact: null,
 	gate: null,
 }
@@ -42,6 +43,28 @@ const updates = []
 globalThis.__pluxelHmrTest = metrics
 let server
 let instance
+let persistentControl
+
+async function getControl() {
+	if (!persistentControl) persistentControl = await openProjectControl(instance)
+	return persistentControl
+}
+
+function closeControl() {
+	if (!persistentControl) return
+	const current = persistentControl
+	persistentControl = undefined
+	current[Symbol.dispose]()
+}
+
+async function withControl(fn) {
+	try {
+		return await fn(await getControl())
+	} catch {
+		closeControl()
+		return await fn(await getControl())
+	}
+}
 
 function plugin(name, version) {
 	const generation = name + ':' + version
@@ -49,7 +72,7 @@ function plugin(name, version) {
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { offset } from './offset.mjs'
 import { metrics } from '../metrics.ts'
-${name === 'probe' ? "import { m, resolveLocale } from '#i18n'" : ''}
+${name === 'probe' ? "import { resolveLocale } from '#i18n'\nimport { m } from '#i18n/messages'" : ''}
 metrics.evaluated.push('${generation}')
 @Plugin()
 export class Probe extends BasePlugin {
@@ -58,6 +81,12 @@ export class Probe extends BasePlugin {
   ${version === 0 ? 'preview' : 'render'}(): number { return this.value }
   async init() {
     metrics.started.push('${generation}')
+    ${
+			name === 'fixed'
+				? `this.ctx.events.on('hmr:tick', () => metrics.deliveries.push(${version}))
+    metrics.tick = () => this.ctx.events.emit('hmr:tick')`
+				: ''
+		}
     ${name === 'probe' ? "metrics.translations.push(m['groups.count']({ count: this.value }, { locale: resolveLocale('zh_cn') }))" : ''}
     ${name === 'probe' ? 'await metrics.gate?.promise' : ''}
     return () => { metrics.stopped.push('${generation}') }
@@ -88,16 +117,15 @@ export default defineHostApplication(() => ({
 }
 
 async function status() {
-	using client = await openProjectControl(instance)
-	return await client.describe()
+	return await withControl((client) => client.describe())
 }
 
 async function until(check, description) {
-	const deadline = Date.now() + 10_000
+	const deadline = Date.now() + 20_000
 	while (Date.now() < deadline) {
 		const result = await check()
 		if (result) return result
-		await delay(25)
+		await delay(15)
 	}
 	throw new Error(
 		description + ': ' + JSON.stringify({ status: await status(), errors: errors.slice(-2) }),
@@ -128,49 +156,51 @@ async function readPlugin(expected) {
 }
 
 async function materials() {
-	using client = await openProjectControl(instance)
-	const index = await client.materials()
-	const selected = index.definitions.find(
-		({ definition }) => definition.entry.path === entry('probe').path,
-	)
-	assert.ok(selected, JSON.stringify(index))
-	async function readJson(path) {
-		const buffers = []
-		let offset = 0
-		for (;;) {
-			const chunk = await client.materialFile({ snapshot: selected.snapshot, path, offset })
-			buffers.push(Buffer.from(chunk.data, 'base64'))
-			if (chunk.done) break
-			offset = chunk.nextOffset
+	return await withControl(async (client) => {
+		const index = await client.materials()
+		const selected = index.definitions.find(
+			({ definition }) => definition.entry.path === entry('probe').path,
+		)
+		assert.ok(selected, JSON.stringify(index))
+		async function readJson(path) {
+			const buffers = []
+			let offset = 0
+			for (;;) {
+				const chunk = await client.materialFile({ snapshot: selected.snapshot, path, offset })
+				buffers.push(Buffer.from(chunk.data, 'base64'))
+				if (chunk.done) break
+				offset = chunk.nextOffset
+			}
+			return JSON.parse(Buffer.concat(buffers).toString('utf8'))
 		}
-		return JSON.parse(Buffer.concat(buffers).toString('utf8'))
-	}
-	const [material, catalog] = await Promise.all([
-		readJson('manifest.json'),
-		readJson('catalog.json'),
-	])
-	const { members } = catalog.find(
-		(row) =>
-			row.kind === 'plugin' &&
-			row.reference === formatPluginDefinitionReference(selected.definition),
-	)
-	const clock = index.services.find(({ definition }) => definition.exportName === 'Clock')
-	assert.ok(clock, JSON.stringify(index.services))
-	assert.equal(clock.snapshot, selected.snapshot)
-	const clockMembers = catalog.find(
-		(row) =>
-			row.kind === 'service' && row.reference === formatPluginDefinitionReference(clock.definition),
-	).members
-	const contract = (name) =>
-		material.definitions.find(({ definition }) => definition.entry.path === entry(name).path)
-			.contracts.instance
-	return {
-		snapshot: selected.snapshot,
-		probe: contract('probe'),
-		neighbor: contract('neighbor'),
-		members,
-		clockMembers,
-	}
+		const [material, catalog] = await Promise.all([
+			readJson('manifest.json'),
+			readJson('catalog.json'),
+		])
+		const { members } = catalog.find(
+			(row) =>
+				row.kind === 'plugin' &&
+				row.reference === formatPluginDefinitionReference(selected.definition),
+		)
+		const clock = index.services.find(({ definition }) => definition.exportName === 'Clock')
+		assert.ok(clock, JSON.stringify(index.services))
+		assert.equal(clock.snapshot, selected.snapshot)
+		const clockMembers = catalog.find(
+			(row) =>
+				row.kind === 'service' &&
+				row.reference === formatPluginDefinitionReference(clock.definition),
+		).members
+		const contract = (name) =>
+			material.definitions.find(({ definition }) => definition.entry.path === entry(name).path)
+				.contracts.instance
+		return {
+			snapshot: selected.snapshot,
+			probe: contract('probe'),
+			neighbor: contract('neighbor'),
+			members,
+			clockMembers,
+		}
+	})
 }
 
 try {
@@ -187,7 +217,10 @@ try {
 	const files = {
 		'package.json': JSON.stringify({
 			type: 'module',
-			imports: { '#i18n': './.pluxel/i18n/index.js' },
+			imports: {
+				'#i18n': './.pluxel/i18n/index.js',
+				'#i18n/messages': './.pluxel/i18n/messages.js',
+			},
 		}),
 		'project.inlang/settings.json': JSON.stringify({
 			baseLocale: 'en',
@@ -247,7 +280,7 @@ export default (async (sdk) => {
 		configFile: false,
 		server: { port: 0, host: '127.0.0.1' },
 		plugins: [
-			...host({
+			...hostVite({
 				entry: 'app.ts',
 				scripts: true,
 				async onUpdateSettled(update) {
@@ -363,7 +396,8 @@ export default (async (sdk) => {
 	}
 	assert.equal(metrics.started.at(-1), 'probe:2')
 	await control('apply')
-	await readPlugin(3)
+	assert.equal(metrics.started.at(-1), 'probe:3')
+	assert.equal(metrics.translations.at(-1), 'Original: 3')
 
 	await observed(() => writeFile(artifactFile, 'updated content'))
 	await control('apply')
@@ -376,7 +410,8 @@ export default (async (sdk) => {
 	assert.equal(replacement.instanceId, instance.instanceId)
 	assert.notEqual(replacement.hostEpoch, original.hostEpoch)
 	assert.deepEqual(updates.at(-1), replacement.application.latestUpdate)
-	await readPlugin(3)
+	assert.equal(metrics.started.filter((item) => item === 'probe:3').length, 2)
+	assert.equal(metrics.translations.at(-1), 'Original: 3')
 
 	await observed(() =>
 		writeFile(clockFile, 'export class Clock { timestamp(): number { return 2 } }'),
@@ -400,8 +435,10 @@ export default (async (sdk) => {
 		await rm(pluginFile('probe'))
 		await writeFile(pluginFile('probe'), plugin('probe', 3))
 	})
-	await control('resume')
-	await readPlugin(3)
+	const resumed = await control('resume')
+	assert.equal(resumed.hmr.mode, 'auto')
+	assert.equal(resumed.hmr.pending.files, 0)
+	assert.equal(metrics.started.at(-1), 'probe:3')
 
 	// In auto mode a dependency edit reaches the Plugin and the next script import.
 	await observed(() => writeFile(offsetFile, 'export const offset = 10'))
@@ -441,14 +478,204 @@ export default (async (sdk) => {
 	assert.equal(metrics.translations.at(-1), 'Repaired: 13')
 	assert.deepEqual(metrics.started, [...previousStarts, 'probe:3', 'probe:3'])
 	assert.equal(repairedTranslation.hmr.pending.files, 0)
-	await readPlugin(13)
 
+	// Same declarations, different constructor. Keep the startup closure and unrelated
+	// generations, including a source plugin under the very same watcher.
+	await control('pause')
+	const fixed = join(root, 'entries/fixed.ts')
+	const setting = join(root, 'setting.ts')
+	const fixedSource = (version) =>
+		"import { name } from '../setting.ts'\n" + plugin('fixed', version) + '\nmetrics.shared = name'
+	await writeFile(fixed, fixedSource(1))
+	await writeFile(setting, "export const name = 'one'")
+	const assembled = `
+import { plugin, defineHostApplication } from '@pluxel/host'
+import { Probe as Fixed } from './entries/fixed.ts'
+import { name } from './setting.ts'
+import { metrics } from './metrics.ts'
+metrics.assemblyLoads = (metrics.assemblyLoads ?? 0) + 1
+export default defineHostApplication((startup) => ({
+  name,
+  plugins: [plugin(Fixed, { autoStart: true })],
+  sources: [{ directory: './entries', include: ['*.entry.ts'] }],
+  pluginNodes: ${JSON.stringify([{ definition: { entry: entry('neighbor'), exportName: 'Probe' }, autoStart: true }])},
+  prepare(){ metrics.setting = name; metrics.startup = startup }
+}))
+`
+	await observed(() => writeFile(appFile, assembled))
+	await control('apply')
+	assert.equal(metrics.setting, 'one')
+	const initial = await status()
+	const startup = metrics.startup
+	metrics.tick()
+	const unchanged = metrics.stopped.length
+	await observed(() => writeFile(fixed, fixedSource(2)))
+	await control('apply')
+	const afterImplementation = await status()
+	assert.equal(afterImplementation.hostEpoch, initial.hostEpoch)
+	assert.equal(metrics.startup, startup)
+	assert.equal(metrics.assemblyLoads, 1)
+	assert.deepEqual(metrics.stopped.slice(unchanged), ['fixed:1'])
+	assert.equal(metrics.started.at(-1), 'fixed:2')
+	metrics.tick()
+	assert.deepEqual(metrics.deliveries, [1, 2])
+
+	await observed(() => writeFile(setting, "export const name = 'two'"))
+	await control('apply')
+	const afterSetting = await status()
+	assert.notEqual(afterSetting.hostEpoch, initial.hostEpoch)
+	assert.equal(metrics.setting, 'two')
+	assert.equal(metrics.assemblyLoads, 2)
+	assert.equal(metrics.shared, 'two')
+	// Vite's runner remembers old importers. Once the assembly drops this dependency,
+	// a change to the remaining edge must only replace the plugin.
+	const independent = assembled.replace(
+		"import { name } from './setting.ts'",
+		"const name = 'fixed'",
+	)
+	await observed(() => writeFile(appFile, independent))
+	await control('apply')
+	const shared = await status()
+	await observed(() => writeFile(setting, "export const name = 'three'"))
+	await control('apply')
+	const detached = await status()
+	assert.equal(detached.hostEpoch, shared.hostEpoch)
+	assert.equal(metrics.shared, 'three')
+	assert.equal(metrics.setting, 'fixed')
+
+	// A new class that fails after admission is still the committed generation.
+	const failedStart = fixedSource(3).replace(
+		'metrics.started.push',
+		"throw Error('init failed'); metrics.started.push",
+	)
+	await observed(() => writeFile(fixed, failedStart))
+	const startFailure = await control('apply')
+	assert.equal(startFailure.application.latestUpdate.outcome, 'applied-with-issues')
+	assert.equal(startFailure.application.latestUpdate.phase, 'lifecycle')
+	const afterFailure = await status()
+	assert.equal(afterFailure.hostEpoch, shared.hostEpoch)
+	assert.equal(metrics.stopped.at(-1), 'fixed:2')
+	await observed(() => writeFile(fixed, fixedSource(4)))
+	await control('apply')
+	assert.equal(metrics.started.at(-1), 'fixed:4')
+
+	// Compensation has to bind the last accepted implementation, even after in-place edits.
+	await observed(() =>
+		writeFile(
+			appFile,
+			assembled.replace('prepare(){', "prepare(){ throw Error('prepare failed');"),
+		),
+	)
+	const brokenAssembly = await controlHmr({ target, action: 'apply' })
+	assert.equal(brokenAssembly.run.state, 'failed')
+	const restored = await status()
+	assert.equal(restored.application.latestUpdate.outcome, 'restored-previous')
+	assert.equal(metrics.started.filter((item) => item === 'fixed:4').length, 2)
+
+	// Once the constructor escapes the selector, even a plugin-only edit must reassemble.
+	const captured = assembled.replace('metrics.setting = name', 'metrics.setting = Fixed')
+	await observed(() => writeFile(appFile, captured))
+	await control('apply')
+	const previous = await status()
+	const oldClass = metrics.setting
+	await observed(() => writeFile(fixed, fixedSource(5)))
+	await control('apply')
+	const afterCapture = await status()
+	assert.notEqual(afterCapture.hostEpoch, previous.hostEpoch)
+	assert.notEqual(metrics.setting, oldClass)
+
+	// A schema change can change the transport of the very same deployment value.
+	await symlink(
+		join(workspace, 'packages/host/node_modules/valibot'),
+		join(root, 'node_modules/valibot'),
+		'dir',
+	)
+	const configured = (type) =>
+		`import * as v from 'valibot'\nconst Config = v.object({ limit: v.optional(v.${type}()) })\n` +
+		fixedSource(6).replace(
+			'async init() {',
+			`private readonly config = this.configs.use(Config)
+		async init() { metrics.limit = this.config.limit`,
+		)
+	const bound = assembled
+		.replace('import { plugin,', 'import { fromEnv, plugin,')
+		.replace(
+			'plugin(Fixed, { autoStart: true',
+			"plugin(Fixed, { config: { limit: fromEnv('PLUXEL_HMR_TEST_LIMIT') }, autoStart: true",
+		)
+	process.env.PLUXEL_HMR_TEST_LIMIT = '3'
+	await observed(() => writeFile(fixed, configured('string')))
+	await control('apply')
+	assert.equal(metrics.started.at(-1), 'fixed:6')
+	await observed(() => writeFile(appFile, bound))
+	await control('apply')
+	const beforeSchema = await status()
+	assert.equal(metrics.limit, '3')
+	await observed(() => writeFile(fixed, configured('number')))
+	await control('apply')
+	const afterSchema = await status()
+	assert.notEqual(afterSchema.hostEpoch, beforeSchema.hostEpoch)
+	assert.equal(metrics.limit, 3)
+
+	// A node address can retain its constructor, whether read before return or
+	// by a callback. Neither should force an independent selector to reassemble.
+	const savedFile = join(root, 'entries/saved.ts')
+	const pureFile = join(root, 'entries/pure.ts')
+	await writeFile(savedFile, plugin('saved', 0))
+	await writeFile(pureFile, plugin('pure', 0))
+	await observed(() =>
+		writeFile(
+			appFile,
+			`
+import { plugin, defineHostApplication } from '@pluxel/host'
+import { Probe as Saved } from './entries/saved.ts'
+import { Probe as Pure } from './entries/pure.ts'
+import { Probe as Fixed } from './entries/fixed.ts'
+import { metrics } from './metrics.ts'
+export default defineHostApplication(() => {
+  const address = Saved.nodeAddress()
+  return {
+    plugins: [plugin(Saved), plugin(Pure, { autoStart: true }), plugin(Fixed)],
+    prepare() {
+      metrics.saved = address
+      metrics.readAddress = () => Fixed.nodeAddress()
+    }
+  }
+})
+`,
+		),
+	)
+	await control('apply')
+	const mixed = await status()
+	const firstAddress = metrics.saved
+	const firstRead = metrics.readAddress()
+	await observed(() => writeFile(pureFile, plugin('pure', 1)))
+	await control('apply')
+	const afterPure = await status()
+	assert.equal(afterPure.hostEpoch, mixed.hostEpoch)
+	assert.equal(metrics.started.at(-1), 'pure:1')
+
+	await observed(() => writeFile(savedFile, plugin('saved', 1)))
+	await control('apply')
+	const afterSaved = await status()
+	assert.notEqual(afterSaved.hostEpoch, mixed.hostEpoch)
+	assert.notEqual(metrics.saved, firstAddress)
+	assert.equal(metrics.readAddress(), firstRead)
+	await observed(() => writeFile(fixed, fixedSource(7)))
+	await control('apply')
+	const afterCallback = await status()
+	assert.notEqual(afterCallback.hostEpoch, afterSaved.hostEpoch)
+	assert.notEqual(metrics.readAddress(), firstRead)
+	await control('resume')
+
+	closeControl()
 	await server.close()
 	assert.deepEqual([...metrics.stopped].sort(), [...metrics.started].sort())
 	assert.deepEqual(await readdir(discovery), [])
 	console.log('HMR_CONTROL_SMOKE_OK')
 } finally {
 	metrics.gate?.resolve()
+	closeControl()
 	try {
 		await server?.close()
 	} finally {

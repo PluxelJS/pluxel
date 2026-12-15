@@ -181,7 +181,7 @@ describe('native generation Elysia application', () => {
 		host.add(NativeApplicationPlugin).start(NativeApplicationPlugin)
 		const summary = await host.commitAllowFail()
 		assertPluginLifecycleIssue(summary, IntegrationRoutes, {
-			kind: 'attachment-setup-failed',
+			kind: 'attachment_setup_failed',
 			message: 'called after the app was sealed',
 		})
 		const response = await host.fetch(new Request('http://local.test/integration/weather'))
@@ -243,7 +243,7 @@ describe('native generation Elysia application', () => {
 			host.start(ReservedNativeApplicationPlugin)
 			const reserved = await host.commitAllowFail()
 			assertPluginLifecycleIssue(reserved, ReservedNativeApplicationPlugin, {
-				kind: 'start-failed',
+				kind: 'start_failed',
 				message: 'reserved /__pluxel namespace',
 			})
 
@@ -260,7 +260,7 @@ describe('native generation Elysia application', () => {
 			const rejected =
 				running[0] === NativeRouteConflictA ? NativeRouteConflictB : NativeRouteConflictA
 			assertPluginLifecycleIssue(conflicted, rejected, {
-				kind: 'start-failed',
+				kind: 'start_failed',
 				message: 'Elysia route conflict for GET /native/conflict',
 			})
 			const response = await host.fetch(new Request('http://local.test/native/conflict'))
@@ -351,6 +351,7 @@ describe('native generation Elysia application', () => {
 	it('looks up committed paths with or without a method through the root ElysiaDirectory', async () => {
 		await using host = await createServiceInternalTestHarness()
 		const directory = host.ctx.service(ElysiaDirectory)
+		expect(Object.keys(directory).sort()).toEqual(['matchesHttpRoute', 'matchesWebSocketRoute'])
 		const path = '/native/patch-only'
 		expect(directory.matchesHttpRoute(path)).toBe(false)
 		host.add(NativeExactRouteSemantics).start(NativeExactRouteSemantics)
@@ -479,7 +480,7 @@ describe('native generation Elysia application', () => {
 			host.start(NativeUnsupportedLifecycleHook)
 			const result = await host.commitAllowFail()
 			assertPluginLifecycleIssue(result, NativeUnsupportedLifecycleHook, {
-				kind: 'start-failed',
+				kind: 'start_failed',
 				message: 'Use Plugin init() and ctx.effects for setup and cleanup',
 			})
 			expect(host.isRunning(NativeUnsupportedLifecycleHook)).toBe(false)

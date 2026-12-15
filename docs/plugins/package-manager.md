@@ -14,7 +14,7 @@ description: 连接插件市场，或直接通过受控 pnpm 环境安装与更�
 ```ts no-twoslash
 import { resolve } from 'node:path'
 import * as nativeFs from 'node:fs'
-import { defineHostApplication } from '@pluxel/host'
+import { defineHostApplication, plugin } from '@pluxel/host'
 import { servicesPreset } from '@pluxel/services/preset'
 import { Passthrough } from '@pluxel/core/fs'
 import { resolveHostEnv } from '@pluxel/host/environment'
@@ -32,8 +32,7 @@ export default defineHostApplication(async (startup) => {
 	return {
 		name: 'managed-plugins',
 		plugins: [
-			{
-				plugin: PackageManagerPlugin,
+			plugin(PackageManagerPlugin, {
 				autoStart: true,
 				config: {
 					rootDir: managedPackagesRoot,
@@ -41,7 +40,7 @@ export default defineHostApplication(async (startup) => {
 					allowBuilds: [],
 					minimumReleaseAgeMinutes: 1_440,
 				},
-			},
+			}),
 		],
 		sources: [{ directory: resolve(managedPackagesRoot, 'entries'), include: ['*.mjs'] }],
 		services: await servicesPreset(startup),
@@ -68,19 +67,16 @@ export default defineHostApplication(async (startup) => {
 | `markets`                  | `Array<{ id, url }>` (`[]`)          | 远程插件市场连接端点列表                                           |
 | `npmMirrors`               | `string[]`（默认包含 npmmirror）     | 安装公共 npm 的已检查发行时，允许 pnpm 使用的镜像地址              |
 
-在包管理器节点的 `envBindings` 中加入：
+把部署变量放在包管理器节点的配置字段上。
 
 ```ts no-twoslash
-import { envBinding } from '@pluxel/host'
-import { PackageManagerConfig } from '@pluxel/plugin-package-manager'
+import { fromEnv, plugin } from '@pluxel/host'
+import { PackageManagerPlugin } from '@pluxel/plugin-package-manager'
 
-envBinding({
+plugin(PackageManagerPlugin, {
 	config: {
-		schema: PackageManagerConfig,
-		mapping: {
-			minimumReleaseAgeMinutes: 'PLUGIN_MINIMUM_RELEASE_AGE',
-			ignoreScripts: 'PLUGIN_IGNORE_SCRIPTS',
-		},
+		rootDir: fromEnv('MANAGED_ROOT'),
+		minimumReleaseAgeMinutes: fromEnv('MINIMUM_RELEASE_AGE', { optional: true }),
 	},
 })
 ```
@@ -117,6 +113,8 @@ URL 使用主站或只读目录镜像的基础地址，省略 `/v1`。要从 npm
 在 **Find plugins** 输入关键词，或直接检查包名、版本和标签。搜索使用应用的 pnpm registry，默认优先查找 Pluxel 相关包。可输入 scope 缩小范围，或勾选 **Search all registry packages** 扩大到普通 npm 结果。这个入口在未配置市场时也可使用。
 
 点 **Check package** 查看精确版本、Core peer 范围、宿主版本和根入口。兼容的候选可点 **Review installation**；多包可在 **Review multiple package names** 中分行填写。包管理器在实际文件上复核当前宿主兼容性和根 JavaScript 导出；声明了 `pluxel.control` 的包还须提供根插件定义。普通传递依赖由 pnpm 安装。
+
+托管安装面向 Node Host。包管理器会校验 registry 候选及落盘包的 `pluxel.targets`。省略字段的候选可进入安装，有声明时须包含 `node`。[插件目标平台](../development/plugin-package.md#插件目标平台)
 
 ### 管理和卸载
 
@@ -182,30 +180,28 @@ if (await confirmInUI(prepared.plan)) {
 
 ## 命令系统调用
 
-包管理器注册了标准 Commands 命令：
+包管理插件在自己的节点登记四个成员。本地作业直接用插件定义地址、成员名和业务输入调用。远程端点按受众决定是否开放这些成员。下面的作业只生成计划，将审阅所需的数据返回调用方。[Host 命令目录](../plugin-development/commands.md#在-host-发布业务命令)
 
 ```ts no-twoslash
-import { Commands } from '@pluxel/services/commands'
+import { PackageManagerPlugin } from '@pluxel/plugin-package-manager/control'
+import { Commands } from '@pluxel/commands/control'
 
-// 直接安装
-const installed = await ctx.service(Commands).execute('package.install', {
-	specs: ['@acme/example-plugin@^2.0.0'],
-})
-if (installed.isErr()) throw new Error(installed.error.message)
-
-// 卸载插件
-const removed = await ctx.service(Commands).execute('package.remove', {
-	specs: ['@acme/example-plugin'],
-})
-if (removed.isErr()) throw new Error(removed.error.message)
+const target = { definition: PackageManagerPlugin.address(), name: 'prepare' }
+const prepared = await ctx
+	.service(Commands)
+	.execute(target, { specs: ['@acme/example-plugin@^2.0.0'] })
+if (prepared.isErr()) throw new Error(prepared.error.message)
+return prepared.value
 ```
 
-支持的命令列表：
+| 成员                  | 成功交付的值                                                                                    |
+| --------------------- | ----------------------------------------------------------------------------------------------- |
+| `prepare({ specs })`  | 可审核的安装计划。无法生成计划时命令返回 `CommandRejectedError`，`reason` 为 `prepare_failed`。 |
+| `confirm({ planId })` | 与 `confirmInstall(planId)` 相同的确认回执，含已发布、已撤回和失败的项目。                      |
+| `install({ specs })`  | 单步安装的逐项结果。                                                                            |
+| `remove({ specs })`   | 撤回受管入口的逐项结果。                                                                        |
 
-- `package.prepare({ specs })`：生成两阶段安装预览计划。
-- `package.confirm({ planId })`：确认指定计划，返回与 `packages.confirmInstall(planId)` 相同的回执。
-- `package.install({ specs })`：一步完成依赖解析与安装发布。
-- `package.remove({ specs })`：从受管目录中撤回指定插件的包装入口。
+后三个成员交付的回执都有自己的 `ok`、`succeeded` 和 `failed`。收到回执后按项核对是否生效。若确认请求已发出却丢失响应，先通过插件的 `snapshot()` 或 Workbench 查询当前安装与入口状态。计划一旦被消费，重发同一 ID 会得到 `ok: false` 的确认回执，失败项的 `code` 为 `INVALID_PLAN`。
 
 ## 受管目录布局
 

@@ -8,12 +8,21 @@
 
 ```ts
 import * as v from 'valibot'
-import * as f from 'valibot-form'
+import {
+	arrayMeta,
+	formMeta,
+	numberMeta,
+	objectMeta,
+	picklistMeta,
+	recordMeta,
+	stringMeta,
+	unionMeta,
+} from 'valibot-form'
 
 const schema = v.pipe(
 	v.string(),
-	f.formMeta({ title: '用户名' }),
-	f.stringMeta({ placeholder: '请输入用户名' }),
+	formMeta({ title: '用户名' }),
+	stringMeta({ placeholder: '请输入用户名' }),
 )
 ```
 
@@ -37,7 +46,7 @@ const schema = v.pipe(
 ```ts
 v.pipe(
 	v.string(),
-	f.formMeta({
+	formMeta({
 		title: '字段标题',
 		description: '显示在控件上方的说明',
 		help: '显示在控件下方的帮助文本',
@@ -64,8 +73,8 @@ v.pipe(
 ```ts
 v.pipe(
 	v.string(),
-	f.formMeta({ title: '用户名' }),
-	f.stringMeta({
+	formMeta({ title: '用户名' }),
+	stringMeta({
 		control: 'text', // text | textarea | password | code
 		placeholder: '请输入用户名',
 	}),
@@ -75,7 +84,7 @@ v.pipe(
 多行文本：
 
 ```ts
-v.pipe(v.string(), f.formMeta({ title: '简介' }), f.stringMeta({ control: 'textarea', rows: 4 }))
+v.pipe(v.string(), formMeta({ title: '简介' }), stringMeta({ control: 'textarea', rows: 4 }))
 ```
 
 Valibot 校验会自动提取 `minLength` / `maxLength` 等限制。  
@@ -88,8 +97,8 @@ v.pipe(
 	v.number(),
 	v.minValue(0),
 	v.maxValue(9999),
-	f.formMeta({ title: '价格' }),
-	f.numberMeta({ step: 0.01 }),
+	formMeta({ title: '价格' }),
+	numberMeta({ step: 0.01 }),
 )
 ```
 
@@ -99,7 +108,7 @@ v.pipe(
 ## 布尔字段
 
 ```ts
-v.pipe(v.boolean(), f.formMeta({ title: '启用通知' }))
+v.pipe(v.boolean(), formMeta({ title: '启用通知' }))
 ```
 
 ## 枚举/选择字段 (picklistMeta)
@@ -107,8 +116,8 @@ v.pipe(v.boolean(), f.formMeta({ title: '启用通知' }))
 ```ts
 v.pipe(
 	v.picklist(['dev', 'prod'] as const),
-	f.formMeta({ title: '环境' }),
-	f.picklistMeta({
+	formMeta({ title: '环境' }),
+	picklistMeta({
 		labels: { dev: '开发', prod: '生产' },
 		placeholder: '选择环境',
 		control: 'segmented', // select | segmented | radio
@@ -125,15 +134,15 @@ v.pipe(
 	v.array(
 		v.pipe(
 			v.picklist(['read', 'write', 'admin'] as const),
-			f.picklistMeta({
+			picklistMeta({
 				labels: { read: '读取', write: '写入', admin: '管理' },
 				searchable: true,
 				clearable: true,
 			}),
 		),
 	),
-	f.formMeta({ title: '权限' }),
-	f.arrayMeta({ layout: 'picker' }),
+	formMeta({ title: '权限' }),
+	arrayMeta({ layout: 'picker' }),
 )
 ```
 
@@ -146,8 +155,8 @@ v.pipe(
 	v.array(v.string()),
 	v.minLength(1),
 	v.maxLength(10),
-	f.formMeta({ title: '标签' }),
-	f.arrayMeta({
+	formMeta({ title: '标签' }),
+	arrayMeta({
 		layout: 'list', // list | grid | picker
 		addLabel: '添加标签',
 		itemLabel: '标签',
@@ -162,8 +171,8 @@ v.pipe(
 ```ts
 v.pipe(
 	v.record(v.string(), v.number()),
-	f.formMeta({ title: '阈值表' }),
-	f.recordMeta({
+	formMeta({ title: '阈值表' }),
+	recordMeta({
 		layout: 'table', // table | list
 		key: { label: 'Key', placeholder: '如 api-key' },
 		value: { label: 'Value', placeholder: '数值' },
@@ -179,11 +188,11 @@ Record 会根据 value schema 渲染对应控件。移动行调整当前表单�
 ```ts
 v.pipe(
 	v.object({
-		name: v.pipe(v.string(), f.formMeta({ title: '姓名' })),
-		age: v.pipe(v.number(), f.formMeta({ title: '年龄' })),
+		name: v.pipe(v.string(), formMeta({ title: '姓名' })),
+		age: v.pipe(v.number(), formMeta({ title: '年龄' })),
 	}),
-	f.formMeta({ title: '用户信息' }),
-	f.objectMeta({
+	formMeta({ title: '用户信息' }),
+	objectMeta({
 		variant: 'card', // card | stack
 		collapsible: true,
 	}),
@@ -198,8 +207,8 @@ v.pipe(
 		v.object({ type: v.literal('http'), url: v.string() }),
 		v.object({ type: v.literal('ws'), endpoint: v.string() }),
 	]),
-	f.formMeta({ title: '连接类型' }),
-	f.unionMeta({
+	formMeta({ title: '连接类型' }),
+	unionMeta({
 		control: 'segmented',
 		labels: { http: 'HTTP', ws: 'WebSocket' },
 	}),
@@ -222,20 +231,20 @@ v.pipe(
 
 ## AutoForm 草稿与提交
 
-`AutoForm({ schema })` 的 `formOpts.defaultValues`、validator 与 `onSubmit({ value })` 使用
+`AutoForm({ schema })` 的 `formOptions.defaultValues`、validator 与 `onSubmit({ value })` 使用
 `InferInput<typeof schema>`。Schema 用于字段计划；表单不会自动解析或转换提交值。
 需要 schema 校验时显式配置 `validators`；需要转换输出时，在提交边界调用 `v.safeParse(schema, value)`
 并处理 issues。`AutoForm({ fields })` 从必填 `defaultValues` 推导草稿类型，不承诺 schema 输出。
-`formOpts` 使用导出的 `AutoFormOptions<TValues>`（原生 TanStack options）；拼错的 option 不再被字典类型接受。
+`formOptions` 使用导出的 `AutoFormOptions<TValues>`（原生 TanStack options）；拼错的 option 不再被字典类型接受。
 
-`AutoForm.Actions` 与 `useAutoFormCtx()` 的 `submit()` 返回 `Promise<void>`，等待异步 `onSubmit`，
+`AutoForm.Actions` 与 `useAutoFormContext()` 的 `submit()` 返回 `Promise<void>`，等待异步 `onSubmit`，
 并将拒绝交给调用方。原生 `<form>` submit 是事件入口，不能由浏览器等待；`onSubmit` 应自行处理保存失败并展示反馈，
 或由调用 `submit()` 的代码显式 `await/catch`。表单不把网络失败改写为校验成功，也不自动清除草稿。
 
 ```tsx
 <AutoForm
 	schema={schema}
-	formOpts={{
+	formOptions={{
 		defaultValues: { count: '12' },
 		onSubmit: async ({ value }) => {
 			const result = v.safeParse(schema, value)

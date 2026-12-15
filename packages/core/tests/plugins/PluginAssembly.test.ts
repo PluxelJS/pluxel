@@ -1,8 +1,20 @@
 import { expect, it } from 'vitest'
 import * as v from 'valibot'
-import { BasePlugin, definePluginRef, Plugin, PluginPart, type Context } from '@pluxel/core'
-import { consumePluginDefinitionCandidate } from '@pluxel/core/internal'
-import { createCoreTestHost } from '@pluxel/core/internal/test'
+import {
+	BasePlugin,
+	definePluginRef,
+	parsePluginNodeAddress,
+	Plugin,
+	PluginPart,
+	type Context,
+} from '@pluxel/core'
+import { consumePluginDefinitionCandidate, requirePluginService } from '@pluxel/core/internal'
+import {
+	createCoreInternalTestHost,
+	createCoreTestHost,
+	getCoreTestHostContext,
+} from '@pluxel/core/internal/test'
+import { lowerTestReplacement } from '@pluxel/test/unsafe'
 import { validateConfigRecord } from '../../src/services/config/ops'
 
 export abstract class Counter extends BasePlugin {
@@ -65,7 +77,7 @@ class CounterTile extends PluginPart<CounterPanel> {
 
 	read() {
 		const [source, value] = this.counter.next()
-		return { title: `${this.host.region} ${this.config.metric}`, source, value }
+		return { title: `${this.parent.region} ${this.config.metric}`, source, value }
 	}
 }
 
@@ -74,7 +86,7 @@ class CounterPanel extends PluginPart<Dashboard> {
 	private readonly refunds = this.parts.use(CounterTile)
 
 	get region() {
-		return this.host.region
+		return this.parent.region
 	}
 
 	read() {
@@ -188,4 +200,256 @@ it('only binds an abstract default for required dependency requests', async () =
 	})
 	const observer = host.require(client)
 	expect(observer.connected).toBe(false)
+})
+
+@Plugin(Counter)
+class AlternateStore extends Counter {
+	override subscribe() {
+		return () => {}
+	}
+	override next(): readonly [string, number] {
+		return ['alternate', 1]
+	}
+}
+
+it('does not reserve a definition when a rejected fork is followed by a valid edit', async () => {
+	await using host = createCoreInternalTestHost()
+	expect(() => host.fork(AlternateStore, 'east')).toThrow(/does not allow fork nodes/)
+	await host.add(OptionalCounterClient).commit()
+	expect(host.isRunning(OptionalCounterClient)).toBe(true)
+	expect(host.has(AlternateStore.nodeAddress('east'))).toBe(false)
+	expect(host.has(AlternateStore)).toBe(false)
+
+	const fresh = lowerTestReplacement(AlternateStore, class extends BasePlugin {})
+	const instance = await host.start(fresh)
+	expect(instance).toBeInstanceOf(fresh)
+	expect(instance.ctx.pluginInfo.definitionRevision).toBe(1)
+})
+
+it('does not let a remaining fork mask removal of the selected default node', async () => {
+	await using host = createCoreTestHost()
+	const primary = CounterStore.nodeAddress()
+	const spare = CounterStore.nodeAddress('spare')
+	await host.commit((change) => {
+		change.add(primary, { initialConfig: { source: 'primary' } })
+		change.add(spare, { initialConfig: { source: 'spare' } })
+		return change.dependencies.setDefault({ requirement: Counter, provider: CounterStore })
+	})
+	const registry = requirePluginService(getCoreTestHostContext(host))
+	const provider = host.require(primary)
+	const update = registry.beginUpdate()
+	try {
+		update.dematerializeNode(primary, { cascadeDependents: false })
+		expect(() => update.prepare()).toThrow(/Provider default target is absent/)
+	} finally {
+		update.rollback()
+	}
+	expect(registry.getInstance(Counter)).toBe(provider)
+})
+
+it('rolls back staged rebindings before validating a later provider replacement', async () => {
+	await using host = createCoreTestHost()
+	const primary = CounterStore.nodeAddress()
+	const other = AlternateStore.nodeAddress()
+	const clients = [Dashboard.nodeAddress('east'), Dashboard.nodeAddress('west')]
+	await host.commit((change) => {
+		change.add(primary, { initialConfig: { source: 'primary' } })
+		change.add(other)
+		for (const consumer of clients) {
+			change.add(consumer, { initialConfig: dashboardConfig('Auto') })
+			change.dependencies.setOverride({ consumer, requirement: Counter, provider: other })
+		}
+		return undefined
+	})
+	const registry = requirePluginService(getCoreTestHostContext(host))
+	const before = registry.readCommittedDependencyAdjacency()
+	const update = registry.beginUpdate()
+	for (const consumer of clients) update.setDependencyOverride(consumer, Counter.address(), primary)
+	const prepared = update.prepare()
+	expect(registry.readCommittedDependencyAdjacency()).toBe(before)
+	prepared.rollback()
+
+	const incompatible = lowerTestReplacement(AlternateStore, class extends BasePlugin {})
+	const replacing = registry.beginUpdate()
+	try {
+		replacing.replaceDefinition(
+			AlternateStore.address(),
+			consumePluginDefinitionCandidate(incompatible),
+		)
+		expect(() => replacing.prepare()).toThrow(/override provider is incompatible/)
+	} finally {
+		replacing.rollback()
+	}
+	for (const consumer of clients) expect(host.require(consumer).read()[0]?.source).toBe('alternate')
+	expect(registry.readCommittedDependencyAdjacency()).toBe(before)
+
+	const accepted = registry.beginUpdate()
+	for (const consumer of clients)
+		accepted.setDependencyOverride(consumer, Counter.address(), primary)
+	accepted.replaceDefinition(
+		AlternateStore.address(),
+		consumePluginDefinitionCandidate(incompatible),
+	)
+	const result = await accepted.commit()
+	if (result.ok === false) throw result.err
+	for (const consumer of clients) expect(host.require(consumer).read()[0]?.source).toBe('primary')
+	expect(before.required.map((edge) => edge.provider.definition)).toEqual([
+		other.definition,
+		other.definition,
+	])
+})
+
+it('preserves both stores and an explicitly bound fork when the default changes', async () => {
+	await using host = createCoreTestHost()
+	const primary = CounterStore.nodeAddress()
+	const other = AlternateStore.nodeAddress()
+	const automatic = Dashboard.nodeAddress('automatic')
+	const pinned = Dashboard.nodeAddress('pinned')
+	await host.commit((change) => {
+		change.add(primary, { initialConfig: { source: 'primary' } })
+		change.add(other)
+		change.dependencies.setDefault({ requirement: Counter, provider: CounterStore })
+		change.add(automatic, { initialConfig: dashboardConfig('Automatic') })
+		change.add(pinned, { initialConfig: dashboardConfig('Pinned') })
+		return change.dependencies.setOverride({
+			consumer: pinned,
+			requirement: Counter,
+			provider: primary,
+		})
+	})
+	const store = host.require(primary)
+	const alternate = host.require(other)
+	const fixed = host.require(pinned)
+	const prior = host.require(automatic)
+	expect(store.subscribers).toBe(4)
+	const spare = CounterStore.nodeAddress('spare')
+	await host.commit((change) => {
+		change.add(spare, { initialConfig: { source: 'spare' } })
+		return change.dependencies.setDefault({ requirement: Counter, provider: AlternateStore })
+	})
+	expect(host.require(automatic) === prior).toBe(false)
+	expect(host.require(automatic).read()[0]?.source).toBe('alternate')
+	expect(host.require(primary)).toBe(store)
+	expect(host.require(other)).toBe(alternate)
+	expect(host.require(pinned)).toBe(fixed)
+	expect(store.subscribers).toBe(2)
+	await host.commit((change) => {
+		change.remove(spare)
+		return change.dependencies.setOverride({
+			consumer: pinned,
+			requirement: Counter,
+			provider: primary,
+		})
+	})
+	expect(host.require(pinned)).toBe(fixed)
+})
+
+it.each([false, true])(
+	'retargets token watchers without a lifecycle change (pinned consumer = %s)',
+	async (pinned) => {
+		await using host = createCoreTestHost()
+		const primary = CounterStore.nodeAddress()
+		const other = AlternateStore.nodeAddress()
+		const client = Dashboard.nodeAddress()
+		await host.commit((change) => {
+			change.add(primary, { initialConfig: { source: 'primary' } })
+			change.add(other)
+			if (pinned) {
+				change.add(client, { initialConfig: dashboardConfig('Pinned') })
+				change.dependencies.setOverride({
+					consumer: client,
+					requirement: Counter,
+					provider: primary,
+				})
+			}
+			return change.dependencies.setDefault({ requirement: Counter, provider: CounterStore })
+		})
+		const store = host.require(primary)
+		const alternate = host.require(other)
+		const fixed = pinned ? host.require(client) : undefined
+		const root = getCoreTestHostContext(host)
+		const registry = requirePluginService(root)
+		const seen: Array<BasePlugin | undefined> = []
+		const cancelled: Array<BasePlugin | undefined> = []
+		let unsubscribe: (() => void) | undefined
+		root.effects.defer(
+			registry.watchInstance(Counter, (instance) => {
+				seen.push(instance)
+				unsubscribe?.()
+			}),
+		)
+		unsubscribe = registry.watchInstance(Counter, (instance) => cancelled.push(instance))
+
+		await host.commit((change) =>
+			change.dependencies.setDefault({ requirement: Counter, provider: AlternateStore }),
+		)
+		expect(registry.lastCommit?.pluginChanges.availabilityChanged).toEqual([])
+		expect(seen).toEqual([store, alternate])
+		await host.commit((change) => change.dependencies.clearDefault(Counter))
+		expect(seen).toEqual([store, alternate, undefined])
+		expect(cancelled).toEqual([store])
+		expect(host.require(primary)).toBe(store)
+		expect(host.require(other)).toBe(alternate)
+		expect(registry.getInstance(client)).toBe(fixed)
+	},
+)
+
+it.each(['restart', 'replace'])(
+	'ignores a transient provider selection during a %s in the same transaction',
+	async (operation) => {
+		await using host = createCoreTestHost()
+		const primary = CounterStore.nodeAddress()
+		const other = AlternateStore.nodeAddress()
+		const client = Dashboard.nodeAddress()
+		await host.commit((change) => {
+			change.add(primary, { initialConfig: { source: 'primary' } })
+			change.add(other)
+			change.dependencies.setDefault({ requirement: Counter, provider: CounterStore })
+			return change.add(client, { initialConfig: dashboardConfig('Automatic') })
+		})
+		const current = host.require(client)
+		const alternate = host.require(other)
+		const registry = requirePluginService(getCoreTestHostContext(host))
+		const update = registry.beginUpdate()
+		update.setProviderDefault(Counter.address(), other)
+		if (operation === 'restart') update.restartNode(other)
+		else
+			update.replaceDefinition(
+				AlternateStore.address(),
+				consumePluginDefinitionCandidate(AlternateStore),
+			)
+		update.setProviderDefault(Counter.address(), primary)
+		const result = await update.commit()
+		if (result.ok === false) throw result.err
+		expect(host.require(other) === alternate).toBe(false)
+		expect(host.require(client)).toBe(current)
+		expect(current.read()[0]?.source).toBe('primary')
+	},
+)
+
+@Plugin()
+class CounterPair extends BasePlugin {
+	constructor(
+		readonly api: Counter,
+		readonly store: CounterStore,
+	) {
+		super()
+	}
+}
+
+it('projects one edge when abstract and concrete inputs select the same store', async () => {
+	await using host = createCoreTestHost()
+	const provider = CounterStore.nodeAddress()
+	const consumer = CounterPair.nodeAddress()
+	await host.commit((change) => {
+		change.add(provider, { initialConfig: { source: 'primary' } })
+		change.dependencies.setDefault({ requirement: Counter, provider: CounterStore })
+		return change.add(consumer)
+	})
+	const registry = requirePluginService(getCoreTestHostContext(host))
+	const selected = parsePluginNodeAddress(provider)
+	expect(registry.resolvedDependencies(consumer)).toEqual([selected, selected])
+	expect(registry.readCommittedDependencyAdjacency().required).toEqual([
+		{ consumer: parsePluginNodeAddress(consumer), provider: selected },
+	])
 })

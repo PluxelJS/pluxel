@@ -1,10 +1,6 @@
 import { expectTypeOf } from 'vitest'
-import {
-	consumeWorkbenchValue,
-	type WorkbenchPortableValue,
-	type WorkbenchPortableValueErrorCode,
-	type WorkbenchSnapshot,
-} from '@pluxel/workbench/client'
+import type { WorkbenchPortableValue, WorkbenchPortableValueErrorCode } from '@pluxel/workbench'
+import { consumeWorkbenchValue, type WorkbenchSnapshot } from '@pluxel/workbench/client'
 
 const detached = consumeWorkbenchValue({ nested: { value: 'safe' }, items: [1, 2] })
 expectTypeOf(detached).toEqualTypeOf<{
@@ -22,10 +18,10 @@ expectTypeOf<WorkbenchSnapshot<[string, { count: number }]>>().toEqualTypeOf<
 	readonly [string, { readonly count: number }]
 >()
 expectTypeOf<WorkbenchPortableValueErrorCode>().toEqualTypeOf<
-	| 'WORKBENCH_NON_PORTABLE_VALUE'
-	| 'WORKBENCH_PORTABLE_VALUE_TOO_DEEP'
-	| 'WORKBENCH_PORTABLE_VALUE_TOO_LARGE'
-	| 'WORKBENCH_TRANSPORT_DISPOSE_FAILED'
+	| 'workbench_non_portable_value'
+	| 'workbench_portable_value_too_deep'
+	| 'workbench_portable_value_too_large'
+	| 'workbench_transport_dispose_failed'
 >()
 expectTypeOf<WorkbenchPortableValue>().toMatchTypeOf<
 	null | boolean | number | string | readonly WorkbenchPortableValue[] | object

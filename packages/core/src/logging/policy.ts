@@ -120,13 +120,13 @@ export class RuntimePluginLogPolicy {
 		this.revisionValue = 0
 	}
 
-	get revision() {
+	get revision(): number {
 		return this.revisionValue
 	}
-	get persistence() {
+	get persistence(): PluginLogPolicyPersistence {
 		return this.persistenceValue
 	}
-	get lastPersistenceError() {
+	get lastPersistenceError(): unknown {
 		return this.lastPersistenceErrorValue
 	}
 

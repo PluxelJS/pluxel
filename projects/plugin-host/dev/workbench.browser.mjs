@@ -53,8 +53,8 @@ const command = promisify(execFile)
 async function consoleRun(exportName, file = 'workbench.ts', input) {
 	const args = [
 		resolve(repository, 'packages/cli/bin/pluxel.mjs'),
-		'dev',
-		'run',
+		'agent',
+		'run-script',
 		resolve(project, 'dev', file),
 		'--export',
 		exportName,
@@ -940,12 +940,43 @@ try {
 			await page.getByRole('button', { name: '保存频道' }).click()
 			await expect(page.getByText(/请输入.*频道 ID/)).toBeVisible()
 			await expect(channel).toHaveValue('#general')
-			await page.getByRole('button', { name: '放弃修改并重新读取' }).click()
+			await page.getByRole('button', { name: '放弃修改', exact: true }).click()
 			await center.click()
 			await expect(instructions).toHaveValue(draft)
 			await instructions.fill(original)
 		},
 	)
+	await check('the Discord channel Store mirrors a saved command across browser tabs', async () => {
+		await page.goto(origin + basepath + '/bot-lab/discord/support')
+		await page.getByRole('button', { name: '打开来源编辑器' }).click()
+		await expect(page).toHaveURL(/\/workbench\/.+\/discord\/bots\/support$/)
+		const input = page.getByRole('textbox', { name: '通知频道 ID' })
+		await expect(input).toBeEnabled()
+		const original = await input.inputValue()
+		const next = original === '987654321' ? '987654322' : '987654321'
+		const otherTab = await context.newPage()
+		let saveAttempted = false
+		try {
+			await otherTab.goto(page.url())
+			const mirrored = otherTab.getByRole('textbox', { name: '通知频道 ID' })
+			await expect(mirrored).toHaveValue(original)
+			await input.fill(next)
+			saveAttempted = true
+			await page.getByRole('button', { name: '保存频道' }).click()
+			await expect(mirrored).toHaveValue(next)
+		} finally {
+			try {
+				if (saveAttempted) {
+					await expect(input).toBeEnabled()
+					await input.fill(original)
+					await page.getByRole('button', { name: '保存频道' }).click()
+					await expect(otherTab.getByRole('textbox', { name: '通知频道 ID' })).toHaveValue(original)
+				}
+			} finally {
+				await otherTab.close()
+			}
+		}
+	})
 	await check('newer document navigation supersedes a slow real MF activation', async () => {
 		await showApps()
 		const pendingTab = await duplicateDocument(tab('应用'))

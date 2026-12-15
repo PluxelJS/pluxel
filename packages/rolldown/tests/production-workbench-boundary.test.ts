@@ -4,7 +4,10 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { build } from 'vite-plus/pack'
 import { expect, it } from 'vitest'
+import { pluxelApplication } from '../src/index.ts'
+import { linkPublishedWorkspacePackages } from './_helpers/published-workspace.ts'
 
 const exec = promisify(execFile)
 
@@ -16,14 +19,7 @@ it('bridges an installed target through a relocated Workbench application and di
 		await writeFile(file, value)
 	}
 	try {
-		await mkdir(join(root, 'node_modules/@pluxel'), { recursive: true })
-		for (const name of ['core', 'host', 'workbench']) {
-			await symlink(
-				fileURLToPath(new URL(`../../${name}/`, import.meta.url)),
-				join(root, 'node_modules/@pluxel', name),
-				'dir',
-			)
-		}
+		await linkPublishedWorkspacePackages(root, ['core', 'host', 'workbench'])
 		const { version: capnwebVersion } = JSON.parse(
 			await readFile(
 				new URL('../../host/node_modules/capnweb/package.json', import.meta.url),
@@ -102,58 +98,73 @@ export default defineHostApplication(() => ({
 }))
 `,
 		)
-		const script = join(root, 'build.mts')
-		await put(
-			'build.mts',
-			`
-import { build } from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}
-import { pluxel } from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)}
-await build({ cwd: ${JSON.stringify(root)}, entry: 'app.ts', minify: false, plugins: [pluxel({ delivery: 'modules', variant: 'workbench', lint: false })], config: false })
-`,
-		)
-		await exec(process.execPath, ['--import', import.meta.resolve('tsx'), script], {
-			timeout: 60000,
-			maxBuffer: 4 * 1024 * 1024,
+		const { bundles } = await build({
+			cwd: root,
+			entry: 'app.ts',
+			minify: false,
+			report: false,
+			logLevel: 'silent',
+			plugins: [pluxelApplication({ delivery: 'modules', variant: 'workbench' })],
+			config: false,
 		})
+		await Promise.all(bundles.map((bundle) => bundle[Symbol.asyncDispose]()))
 		const deployed = join(root, 'relocated')
 		await rename(join(root, 'dist'), deployed)
 		await rm(join(root, 'app.ts'))
 		const bootstrap = await readFile(join(deployed, 'app.mjs'), 'utf8')
 		expect(bootstrap).toContain('recordLoadedHostApplication')
-		const run = async () =>
-			await exec(
-				process.execPath,
-				[
-					'--input-type=module',
-					'-e',
-					`
 
-let runtime;
-try {
- const { runHostApplication } = await import(${JSON.stringify(new URL('../../host/dist/index.mjs', import.meta.url).href)});
- runtime = await runHostApplication(${JSON.stringify(join(deployed, 'app.mjs'))}, { startup: { root: ${JSON.stringify(root)}, mode: 'production', env: {}, bindings: {} }, sharedPackages: ['@pluxel/workbench'] });
-} finally { await runtime?.close() }
-`,
-				],
-				{ timeout: 30000, maxBuffer: 4 * 1024 * 1024 },
-			)
 		const applicationManifestFile = join(deployed, 'package.json')
-		const deployedManifest = JSON.parse(await readFile(applicationManifestFile, 'utf8'))
-		for (const version of [undefined, '0.13.0']) {
-			await writeFile(
-				applicationManifestFile,
-				JSON.stringify({
-					...deployedManifest,
-					dependencies: { ...deployedManifest.dependencies, capnweb: version },
-				}),
-			)
-			await expect(run()).rejects.toThrow(`dependencies.capnweb ${version ?? '<missing>'}`)
-		}
-		await writeFile(applicationManifestFile, JSON.stringify(deployedManifest))
-		const compatible = await run()
-		expect(compatible.stdout).toContain('WORKBENCH_TARGET_SHARED')
-		await put(
-			`${capnwebDirectory}/package.json`,
+		const targetCapnwebManifestFile = join(root, capnwebDirectory, 'package.json')
+		const runner = await exec(
+			process.execPath,
+			[
+				'--input-type=module',
+				'-e',
+				`
+import assert from 'node:assert/strict'
+import { readFile, writeFile } from 'node:fs/promises'
+const { runHostApplication } = await import(${JSON.stringify(new URL('../../host/dist/index.mjs', import.meta.url).href)})
+const appEntry = ${JSON.stringify(join(deployed, 'app.mjs'))}
+const appManifestFile = ${JSON.stringify(applicationManifestFile)}
+const deployedManifest = JSON.parse(await readFile(appManifestFile, 'utf8'))
+
+const run = async () => {
+ let runtime
+ try {
+  runtime = await runHostApplication(appEntry, {
+   startup: { root: ${JSON.stringify(root)}, mode: 'production', env: {}, bindings: {} },
+   sharedPackages: ['@pluxel/workbench'],
+  })
+ } finally {
+  await runtime?.close()
+ }
+}
+
+for (const version of [undefined, '0.13.0']) {
+ await writeFile(appManifestFile, JSON.stringify({
+  ...deployedManifest,
+  dependencies: { ...deployedManifest.dependencies, capnweb: version },
+ }))
+ await assert.rejects(run(), (error) => {
+  assert.match(String(error), new RegExp('dependencies\\\\.capnweb ' + (version ?? '<missing>').replace('.', '\\\\.')))
+  return true
+ })
+}
+
+await writeFile(appManifestFile, JSON.stringify(deployedManifest))
+await run()
+console.log('WORKBENCH_BOUNDARY_COMPATIBLE_OK')
+`,
+			],
+			{ timeout: 30_000, maxBuffer: 4 * 1024 * 1024 },
+		)
+		expect(runner.stdout).toContain('WORKBENCH_TARGET_SHARED')
+		expect(runner.stdout).toContain('WORKBENCH_BOUNDARY_COMPATIBLE_OK')
+
+		// Incompatible installed-target capnweb must run in a fresh Node process so ESM linking is uncached.
+		await writeFile(
+			targetCapnwebManifestFile,
 			JSON.stringify({
 				name: 'capnweb',
 				version: '0.13.0',
@@ -161,7 +172,26 @@ try {
 				exports: './index.mjs',
 			}),
 		)
-		const rejected = run()
+		const rejected = exec(
+			process.execPath,
+			[
+				'--input-type=module',
+				'-e',
+				`
+let runtime
+try {
+ const { runHostApplication } = await import(${JSON.stringify(new URL('../../host/dist/index.mjs', import.meta.url).href)})
+ runtime = await runHostApplication(${JSON.stringify(join(deployed, 'app.mjs'))}, {
+  startup: { root: ${JSON.stringify(root)}, mode: 'production', env: {}, bindings: {} },
+  sharedPackages: ['@pluxel/workbench'],
+ })
+} finally {
+ await runtime?.close()
+}
+`,
+			],
+			{ timeout: 30_000, maxBuffer: 4 * 1024 * 1024 },
+		)
 		await expect(rejected).rejects.toThrow(/installed-target.*resolved 0\.13\.0/)
 		await expect(rejected).rejects.toThrow(`peerDependencies.capnweb ${capnwebVersion}`)
 		await expect(rejected).rejects.toThrow(`Host capnweb supports ${capnwebVersion}`)

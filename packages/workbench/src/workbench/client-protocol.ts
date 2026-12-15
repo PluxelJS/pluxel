@@ -8,7 +8,8 @@ import type { WorkbenchContentPlan } from '@pluxel/core/internal'
 import type { RpcTarget } from 'capnweb'
 import type { RuntimeJsonObject } from '@pluxel/services/management/protocol'
 import type { FieldNode } from 'valibot-form'
-import type { WorkbenchPlacement } from './definition.ts'
+import type { WorkbenchEntryLink, WorkbenchPlacement } from './definition.ts'
+import type { WorkbenchPortableValue } from './portable-value.ts'
 
 export type WorkbenchFederatedViewRef = Readonly<{
 	profile: 1
@@ -73,13 +74,6 @@ export type WorkbenchContentLayoutEntry = Readonly<{
 
 export type WorkbenchLayoutEntry = WorkbenchFederatedLayoutEntry | WorkbenchContentLayoutEntry
 
-/** A portable address for a declared tab or route on an exact Plugin node. A parameter route needs a concrete location. */
-export type WorkbenchEntryLink = Readonly<{
-	target: PluginNodeAddress
-	entryKey: string
-	location?: string
-}>
-
 export type WorkbenchLayout = Readonly<{
 	profile: 1
 	revision: number
@@ -108,9 +102,32 @@ export type WorkbenchOpenEntryFailureCode =
 	| 'factory_timeout'
 	| 'quota_exceeded'
 
+/** @internal View-scoped state transport. The attach call settles when its lease closes. */
+export type WorkbenchInternalStoreObserver = (
+	revision: number,
+	value: WorkbenchPortableValue,
+) => void
+
+/** @internal */
+export interface WorkbenchInternalStoreBridge extends RpcTarget {
+	attach(observer: WorkbenchInternalStoreObserver): Promise<void>
+}
+
+/** @internal */
+type WorkbenchInternalOpenedStore = Readonly<{
+	initial: WorkbenchPortableValue
+	revision: 0
+	bridge: WorkbenchInternalStoreBridge
+}>
+
+/** @internal A View always exposes at least one lease root. */
+export type WorkbenchOpenedViewRoots =
+	| Readonly<{ api: RpcTarget; state?: WorkbenchInternalOpenedStore }>
+	| Readonly<{ api?: never; state: WorkbenchInternalOpenedStore }>
+
 export type WorkbenchOpenedLocalView = Readonly<{
 	kind: 'local'
-	api: RpcTarget
+	api?: RpcTarget
 	params: Readonly<Record<string, string>>
 	federatedViewRef: WorkbenchFederatedViewRef
 }>
@@ -214,11 +231,25 @@ export type WorkbenchOpenedEntry =
 	| WorkbenchOpenedAttachment
 	| WorkbenchOpenedContent
 
-export type WorkbenchOpenEntryResult =
-	| Readonly<{ ok: true; value: WorkbenchOpenedEntry }>
+type OpenEntryResult<Entry> =
+	| Readonly<{ ok: true; value: Entry }>
 	| Readonly<{ ok: false; code: WorkbenchOpenEntryFailureCode; diagnosticId?: string }>
+
+export type WorkbenchOpenEntryResult = OpenEntryResult<WorkbenchOpenedEntry>
+
+/** @internal */
+export type WorkbenchInternalOpenEntryResult = OpenEntryResult<
+	| (WorkbenchOpenedLocalView & WorkbenchOpenedViewRoots)
+	| WorkbenchOpenedAttachment
+	| WorkbenchOpenedContent
+>
 
 export interface WorkbenchSessionApi extends RpcTarget {
 	layoutDto(input: WorkbenchLayoutInput): WorkbenchLayout
 	openEntry(input: WorkbenchOpenEntryInput): Promise<WorkbenchOpenEntryResult>
+}
+
+/** @internal */
+export interface WorkbenchInternalSessionApi extends WorkbenchSessionApi {
+	openEntry(input: WorkbenchOpenEntryInput): Promise<WorkbenchInternalOpenEntryResult>
 }

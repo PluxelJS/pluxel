@@ -1,3 +1,4 @@
+import { m } from '#i18n/messages'
 import { CatalogTooltip } from '../../components/CatalogTooltip'
 import { useSortable } from '@dnd-kit/sortable'
 import {
@@ -9,7 +10,14 @@ import {
 	useMantineTheme,
 	rgba,
 } from '@mantine/core'
-import { IconAlertTriangle, IconCheck, IconSquare, IconGripVertical } from '@tabler/icons-react'
+import {
+	IconAlertTriangle,
+	IconGripVertical,
+	IconPlayerPlay,
+	IconPlayerStop,
+	IconRotateClockwise,
+	IconTerminal2,
+} from '@tabler/icons-react'
 import type { UniqueIdentifier } from '@dnd-kit/core'
 import {
 	memo,
@@ -18,22 +26,12 @@ import {
 	type MouseEvent,
 	type ReactNode,
 } from 'react'
-import type { PluginPresentationTone } from '../../../pluginExecutionPresentation'
+import { useOptionalAppLocale } from '../../../../frames/AppLocaleProvider'
+import type { PluginStatus } from '../types'
 import type { RowDensity } from '../constants'
 
-export type RowMeta = {
-	failureLabel?: string
-	failureDescription?: string
-	definition?: string
-	exportName?: string
-	reference?: string
-	executionLabel?: string
-	executionTone?: PluginPresentationTone
-	executionDescription?: string
-	recentUpdateWarningLabel?: string
-	recentUpdateWarningTone?: PluginPresentationTone
-	recentUpdateWarningDescription?: string
-}
+export type PluginQuickAction = 'start' | 'restart' | 'stop' | 'logs'
+
 type LinkLikeProps = {
 	to: string
 	children: ReactNode
@@ -41,37 +39,35 @@ type LinkLikeProps = {
 
 export type SortableRowProps = {
 	pid: string
-	name: string
-	running?: boolean
-	available?: boolean
-	desiredRunning?: boolean
+	status: PluginStatus | undefined
 	selected: boolean
 	active: boolean
 	focused: boolean
 	onSelect: (e: MouseEvent, pid: string, mode?: 'click' | 'context' | 'toggle') => void
+	onQuickAction?: (pid: string, action: PluginQuickAction) => void
+	quickBusy?: boolean
 	LinkComp?: ComponentType<LinkLikeProps>
 	dragDisabled: boolean
 	dh: RowDensity
-	meta?: RowMeta
 	sortableId: UniqueIdentifier
 }
 
 const SortableRowComponent = ({
 	pid,
-	name,
-	running,
-	available,
-	desiredRunning,
+	status,
 	selected,
 	active,
 	focused,
 	onSelect,
+	onQuickAction,
+	quickBusy = false,
 	LinkComp,
 	dragDisabled,
 	dh,
-	meta,
 	sortableId,
 }: SortableRowProps) => {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
 	const theme = useMantineTheme()
 	const scheme = useComputedColorScheme('light', { getInitialValueInEffect: true })
 	const isDark = scheme === 'dark'
@@ -85,18 +81,17 @@ const SortableRowComponent = ({
 			? 'var(--plx-selected-inactive-bg)'
 			: undefined
 	const rowColorValue = 'var(--mantine-color-text)'
-	const statusLabel =
-		meta?.failureLabel ??
-		(available === false ? '不可用' : running ? '运行中' : desiredRunning ? '等待运行' : '已停止')
-	const statusColor = meta?.failureLabel
-		? rgba(theme.colors.red[6], 0.8)
-		: running
-			? isDark
-				? rgba(theme.colors.teal[4], 0.85)
-				: rgba(theme.colors.teal[6], 0.8)
-			: available === false
-				? rgba(theme.colors.red[6], 0.8)
-				: desiredRunning
+	const name = status?.name ?? pid
+	const running = status?.lifecycleState === 'running'
+	const presentation = status?.presentation
+	const statusColor =
+		presentation?.status === 'error' || presentation?.status === 'unavailable'
+			? rgba(theme.colors.red[6], 0.8)
+			: presentation?.status === 'running'
+				? isDark
+					? rgba(theme.colors.teal[4], 0.85)
+					: rgba(theme.colors.teal[6], 0.8)
+				: presentation?.status === 'pending'
 					? rgba(theme.colors.yellow[6], 0.8)
 					: 'color-mix(in srgb, var(--mantine-color-dimmed) 88%, transparent)'
 
@@ -106,10 +101,9 @@ const SortableRowComponent = ({
 		animateLayoutChanges: () => false,
 	})
 
-	const executionLabel = meta?.executionLabel?.trim() ?? ''
-	const recentUpdateWarningLabel = meta?.recentUpdateWarningLabel?.trim() ?? ''
+	const execution = status?.executionBadge
+	const warning = status?.recentUpdateWarning
 	const nameDescription = name
-
 	const href = `/plugins/${pid}`
 
 	return (
@@ -123,7 +117,7 @@ const SortableRowComponent = ({
 					return
 				}
 				const target = e.target as HTMLElement | null
-				if (target?.closest('[data-drag-handle]')) return
+				if (target?.closest('[data-drag-handle]') || target?.closest('[data-quick-actions]')) return
 				const link = (e.currentTarget as HTMLElement).querySelector(
 					'[data-plugin-link]',
 				) as HTMLElement | null
@@ -163,8 +157,8 @@ const SortableRowComponent = ({
 			<ActionIcon
 				variant="subtle"
 				size={handleSize}
-				title="拖拽排序"
-				aria-label="拖拽排序"
+				title={m['catalog.dragSort']({}, opts)}
+				aria-label={m['catalog.dragSort']({}, opts)}
 				data-drag-handle
 				style={{
 					flex: `0 0 ${handleSize}px`,
@@ -176,24 +170,6 @@ const SortableRowComponent = ({
 				disabled={dragDisabled}
 			>
 				<IconGripVertical size={handleIconSize} />
-			</ActionIcon>
-
-			<ActionIcon
-				variant="transparent"
-				size={18}
-				title={selected ? '取消选择' : '加入选择'}
-				aria-label={selected ? `取消选择 ${name}` : `选择 ${name}`}
-				className="plx-pluginCatalog__rowSelector"
-				data-row-selector="true"
-				aria-pressed={selected}
-				data-selected={selected || undefined}
-				onClick={(event) => {
-					event.preventDefault()
-					event.stopPropagation()
-					onSelect(event, pid, 'toggle')
-				}}
-			>
-				{selected ? <IconCheck size={11} stroke={2.2} /> : <IconSquare size={11} />}
 			</ActionIcon>
 
 			<Box style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -275,16 +251,77 @@ const SortableRowComponent = ({
 				)}
 			</Box>
 
-			{recentUpdateWarningLabel ? (
-				<CatalogTooltip
-					label={meta?.recentUpdateWarningDescription ?? recentUpdateWarningLabel}
-					withinPortal
-					withArrow
-				>
+			{onQuickAction ? (
+				<div className="plx-pluginCatalog__rowActions" data-quick-actions="true">
+					{status?.availability === 'available' && (
+						<CatalogTooltip
+							label={
+								running ? m['catalog.quickRestart']({}, opts) : m['catalog.quickStart']({}, opts)
+							}
+							withinPortal
+							withArrow
+						>
+							<ActionIcon
+								size={18}
+								variant="subtle"
+								color={running ? 'blue' : 'teal'}
+								loading={quickBusy}
+								disabled={quickBusy}
+								aria-label={
+									running ? m['catalog.quickRestart']({}, opts) : m['catalog.quickStart']({}, opts)
+								}
+								onClick={(event) => {
+									event.preventDefault()
+									event.stopPropagation()
+									onQuickAction(pid, running ? 'restart' : 'start')
+								}}
+							>
+								{running ? <IconRotateClockwise size={12} /> : <IconPlayerPlay size={12} />}
+							</ActionIcon>
+						</CatalogTooltip>
+					)}
+					{(running || status?.desiredState === 'running') && (
+						<CatalogTooltip label={m['catalog.quickStop']({}, opts)} withinPortal withArrow>
+							<ActionIcon
+								size={18}
+								variant="subtle"
+								color="red"
+								disabled={quickBusy}
+								aria-label={m['catalog.quickStop']({}, opts)}
+								onClick={(event) => {
+									event.preventDefault()
+									event.stopPropagation()
+									onQuickAction(pid, 'stop')
+								}}
+							>
+								<IconPlayerStop size={12} />
+							</ActionIcon>
+						</CatalogTooltip>
+					)}
+					<CatalogTooltip label={m['catalog.quickLogs']({}, opts)} withinPortal withArrow>
+						<ActionIcon
+							size={18}
+							variant="subtle"
+							color="gray"
+							aria-label={m['catalog.quickLogs']({}, opts)}
+							onClick={(event) => {
+								event.preventDefault()
+								event.stopPropagation()
+								onQuickAction(pid, 'logs')
+							}}
+						>
+							<IconTerminal2 size={12} />
+						</ActionIcon>
+					</CatalogTooltip>
+				</div>
+			) : null}
+
+			{warning ? (
+				<CatalogTooltip label={warning.description} withinPortal withArrow>
 					<Text
 						component="span"
-						c={meta?.recentUpdateWarningTone ?? 'yellow'}
-						aria-label={recentUpdateWarningLabel}
+						c={warning.tone}
+						aria-label={warning.label}
 						style={{ display: 'inline-flex', flexShrink: 0 }}
 					>
 						<IconAlertTriangle size={12} stroke={2.2} aria-hidden="true" />
@@ -292,9 +329,9 @@ const SortableRowComponent = ({
 				</CatalogTooltip>
 			) : null}
 
-			{executionLabel ? (
+			{execution ? (
 				<CatalogTooltip
-					label={`${executionLabel}${meta?.executionDescription ? ` · ${meta.executionDescription}` : ''}`}
+					label={execution.description}
 					multiline
 					maw={360}
 					events={{ hover: true, focus: true, touch: false }}
@@ -303,9 +340,9 @@ const SortableRowComponent = ({
 				>
 					<Text
 						component="span"
-						c={meta?.executionTone ?? 'gray'}
+						c={execution.tone}
 						className="plx-pluginCatalog__executionIndicator"
-						aria-label={executionLabel}
+						aria-label={execution.label}
 						role="img"
 						tabIndex={0}
 					>
@@ -314,19 +351,20 @@ const SortableRowComponent = ({
 				</CatalogTooltip>
 			) : null}
 
-			{typeof running === 'boolean' && (
+			{presentation && (
 				<CatalogTooltip
 					label={
-						meta?.failureDescription ? `${statusLabel} · ${meta.failureDescription}` : statusLabel
+						presentation.attention?.message
+							? `${presentation.label} · ${presentation.attention.message}`
+							: presentation.label
 					}
 					withinPortal
 					withArrow
-
 					events={{ hover: true, focus: true, touch: false }}
 				>
 					<Box
 						component="span"
-						aria-label={statusLabel}
+						aria-label={presentation.label}
 						role="img"
 						tabIndex={0}
 						className="plx-pluginCatalog__statusIndicator"
@@ -340,40 +378,4 @@ const SortableRowComponent = ({
 	)
 }
 
-const areRowPropsEqual = (prev: SortableRowProps, next: SortableRowProps) => {
-	if (
-		prev.meta?.failureLabel !== next.meta?.failureLabel ||
-		prev.meta?.failureDescription !== next.meta?.failureDescription
-	)
-		return false
-	if (prev.pid !== next.pid) return false
-	if (prev.name !== next.name) return false
-	if (prev.running !== next.running) return false
-	if (prev.available !== next.available) return false
-	if (prev.desiredRunning !== next.desiredRunning) return false
-	if (prev.selected !== next.selected) return false
-	if (prev.active !== next.active) return false
-	if (prev.focused !== next.focused) return false
-	if (prev.dragDisabled !== next.dragDisabled) return false
-	if (prev.sortableId !== next.sortableId) return false
-	if (prev.LinkComp !== next.LinkComp) return false
-	if (prev.onSelect !== next.onSelect) return false
-	if (prev.dh.rowH !== next.dh.rowH) return false
-	if (prev.dh.px !== next.dh.px) return false
-	if (prev.dh.py !== next.dh.py) return false
-	if (prev.dh.font !== next.dh.font) return false
-	if (prev.meta?.definition !== next.meta?.definition) return false
-	if (prev.meta?.exportName !== next.meta?.exportName) return false
-	if (prev.meta?.reference !== next.meta?.reference) return false
-	if (prev.meta?.executionLabel !== next.meta?.executionLabel) return false
-	if (prev.meta?.executionTone !== next.meta?.executionTone) return false
-	if (prev.meta?.executionDescription !== next.meta?.executionDescription) return false
-	if (prev.meta?.recentUpdateWarningLabel !== next.meta?.recentUpdateWarningLabel) return false
-	if (prev.meta?.recentUpdateWarningTone !== next.meta?.recentUpdateWarningTone) return false
-	if (prev.meta?.recentUpdateWarningDescription !== next.meta?.recentUpdateWarningDescription) {
-		return false
-	}
-	return true
-}
-
-export const SortableRow = memo(SortableRowComponent, areRowPropsEqual)
+export const SortableRow = memo(SortableRowComponent)

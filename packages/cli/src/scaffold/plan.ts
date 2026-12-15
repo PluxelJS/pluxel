@@ -60,7 +60,7 @@ export async function compileScaffoldPlan(params: {
 		if (sourceRelativePath === TEMPLATE_MANIFEST) continue
 		if (LEGACY_CONTROL_FILES.has(sourceRelativePath) || sourceRelativePath.endsWith('.hbs')) {
 			throw scaffoldError(
-				'TEMPLATE_CONTRACT_INVALID',
+				'template_contract_invalid',
 				`Legacy template file is not supported: ${sourceRelativePath}. Migrate control data to ${TEMPLATE_MANIFEST} and rendered files to .tpl.`,
 			)
 		}
@@ -91,7 +91,7 @@ export async function compileScaffoldPlan(params: {
 
 	if (outputs.length === 0) {
 		throw scaffoldError(
-			'TEMPLATE_CONTRACT_INVALID',
+			'template_contract_invalid',
 			`Template has no output files: ${params.templateRoot}`,
 		)
 	}
@@ -131,7 +131,7 @@ function createPlannedOutput(
 	const rel = relative(targetDir, absolutePath)
 	if (!rel || rel === '..' || rel.startsWith('../') || isAbsolute(rel)) {
 		throw scaffoldError(
-			'TEMPLATE_RENDER_INVALID',
+			'template_render_invalid',
 			`Template output escapes the target directory: ${relativePath}`,
 		)
 	}
@@ -140,7 +140,7 @@ function createPlannedOutput(
 		const stats = fileSystem.lstatSync(absolutePath)
 		if (stats.isSymbolicLink() || !stats.isFile()) {
 			throw scaffoldError(
-				'TARGET_CONFLICT',
+				'target_conflict',
 				`Target contains a non-file at output path: ${relativePath}`,
 			)
 		}
@@ -169,7 +169,7 @@ async function walkRegularFiles(
 			const path = resolve(directory, entry.name)
 			if (entry.isSymbolicLink?.()) {
 				throw scaffoldError(
-					'TEMPLATE_CONTRACT_INVALID',
+					'template_contract_invalid',
 					`${label} contains a symbolic link: ${relative(root, path)}`,
 				)
 			}
@@ -179,7 +179,7 @@ async function walkRegularFiles(
 			}
 			if (entry.isFile?.() === false) {
 				throw scaffoldError(
-					'TEMPLATE_CONTRACT_INVALID',
+					'template_contract_invalid',
 					`${label} contains a non-regular file: ${relative(root, path)}`,
 				)
 			}
@@ -193,11 +193,11 @@ async function walkRegularFiles(
 function validateOutputPath(path: string, source: string): string {
 	const normalized = path.replaceAll('\\', '/').normalize('NFC')
 	if (!normalized || normalized.startsWith('/') || /^[A-Za-z]:\//.test(normalized)) {
-		throw scaffoldError('TEMPLATE_RENDER_INVALID', `Invalid output path from ${source}: ${path}`)
+		throw scaffoldError('template_render_invalid', `Invalid output path from ${source}: ${path}`)
 	}
 	const segments = normalized.split('/')
 	if (segments.some((segment) => !segment || segment === '.' || segment === '..')) {
-		throw scaffoldError('TEMPLATE_RENDER_INVALID', `Invalid output path from ${source}: ${path}`)
+		throw scaffoldError('template_render_invalid', `Invalid output path from ${source}: ${path}`)
 	}
 	for (const segment of segments) {
 		const stem = segment.split('.')[0]!.toUpperCase()
@@ -208,7 +208,7 @@ function validateOutputPath(path: string, source: string): string {
 			/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test(stem)
 		) {
 			throw scaffoldError(
-				'TEMPLATE_RENDER_INVALID',
+				'template_render_invalid',
 				`Output path is not portable across supported platforms: ${path}`,
 			)
 		}
@@ -223,7 +223,7 @@ function assertNoOutputCollisions(outputs: readonly PlannedOutput[]) {
 		const previous = byPortablePath.get(key)
 		if (previous) {
 			throw scaffoldError(
-				'TEMPLATE_OUTPUT_CONFLICT',
+				'template_output_conflict',
 				`Template outputs collide at ${output.relativePath}: ${previous.source} and ${output.source}`,
 			)
 		}
@@ -235,7 +235,7 @@ function assertNoOutputCollisions(outputs: readonly PlannedOutput[]) {
 			const parent = segments.slice(0, index).join('/')
 			if (!byPortablePath.has(parent)) continue
 			throw scaffoldError(
-				'TEMPLATE_OUTPUT_CONFLICT',
+				'template_output_conflict',
 				`Template output is both a file and a directory: ${parent}`,
 			)
 		}
@@ -250,7 +250,7 @@ function assertTargetParents(
 	if (fileSystem.existsSync(targetDir)) {
 		const stats = fileSystem.lstatSync(targetDir)
 		if (stats.isSymbolicLink() || !stats.isDirectory()) {
-			throw scaffoldError('TARGET_CONFLICT', `Scaffold target must be a directory: ${targetDir}`)
+			throw scaffoldError('target_conflict', `Scaffold target must be a directory: ${targetDir}`)
 		}
 	}
 	const checked = new Set<string>()
@@ -265,7 +265,7 @@ function assertTargetParents(
 			const stats = fileSystem.lstatSync(parent)
 			if (stats.isSymbolicLink() || !stats.isDirectory()) {
 				throw scaffoldError(
-					'TARGET_CONFLICT',
+					'target_conflict',
 					`Target contains a non-directory at parent path: ${relativeParent}`,
 				)
 			}
@@ -281,6 +281,6 @@ function decodeUtf8(value: Uint8Array, path: string): string {
 	try {
 		return new TextDecoder('utf-8', { fatal: true }).decode(value)
 	} catch (error) {
-		throw scaffoldError('TEMPLATE_RENDER_INVALID', `.tpl file is not valid UTF-8: ${path}`, error)
+		throw scaffoldError('template_render_invalid', `.tpl file is not valid UTF-8: ${path}`, error)
 	}
 }

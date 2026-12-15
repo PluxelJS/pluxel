@@ -1,26 +1,26 @@
 import type { PluginContext } from '../../../context/Context'
 import type { PluginNodeSlot } from '../identity'
 
-/** @internal Opaque identity shared by one Core lifecycle commit's host callbacks. */
+/** Opaque identity shared by one Core lifecycle commit's host callbacks. */
 export type CorePluginLifecycleOperation = Readonly<{
 	revision: number
 	reason: string
 }>
 
-/** @internal Stable generation input available after author init and before running admission. */
+/** Stable generation input available after author init and before running admission. */
 export type CoreGenerationFinalization = Readonly<{
 	operation: CorePluginLifecycleOperation
 	ctx: PluginContext
 	signal: AbortSignal
 }>
 
-/** @internal Expected host rejection for one finalized generation candidate. */
+/** Expected host rejection for one finalized generation candidate. */
 export type CoreGenerationRejection = Readonly<{
 	ctx: PluginContext
 	error: unknown
 }>
 
-/** @internal Canonically ordered candidates awaiting commit-level host validation. */
+/** Canonically ordered candidates awaiting commit-level host validation. */
 export type CoreGenerationSettlement = Readonly<{
 	operation: CorePluginLifecycleOperation
 	/** Newly finalized candidates in stable start order for this settlement wave. */
@@ -29,7 +29,7 @@ export type CoreGenerationSettlement = Readonly<{
 	stopped: readonly PluginContext[]
 }>
 
-/** @internal Stable changed-generation facts available immediately before summary publication. */
+/** Stable changed-generation facts available immediately before summary publication. */
 export type CoreCommitPublication = Readonly<{
 	operation: CorePluginLifecycleOperation
 	/** Final running generations created by this operation. */
@@ -41,7 +41,7 @@ export type CoreCommitPublication = Readonly<{
 }>
 
 /**
- * @internal Pre-root host lifecycle authority. This is deliberately absent from Plugin Context and
+ * Pre-root host lifecycle authority. This is deliberately absent from Plugin Context and
  * the package's default author entry point.
  */
 export type CorePluginLifecycleHooks = Readonly<{

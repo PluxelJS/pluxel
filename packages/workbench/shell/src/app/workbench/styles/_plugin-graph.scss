@@ -2,12 +2,12 @@
 	display: flex;
 	flex: 1;
 	flex-direction: column;
-	gap: 12px;
+	gap: 8px;
 	height: 100%;
 	min-height: 0;
 	min-width: 0;
 	overflow: hidden;
-	padding: var(--plx-page-padding);
+	padding: 10px var(--plx-page-padding) 12px;
 }
 
 .plx-pluginGraphState {
@@ -23,20 +23,33 @@
 	flex: 0 0 auto;
 }
 
+.plx-pluginGraphToolbar__heading {
+	min-width: 0;
+}
+
+.plx-pluginGraphToolbar__controls {
+	flex: 1 1 auto;
+	justify-content: flex-end;
+	min-width: 0;
+}
+
 .plx-pluginGraphSearch {
-	margin-top: 8px;
-	max-width: 520px;
+	flex: 1 1 200px;
+	max-width: 280px;
+	min-width: 170px;
 	position: relative;
 }
 
 .plx-pluginGraphSearch__results {
 	left: 0;
 	max-height: 280px;
+	max-width: calc(100vw - 32px);
+	min-width: 100%;
 	overflow-y: auto;
 	padding: 6px;
 	position: absolute;
-	right: 0;
 	top: calc(100% + 4px);
+	width: max(100%, 340px);
 	z-index: 40;
 }
 
@@ -82,8 +95,8 @@
 	display: flex;
 	gap: 12px;
 	justify-content: space-between;
-	min-height: 46px;
-	padding: 10px 14px;
+	min-height: 40px;
+	padding: 6px 12px;
 }
 
 .plx-pluginGraphRelations__header > div:first-child {
@@ -154,11 +167,11 @@
 .plx-pluginGraphUnconnectedToggle:hover,
 .plx-pluginGraphUnconnectedToggle[data-active='true'] {
 	background: var(--mantine-color-default-hover);
-	color: var(--mantine-color-blue-text);
+	color: var(--mantine-primary-color-light-color);
 }
 
 .plx-pluginGraphUnconnectedToggle:focus-visible {
-	outline: 2px solid var(--mantine-color-blue-6);
+	outline: 2px solid var(--mantine-primary-color-filled);
 	outline-offset: 1px;
 }
 
@@ -195,11 +208,11 @@
 .plx-pluginGraphZoom button:hover:not(:disabled),
 .plx-pluginGraphZoom button[data-active='true'] {
 	background: var(--mantine-color-default-hover);
-	color: var(--mantine-color-blue-text);
+	color: var(--mantine-primary-color-light-color);
 }
 
 .plx-pluginGraphZoom button:focus-visible {
-	box-shadow: inset 0 0 0 2px var(--mantine-color-blue-6);
+	box-shadow: inset 0 0 0 2px var(--mantine-primary-color-filled);
 	outline: none;
 }
 
@@ -438,6 +451,7 @@
 		var(--mantine-color-default-border)
 	);
 }
+.plx-pluginGraphNode[data-state='error'],
 .plx-pluginGraphNode[data-state='unavailable'],
 .plx-pluginGraphNode[data-state='missing'] {
 	border-color: color-mix(
@@ -482,7 +496,9 @@
 	border-width: 2px;
 }
 
-.plx-pluginGraphNode[data-has-issue='true'] {
+.plx-pluginGraphNode[data-has-issue='true']:not([data-state='error']):not(
+		[data-state='unavailable']
+	):not([data-state='missing']) {
 	border-color: var(--mantine-color-yellow-6);
 }
 
@@ -558,6 +574,7 @@
 	background: var(--mantine-color-yellow-6);
 }
 
+.plx-pluginGraphNode[data-state='error'] .plx-pluginGraphNode__state i,
 .plx-pluginGraphNode[data-state='unavailable'] .plx-pluginGraphNode__state i,
 .plx-pluginGraphNode[data-state='missing'] .plx-pluginGraphNode__state i {
 	background: var(--mantine-color-red-6);
@@ -583,7 +600,7 @@
 	min-height: 0;
 	position: absolute;
 	right: 12px;
-	top: 60px;
+	top: 56px;
 	width: 360px;
 	z-index: 20;
 }
@@ -714,6 +731,20 @@
 	.plx-pluginGraphPage {
 		height: auto;
 		overflow: auto;
+	}
+
+	.plx-pluginGraphToolbar__controls {
+		justify-content: flex-start;
+	}
+
+	.plx-pluginGraphSearch {
+		flex: 1 1 100%;
+		max-width: none;
+	}
+
+	.plx-pluginGraphSearch__results {
+		right: 0;
+		width: auto;
 	}
 
 	.plx-pluginGraphWorkspace {

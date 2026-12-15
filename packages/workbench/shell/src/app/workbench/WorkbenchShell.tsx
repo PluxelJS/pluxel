@@ -1,15 +1,17 @@
-import { m } from '#i18n'
+import { locales } from '#i18n'
+import { m } from '#i18n/messages'
 import { Workbench, useWorkbenchState, type WorkbenchProps } from '@worksplit/react'
 import {
 	ActionIcon,
 	Alert,
 	Badge,
 	Button,
+	Divider,
 	Group,
-	Menu,
 	Modal,
 	Popover,
 	ScrollArea,
+	SegmentedControl,
 	Stack,
 	Text,
 	Tooltip,
@@ -20,52 +22,75 @@ import { openConfirmModal } from '@mantine/modals'
 import { useHotkeys } from '@tanstack/react-hotkeys'
 import {
 	IconBell,
-	IconCopyPlus,
-	IconDots,
-	IconFile,
-	IconInfoCircle,
+	IconKeyboard,
+	IconLayoutBottombar,
 	IconLayoutSidebarLeftExpand,
 	IconLayoutSidebarRight,
-	IconLayoutBottombar,
+	IconRefreshAlert,
 	IconSearch,
-	IconShieldLock,
+	IconSettings,
+	IconTrash,
 	IconX,
 } from '@tabler/icons-react'
 import { Actions, BorderNode, type ILayoutApi } from 'flexlayout-react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useOptionalRuntimeManagementClient } from '../../runtime'
 import { ThemeCustomizer } from '../../theme'
 import { useAppLocale } from '../frames/AppLocaleProvider'
 import { useNotificationCenter } from '../notifications/NotificationCenterProvider'
-import { useProduct } from '../product'
+import { useOptionalRuntimeMeta, useProduct } from '../product'
 import { useWorkbenchNavigation } from './context'
 import { ActivityRail } from './ActivityRail'
 import { useWorkbenchTargetSnapshot } from '../../workbench/runtime'
 import { useWorkspaceSession } from './workspaceContext'
 import { WorkspaceNavigation, type WorkspaceCommand } from './WorkspaceNavigation'
 import { useNativeMenus } from './nativeMenus'
-import { WORKBENCH_HOTKEYS, WORKBENCH_HOTKEY_LABELS, workbenchShortcutItems } from './shortcuts'
+import {
+	WORKBENCH_HOTKEYS,
+	WORKBENCH_HOTKEY_LABELS,
+	catalogShortcutItems,
+	logViewerShortcutItems,
+	pluginDetailShortcutItems,
+	workbenchShortcutItems,
+} from './shortcuts'
+import { DeploymentFileControl } from '../home/DeploymentFileControl'
+import { HostExecutionPolicy } from '../home/HostExecutionPolicy'
+import { RuntimeUpdateBanner } from './shell/RuntimeUpdateBanner'
 import { WorkbenchUpdateStatus } from './shell/WorkbenchUpdateStatus'
+import { resolveDocumentTabPresentation } from './tabPresentation'
 import '@worksplit/react/style.css'
 import 'flexlayout-react/style/light.css'
 import './styles.scss'
+
+const NARROW_VIEWPORT_MAX_WIDTH = 900
+
+function isNarrowViewport() {
+	if (typeof window === 'undefined') return false
+	return (
+		window.innerWidth <= NARROW_VIEWPORT_MAX_WIDTH ||
+		window.matchMedia?.(`(max-width: ${NARROW_VIEWPORT_MAX_WIDTH}px)`).matches === true
+	)
+}
 
 export function WorkbenchShell() {
 	const session = useWorkspaceSession()
 	const navigation = useWorkbenchNavigation()
 	const product = useProduct()
-	const { locale } = useAppLocale()
+	const runtimeMeta = useOptionalRuntimeMeta()
+	const managementClient = useOptionalRuntimeManagementClient()
+	const { locale, setLocale } = useAppLocale()
 	const messageOptions = { locale }
-	const duplicateTabLabel = m['workspace.duplicateTab']({}, messageOptions)
 	const previewLabel = m['workspace.preview']({}, messageOptions)
 	const unsavedLabel = m['workspace.unsaved']({}, messageOptions)
 	const closeAllLabel = m['workspace.closeAll']({}, messageOptions)
 	const closeActiveLabel = m['workspace.closeActive']({}, messageOptions)
 	const maximizeLabel = m['layout.maximize']({}, messageOptions)
 	const keyboardLabel = m['keyboard.label']({}, messageOptions)
-	const securityLabel = m['workspace.security']({}, messageOptions)
 	const root = useRef<HTMLDivElement>(null)
 	const layoutRef = useRef<ILayoutApi>(null)
 	const [searchOpen, setSearchOpen] = useState(false)
+	const [policyOpen, setPolicyOpen] = useState(false)
+	const [deploymentOpen, setDeploymentOpen] = useState(false)
 	const showSearch = useCallback(() => {
 		setSearchOpen(true)
 	}, [])
@@ -73,7 +98,7 @@ export function WorkbenchShell() {
 	const [pending, setPending] = useState(false)
 	const { setColorScheme } = useMantineColorScheme()
 	const colorScheme = useComputedColorScheme('light', { getInitialValueInEffect: true })
-	const menu = useNativeMenus(session)
+	const menu = useNativeMenus(session, locale)
 	const count = useWorkbenchState(session.workbench, () => session.workbench.getDocuments().length)
 	const activeDocumentId = useWorkbenchState(session.workbench, (state) => state.activeDocumentId)
 	const activeGroup = useWorkbenchState(
@@ -85,18 +110,38 @@ export function WorkbenchShell() {
 	const borders = useWorkbenchState(session.workbench, () =>
 		session.workbench.getContainers().filter((container) => container.kind === 'border'),
 	)
-	const unifiedNavigation =
-		(session.workbench.getContainers().find(({ id }) => id === 'border_left')?.tabIds.length ??
-			0) <= 1
 	const borderVisible = (side: string) => {
 		const border = borders.find(({ id }) => id === `border_${side}`)?.node
 		return border instanceof BorderNode && border.isShowing() && border.getSelected() >= 0
 	}
-	const toggleBorder = useCallback(
+	const isBorderOpen = useCallback(
 		(side: 'left' | 'right' | 'bottom') => {
-			void session.toggleBorder(side).catch((error: unknown) => session.report(error))
+			const node = session.workbench.model.getNodeById(`border_${side}`)
+			return node instanceof BorderNode && node.isShowing() && node.getSelected() >= 0
 		},
 		[session],
+	)
+	const collapseOppositeBorderIfNarrow = useCallback(
+		async (side: 'left' | 'right') => {
+			if (!isNarrowViewport()) return
+			const opposite = side === 'left' ? 'right' : 'left'
+			if (isBorderOpen(opposite)) {
+				await session.toggleBorder(opposite)
+			}
+		},
+		[isBorderOpen, session],
+	)
+	const toggleBorder = useCallback(
+		(side: 'left' | 'right' | 'bottom') => {
+			if (!session.panelAvailable(side)) return
+			void (async () => {
+				if ((side === 'left' || side === 'right') && !isBorderOpen(side)) {
+					await collapseOppositeBorderIfNarrow(side)
+				}
+				await session.toggleBorder(side)
+			})().catch((error: unknown) => session.report(error))
+		},
+		[collapseOppositeBorderIfNarrow, isBorderOpen, session],
 	)
 	const contentRevision = useSyncExternalStore(
 		session.subscribeContentState,
@@ -113,7 +158,7 @@ export function WorkbenchShell() {
 	const storageError = useSyncExternalStore(session.storage.subscribe, session.storage.getSnapshot)
 	useEffect(() => {
 		layoutRef.current?.redraw()
-	}, [contentRevision])
+	}, [contentRevision, locale])
 
 	const showNavigation = useCallback(() => {
 		void session
@@ -124,6 +169,20 @@ export function WorkbenchShell() {
 			})
 			.catch((error: unknown) => session.report(error))
 	}, [navigation, session])
+	const togglePluginsNavigation = useCallback(() => {
+		if (session.activeWorkspace() !== 'plugins') {
+			navigation.navigate('/plugins')
+			return
+		}
+		if (session.isToolVisible('navigation')) {
+			void session.toggleBorder('left').catch((error: unknown) => session.report(error))
+			return
+		}
+		void (async () => {
+			await collapseOppositeBorderIfNarrow('left')
+			await session.showTool()
+		})().catch((error: unknown) => session.report(error))
+	}, [collapseOppositeBorderIfNarrow, navigation, session])
 	const closeActive = useCallback(() => {
 		const id = session.workbench.getActiveDocument()?.id
 		if (id)
@@ -174,13 +233,14 @@ export function WorkbenchShell() {
 				options: { target: document, ignoreInputs: false },
 			},
 			{ hotkey: WORKBENCH_HOTKEYS.showNavigation, callback: () => toggleBorder('left') },
+			{ hotkey: WORKBENCH_HOTKEYS.toggleBottomPanel, callback: () => toggleBorder('bottom') },
 			{ hotkey: WORKBENCH_HOTKEYS.closeActiveTab, callback: closeActive },
 			{ hotkey: WORKBENCH_HOTKEYS.prevTab, callback: () => cycle(-1) },
 			{ hotkey: WORKBENCH_HOTKEYS.nextTab, callback: () => cycle(1) },
 			{ hotkey: WORKBENCH_HOTKEYS.maximize, callback: maximize },
 		],
 		{
-			target: root,
+			target: document,
 			ignoreInputs: true,
 			preventDefault: true,
 			enabled: !searchOpen && !helpOpen && !pending,
@@ -194,41 +254,18 @@ export function WorkbenchShell() {
 				values: Parameters<NonNullable<NonNullable<WorkbenchProps['native']>['onRenderTab']>>[1],
 			) => {
 				const document = session.workbench.getDocument(node.getId())
-				values.leading =
-					node.getId() === 'navigation' ? (
-						<IconLayoutSidebarLeftExpand size={14} />
-					) : node.getId() === 'plugin-inspector' ? (
-						<IconInfoCircle size={14} />
-					) : (
-						<IconFile size={14} />
-					)
-				if (document && node.getId() === activeDocumentId)
-					values.buttons.push(
-						<ActionIcon
-							key="new-document"
-							className="plx-workspace__after-tab"
-							size="xs"
-							variant="subtle"
-							aria-label={duplicateTabLabel}
-							title={duplicateTabLabel}
-							onPointerDown={(event) => event.stopPropagation()}
-							onMouseDown={(event) => event.stopPropagation()}
-							onClick={(event) => {
-								event.stopPropagation()
-								navigation.openTab({
-									path: document.href,
-									title: document.title,
-									afterDocumentId: document.id,
-								})
-							}}
-						>
-							<IconCopyPlus size={14} />
-						</ActionIcon>,
-					)
+				const presentation = resolveDocumentTabPresentation(
+					node.getId(),
+					document?.href,
+					node.getName(),
+					session.basepath,
+					locale,
+				)
+				values.leading = presentation.icon
 				const dirty = session.documents.get(node.getId())?.isDirty()
 				values.content = (
 					<span className="plx-workspace__tab-label" title={document?.href}>
-						<span>{node.getName()}</span>
+						<span>{presentation.title}</span>
 						{document?.preview && (
 							<span className="plx-workspace__tab-preview">{previewLabel}</span>
 						)}
@@ -246,15 +283,7 @@ export function WorkbenchShell() {
 				)
 			},
 		}),
-		[
-			menu.native,
-			session,
-			activeDocumentId,
-			navigation,
-			duplicateTabLabel,
-			previewLabel,
-			unsavedLabel,
-		],
+		[menu.native, session, previewLabel, unsavedLabel, locale],
 	)
 	const closeDocuments = () =>
 		openConfirmModal({
@@ -289,13 +318,25 @@ export function WorkbenchShell() {
 			? m['layout.hide'](input, messageOptions)
 			: m['layout.show'](input, messageOptions)
 	}
+	const layoutTooltipLabel = (side: keyof typeof sideLabels) => {
+		if (!session.panelAvailable(side)) {
+			if (side === 'left') return m['layout.leftUnavailableHint']({}, messageOptions)
+			if (side === 'right') return m['layout.rightUnavailableHint']({}, messageOptions)
+		}
+		return layoutActionLabel(side)
+	}
 	const commands: WorkspaceCommand[] = [
 		...(['left', 'right', 'bottom'] as const).map((side): WorkspaceCommand => ({
 			id: `toggle-${side}`,
 			label: layoutActionLabel(side),
 			description: layoutLabel,
 			keywords: 'panel sidebar 面板 侧栏',
-			shortcut: side === 'left' ? WORKBENCH_HOTKEY_LABELS.showNavigation : undefined,
+			shortcut:
+				side === 'left'
+					? WORKBENCH_HOTKEY_LABELS.showNavigation
+					: side === 'bottom'
+						? WORKBENCH_HOTKEY_LABELS.toggleBottomPanel
+						: undefined,
 			disabled: !session.panelAvailable(side),
 			run: () => toggleBorder(side),
 		})),
@@ -344,6 +385,77 @@ export function WorkbenchShell() {
 			run: () => setColorScheme(colorScheme === 'dark' ? 'light' : 'dark'),
 		},
 		{
+			id: 'switch-language',
+			label: m['common.switchLanguage']({}, messageOptions),
+			description: m['common.switchLanguageDesc']({}, messageOptions),
+			keywords: 'language locale i18n english chinese 语言 英文 中文',
+			run: () => setLocale(locale === 'en' ? 'zh-CN' : 'en'),
+		},
+		{
+			id: 'open-logs',
+			label: m['nav.cmdOpenErrorLogs']({}, messageOptions),
+			description: m['nav.cmdOpenErrorLogsDesc']({}, messageOptions),
+			keywords: 'logs error warn debug 日志 错误 警告',
+			run: () => navigation.navigate('/logs?level=problems'),
+		},
+		{
+			id: 'open-attention-plugins',
+			label: m['nav.showFailingPlugins']({}, { locale }),
+			description: m['nav.filterPluginDirectoryToPlugins']({}, { locale }),
+			keywords: 'plugins error broken attention failed 插件 异常 故障',
+			run: () => navigation.navigate('/plugins?filter=attention'),
+		},
+		{
+			id: 'open-security',
+			label: m['workspace.security']({}, messageOptions),
+			description: m['nav.pages.securityDesc']({}, messageOptions),
+			keywords: 'security auth access policy 安全 认证 访问 策略',
+			run: () => navigation.navigate('/security'),
+		},
+		{
+			id: 'open-apps',
+			label: m['nav.openApplications']({}, { locale }),
+			description: m['nav.launchPluginAppsAndManage']({}, { locale }),
+			keywords: 'apps applications pin shortcut 应用 固定 入口',
+			run: () => navigation.navigate('/apps'),
+		},
+		...(managementClient && runtimeMeta?.protocol?.capabilities?.includes('host.deployment')
+			? [
+					{
+						id: 'open-deployment',
+						label: m['home.deploymentModalTitle']({}, messageOptions),
+						description: m['home.deploymentButton']({}, messageOptions),
+						keywords: 'deployment config yaml reload 部署 文件 变更',
+						run: () => setDeploymentOpen(true),
+					} satisfies WorkspaceCommand,
+				]
+			: []),
+		...(managementClient && runtimeMeta?.protocol?.capabilities?.includes('host.policy')
+			? [
+					{
+						id: 'open-host-policy',
+						label: m['home.policyModalTitle']({}, messageOptions),
+						description: m['home.policyButton']({}, messageOptions),
+						keywords: 'host execution policy timeout concurrency 宿主 参数 并发 超时',
+						run: () => setPolicyOpen(true),
+					} satisfies WorkspaceCommand,
+				]
+			: []),
+		{
+			id: 'open-graph',
+			label: m['nav.cmdOpenGraph']({}, messageOptions),
+			description: m['nav.cmdOpenGraphDesc']({}, messageOptions),
+			keywords: 'dependency graph topology 依赖图 拓扑',
+			run: () => navigation.navigate('/plugin-graph'),
+		},
+		{
+			id: 'open-outbound-http',
+			label: m['nav.cmdOpenOutboundHttp']({}, messageOptions),
+			description: m['nav.cmdOpenOutboundHttpDesc']({}, messageOptions),
+			keywords: 'outbound http network proxy 出站 联网 代理',
+			run: () => navigation.navigate('/outbound-http'),
+		},
+		{
 			id: 'shortcuts',
 			label: keyboardLabel,
 			description: m['keyboard.help']({}, messageOptions),
@@ -352,118 +464,80 @@ export function WorkbenchShell() {
 		},
 	]
 	return (
-		<div
-			className={`plx-workspace${unifiedNavigation ? ' plx-workspace--unified-navigation' : ''}`}
-			ref={root}
-			tabIndex={-1}
-		>
+		<div className="plx-workspace" ref={root} tabIndex={-1}>
 			<header className="plx-workspace__toolbar">
 				<Group gap="sm" wrap="nowrap" className="plx-workspace__primary">
 					<Text fw={650} size="sm" className="plx-workspace__brand" truncate="end">
 						{product?.displayName ?? 'Pluxel'}
 					</Text>
+				</Group>
+				<div className="plx-workspace__center">
 					<Button
 						variant="default"
 						size="compact-sm"
-						leftSection={<IconSearch size={15} />}
+						leftSection={<IconSearch size={15} stroke={1.8} />}
 						onClick={showSearch}
 						aria-label={m['palette.open']({}, messageOptions)}
 						className="plx-workspace__search-button"
 					>
 						<span className="plx-workspace__search-label">
-							{m['palette.prompt']({}, messageOptions)}{' '}
+							<span className="plx-workspace__search-text">
+								{m['palette.prompt']({}, messageOptions)}
+							</span>
 							<kbd>{WORKBENCH_HOTKEY_LABELS.commandPalette}</kbd>
 						</span>
 					</Button>
-					<Menu position="bottom-start" shadow="md" width={265}>
-						<Menu.Target>
-							<Button
-								size="compact-sm"
-								variant="subtle"
-								color="gray"
-								rightSection={<IconDots size={16} />}
-								disabled={pending}
-								className="plx-workspace__workspace-menu"
-							>
-								{m['workspace.title']({}, messageOptions)}
-							</Button>
-						</Menu.Target>
-						<Menu.Dropdown>
-							<Menu.Label>{m['workspace.documentCount']({ count }, messageOptions)}</Menu.Label>
-							<Menu.Item onClick={showNavigation}>
-								{m['workspace.showPlugins']({}, messageOptions)}
-							</Menu.Item>
-							<Menu.Item onClick={() => navigation.navigate('/apps')}>
-								{m['workspace.showApps']({}, messageOptions)}
-							</Menu.Item>
-							<Menu.Item
-								disabled={!count}
-								onClick={closeActive}
-								rightSection={<kbd>{WORKBENCH_HOTKEY_LABELS.closeActiveTab}</kbd>}
-							>
-								{closeActiveLabel}
-							</Menu.Item>
-							<Menu.Item
-								disabled={!activeGroup || activeGroup.startsWith('border_')}
-								onClick={maximize}
-							>
-								{maximizeLabel}
-							</Menu.Item>
-							<Menu.Item onClick={() => setHelpOpen(true)}>{keyboardLabel}</Menu.Item>
-							<Menu.Divider />
-							<Menu.Item color="red" disabled={!count} onClick={closeDocuments}>
-								{m['workspace.closeAllMenu']({}, messageOptions)}
-							</Menu.Item>
-							<Menu.Item onClick={resetLayout}>
-								{m['layout.resetMenu']({}, messageOptions)}
-							</Menu.Item>
-						</Menu.Dropdown>
-					</Menu>
-				</Group>
-				<Group
-					gap="xs"
-					wrap="nowrap"
-					className="plx-workspace__layout-controls"
-					aria-label={m['layout.controls']({}, messageOptions)}
-				>
-					{(
-						[
-							['left', IconLayoutSidebarLeftExpand],
-							['right', IconLayoutSidebarRight],
-							['bottom', IconLayoutBottombar],
-						] as const
-					).map(([side, Icon]) => (
-						<Tooltip key={side} label={layoutActionLabel(side)}>
-							<ActionIcon
-								size="sm"
-								variant={borderVisible(side) ? 'light' : 'subtle'}
-								color={borderVisible(side) ? 'brand' : 'gray'}
-								aria-label={sideLabels[side]}
-								aria-pressed={borderVisible(side)}
-								disabled={!session.panelAvailable(side)}
-								onClick={() => toggleBorder(side)}
-							>
-								<Icon size={17} />
-							</ActionIcon>
-						</Tooltip>
-					))}
-				</Group>
-				<Group gap="xs" wrap="nowrap" ml="auto" className="plx-workspace__utilities">
-					<WorkbenchUpdateStatus />
+				</div>
+				<Group gap="xs" wrap="nowrap" className="plx-workspace__utilities">
+					<WorkbenchUpdateStatus
+						onOpenPolicy={() => setPolicyOpen(true)}
+						onOpenDeployment={() => setDeploymentOpen(true)}
+					/>
 					<NotificationHistory />
-					<Tooltip label={securityLabel}>
-						<ActionIcon
-							variant="subtle"
-							size="sm"
-							aria-label={securityLabel}
-							onClick={() => navigation.navigate('/security')}
-						>
-							<IconShieldLock size={17} />
-						</ActionIcon>
-					</Tooltip>
-					<ThemeCustomizer compact />
+					<Group
+						gap={2}
+						wrap="nowrap"
+						className="plx-workspace__layout-controls"
+						aria-label={m['layout.controls']({}, messageOptions)}
+					>
+						{(
+							[
+								['left', IconLayoutSidebarLeftExpand],
+								['bottom', IconLayoutBottombar],
+								['right', IconLayoutSidebarRight],
+							] as const
+						).map(([side, Icon]) => {
+							const available = session.panelAvailable(side)
+							const active = borderVisible(side)
+							return (
+								<Tooltip key={side} label={layoutTooltipLabel(side)}>
+									<span style={{ display: 'inline-flex' }}>
+										<ActionIcon
+											size={26}
+											variant={active ? 'light' : 'subtle'}
+											color={active ? 'brand' : 'gray'}
+											aria-label={sideLabels[side]}
+											aria-pressed={active}
+											disabled={!available}
+											onClick={() => toggleBorder(side)}
+										>
+											<Icon size={17} />
+										</ActionIcon>
+									</span>
+								</Tooltip>
+							)
+						})}
+					</Group>
+					<WorkspaceSettingsPopover
+						count={count}
+						pending={pending}
+						onOpenHelp={() => setHelpOpen(true)}
+						onCloseAll={closeDocuments}
+						onResetLayout={resetLayout}
+					/>
 				</Group>
 			</header>
+			<RuntimeUpdateBanner />
 			{storageError && (
 				<Alert
 					color="yellow"
@@ -486,7 +560,7 @@ export function WorkbenchShell() {
 				</Alert>
 			)}
 			<div className="plx-workspace__body">
-				<ActivityRail onShowPlugins={showNavigation} />
+				<ActivityRail onShowPlugins={togglePluginsNavigation} />
 				<Workbench
 					className="plx-workspace__layout"
 					instance={session.workbench}
@@ -505,6 +579,16 @@ export function WorkbenchShell() {
 					}
 				/>
 			</div>
+			{managementClient && runtimeMeta?.protocol?.capabilities?.includes('host.policy') ? (
+				<HostExecutionPolicy trigger="none" opened={policyOpen} onOpenChange={setPolicyOpen} />
+			) : null}
+			{managementClient && runtimeMeta?.protocol?.capabilities?.includes('host.deployment') ? (
+				<DeploymentFileControl
+					trigger="none"
+					opened={deploymentOpen}
+					onOpenChange={setDeploymentOpen}
+				/>
+			) : null}
 			<Modal
 				opened={searchOpen}
 				onClose={() => setSearchOpen(false)}
@@ -529,55 +613,249 @@ export function WorkbenchShell() {
 				size="lg"
 				centered
 			>
-				<Stack gap="xs">
-					{workbenchShortcutItems(locale).map(([key, description]) => (
-						<Group key={key} wrap="nowrap" align="start">
-							<Badge variant="light" color="gray" miw={125}>
-								{key}
-							</Badge>
-							<Text size="sm">{description}</Text>
-						</Group>
-					))}
-					<Text c="dimmed" size="xs">
-						{m['keyboard.note']({}, messageOptions)}
-					</Text>
-				</Stack>
+				<ScrollArea.Autosize mah="70dvh" type="auto">
+					<Stack gap="md">
+						{(
+							[
+								[
+									'workbench',
+									m['keyboard.sectionWorkbench']({}, messageOptions),
+									'gray',
+									workbenchShortcutItems(locale),
+								],
+								[
+									'catalog',
+									m['keyboard.sectionCatalog']({}, messageOptions),
+									'blue',
+									catalogShortcutItems(locale),
+								],
+								[
+									'detail',
+									m['keyboard.sectionDetail']({}, messageOptions),
+									'teal',
+									pluginDetailShortcutItems(locale),
+								],
+								[
+									'logs',
+									m['keyboard.sectionLogs']({}, messageOptions),
+									'grape',
+									logViewerShortcutItems(locale),
+								],
+							] as const
+						).map(([sectionId, title, color, items]) => (
+							<Stack key={sectionId} gap="xs">
+								<Text fw={700} size="sm">
+									{title}
+								</Text>
+								{items.map(([key, description]) => (
+									<Group key={`${sectionId}:${key}`} wrap="nowrap" align="start">
+										<Badge variant="light" color={color} miw={140} style={{ flexShrink: 0 }}>
+											{key}
+										</Badge>
+										<Text size="sm">{description}</Text>
+									</Group>
+								))}
+							</Stack>
+						))}
+						<Text c="dimmed" size="xs">
+							{m['keyboard.note']({}, messageOptions)}
+						</Text>
+					</Stack>
+				</ScrollArea.Autosize>
 			</Modal>
 		</div>
 	)
 }
 
+function WorkspaceSettingsPopover({
+	count,
+	pending,
+	onOpenHelp,
+	onCloseAll,
+	onResetLayout,
+}: {
+	count: number
+	pending: boolean
+	onOpenHelp: () => void
+	onCloseAll: () => void
+	onResetLayout: () => void
+}) {
+	const { locale, setLocale } = useAppLocale()
+	const opts = { locale }
+	const [opened, setOpened] = useState(false)
+	const settingsLabel = m['workspace.settings']({}, opts)
+
+	return (
+		<Popover
+			opened={opened}
+			onChange={setOpened}
+			position="bottom-end"
+			width={300}
+			shadow="md"
+			trapFocus
+		>
+			<Tooltip label={settingsLabel} openDelay={300} disabled={opened}>
+				<Popover.Target>
+					<ActionIcon
+						size={28}
+						variant={opened ? 'light' : 'subtle'}
+						color={opened ? 'brand' : 'gray'}
+						aria-label={settingsLabel}
+						aria-expanded={opened}
+						onClick={() => setOpened((value) => !value)}
+					>
+						<IconSettings size={18} stroke={1.8} />
+					</ActionIcon>
+				</Popover.Target>
+			</Tooltip>
+			<Popover.Dropdown p="sm" style={{ maxWidth: 'calc(100vw - 16px)' }}>
+				<Stack gap="sm">
+					<Text fw={650} size="sm">
+						{settingsLabel}
+					</Text>
+					<ThemeCustomizer embedded />
+					<Divider />
+					<Stack gap={6}>
+						<Text size="xs" c="dimmed">
+							{m['language.label']({}, opts)}
+						</Text>
+						<SegmentedControl
+							fullWidth
+							size="xs"
+							aria-label={m['language.label']({}, opts)}
+							value={locale}
+							onChange={(next) => setLocale(next as (typeof locales)[number])}
+							data={locales.map((choice) => ({
+								value: choice,
+								label: m['language.name']({}, { locale: choice }),
+							}))}
+						/>
+					</Stack>
+					<Divider />
+					<Stack gap={4}>
+						<Text size="xs" c="dimmed">
+							{m['workspace.title']({}, opts)} · {m['workspace.documentCount']({ count }, opts)}
+						</Text>
+						<Button
+							size="compact-sm"
+							variant="subtle"
+							color="gray"
+							justify="flex-start"
+							leftSection={<IconKeyboard size={14} />}
+							onClick={() => {
+								setOpened(false)
+								onOpenHelp()
+							}}
+						>
+							{m['keyboard.label']({}, opts)}
+						</Button>
+						<Button
+							size="compact-sm"
+							variant="subtle"
+							color="red"
+							justify="flex-start"
+							disabled={!count || pending}
+							leftSection={<IconTrash size={14} />}
+							onClick={() => {
+								setOpened(false)
+								onCloseAll()
+							}}
+						>
+							{m['workspace.closeAll']({}, opts)}
+						</Button>
+						<Button
+							size="compact-sm"
+							variant="subtle"
+							color="gray"
+							justify="flex-start"
+							disabled={pending}
+							leftSection={<IconRefreshAlert size={14} />}
+							onClick={() => {
+								setOpened(false)
+								onResetLayout()
+							}}
+						>
+							{m['layout.reset']({}, opts)}
+						</Button>
+					</Stack>
+				</Stack>
+			</Popover.Dropdown>
+		</Popover>
+	)
+}
+
+function notificationTone(color?: string): 'error' | 'warning' | 'success' | 'info' {
+	if (!color) return 'info'
+	const normalized = color.toLowerCase()
+	if (normalized === 'red' || normalized === 'pink') return 'error'
+	if (normalized === 'yellow' || normalized === 'orange') return 'warning'
+	if (normalized === 'green' || normalized === 'teal') return 'success'
+	return 'info'
+}
+
 function NotificationHistory() {
 	const center = useNotificationCenter()
+	const navigation = useWorkbenchNavigation()
 	const { locale } = useAppLocale()
 	const options = { locale }
 	const unreadLabel = m['notifications.unread']({ count: center.unread }, options)
 	const [opened, setOpened] = useState(false)
+	const [filter, setFilter] = useState<'all' | 'problems'>('all')
+	const problemItems = useMemo(
+		() =>
+			center.items.filter((item) => {
+				const tone = notificationTone(item.color)
+				return tone === 'error' || tone === 'warning'
+			}),
+		[center.items],
+	)
+	const unreadTone = useMemo<'error' | 'warning' | 'info' | null>(() => {
+		if (center.unread <= 0) return null
+		let tone: 'error' | 'warning' | 'info' = 'info'
+		for (const item of center.items) {
+			if (item.read) continue
+			const itemTone = notificationTone(item.color)
+			if (itemTone === 'error') return 'error'
+			if (itemTone === 'warning') tone = 'warning'
+		}
+		return tone
+	}, [center.items, center.unread])
+	const buttonColor =
+		unreadTone === 'error'
+			? 'red'
+			: unreadTone === 'warning'
+				? 'yellow'
+				: unreadTone === 'info' || opened
+					? 'brand'
+					: 'gray'
+	const visibleItems = filter === 'problems' ? problemItems : center.items
 	return (
-		<Popover opened={opened} onChange={setOpened} position="bottom-end" width={360} shadow="md">
+		<Popover opened={opened} onChange={setOpened} position="bottom-end" width={376} shadow="md">
 			<Tooltip label={unreadLabel} openDelay={300} disabled={opened}>
 				<Popover.Target>
-					<Button
+					<ActionIcon
 						className="plx-workspace__notifications-button"
-						variant="subtle"
-						color="gray"
-						size="compact-sm"
-						leftSection={<IconBell size={17} aria-hidden="true" />}
-						rightSection={
-							center.unread > 0 && (
-								<Badge variant="light" size="xs" px={4} aria-hidden="true">
-									{center.unread}
-								</Badge>
-							)
-						}
+						variant={opened || unreadTone ? 'light' : 'subtle'}
+						color={buttonColor}
+						size={28}
 						aria-label={unreadLabel}
+						aria-expanded={opened}
 						onClick={() => {
 							setOpened((value) => !value)
 							center.markAllRead()
 						}}
 					>
-						{m['notifications.label']({}, options)}
-					</Button>
+						<IconBell size={18} stroke={1.8} aria-hidden="true" />
+						{center.unread > 0 && (
+							<span
+								className="plx-workspace__notifications-badge"
+								data-tone={unreadTone ?? 'info'}
+								aria-hidden="true"
+							>
+								{center.unread > 99 ? '99+' : center.unread}
+							</span>
+						)}
+					</ActionIcon>
 				</Popover.Target>
 			</Tooltip>
 			<Popover.Dropdown style={{ maxWidth: 'calc(100vw - 16px)' }}>
@@ -595,22 +873,70 @@ function NotificationHistory() {
 							{m['notifications.clear']({}, options)}
 						</Button>
 					</Group>
-					<ScrollArea.Autosize mah={320} type="auto">
-						<Stack gap="xs">
-							{center.items.length > 0 ? (
-								center.items.map((item) => (
-									<div key={item.id} className="plx-workspace__notification">
-										<Text size="sm" fw={600}>
-											{item.title ?? m['notifications.fallbackTitle']({}, options)}
-										</Text>
-										<Text size="xs" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-											{item.message}
-										</Text>
-										<Text size="xs" c="dimmed">
-											{new Date(item.createdAt).toLocaleString(locale)}
-										</Text>
-									</div>
-								))
+					{problemItems.length > 0 && (
+						<SegmentedControl
+							size="xs"
+							fullWidth
+							value={filter}
+							onChange={(value) => setFilter(value as 'all' | 'problems')}
+							data={[
+								{
+									value: 'all',
+									label: `${m['common.all']({}, options)} (${center.items.length})`,
+								},
+								{
+									value: 'problems',
+									label: `${m['nav.warningsErrors']({}, { locale })} (${problemItems.length})`,
+								},
+							]}
+						/>
+					)}
+					<ScrollArea.Autosize mah={340} type="auto">
+						<Stack gap={6}>
+							{visibleItems.length > 0 ? (
+								visibleItems.map((item) => {
+									const tone = notificationTone(item.color)
+									const action = item.action
+									return (
+										<div key={item.id} className="plx-workspace__notification" data-tone={tone}>
+											<Group justify="space-between" gap="xs" wrap="nowrap">
+												<Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
+													<span className="plx-workspace__notification-dot" data-tone={tone} />
+													<Text size="xs" fw={650} truncate>
+														{item.title ?? m['notifications.fallbackTitle']({}, options)}
+													</Text>
+												</Group>
+												<Text size="xs" c="dimmed" style={{ flexShrink: 0 }}>
+													{new Date(item.createdAt).toLocaleTimeString(locale)}
+												</Text>
+											</Group>
+											{item.message ? (
+												<Text
+													size="xs"
+													c="dimmed"
+													mt={3}
+													style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
+												>
+													{item.message}
+												</Text>
+											) : null}
+											{action?.href ? (
+												<Group justify="flex-end" mt={6}>
+													<Button
+														size="compact-xs"
+														variant="light"
+														onClick={() => {
+															navigation.navigate(action.href)
+															setOpened(false)
+														}}
+													>
+														{action.label || m['notifications.openTarget']({}, options)}
+													</Button>
+												</Group>
+											) : null}
+										</div>
+									)
+								})
 							) : (
 								<Text c="dimmed" size="sm">
 									{m['notifications.empty']({}, options)}

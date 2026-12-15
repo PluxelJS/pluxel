@@ -1,7 +1,6 @@
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { cli as gunshiCli } from 'gunshi'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
 	SCRIPT_ARTIFACT_FORMAT,
@@ -15,7 +14,7 @@ import {
 	MAX_TOKEN_LENGTH,
 	type ScriptReceipt,
 } from '../src/client/receipt'
-import { scriptCommand } from '@pluxel/agent-sdk/internal/cli'
+import { runAgentCommand } from './helpers/agent-command'
 
 const mocks = vi.hoisted(() => ({ connect: vi.fn(), compile: vi.fn() }))
 vi.mock('../src/client/execution', () => ({ connectScriptTarget: mocks.connect }))
@@ -63,12 +62,28 @@ async function command(args: string[]) {
 	const output: string[] = []
 	const log = vi.spyOn(console, 'log').mockImplementation((text) => output.push(String(text)))
 	try {
-		await gunshiCli(['script', ...args], { run() {} }, { subCommands: { script: scriptCommand } })
+		await runAgentCommand(args)
 		return output.map((text) => JSON.parse(text))
 	} finally {
 		log.mockRestore()
 	}
 }
+
+it.each([
+	['--endpoint', 'https://host.test/', '--root', '.'],
+	['--endpoint', 'https://host.test/', '--profile', 'dev'],
+	['--endpoint', 'https://host.test/', '--instance', 'owner'],
+	['--credentials-file', 'remote-credentials.json'],
+])(
+	'rejects conflicting target options before resolving a Host or reading credentials: %s',
+	async (...flags) => {
+		const [output] = await command(['run-script', 'task.ts', ...flags])
+		expect(output).toMatchObject({ ok: false, error: { code: 'invalid_input' } })
+		expect(mocks.compile).not.toHaveBeenCalled()
+		expect(mocks.connect).not.toHaveBeenCalled()
+		expect(events).toEqual([])
+	},
+)
 
 it('prints the same run envelope and stages for uploaded code, preserving a returned domain Err', async () => {
 	const submit = vi.fn(async (input: ScriptSubmission) => ({
@@ -79,7 +94,7 @@ it('prints the same run envelope and stages for uploaded code, preserving a retu
 		value: { status: 'error', error: { code: 'expected_business_failure' } },
 	}))
 	mocks.connect.mockResolvedValue(connection({ submit }))
-	const output = await command(['run', 'task.ts', '--endpoint', 'https://host.test/'])
+	const output = await command(['run-script', 'task.ts', '--endpoint', 'https://host.test/'])
 	expect(output).toHaveLength(1)
 	expect(output[0]).toMatchObject({
 		ok: true,
@@ -113,21 +128,24 @@ it('retains a prepared receipt after a lost admission response and queries it wi
 	})
 	const result = vi.fn(async () => accepted)
 	mocks.connect.mockResolvedValue(connection({ submit, result }))
-	const [failure] = await command(['run', 'task.ts', '--endpoint', 'https://host.test/'])
+	const [failure] = await command(['run-script', 'task.ts', '--endpoint', 'https://host.test/'])
 	expect(failure).toMatchObject({
 		ok: false,
 		error: { code: 'outcome_unknown', receipt: expect.any(String) },
 	})
 	expect(events).toEqual([{ stage: 'prepared', receipt: failure.error.receipt }])
-	const [queried] = await command(['result', failure.error.receipt])
+	const [queried] = await command(['get-script-result', failure.error.receipt])
 	expect(queried).toEqual({ ok: true, value: { receipt: failure.error.receipt, run: accepted } })
 	expect(submit).toHaveBeenCalledTimes(1)
 	expect(result).toHaveBeenCalledWith(accepted!.runId)
 })
 
-it.each(['result', 'cancel'])(
+it.each([
+	['get-script-result', 'result'],
+	['cancel-script', 'cancel'],
+])(
 	'routes %s to the original authenticated endpoint and rejects mismatched retained content',
-	async (method) => {
+	async (leaf, method) => {
 		const query = vi.fn(async () => ({
 			...original,
 			requestHash: 'b'.repeat(64),
@@ -135,7 +153,7 @@ it.each(['result', 'cancel'])(
 		}))
 		mocks.connect.mockResolvedValue(connection({ [method]: query }))
 		const receipt = encodeScriptReceipt(original)
-		const [failure] = await command([method, receipt])
+		const [failure] = await command([leaf, receipt])
 		expect(failure).toMatchObject({ ok: false, error: { code: 'receipt_mismatch', receipt } })
 		expect(mocks.connect).toHaveBeenCalledWith({
 			endpoint: 'https://host.test/',
@@ -149,20 +167,28 @@ it.each(['result', 'cancel'])(
 
 it('rejects target override flags and unavailable original owners without replay', async () => {
 	const receipt = encodeScriptReceipt(original)
-	const [invalid] = await command(['result', receipt, '--endpoint', 'https://replacement.test/'])
-	expect(invalid).toMatchObject({ ok: false, error: { code: 'invalid_input', receipt } })
+	for (const options of [
+		['--endpoint', 'https://replacement.test/'],
+		['--', 'extra'],
+	]) {
+		const [invalid] = await command(['get-script-result', receipt, ...options])
+		expect(invalid).toMatchObject({ ok: false, error: { code: 'invalid_input', receipt } })
+	}
 	expect(mocks.connect).not.toHaveBeenCalled()
 	mocks.connect.mockRejectedValue(
 		new ScriptExecutionError('instance_mismatch', 'Original owner unavailable'),
 	)
-	const [gone] = await command(['result', receipt])
+	const [gone] = await command(['get-script-result', receipt])
 	expect(gone).toMatchObject({ ok: false, error: { code: 'instance_mismatch', receipt } })
 	expect(mocks.compile).not.toHaveBeenCalled()
 })
 
-it.each(['result', 'cancel'])(
+it.each([
+	['get-script-result', 'result'],
+	['cancel-script', 'cancel'],
+])(
 	'reads a saved receipt for %s and authenticates only at its original owner',
-	async (method) => {
+	async (leaf, method) => {
 		const file = await files()
 		const receipt = encodeScriptReceipt(original)
 		await writeFile(file.credentials, '{"password":"private-value"}')
@@ -172,7 +198,7 @@ it.each(['result', 'cancel'])(
 		for (const ending of ['', '\n', '\r\n']) {
 			await writeFile(file.receipt, receipt + ending)
 			const output = await command([
-				method,
+				leaf,
 				'--receipt-file',
 				file.receipt,
 				'--credentials-file',
@@ -217,7 +243,7 @@ it.each([
 	}
 	if (Object.hasOwn(contents, kind)) await writeFile(file.receipt, contents[kind]!)
 	const path = kind === 'directory' ? join(file.receipt, '..') : file.receipt
-	for (const method of ['result', 'cancel']) {
+	for (const method of ['get-script-result', 'cancel-script']) {
 		const args = kind === 'absent' ? [] : ['--receipt-file', path]
 		if (kind === 'conflict') args.push(receipt)
 		const output = await command([method, ...args, '--credentials-file', file.credentials])
@@ -269,7 +295,7 @@ it('reads JSON and private credentials, and saves the original receipt before su
 		}),
 	)
 	const [output] = await command([
-		'run',
+		'run-script',
 		'task.ts',
 		'--endpoint',
 		'https://host.test/',
@@ -293,7 +319,7 @@ it('refuses to overwrite a receipt file and does not submit when persistence fai
 	const submit = vi.fn()
 	mocks.connect.mockResolvedValue(connection({ submit }))
 	const [failure] = await command([
-		'run',
+		'run-script',
 		'task.ts',
 		'--endpoint',
 		'https://host.test/',
@@ -325,7 +351,13 @@ it.each([
 		await writeFile(file.credentials, '{"password":"private-value"')
 		flags.splice(0, flags.length, '--credentials-file', file.credentials)
 	}
-	const [failure] = await command(['run', 'task.ts', '--endpoint', 'https://host.test/', ...flags])
+	const [failure] = await command([
+		'run-script',
+		'task.ts',
+		'--endpoint',
+		'https://host.test/',
+		...flags,
+	])
 	expect(failure).toMatchObject({ ok: false, error: { code } })
 	expect(JSON.stringify(failure)).not.toContain('private-value')
 	expect(mocks.connect).not.toHaveBeenCalled()
@@ -337,9 +369,14 @@ it('preserves authentication failure and a malformed original receipt as termina
 	mocks.connect.mockRejectedValue(
 		new ScriptExecutionError('authentication_failed', 'Authentication rejected'),
 	)
-	const [authentication] = await command(['run', 'task.ts', '--endpoint', 'https://host.test/'])
+	const [authentication] = await command([
+		'run-script',
+		'task.ts',
+		'--endpoint',
+		'https://host.test/',
+	])
 	expect(authentication).toMatchObject({ ok: false, error: { code: 'authentication_failed' } })
-	const [receipt] = await command(['cancel', 'invalid-receipt'])
+	const [receipt] = await command(['cancel-script', 'invalid-receipt'])
 	expect(receipt).toMatchObject({
 		ok: false,
 		error: { code: 'invalid_receipt', receipt: 'invalid-receipt' },
@@ -360,7 +397,7 @@ it.skipIf(process.platform === 'win32')('persists owner-only receipt files', asy
 		}),
 	)
 	const [output] = await command([
-		'run',
+		'run-script',
 		'task.ts',
 		'--endpoint',
 		'https://host.test/',

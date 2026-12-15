@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import type { PluginControlManifest } from '@pluxel/core/internal/control-manifest'
 
 type MaterialContracts = Pick<
 	typeof import('@pluxel/core/internal/control-manifest'),
@@ -20,13 +21,22 @@ export async function openControlMaterial(
 	root: string,
 	manifestPath: string,
 	contracts: MaterialContracts,
-) {
+): Promise<{
+	root: string
+	manifest: PluginControlManifest
+	readCatalog(): Promise<string | undefined>
+	readFiles(): Promise<{
+		manifest: PluginControlManifest
+		files: Record<string, string>
+		inputs: string[]
+	}>
+}> {
 	const manifestFile = await contained(root, manifestPath)
 	const manifestStat = await stat(manifestFile)
 	if (!manifestStat.isFile() || manifestStat.size > 4 * 1024 * 1024)
 		throw new TypeError('Control manifest must be a file within its byte budget')
 	const text = await readFile(manifestFile, 'utf8')
-	const manifest = contracts.parsePluginControlManifest(JSON.parse(text))
+	const manifest = contracts.parsePluginControlManifest(JSON.parse(text), manifestFile)
 	const directory = dirname(manifestFile)
 
 	async function readEntry(file: (typeof manifest.files)[number]) {

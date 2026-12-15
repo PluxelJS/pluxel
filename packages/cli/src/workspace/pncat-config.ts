@@ -1,2 +1,10 @@
-// Runtime entry for config imports in the bundled CLI, independent of consumer installations.
-export * from '@pluxel-internal/pncat'
+export {
+	defineConfig,
+	mergeCatalogRules,
+	DEFAULT_CATALOG_RULES,
+	type CatalogOptions,
+	type CatalogRule,
+	type SpecifierRule,
+	type SpecifierOptions,
+	type MergeOptions,
+} from '@pluxel-internal/pncat'

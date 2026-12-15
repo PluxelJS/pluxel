@@ -1,12 +1,16 @@
 import type { CatalogOptions, CommandOptions, DepFieldOptions, DepType } from './types'
+import { existsSync } from 'node:fs'
 import deepmerge from 'deepmerge'
-import { dirname } from 'pathe'
+import { dirname, resolve } from 'pathe'
 import { createConfigLoader } from 'unconfig'
 import { CLI_DEP_FIELD_ALIASES, DEFAULT_CATALOG_OPTIONS, DEPS_FIELDS, PACKAGE_MANAGERS } from './constants'
 import { detectWorkspaceRoot } from './io'
 import { cloneDeep, detectPackageManager, getCwd, isObject } from './utils'
 
 export async function readConfig(options: Partial<CatalogOptions>, rootOnly = false, configModule?: string) {
+  const cwd = getCwd(options)
+  if (rootOnly && !existsSync(resolve(cwd, 'pncat.config.ts')))
+    return {}
   const loader = createConfigLoader<CatalogOptions>({
     sources: [
       {
@@ -20,15 +24,15 @@ export async function readConfig(options: Partial<CatalogOptions>, rootOnly = fa
         }).import<CatalogOptions>(file, { default: true }) } } : {}),
       },
     ],
-    cwd: getCwd(options),
-    ...(rootOnly ? { stopAt: dirname(getCwd(options)) } : {}),
+    cwd,
+    ...(rootOnly ? { stopAt: dirname(cwd) } : {}),
     merge: false,
   })
   const config = await loader.load()
   return config.sources.length ? normalizeConfig(config.config) : {}
 }
 
-export async function resolveConfig(options: Partial<CommandOptions>, rootOnly = false, configModule?: string): Promise<CatalogOptions> {
+export async function resolveConfig(options: Partial<CommandOptions> & Pick<Partial<CatalogOptions>, 'agent'>, rootOnly = false, configModule?: string): Promise<CatalogOptions> {
   const defaults = cloneDeep(DEFAULT_CATALOG_OPTIONS)
   options = normalizeConfig(options)
   const { depFields, excludeDepFields, ...rest } = options

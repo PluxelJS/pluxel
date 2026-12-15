@@ -1,7 +1,10 @@
+import { baseLocale, type Locale } from '#i18n'
+import { m } from '#i18n/messages'
 import {
 	formatPluginDefinitionReference,
 	formatPluginNodeReference,
 	pluginDefinitionIndexKey,
+	pluginNodeAddressEqual,
 	pluginNodeIndexKey,
 	type PluginDefinitionAddress,
 	type PluginNodeAddress,
@@ -11,7 +14,8 @@ import type {
 	PluginDependencyGraphNode,
 } from '@pluxel/services/management/client'
 import type { PluginDependencyGraphProjection } from '../plugins/pluginDependencyGraphModel'
-import type { PluginGraphFocus } from './pluginGraphRoute'
+import { describePluginStatus } from '../plugins/pluginOverviewModel'
+import type { PluginGraphEdgeIdentity, PluginGraphFocus } from './pluginGraphRoute'
 
 export type PluginGraphView = 'effective' | 'declaration'
 export type PluginGraphModeFilter = 'all' | 'required' | 'optional'
@@ -64,6 +68,8 @@ export type PluginGraphComponent = Readonly<{
 export type PluginGraphVisualModel = Readonly<{
 	view: PluginGraphView
 	mode: PluginGraphModeFilter
+	problemCount: number
+	hiddenDeclarationProblemCount: number
 	nodes: readonly PluginGraphVisualNode[]
 	edges: readonly PluginGraphVisualEdge[]
 	connectedNodes: readonly PluginGraphVisualNode[]
@@ -93,21 +99,19 @@ export type RebasedPluginGraphSelection = Readonly<{
 }>
 
 export type PluginGraphNodePresentation = Readonly<{
-	state: 'running' | 'attention' | 'stopped' | 'unavailable' | 'missing'
+	state: 'running' | 'attention' | 'error' | 'stopped' | 'unavailable' | 'missing'
 	stateLabel: string
 	policyLabel: string | null
 	priority: number
+	hasBlockingIssue: boolean
 }>
 
 export function pluginGraphPluginNodeId(address: PluginNodeAddress): string {
 	return `plugin:${pluginNodeIndexKey(address)}`
 }
 
-export function pluginGraphEdgeId(
-	consumer: PluginNodeAddress,
-	requirement: PluginDefinitionAddress,
-): string {
-	return `edge:${pluginNodeIndexKey(consumer)}:${pluginDefinitionIndexKey(requirement)}`
+function pluginGraphEdgeId({ consumer, requirement, mode }: PluginGraphEdgeIdentity): string {
+	return `edge:${pluginNodeIndexKey(consumer)}:${pluginDefinitionIndexKey(requirement)}:${mode}`
 }
 
 function absentProviderNodeId(address: PluginNodeAddress): string {
@@ -118,18 +122,11 @@ function unresolvedRequirementNodeId(requirement: PluginDefinitionAddress): stri
 	return `unresolved-requirement:${pluginDefinitionIndexKey(requirement)}`
 }
 
-export function buildPluginGraphVisualModel(
-	graph: PluginDependencyGraphProjection,
-	view: PluginGraphView,
-	mode: PluginGraphModeFilter,
-): PluginGraphVisualModel {
-	const nodes: PluginGraphVisualNode[] = []
+function declarationRelations(graph: PluginDependencyGraphProjection, mode: PluginGraphModeFilter) {
 	const edges: PluginGraphVisualEdge[] = []
 	const byId = new Map<string, PluginGraphVisualNode>()
-	const edgeById = new Map<string, PluginGraphVisualEdge>()
 
 	for (const node of graph.snapshot.nodes) {
-		if (view === 'effective' && !node.effective) continue
 		const visualNode = Object.freeze({
 			id: pluginGraphPluginNodeId(node.status.address),
 			kind: 'plugin' as const,
@@ -140,19 +137,16 @@ export function buildPluginGraphVisualModel(
 			effective: node.effective,
 			node,
 		})
-		nodes.push(visualNode)
 		byId.set(visualNode.id, visualNode)
 	}
 
 	for (const edge of graph.snapshot.edges) {
 		if (mode !== 'all' && edge.mode !== mode) continue
-		if (view === 'effective' && !edge.effective) continue
 
 		const consumerId = pluginGraphPluginNodeId(edge.consumer)
 		if (!byId.has(consumerId)) continue
 		let providerId: string
 		if (edge.resolution.state === 'unresolved') {
-			if (view === 'effective') continue
 			providerId = unresolvedRequirementNodeId(edge.requirement)
 			if (!byId.has(providerId)) {
 				const reference = formatPluginDefinitionReference(edge.requirement)
@@ -164,13 +158,11 @@ export function buildPluginGraphVisualModel(
 					reference,
 					effective: false as const,
 				})
-				nodes.push(placeholder)
 				byId.set(providerId, placeholder)
 			}
 		} else {
 			providerId = pluginGraphPluginNodeId(edge.resolution.provider)
 			if (!byId.has(providerId)) {
-				if (view === 'effective') continue
 				providerId = absentProviderNodeId(edge.resolution.provider)
 				if (!byId.has(providerId)) {
 					const reference = formatPluginNodeReference(edge.resolution.provider)
@@ -182,14 +174,13 @@ export function buildPluginGraphVisualModel(
 						reference,
 						effective: false as const,
 					})
-					nodes.push(placeholder)
 					byId.set(providerId, placeholder)
 				}
 			}
 		}
 
 		const visualEdge = Object.freeze({
-			id: pluginGraphEdgeId(edge.consumer, edge.requirement),
+			id: pluginGraphEdgeId(edge),
 			source: providerId,
 			target: consumerId,
 			mode: edge.mode,
@@ -197,19 +188,58 @@ export function buildPluginGraphVisualModel(
 			edge,
 		})
 		edges.push(visualEdge)
-		edgeById.set(visualEdge.id, visualEdge)
 	}
 
+	return { byId, edges }
+}
+
+export function buildPluginGraphVisualModel(
+	graph: PluginDependencyGraphProjection,
+	view: PluginGraphView,
+	mode: PluginGraphModeFilter,
+	onlyProblems = false,
+): PluginGraphVisualModel {
+	// Count hidden problems in the same declarations, before indexing the visible graph.
+	const { byId, edges: declared } = declarationRelations(graph, mode)
+	const problems = new Set<string>()
+	let hiddenDeclarationProblemCount = 0
+	for (const [id, node] of byId) {
+		const hidden = view === 'effective' && !node.effective
+		const status =
+			node.kind === 'plugin' ? describePluginStatus(node.node.status).status : 'missing'
+		if (status !== 'running' && status !== 'stopped') {
+			if (hidden) hiddenDeclarationProblemCount++
+			else problems.add(id)
+		}
+		if (hidden) byId.delete(id)
+	}
+
+	let edges =
+		view === 'effective'
+			? declared.filter((edge) => edge.effective && byId.has(edge.source) && byId.has(edge.target))
+			: declared
+	if (onlyProblems) {
+		// Test against the original set so neighbours never expand transitively.
+		const keep = new Set(problems)
+		for (const { source, target } of edges) {
+			if (problems.has(source)) keep.add(target)
+			if (problems.has(target)) keep.add(source)
+		}
+		for (const id of byId.keys()) if (!keep.has(id)) byId.delete(id)
+		edges = edges.filter((edge) => keep.has(edge.source) && keep.has(edge.target))
+	}
+
+	const nodes = [...byId.values()]
+	const edgeById = new Map(edges.map((edge) => [edge.id, edge] as const))
 	const incomingById = buildEdgeIndex(edges, (edge) => edge.target)
 	const outgoingById = buildEdgeIndex(edges, (edge) => edge.source)
-	const connectedNodeIds = new Set<string>()
-	for (const edge of edges) {
-		connectedNodeIds.add(edge.source)
-		connectedNodeIds.add(edge.target)
+	const connectedNodes: PluginGraphVisualNode[] = []
+	const isolatedNodes: PluginGraphVisualNode[] = []
+	for (const node of nodes) {
+		if (incomingById.has(node.id) || outgoingById.has(node.id)) connectedNodes.push(node)
+		else isolatedNodes.push(node)
 	}
-	const connectedNodes = Object.freeze(nodes.filter((node) => connectedNodeIds.has(node.id)))
-	const isolatedNodes = Object.freeze(nodes.filter((node) => !connectedNodeIds.has(node.id)))
-	const components = buildConnectedComponents(connectedNodes, edges)
+	const components = buildConnectedComponents(connectedNodes, edges, incomingById, outgoingById)
 	const searchTextById = new Map(
 		nodes.map(
 			(node) =>
@@ -223,10 +253,12 @@ export function buildPluginGraphVisualModel(
 	return Object.freeze({
 		view,
 		mode,
+		problemCount: problems.size,
+		hiddenDeclarationProblemCount,
 		nodes: Object.freeze(nodes),
 		edges: Object.freeze(edges),
-		connectedNodes,
-		isolatedNodes,
+		connectedNodes: Object.freeze(connectedNodes),
+		isolatedNodes: Object.freeze(isolatedNodes),
 		components,
 		byId,
 		edgeById,
@@ -243,64 +275,81 @@ export function buildPluginGraphVisualModel(
  */
 export function describePluginGraphNode(
 	visual: PluginGraphVisualNode,
+	locale: Locale = baseLocale,
 ): PluginGraphNodePresentation {
 	if (visual.kind === 'absent-provider') {
 		return Object.freeze({
 			state: 'missing',
-			stateLabel: '提供方缺失',
+			stateLabel: m['graph.providerMissing']({}, { locale }),
 			policyLabel: null,
 			priority: 0,
+			hasBlockingIssue: true,
 		})
 	}
 	if (visual.kind === 'unresolved-requirement') {
 		return Object.freeze({
 			state: 'missing',
-			stateLabel: '依赖未解析',
+			stateLabel: m['graph.unresolved']({}, { locale }),
 			policyLabel: null,
 			priority: 0,
+			hasBlockingIssue: true,
 		})
 	}
 
 	const status = visual.node.status
-	if (status.availability !== 'available') {
-		return Object.freeze({
-			state: 'unavailable',
-			stateLabel: '当前不可用',
-			policyLabel: status.autoStart ? '自动启动已开启' : '按需启动',
-			priority: 0,
-		})
-	}
-
+	const presentation = describePluginStatus(status, locale)
+	const state = presentation.status === 'pending' ? 'attention' : presentation.status
 	const policyLabel =
-		status.activationReason === 'dependency'
-			? '由依赖激活'
-			: status.activationReason === 'session'
-				? '本次会话启动'
-				: status.activationReason === 'auto-start' || status.autoStart
-					? '自动启动'
-					: '按需启动'
-	if (status.lifecycleState === 'running') {
-		return Object.freeze({
-			state: 'running',
-			stateLabel: '运行中',
-			policyLabel,
-			priority: status.issues.length > 0 ? 0 : 3,
-		})
-	}
-	if (status.desiredState === 'running') {
-		return Object.freeze({
-			state: 'attention',
-			stateLabel: '等待运行',
-			policyLabel,
-			priority: 0,
-		})
-	}
+		state === 'stopped' || state === 'unavailable'
+			? status.autoStart
+				? m['plugin.summaryAutoStartOn']({}, { locale })
+				: m['graph.onDemand']({}, { locale })
+			: status.activationReason === 'dependency'
+				? m['graph.byDependency']({}, { locale })
+				: status.activationReason === 'session'
+					? m['graph.sessionStart']({}, { locale })
+					: status.activationReason === 'auto-start' || status.autoStart
+						? m['plugin.autoStart']({}, { locale })
+						: m['graph.onDemand']({}, { locale })
 	return Object.freeze({
-		state: 'stopped',
-		stateLabel: '已停止',
-		policyLabel: status.autoStart ? '自动启动已开启' : '按需启动',
-		priority: status.issues.length > 0 ? 0 : 2,
+		state,
+		stateLabel: presentation.label,
+		policyLabel,
+		priority: presentation.blocking ? 0 : state === 'running' ? 3 : 2,
+		hasBlockingIssue: presentation.blocking,
 	})
+}
+
+export type PluginGraphFocusTarget =
+	| Readonly<{ kind: 'node'; effective: boolean }>
+	| Readonly<{ kind: 'edge'; effective: boolean; mode: PluginDependencyGraphEdge['mode'] }>
+
+/** Locate a deep-link target directly in the snapshot without indexing the full declaration graph. */
+export function findPluginGraphFocusTarget(
+	graph: PluginDependencyGraphProjection,
+	focus: PluginGraphFocus | null,
+): PluginGraphFocusTarget | null {
+	if (!focus) return null
+	if (focus.kind === 'node') {
+		const node = graph.snapshot.nodes.find((candidate) =>
+			pluginNodeAddressEqual(candidate.status.address, focus.address),
+		)
+		return node ? Object.freeze({ kind: 'node', effective: node.effective }) : null
+	}
+	const consumerKey = pluginNodeIndexKey(focus.consumer)
+	if (
+		!graph.snapshot.nodes.some((node) => pluginNodeIndexKey(node.status.address) === consumerKey)
+	) {
+		return null
+	}
+	const requirementKey = pluginDefinitionIndexKey(focus.requirement)
+	const edge = graph.snapshot.edges.find(
+		(candidate) =>
+			candidate.mode === focus.mode &&
+			pluginNodeIndexKey(candidate.consumer) === consumerKey &&
+			pluginDefinitionIndexKey(candidate.requirement) === requirementKey,
+	)
+	return edge ? Object.freeze({ kind: 'edge', effective: edge.effective, mode: edge.mode }) : null
 }
 
 export function resolvePluginGraphFocus(
@@ -312,7 +361,7 @@ export function resolvePluginGraphFocus(
 		const node = model.byId.get(pluginGraphPluginNodeId(focus.address))
 		return node ? Object.freeze({ kind: 'node', node }) : null
 	}
-	const edge = model.edgeById.get(pluginGraphEdgeId(focus.consumer, focus.requirement))
+	const edge = model.edgeById.get(pluginGraphEdgeId(focus))
 	return edge ? Object.freeze({ kind: 'edge', edge }) : null
 }
 
@@ -366,8 +415,7 @@ function buildTopologyKey(
 		mode,
 		...nodes.map((node) => `n:${node.id}`),
 		...edges.map(
-			(edge) =>
-				`e:${edge.id}:${edge.source}:${edge.target}:${edge.mode}:${edge.edge.resolution.state}`,
+			(edge) => `e:${edge.id}:${edge.source}:${edge.target}:${edge.edge.resolution.state}`,
 		),
 	].join('|')
 }
@@ -383,48 +431,39 @@ function buildEdgeIndex(
 		if (current) current.push(edge)
 		else index.set(key, [edge])
 	}
-	return new Map([...index].map(([key, value]) => [key, Object.freeze(value)] as const))
+	for (const group of index.values()) Object.freeze(group)
+	return index
 }
 
 function buildConnectedComponents(
 	nodes: readonly PluginGraphVisualNode[],
 	edges: readonly PluginGraphVisualEdge[],
+	incoming: PluginGraphVisualModel['incomingById'],
+	outgoing: PluginGraphVisualModel['outgoingById'],
 ): readonly PluginGraphComponent[] {
-	const adjacency = new Map<string, Set<string>>()
-	for (const node of nodes) adjacency.set(node.id, new Set())
-	for (const edge of edges) {
-		adjacency.get(edge.source)?.add(edge.target)
-		adjacency.get(edge.target)?.add(edge.source)
-	}
-
-	const components: PluginGraphComponent[] = []
-	const visited = new Set<string>()
-	for (const seed of nodes) {
-		if (visited.has(seed.id)) continue
-		const memberIds = new Set<string>()
-		const pending = [seed.id]
-		visited.add(seed.id)
-		while (pending.length > 0) {
-			const id = pending.pop()
-			if (!id) continue
-			memberIds.add(id)
-			for (const adjacentId of adjacency.get(id) ?? []) {
-				if (visited.has(adjacentId)) continue
-				visited.add(adjacentId)
-				pending.push(adjacentId)
+	type Component = { id: string; nodes: PluginGraphVisualNode[]; edges: PluginGraphVisualEdge[] }
+	const components: Component[] = []
+	const membership = new Map<string, Component>()
+	// Discover each component once, then append members in snapshot order for stable layouts.
+	for (const node of nodes) {
+		let group = membership.get(node.id)
+		if (!group) {
+			group = { id: `component:${node.id}`, nodes: [], edges: [] }
+			components.push(group)
+			const pending = new Set([node.id])
+			for (const id of pending) {
+				membership.set(id, group)
+				for (const edge of incoming.get(id) ?? []) pending.add(edge.source)
+				for (const edge of outgoing.get(id) ?? []) pending.add(edge.target)
 			}
 		}
-		const componentNodes = Object.freeze(nodes.filter((node) => memberIds.has(node.id)))
-		const componentEdges = Object.freeze(
-			edges.filter((edge) => memberIds.has(edge.source) && memberIds.has(edge.target)),
-		)
-		components.push(
-			Object.freeze({
-				id: `component:${componentNodes[0]?.id ?? components.length}`,
-				nodes: componentNodes,
-				edges: componentEdges,
-			}),
-		)
+		group.nodes.push(node)
+	}
+	for (const edge of edges) membership.get(edge.source)!.edges.push(edge)
+	for (const group of components) {
+		Object.freeze(group.nodes)
+		Object.freeze(group.edges)
+		Object.freeze(group)
 	}
 	return Object.freeze(components)
 }

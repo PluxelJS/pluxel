@@ -1,4 +1,4 @@
-import { encodeListenerPosition, type PositionKind } from './core/registration'
+import { encodeListenerPosition, subscriptionSignal, type PositionKind } from './core/registration'
 import { combineGuardPredicate, type GuardPredicate, normalizeTimes } from './ext/limitSingle'
 import type {
 	EventListener,
@@ -42,11 +42,25 @@ export class EventureListenerScope<
 	) {}
 
 	public on(listener: EventListener<E[K]>, options?: SubscriptionOptions): Unsubscribe {
-		return this.add(listener, 0, this.posKind, this.posValue, this.predicate, options?.signal)
+		return this.add(
+			listener,
+			0,
+			this.posKind,
+			this.posValue,
+			this.predicate,
+			subscriptionSignal(options),
+		)
 	}
 
 	public once(listener: EventListener<E[K]>, options?: SubscriptionOptions): Unsubscribe {
-		return this.add(listener, 1, this.posKind, this.posValue, this.predicate, options?.signal)
+		return this.add(
+			listener,
+			1,
+			this.posKind,
+			this.posValue,
+			this.predicate,
+			subscriptionSignal(options),
+		)
 	}
 
 	public many(
@@ -55,7 +69,14 @@ export class EventureListenerScope<
 		options?: SubscriptionOptions,
 	): Unsubscribe {
 		normalizeTimes(times)
-		return this.add(listener, times, this.posKind, this.posValue, this.predicate, options?.signal)
+		return this.add(
+			listener,
+			times,
+			this.posKind,
+			this.posValue,
+			this.predicate,
+			subscriptionSignal(options),
+		)
 	}
 
 	public when(predicate: GuardPredicate<E[K]>): EventureScope<E, K> {

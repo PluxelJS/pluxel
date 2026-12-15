@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { rolldown } from 'rolldown'
 import { expect, it } from 'vitest'
-import { staticWorkbenchCapnwebPlugin } from '../src/cli/static-workbench-capnweb'
+import { staticWorkbenchCapnwebPlugin } from '../src/tsdown/static-workbench-capnweb'
 
 async function fixture(installedVersion: string) {
 	const root = await mkdtemp(join(tmpdir(), 'pluxel-static-capnweb-'))

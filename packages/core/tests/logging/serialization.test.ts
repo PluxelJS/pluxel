@@ -7,7 +7,7 @@ class MemeTest {}
 describe('logger serialization', () => {
 	it('serializes errors arrays into plain values', () => {
 		const err = new Error('boom') as any
-		err.errors = [{ kind: 'MissingDependency', chain: [Chatbots, MemeTest] }]
+		err.errors = [{ kind: 'missing_dependency', chain: [Chatbots, MemeTest] }]
 		err.aggregateErrors = err.errors
 
 		const out = toPlainObject(err) as any

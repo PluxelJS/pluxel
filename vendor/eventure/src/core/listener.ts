@@ -1,11 +1,10 @@
 import type { Logger } from '../logger'
-import type { ErrorPolicy, ListenerWrapPolicy } from '../types'
+import type { ErrorPolicy, EventureOptions } from '../types'
 
-export const IS_ASYNC = Symbol.for('eventure:is_async')
-export const ORIGFUNC = Symbol.for('eventure:orig')
-export const CAPTURED_ERROR = Symbol('eventure:captured_error')
+export const ORIGFUNC: unique symbol = Symbol.for('eventure:orig') as never
+export const CAPTURED_ERROR: unique symbol = Symbol.for('eventure:captured_error') as never
+export const EMPTY_LISTENERS: readonly never[] = []
 
-export type WrapOptions = Required<ListenerWrapPolicy> & { logger: Logger }
 export type CapturedError = {
 	readonly [CAPTURED_ERROR]: true
 	readonly error: unknown
@@ -15,8 +14,27 @@ export function isNativeAsync(fn: { constructor: { name: string } }): boolean {
 	return fn.constructor.name === 'AsyncFunction'
 }
 
-export function isPromiseLike(x: unknown): x is Promise<unknown> {
-	return x !== null && x !== undefined && typeof (x as any).then === 'function'
+function usesPromiseThen(value: object): boolean {
+	try {
+		return value instanceof Promise && !Object.hasOwn(value, 'then')
+	} catch {
+		// A proxy may refuse prototype inspection while exposing an ordinary then property.
+		return false
+	}
+}
+
+/** Adopt a thenable using the same method that identified it. Ordinary results stay synchronous. */
+export function toPromise<T>(value: T): Promise<Awaited<T>> | undefined {
+	if (value === null || (typeof value !== 'object' && typeof value !== 'function')) return undefined
+	if (usesPromiseThen(value)) return Promise.resolve(value)
+	const then = (value as { then?: unknown }).then
+	if (typeof then !== 'function') return undefined
+	return Promise.resolve({
+		// eslint-disable-next-line unicorn/no-thenable -- Let Promise adopt the method we already read.
+		then(resolve, reject) {
+			Reflect.apply(then, value, [resolve, reject])
+		},
+	} as PromiseLike<Awaited<T>>)
 }
 
 export function captureError(error: unknown): CapturedError {
@@ -25,6 +43,11 @@ export function captureError(error: unknown): CapturedError {
 
 export function isCapturedError(value: unknown): value is CapturedError {
 	return value !== null && typeof value === 'object' && (value as any)[CAPTURED_ERROR] === true
+}
+
+export function unwrapCapturedError<T>(value: T): T {
+	if (isCapturedError(value)) throw value.error
+	return value
 }
 
 export function onSyncError(err: unknown, policy: ErrorPolicy, logger: Logger): void {
@@ -39,80 +62,55 @@ export function onSyncError(err: unknown, policy: ErrorPolicy, logger: Logger): 
 	}
 }
 
-export function wrapListener<T extends (...args: any[]) => any>(
-	listener: T,
-	options: WrapOptions,
-): T {
-	if ((listener as any)[ORIGFUNC] !== undefined) return listener as any
-
-	if (!options.captureRejections) return listener as any
-
-	const nativeAsync = isNativeAsync(listener)
-	if (!options.captureReturnedPromises && !nativeAsync) return listener as any
-
-	return wrapCheckedListener(listener, options, nativeAsync)
+export function resolveEventureOptions(options: EventureOptions = {}): Required<EventureOptions> {
+	for (const key of Object.keys(options)) {
+		if (key !== 'captureRejections' && key !== 'errorPolicy' && key !== 'logger')
+			throw new TypeError(`Unknown Eventure option '${key}'`)
+	}
+	const { captureRejections = 'native-async', errorPolicy = 'log', logger = console } = options
+	if (
+		captureRejections !== 'none' &&
+		captureRejections !== 'native-async' &&
+		captureRejections !== 'all'
+	)
+		throw new TypeError('captureRejections must be none, native-async or all')
+	if (errorPolicy !== 'silent' && errorPolicy !== 'log' && errorPolicy !== 'throw')
+		throw new TypeError('errorPolicy must be silent, log or throw')
+	return { captureRejections, errorPolicy, logger }
 }
 
-function wrapCheckedListener<T extends (...args: any[]) => any>(
-	listener: T,
-	options: WrapOptions,
-	nativeAsync: boolean,
-): T {
-	const wrapped = ((...args: Parameters<T>) => {
-		try {
-			const r = listener(...args)
-			if (isPromiseLike(r)) {
-				const promise = typeof (r as any).catch === 'function' ? (r as any) : Promise.resolve(r)
-				return promise.catch((err: unknown) => {
-					if (options.errorPolicy === 'log') {
-						options.logger.error(err)
-						return captureError(err)
-					}
-					if (options.errorPolicy === 'throw') throw err
-					return captureError(err)
-				})
-			}
-			return r
-		} catch (err) {
-			if (options.errorPolicy === 'log') {
-				options.logger.error(err)
-				return captureError(err) as any
-			}
-			if (options.errorPolicy === 'throw') throw err
-			return captureError(err) as any
-		}
-	}) as T
-
-	Object.defineProperty(wrapped, ORIGFUNC, { value: listener, writable: false })
-	Object.defineProperty(wrapped, IS_ASYNC, {
-		value: nativeAsync,
-		writable: false,
-	})
-
-	return wrapped
-}
-
-export function createWrapHelper(options: WrapOptions) {
-	if (!options.captureRejections) {
+export function createWrapHelper(
+	options: Required<EventureOptions>,
+): <T extends (...args: any[]) => any>(listener: T) => T {
+	if (options.captureRejections === 'none') {
 		return function identity<T extends (...args: any[]) => any>(listener: T): T {
 			return listener
 		}
 	}
 
-	if (!options.captureReturnedPromises) {
-		return function wrapNativeAsync<T extends (...args: any[]) => any>(listener: T): T {
-			if ((listener as any)[ORIGFUNC] !== undefined) return listener as any
-			const nativeAsync = isNativeAsync(listener)
-			return nativeAsync ? wrapCheckedListener(listener, options, true) : listener
-		}
+	const nativeOnly = options.captureRejections === 'native-async'
+	const onError = (error: unknown) => {
+		onSyncError(error, options.errorPolicy, options.logger)
+		return captureError(error)
 	}
-
 	return function wrap<T extends (...args: any[]) => any>(listener: T): T {
-		return wrapListener(listener, options)
+		if ((listener as any)[ORIGFUNC] !== undefined || (nativeOnly && !isNativeAsync(listener)))
+			return listener
+		const wrapped = ((...args: Parameters<T>) => {
+			try {
+				const value = listener(...args)
+				const promise = toPromise(value)
+				return promise ? promise.then(undefined, onError) : value
+			} catch (error) {
+				return onError(error)
+			}
+		}) as T
+		Object.defineProperty(wrapped, ORIGFUNC, { value: listener })
+		return wrapped
 	}
 }
 
-export function appendListenerCopy<T>(prev: T[] | undefined, listener: T): T[] {
+export function appendListenerCopy<T>(prev: readonly T[] | undefined, listener: T): T[] {
 	if (!prev || prev.length === 0) return [listener]
 	const len = prev.length
 	const next = new Array<T>(len + 1)
@@ -121,7 +119,7 @@ export function appendListenerCopy<T>(prev: T[] | undefined, listener: T): T[] {
 	return next
 }
 
-export function prependListenerCopy<T>(prev: T[] | undefined, listener: T): T[] {
+export function prependListenerCopy<T>(prev: readonly T[] | undefined, listener: T): T[] {
 	if (!prev || prev.length === 0) return [listener]
 	const len = prev.length
 	const next = new Array<T>(len + 1)
@@ -130,7 +128,7 @@ export function prependListenerCopy<T>(prev: T[] | undefined, listener: T): T[] 
 	return next
 }
 
-export function copyWithoutIndex<T>(prev: T[], removeIndex: number): T[] {
+export function copyWithoutIndex<T>(prev: readonly T[], removeIndex: number): T[] {
 	const len = prev.length
 	const next = new Array<T>(len - 1)
 	for (let i = 0, j = 0; i < len; i++) {
@@ -141,7 +139,7 @@ export function copyWithoutIndex<T>(prev: T[], removeIndex: number): T[] {
 }
 
 export function insertListenerCopy<T>(
-	prev: T[] | undefined,
+	prev: readonly T[] | undefined,
 	insertIndex: number,
 	listener: T,
 ): T[] {

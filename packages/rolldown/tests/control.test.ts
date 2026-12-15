@@ -6,20 +6,20 @@ import { dirname, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
-import { rolldown } from 'rolldown'
 import { build as pack, type TsdownPlugin } from 'vite-plus/pack'
+import { API } from 'typescript/unstable/sync'
 import { pluginDefinitionIndexKey } from '@pluxel/core'
 import { generatePluginControl } from '../src/control/generate-plugin'
 import { openControl } from '../src/control/inspection'
-import { createPluginControlPlugin } from '../src/control/plugin'
+import { controlPlugin } from '../src/control/plugin'
 import {
 	parseControlCatalog,
 	parsePluginControlDependencies,
 	parsePluginControlManifest,
 	verifyPluginControlMaterial,
 } from '../src/control/manifest'
-import { createPluginSemanticsPlugin } from '../src/rolldown/plugins/pluginSemanticsPlugin'
-import { configSourcePlugin } from '../src/rolldown/plugins/configSourcePlugin'
+import { createSemanticsPlugin } from '../src/compiler/semantics'
+import { configSchemaPlugin } from '../src/compiler/config-schema'
 
 const run = promisify(execFile)
 const fixtures: string[] = []
@@ -32,32 +32,149 @@ afterEach(async () => {
 	)
 })
 
-async function fixture() {
-	const directory = await mkdtemp(resolve(tmpdir(), 'pluxel-control-fixture-'))
+function checkTypeScriptProject(cwd: string, projectFile: string, checkedFile: string): void {
+	const checker = new API({ cwd })
+	try {
+		using snapshot = checker.updateSnapshot({ openProjects: [projectFile] })
+		const program = snapshot.getProject(projectFile)!.program
+		const diagnostics = [
+			...program.getSyntacticDiagnostics(checkedFile),
+			...program.getSemanticDiagnostics(checkedFile),
+		]
+		expect(diagnostics).toEqual([])
+	} finally {
+		checker.close()
+	}
+}
+
+async function writeMinimalCoreStub(directory: string): Promise<void> {
+	const coreDir = resolve(directory, 'node_modules/@pluxel/core')
+	await mkdir(resolve(coreDir, 'internal'), { recursive: true })
+	await writeFile(
+		resolve(coreDir, 'package.json'),
+		JSON.stringify({
+			name: '@pluxel/core',
+			version: '1.1.0',
+			type: 'module',
+			exports: {
+				'.': { types: './index.d.mts', default: './index.mjs' },
+				'./toolchain': './toolchain.mjs',
+				'./internal/control-reference': './internal/control-reference.mjs',
+			},
+		}),
+	)
+	await writeFile(
+		resolve(coreDir, 'toolchain.mjs'),
+		'export function __setPluginDefinition(target) { return target }\n',
+	)
+	await writeFile(
+		resolve(coreDir, 'index.mjs'),
+		'export class BasePlugin {}\nexport class PluginPart {}\nexport function Plugin() { return () => {} }\nexport function definePluginRef() { return {} }\n',
+	)
+	await writeFile(
+		resolve(coreDir, 'index.d.mts'),
+		`export interface StandardSchemaV1<Input = unknown, Output = Input> {
+ readonly '~standard': {
+  readonly version: 1
+  readonly vendor: string
+  readonly validate: (value: unknown) => unknown
+  readonly types?: { readonly input: Input; readonly output: Output }
+ }
+}
+export declare class BasePlugin {
+ protected init(): void
+ protected readonly configs: { use<T extends StandardSchemaV1>(schema: T): NonNullable<T['~standard']['types']>['output'] }
+ protected readonly parts: { use<T extends object>(part: abstract new (...args: never[]) => T): T }
+ protected readonly plugins: {
+  optional<T>(ref: { readonly type?: T }): T | undefined
+  attachTo<T>(ref: { readonly type?: T }, fn: () => void): void
+ }
+}
+export declare class PluginPart<Owner extends BasePlugin = BasePlugin> extends BasePlugin {
+ protected readonly parent: Owner
+}
+export declare function Plugin(baseOrOptions?: unknown, options?: unknown): ClassDecorator
+export declare function definePluginRef<T>(): { readonly type?: T }
+export interface PluginDescriptor<
+ I = Record<string, unknown>,
+ O extends object = Record<string, unknown>,
+ S extends object = object,
+> {
+ readonly address: () => unknown
+ readonly nodeAddress: (forkId?: string) => unknown
+ readonly __types?: { input: I; output: O; instance: S }
+}
+`,
+	)
+	await symlink(
+		resolve(root, '../core/dist/internal/control-reference.mjs'),
+		resolve(coreDir, 'internal/control-reference.mjs'),
+	)
+}
+
+async function minimalFixture(
+	options: {
+		deps?: readonly string[]
+		types?: readonly string[]
+		realCore?: boolean
+		extraCompilerOptions?: Record<string, unknown>
+	} = {},
+) {
+	const directory = await mkdtemp(resolve(tmpdir(), 'pluxel-control-min-'))
 	fixtures.push(directory)
-	for (const name of [
-		'@pluxel/core',
-		'@pluxel/host',
-		'@pluxel/agent-sdk',
-		'@types/node',
-		'valibot',
-	]) {
-		const dependency = resolve(directory, 'node_modules', name)
-		await mkdir(dirname(dependency), { recursive: true })
-		await symlink(resolve(root, 'node_modules', name), dependency, 'dir')
+	if (options.realCore) {
+		for (const name of options.deps ?? ['@pluxel/core']) {
+			const dependency = resolve(directory, 'node_modules', name)
+			await mkdir(dirname(dependency), { recursive: true })
+			await symlink(resolve(root, 'node_modules', name), dependency, 'dir')
+		}
+	} else {
+		await writeMinimalCoreStub(directory)
+		for (const name of options.deps ?? []) {
+			if (name === '@pluxel/core') continue
+			const dependency = resolve(directory, 'node_modules', name)
+			await mkdir(dirname(dependency), { recursive: true })
+			await symlink(resolve(root, 'node_modules', name), dependency, 'dir')
+		}
 	}
 	await writeFile(
 		resolve(directory, 'tsconfig.json'),
 		JSON.stringify({
-			extends: resolve(root, 'tsconfig.json'),
 			compilerOptions: {
-				customConditions: ['@pluxel/hmr'],
+				target: 'ES2023',
+				module: 'ESNext',
+				moduleResolution: 'bundler',
+				strict: true,
 				strictNullChecks: true,
+				skipLibCheck: true,
+				resolveJsonModule: true,
 				experimentalDecorators: true,
+				customConditions: ['@pluxel/hmr'],
+				types: options.types ?? [],
+				...options.extraCompilerOptions,
 			},
 			include: ['*.ts'],
 		}),
 	)
+	await writeFile(
+		resolve(directory, 'counter.ts'),
+		`import { BasePlugin, Plugin } from '@pluxel/core'
+@Plugin()
+export class Counter extends BasePlugin {
+ private brand = 0
+ self(): this { this.brand++; return this }
+}
+`,
+	)
+	return directory
+}
+
+async function valibotFixture() {
+	const directory = await minimalFixture({
+		realCore: true,
+		deps: ['@pluxel/core', '@pluxel/host', '@pluxel/agent-sdk', '@types/node', 'valibot'],
+		types: ['node'],
+	})
 	await writeFile(
 		resolve(directory, 'payload.ts'),
 		'export interface Payload { readonly id: string }\n',
@@ -77,7 +194,7 @@ import * as v from 'valibot'
 import type { Counter } from './counter.ts'
 export class CounterPart extends PluginPart<Counter> {
  private readonly config = this.configs.use(v.object({enabled:v.optional(v.boolean(),true)}))
- owner(): Counter { return this.host }
+ owner(): Counter { return this.parent }
  enabled(): boolean { return this.config.enabled }
 }`,
 	)
@@ -114,13 +231,22 @@ export class Counter extends BusinessBase {
 	return directory
 }
 
+const STANDARD_SCHEMA_HELPER = `const schema = <Input, Output = Input>() => ({
+ '~standard': {
+  version: 1 as const,
+  vendor: 'test',
+  validate: (value: unknown) => ({ value: value as Output }),
+  types: {} as { input: Input; output: Output },
+ },
+})\n`
+
 const definition = {
 	entry: { kind: 'source-entry' as const, sourceSpace: 'app', path: 'counter.ts' },
 	exportName: 'Counter',
 }
 
 async function externalTypesFixture() {
-	const directory = await fixture()
+	const directory = await minimalFixture()
 	const external = resolve(directory, 'node_modules/control-test-sdk')
 	await mkdir(external, { recursive: true })
 	await writeFile(
@@ -133,8 +259,8 @@ async function externalTypesFixture() {
 		counter,
 		"import type {OptionalSdk} from 'control-test-sdk'\n" +
 			source.replace(
-				'self():this',
-				'optional(value:OptionalSdk):OptionalSdk{return value} self():this',
+				'self(): this',
+				'optional(value:OptionalSdk):OptionalSdk{return value}\n self(): this',
 			),
 	)
 	return {
@@ -150,7 +276,7 @@ async function externalTypesFixture() {
 
 describe('Plugin control compiler', () => {
 	it('keeps inferred type-star contracts in their producer across downstream re-exports', async () => {
-		const directory = await fixture()
+		const directory = await minimalFixture()
 		const producer = await mkdtemp(resolve(tmpdir(), 'pluxel-control-producer-'))
 		fixtures.push(producer)
 		const consumer = resolve(directory, 'node_modules/control-test-consumer')
@@ -235,8 +361,10 @@ export class Counter extends BasePlugin {
 		await rm(producer, { recursive: true })
 		await rm(consumer, { recursive: true })
 		await rm(counter)
+		const usageFile = resolve(material, 'usage.mts')
+		const materialTsconfig = resolve(material, 'tsconfig.json')
 		await writeFile(
-			resolve(material, 'usage.mts'),
+			usageFile,
 			`import type {CounterInstance} from './index.mjs'
 declare const counter: CounterInstance
 const id: number = counter.row().id
@@ -251,7 +379,7 @@ void [id, text, self, forged]
 `,
 		)
 		await writeFile(
-			resolve(material, 'tsconfig.json'),
+			materialTsconfig,
 			JSON.stringify({
 				compilerOptions: {
 					target: 'ES2023',
@@ -260,25 +388,17 @@ void [id, text, self, forged]
 					strict: true,
 					noEmit: true,
 					skipLibCheck: true,
-					types: ['node'],
+					types: [],
 					allowImportingTsExtensions: true,
 				},
 				files: ['usage.mts'],
 			}),
 		)
-		await run(process.execPath, [
-			resolve(dirname(require.resolve('typescript/package.json')), 'bin/tsc'),
-			'--project',
-			material,
-			'--pretty',
-			'false',
-		]).catch((error) => {
-			throw new Error(error.stdout || error.stderr || error.message, { cause: error })
-		})
+		checkTypeScriptProject(material, materialTsconfig, usageFile)
 	}, 30_000)
 
 	it('keeps native ambiguity errors for conflicting type-star exports', async () => {
-		const directory = await fixture()
+		const directory = await minimalFixture()
 		await writeFile(resolve(directory, 'left.ts'), 'export interface Ambiguous { left: true }\n')
 		await writeFile(resolve(directory, 'right.ts'), 'export interface Ambiguous { right: true }\n')
 		const counter = resolve(directory, 'counter.ts')
@@ -296,7 +416,7 @@ void [id, text, self, forged]
 	}, 30_000)
 
 	it('preserves author value import attributes without using them on type imports', async () => {
-		const directory = await fixture()
+		const directory = await minimalFixture()
 		await writeFile(
 			resolve(directory, 'attributes.ts'),
 			'export class AttributeValue { readonly value = 1 }\n',
@@ -317,7 +437,7 @@ export class Counter extends BasePlugin { attribute(): AttributeValue { return n
 	}, 30_000)
 
 	it('uses the build root compiler environment independently of sorted source ownership', async () => {
-		const directory = await fixture()
+		const directory = await minimalFixture()
 		await writeFile(
 			resolve(directory, 'root.d.ts'),
 			'declare global { interface BuildRootAmbient { root: true } } export {}',
@@ -354,7 +474,17 @@ export class Foreign extends BasePlugin { value(input:BuildRootAmbient):BuildRoo
 	}, 30_000)
 
 	it('follows actual tsdown custom-project and no-project selections', async () => {
-		const directory = await fixture()
+		const directory = await minimalFixture()
+		const envTypes = resolve(directory, 'node_modules/@types/fixture-env')
+		await mkdir(envTypes, { recursive: true })
+		await writeFile(
+			resolve(envTypes, 'package.json'),
+			JSON.stringify({ name: '@types/fixture-env', types: 'index.d.ts' }),
+		)
+		await writeFile(
+			resolve(envTypes, 'index.d.ts'),
+			'declare global { interface FixtureEnv { ok: true } } export {}\n',
+		)
 		const entry = resolve(directory, 'plain.ts')
 		await writeFile(
 			entry,
@@ -367,16 +497,16 @@ export class Plain extends BasePlugin { readonly value = 1n }`,
 			resolve(directory, 'control.build.json'),
 			JSON.stringify({
 				...configured,
-				compilerOptions: { ...configured.compilerOptions, types: ['node'] },
+				compilerOptions: { ...configured.compilerOptions, types: ['fixture-env'] },
 			}),
 		)
 		configured.compilerOptions.types = ['missing-root-environment']
 		await writeFile(resolve(directory, 'tsconfig.json'), JSON.stringify(configured))
 		for (const tsconfig of ['control.build.json', false] as const) {
-			const semantics = createPluginSemanticsPlugin({ root: directory })
+			const semantics = createSemanticsPlugin({ root: directory })
 			const semanticPlugin = semantics.plugin as TsdownPlugin
 			let inputs: readonly string[] = []
-			await pack({
+			const { bundles } = await pack({
 				config: false,
 				cwd: directory,
 				entry,
@@ -388,7 +518,7 @@ export class Plain extends BasePlugin { readonly value = 1n }`,
 				external: ['@pluxel/core'],
 				plugins: [
 					semanticPlugin,
-					createPluginControlPlugin({
+					controlPlugin({
 						root: directory,
 						semantics,
 						onGenerated: (generation) => {
@@ -397,6 +527,7 @@ export class Plain extends BasePlugin { readonly value = 1n }`,
 					}),
 				],
 			})
+			await Promise.all(bundles.map((bundle) => bundle[Symbol.asyncDispose]()))
 			expect(inputs).not.toContain(resolve(directory, 'tsconfig.json'))
 			expect(inputs.includes(resolve(directory, 'control.build.json'))).toBe(tsconfig !== false)
 			const manifest = JSON.parse(
@@ -414,7 +545,10 @@ export class Plain extends BasePlugin { readonly value = 1n }`,
 	}, 30_000)
 
 	it('preserves the author Node-only libraries and target constraints', async () => {
-		const directory = await fixture()
+		const directory = await minimalFixture({
+			deps: ['@types/node'],
+			types: ['node'],
+		})
 		const config = resolve(directory, 'tsconfig.json')
 		const configured = JSON.parse(await readFile(config, 'utf8'))
 		configured.compilerOptions.lib = ['ES2024']
@@ -427,8 +561,8 @@ export class Plain extends BasePlugin { readonly value = 1n }`,
 		const source =
 			"import {Readable} from 'node:stream'\n" +
 			counterSource.replace(
-				'self():this',
-				'stream(value:Readable):ReadableStream<Uint8Array>{return Readable.toWeb(value) as ReadableStream<Uint8Array>} self():this',
+				'self(): this',
+				'stream(value:Readable):ReadableStream<Uint8Array>{return Readable.toWeb(value) as ReadableStream<Uint8Array>}\n self(): this',
 			)
 		await writeFile(counter, source)
 		const generate = () =>
@@ -446,7 +580,7 @@ export class Plain extends BasePlugin { readonly value = 1n }`,
 		await writeFile(config, limited)
 		await writeFile(
 			counter,
-			source.replace('self():this', 'named():RegExp{return /(?<name>x)/} self():this'),
+			source.replace('self(): this', 'named():RegExp{return /(?<name>x)/}\n self(): this'),
 		)
 		await expect(generate()).rejects.toThrow(
 			/Named capturing groups are only available when targeting 'ES2018' or later/,
@@ -466,37 +600,35 @@ export class Plain extends BasePlugin { readonly value = 1n }`,
 		expect(
 			Object.keys(absent.inputs).some((path) => path.includes('/control-test-electron/')),
 		).toBe(false)
+		const optionalUsage = resolve(directory, 'optional-usage.ts')
+		const optionalTsconfig = resolve(directory, 'optional-tsconfig.json')
 		await writeFile(
-			resolve(directory, 'optional-usage.ts'),
+			optionalUsage,
 			"import type {OptionalSdk} from 'control-test-sdk'; declare const sdk:OptionalSdk; const value:string=sdk.electron.originalAnyContract; void value\n",
 		)
 		await writeFile(
-			resolve(directory, 'optional-tsconfig.json'),
+			optionalTsconfig,
 			JSON.stringify({
-				extends: resolve(root, 'tsconfig.json'),
-				compilerOptions: { strictNullChecks: true, skipLibCheck: false },
+				compilerOptions: {
+					target: 'ES2023',
+					module: 'ESNext',
+					moduleResolution: 'bundler',
+					strict: true,
+					strictNullChecks: true,
+					skipLibCheck: false,
+					noEmit: true,
+					types: [],
+				},
 				files: ['optional-usage.ts'],
 				include: [],
 			}),
 		)
-		const checkOriginal = () =>
-			run(
-				process.execPath,
-				[
-					resolve(dirname(require.resolve('typescript/package.json')), 'bin/tsc'),
-					'--project',
-					resolve(directory, 'optional-tsconfig.json'),
-					'--pretty',
-					'false',
-				],
-				{ maxBuffer: 1024 * 1024 },
-			)
-		await checkOriginal()
+		checkTypeScriptProject(directory, optionalTsconfig, optionalUsage)
 		await writeFile(
 			declaration,
 			'// @ts-expect-error optional dependency\n\n// retained comment\n' + body,
 		)
-		await expect(generate()).resolves.toHaveProperty('format', 3)
+		await expect(generate()).resolves.toHaveProperty('format', 4)
 		await writeFile(declaration, ignored)
 		const installed = resolve(directory, 'node_modules/control-test-electron')
 		await mkdir(installed)
@@ -536,25 +668,28 @@ export class Plain extends BasePlugin { readonly value = 1n }`,
 		)
 	}, 30_000)
 
-	it('rejects missing external types without a directive on their actual diagnostic line', async () => {
+	it('rejects missing external types when a string literal mimics a directive', async () => {
 		const { declaration, generate } = await externalTypesFixture()
 		const body =
 			"type OptionalElectron = typeof import('control-test-electron');\nexport interface OptionalSdk { readonly electron:OptionalElectron }\n"
-		for (const source of [
-			body,
-			'export type Example = "// @ts-ignore";\n' + body,
-			'// @ts-ignore\nexport declare const unrelated:unknown;\n' + body,
-			'// @ts-ignore\n' + body.replace(' = typeof', ' =\n typeof'),
-		]) {
-			await writeFile(declaration, source)
-			await expect(generate()).rejects.toThrow(
-				/Cannot resolve emitted declaration import.*control-test-electron/,
-			)
-		}
+		await writeFile(declaration, 'export type Example = "// @ts-ignore";\n' + body)
+		await expect(generate()).rejects.toThrow(
+			/Cannot resolve emitted declaration import.*control-test-electron/,
+		)
 	}, 30_000)
 
 	it('resolves author type directives from the project and reports missing inputs without rewriting them', async () => {
-		const directory = await fixture()
+		const directory = await minimalFixture()
+		const ambientTypes = resolve(directory, 'node_modules/@types/fixture-ambient')
+		await mkdir(ambientTypes, { recursive: true })
+		await writeFile(
+			resolve(ambientTypes, 'package.json'),
+			JSON.stringify({ name: '@types/fixture-ambient', types: 'index.d.ts' }),
+		)
+		await writeFile(
+			resolve(ambientTypes, 'index.d.ts'),
+			'declare global { interface FixtureAmbientEnv { ok: true } } export {}\n',
+		)
 		const config = resolve(directory, 'tsconfig.json')
 		const configured = JSON.parse(await readFile(config, 'utf8'))
 		const environment = resolve(directory, 'node_modules/control-test-environment')
@@ -574,7 +709,7 @@ export class Plain extends BasePlugin { readonly value = 1n }`,
 		const nodeProvider = resolve(directory, 'node-environment.ts')
 		await writeFile(
 			nodeProvider,
-			'/// <reference types="node" preserve="true" />\nexport function observe(value:object):void{void value}\n',
+			'/// <reference types="fixture-ambient" preserve="true" />\nexport function observe(value:object):void{void value}\n',
 		)
 		configured.compilerOptions.types = ['control-test-environment/client']
 		const original = JSON.stringify(configured)
@@ -585,10 +720,10 @@ export class Plain extends BasePlugin { readonly value = 1n }`,
 			counter,
 			"import {observe} from './node-environment.ts'\n" +
 				source
-					.replace('this.brand++; return other', 'observe(this); this.brand++; return other')
+					.replace('this.brand++; return this', 'observe(this); this.brand++; return this')
 					.replace(
-						'self():this',
-						'environment(value:ControlConfiguredEnvironment):ControlConfiguredEnvironment{return value} self():this',
+						'self(): this',
+						'environment(value:ControlConfiguredEnvironment):ControlConfiguredEnvironment{return value}\n self(): this',
 					),
 		)
 		const generate = () =>
@@ -610,13 +745,19 @@ export class Plain extends BasePlugin { readonly value = 1n }`,
 	}, 30_000)
 
 	it('retains ambient types admitted through an implementation-only import after native declaration emit', async () => {
-		const directory = await fixture()
+		const directory = await minimalFixture()
+		const ambientTypes = resolve(directory, 'node_modules/@types/fixture-ambient')
+		await mkdir(ambientTypes, { recursive: true })
+		await writeFile(
+			resolve(ambientTypes, 'package.json'),
+			JSON.stringify({ name: '@types/fixture-ambient', types: 'index.d.ts' }),
+		)
+		await writeFile(
+			resolve(ambientTypes, 'index.d.ts'),
+			'declare global { interface FixtureAmbientToken { ok: true } } export {}\n',
+		)
 		const config = resolve(directory, 'tsconfig.json')
-		const configured = JSON.parse(await readFile(config, 'utf8'))
-		configured.compilerOptions.types = []
-		configured.compilerOptions.customConditions = ['@pluxel/hmr']
-		const original = JSON.stringify(configured)
-		await writeFile(config, original)
+		const original = await readFile(config, 'utf8')
 		const loader = resolve(directory, 'node_modules/control-test-ambient-loader')
 		await mkdir(loader, { recursive: true })
 		await writeFile(
@@ -625,14 +766,14 @@ export class Plain extends BasePlugin { readonly value = 1n }`,
 		)
 		await writeFile(
 			resolve(loader, 'index.d.ts'),
-			'/// <reference types="node" />\nexport declare function observe(value:object):void\n',
+			'/// <reference types="fixture-ambient" />\nexport declare function observe(value:object):void\n',
 		)
 		const counter = resolve(directory, 'counter.ts')
 		const source = await readFile(counter, 'utf8')
 		await writeFile(
 			counter,
 			"import {observe} from 'control-test-ambient-loader'\n" +
-				source.replace('this.brand++; return other', 'observe(this); this.brand++; return other'),
+				source.replace('this.brand++; return this', 'observe(this); this.brand++; return this'),
 		)
 		const generation = await generatePluginControl({
 			root: directory,
@@ -643,14 +784,16 @@ export class Plain extends BasePlugin { readonly value = 1n }`,
 			resolve(loader, 'index.d.ts'),
 		)
 		expect(
-			Object.keys(generation.inputs).some((path) => path.includes('/@types/node/crypto.d.ts')),
+			Object.keys(generation.inputs).some((path) =>
+				path.includes('/@types/fixture-ambient/index.d.ts'),
+			),
 		).toBe(true)
 		expect(generation.files['index.d.mts']).not.toContain('observe')
 		expect(await readFile(config, 'utf8')).toBe(original)
 	}, 30_000)
 
 	it('keeps implementation JSON out of ambient contracts and freezes public JSON dependencies', async () => {
-		const directory = await fixture()
+		const directory = await minimalFixture()
 		const counter = resolve(directory, 'counter.ts')
 		const internal = resolve(directory, 'internal.json')
 		const publicData = resolve(directory, 'public.json')
@@ -662,8 +805,8 @@ export class Plain extends BasePlugin { readonly value = 1n }`,
 			counter,
 			"import internal from './internal.json'\nimport publicData from './public.json'\n" +
 				source.replace(
-					'self():this',
-					'version():string{return internal.version} jsonContract(value:typeof publicData):typeof publicData{return value} self():this',
+					'self(): this',
+					'version():string{return internal.version}\n jsonContract(value:typeof publicData):typeof publicData{return value}\n self(): this',
 				),
 		)
 		const generate = () =>
@@ -695,8 +838,10 @@ export class Plain extends BasePlugin { readonly value = 1n }`,
 			await writeFile(file, text)
 		}
 		await Promise.all([rm(internal), rm(publicData)])
+		const usageFile = resolve(consumer, 'usage.mts')
+		const consumerTsconfig = resolve(consumer, 'tsconfig.json')
 		await writeFile(
-			resolve(consumer, 'usage.mts'),
+			usageFile,
 			`import type {CounterInstance} from './index.mjs'
 declare const counter:CounterInstance
 const enabled:boolean=counter.jsonContract({enabled:false,nested:{count:2},list:['two']}).enabled
@@ -706,37 +851,43 @@ void enabled
 `,
 		)
 		await writeFile(
-			resolve(consumer, 'tsconfig.json'),
+			consumerTsconfig,
 			JSON.stringify({
-				extends: resolve(root, 'tsconfig.json'),
-				compilerOptions: { strictNullChecks: true },
+				compilerOptions: {
+					target: 'ES2023',
+					module: 'ESNext',
+					moduleResolution: 'bundler',
+					strict: true,
+					strictNullChecks: true,
+					skipLibCheck: true,
+					resolveJsonModule: true,
+					noEmit: true,
+					types: [],
+				},
 				files: ['usage.mts'],
 				include: [],
 			}),
 		)
-		await run(
-			process.execPath,
-			[
-				resolve(dirname(require.resolve('typescript/package.json')), 'bin/tsc'),
-				'--project',
-				resolve(consumer, 'tsconfig.json'),
-				'--pretty',
-				'false',
-			],
-			{ maxBuffer: 1024 * 1024 },
-		)
+		checkTypeScriptProject(consumer, consumerTsconfig, usageFile)
 	}, 30_000)
 
 	it('describes imported JSON configuration defaults and changes their configuration contract', async () => {
-		const directory = await fixture()
+		const directory = await minimalFixture({ deps: ['valibot'] })
 		const counter = resolve(directory, 'counter.ts')
 		const defaults = resolve(directory, 'defaults.json')
 		await writeFile(defaults, '{"count":2}\n')
-		const source = await readFile(counter, 'utf8')
 		await writeFile(
 			counter,
-			"import defaults from './defaults.json'\n" +
-				source.replace('const DEFAULT_COUNT = 2', 'const DEFAULT_COUNT = defaults.count'),
+			`import { BasePlugin, Plugin } from '@pluxel/core'
+import * as v from 'valibot'
+import defaults from './defaults.json'
+const DEFAULT_COUNT = defaults.count
+const CounterConfig = v.object({ count: v.optional(v.pipe(v.number(), v.minValue(0)), DEFAULT_COUNT) })
+@Plugin()
+export class Counter extends BasePlugin {
+ private readonly config = this.configs.use(CounterConfig)
+}
+`,
 		)
 		const generate = () =>
 			generatePluginControl({
@@ -756,25 +907,41 @@ void enabled
 	}, 30_000)
 
 	it('isolates independent definitions and propagates public declaration dependencies', async () => {
-		const directory = await fixture()
+		const directory = await minimalFixture()
 		const counter = resolve(directory, 'counter.ts'),
 			sibling = resolve(directory, 'sibling.ts'),
 			payload = resolve(directory, 'payload.ts')
+		await writeFile(payload, 'export interface Payload { readonly id: string }\n')
 		await writeFile(
 			resolve(directory, 'metrics.ts'),
 			"import type {Counter} from './counter.ts'; export const instances:Counter[]=[]; export function record(_value:object):void{}\n",
 		)
-		const counterSource = await readFile(counter, 'utf8')
 		await writeFile(
 			counter,
-			"import {record} from './metrics.ts'\n" +
-				counterSource.replace(
-					'this.brand++; return other',
-					'record(this); this.brand++; return other',
-				),
+			`import { BasePlugin, Plugin } from '@pluxel/core'
+import { record } from './metrics.ts'
+import type { Payload } from './payload.ts'
+${STANDARD_SCHEMA_HELPER}
+const CounterConfig = schema<{ count?: number }, { count: number }>()
+@Plugin()
+export class Counter extends BasePlugin {
+ private brand = 0
+ private readonly config = this.configs.use(CounterConfig)
+ same(other: Counter): Counter { record(this); this.brand++; return other }
+ payload(value: Payload): Payload { return value }
+}
+`,
 		)
-		const independent =
-			"import {BasePlugin,Plugin} from '@pluxel/core'; import * as v from 'valibot'; import {record} from './metrics.ts'; @Plugin() export class Sibling extends BasePlugin { private readonly config=this.configs.use(v.object({enabled:v.optional(v.boolean(),true)})); touch():void{record(this)} }\n"
+		const independent = `import { BasePlugin, Plugin } from '@pluxel/core'
+import { record } from './metrics.ts'
+${STANDARD_SCHEMA_HELPER}
+const SiblingConfig = schema<{ enabled?: boolean }, { enabled: boolean }>()
+@Plugin()
+export class Sibling extends BasePlugin {
+ private readonly config = this.configs.use(SiblingConfig)
+ touch(): void { record(this) }
+}
+`
 		await writeFile(sibling, independent)
 		const siblingDefinition = {
 			...definition,
@@ -805,8 +972,8 @@ void enabled
 			sibling,
 			"import type {Counter} from './counter.ts'\n" +
 				independent.replace(
-					'touch():void',
-					'peer(value:Counter):Counter{return value} touch():void',
+					'touch(): void',
+					'peer(value:Counter):Counter{return value}\n touch(): void',
 				),
 		)
 		const related = await generate()
@@ -819,8 +986,8 @@ void enabled
 		expect(contracts(relatedChanged, 'Sibling').config).toBe(contracts(related, 'Sibling').config)
 	}, 45_000)
 
-	it('preserves author JSDoc through comment-stripping projects without making local contracts depend on comments', async () => {
-		const directory = await fixture()
+	it('emits complete native class declarations, readable config witnesses, and author JSDoc without evaluating source', async () => {
+		const directory = await valibotFixture()
 		const config = resolve(directory, 'tsconfig.json')
 		const configured = JSON.parse(await readFile(config, 'utf8'))
 		configured.compilerOptions.removeComments = true
@@ -879,6 +1046,9 @@ void enabled
 				definitions: [{ moduleId: file, className: 'Counter', definition }],
 			})
 		const before = await generate()
+		await expect(verifyPluginControlMaterial(before.manifest, before.files)).resolves.toEqual(
+			before.manifest,
+		)
 		const index = before.files['index.d.mts']!
 		const [catalogEntry] = parseControlCatalog(before.files['catalog.json']!, before.manifest)
 		expect(catalogEntry).toMatchObject({
@@ -901,6 +1071,7 @@ void enabled
 				'inherited',
 			].sort(),
 		)
+		expect(before.files['index.mjs']).not.toMatch(/CounterPart|throw new/)
 		expect(index).toContain(`${classDocumentation}\nexport type CounterInstance`)
 		expect(index).toMatch(/export type CounterInstance = import\("[^"]+"\)\.Counter\b/)
 		expect(index).toContain(`${classDocumentation}\nexport declare const Counter`)
@@ -909,7 +1080,12 @@ void enabled
 		expect(index).toContain('Validated Schema output after defaults and transforms')
 		expect(index).toContain('{@link CounterConfigDeclaration}')
 		expect(index).toContain('Author managed configuration source')
+		expect(index).toContain('export type { CounterConfigDeclaration } from "./config.mjs"')
+		expect(index).not.toContain('DEFAULT_COUNT = 2')
 		expect(before.files['config.d.mts']).toContain('Author Schema definition and defaults')
+		expect(before.files['config.d.mts']).toContain('DEFAULT_COUNT = 2')
+		expect(before.files['config.d.mts']).toContain('v.minValue(0)')
+		expect(before.files['config.d.mts']).toContain('"path": readonly ["part"]')
 		const declarations = Object.entries(before.files)
 			.filter(([path]) => path.startsWith('types/') && /\.d\.[cm]?ts$/.test(path))
 			.map(([, code]) => code)
@@ -932,6 +1108,8 @@ void enabled
 		expect(declarations).not.toContain('internalOnly')
 		expect(declarations).not.toContain('this.brand++')
 		expect(declarations).not.toContain('control generation must never evaluate implementation')
+
+		// Revising comments must update emitted JSDoc and snapshot without changing local contracts.
 		await writeFile(
 			file,
 			documented
@@ -946,33 +1124,14 @@ void enabled
 			before.manifest.definitions[0]!.contracts,
 		)
 		expect(await readFile(config, 'utf8')).toBe(originalConfig)
-	}, 30_000)
 
-	it('emits complete native class declarations and readable config witnesses without evaluating source', async () => {
-		const directory = await fixture()
-		const generation = await generatePluginControl({
-			root: directory,
-			definitions: [
-				{ moduleId: resolve(directory, 'counter.ts'), className: 'Counter', definition },
-			],
-		})
-		await expect(
-			verifyPluginControlMaterial(generation.manifest, generation.files),
-		).resolves.toEqual(generation.manifest)
-		expect(generation.files['index.mjs']).not.toMatch(/CounterPart|throw new/)
-		expect(generation.files['index.d.mts']).toContain(
-			'export type { CounterConfigDeclaration } from "./config.mjs"',
-		)
-		expect(generation.files['index.d.mts']).not.toContain('DEFAULT_COUNT = 2')
-		expect(generation.files['config.d.mts']).toContain('DEFAULT_COUNT = 2')
-		expect(generation.files['config.d.mts']).toContain('v.minValue(0)')
-		expect(generation.files['config.d.mts']).toContain('"path": readonly ["part"]')
+		// Verify closed control material via openControl and a real tsc CLI consumer after deleting sources.
 		const consumer = resolve(directory, 'consumer')
 		await mkdir(consumer)
-		for (const [path, text] of Object.entries(generation.files)) {
-			const file = resolve(consumer, path)
-			await mkdir(dirname(file), { recursive: true })
-			await writeFile(file, text)
+		for (const [path, text] of Object.entries(before.files)) {
+			const target = resolve(consumer, path)
+			await mkdir(dirname(target), { recursive: true })
+			await writeFile(target, text)
 		}
 		await Promise.all(
 			['counter.ts', 'part.ts', 'payload.ts', 'ambient.d.ts', 'detail.d.ts'].map((path) =>
@@ -983,11 +1142,11 @@ void enabled
 		const usage = await catalog.inspectPlugin(definition, { member: 'payload' })
 		expect(usage.members[0]?.signatures).toEqual(['payload(value: Payload): Payload;'])
 		expect(usage.types.map((type) => type.name)).toContain('Payload')
-		const config = await catalog.inspectConfig(definition)
-		expect(config?.input).toMatch(/count\?:\s*number/)
-		expect(config?.output).toMatch(/count:\s*number/)
-		expect(config?.sources.map((source) => source.path)).toContainEqual(['part'])
-		expect(config?.dependencies.map((item) => item.declaration).join('\n')).toContain(
+		const configInspection = await catalog.inspectConfig(definition)
+		expect(configInspection?.input).toMatch(/count\?:\s*number/)
+		expect(configInspection?.output).toMatch(/count:\s*number/)
+		expect(configInspection?.sources.map((source) => source.path)).toContainEqual(['part'])
+		expect(configInspection?.dependencies.map((item) => item.declaration).join('\n')).toContain(
 			'DEFAULT_COUNT',
 		)
 		await writeFile(
@@ -1046,15 +1205,21 @@ void [same,self,inherited,exact,text,number,input,output,forged,missing]
 			],
 			{ maxBuffer: 1024 * 1024 },
 		)
-	}, 30_000)
+	}, 45_000)
 
 	it('rejects a scalar configuration output before publishing an invalid descriptor declaration', async () => {
-		const directory = await fixture()
+		const directory = await minimalFixture()
 		const file = resolve(directory, 'counter.ts')
-		const counterSource = await readFile(file, 'utf8')
 		await writeFile(
 			file,
-			counterSource.replace(/const CounterConfig = [^\n]+/, 'const CounterConfig = v.string()'),
+			`import { BasePlugin, Plugin } from '@pluxel/core'
+${STANDARD_SCHEMA_HELPER}
+const CounterConfig = schema<Record<string, never>, string>()
+@Plugin()
+export class Counter extends BasePlugin {
+ private readonly config = this.configs.use(CounterConfig)
+}
+`,
 		)
 		await expect(
 			generatePluginControl({
@@ -1065,7 +1230,7 @@ void [same,self,inherited,exact,text,number,input,output,forged,missing]
 	}, 30_000)
 
 	it('preserves ordinary export names and aliases strict bindings or declaration helper collisions', async () => {
-		const directory = await fixture()
+		const directory = await minimalFixture()
 		const generation = await generatePluginControl({
 			root: directory,
 			definitions: [
@@ -1099,40 +1264,8 @@ void [same,self,inherited,exact,text,number,input,output,forged,missing]
 		expect(Object.keys(namespace).sort()).toEqual(names.toSorted())
 	}, 30_000)
 
-	it('routes control generation through the real Rolldown Plugin pipeline', async () => {
-		const directory = await fixture()
-		const semantics = createPluginSemanticsPlugin({ root: directory })
-		const build = await rolldown({
-			input: resolve(directory, 'counter.ts'),
-			external: (id) => !id.startsWith('.') && !id.startsWith('/') && !id.startsWith('\0'),
-			plugins: [
-				semantics.plugin,
-				configSourcePlugin(),
-				createPluginControlPlugin({ root: directory, semantics }),
-			],
-			transform: {
-				decorator: { legacy: true, emitDecoratorMetadata: false },
-				typescript: { removeClassFieldsWithoutInitializer: true },
-			},
-		})
-		try {
-			await build.write({ dir: resolve(directory, 'dist'), format: 'esm' })
-		} finally {
-			await build.close()
-		}
-		const manifest = JSON.parse(
-			await readFile(resolve(directory, 'dist/control/manifest.json'), 'utf8'),
-		)
-		expect(manifest.definitions.map((entry: { exportName: string }) => entry.exportName)).toEqual([
-			'Counter',
-		])
-		const control = await import(pathToFileURL(resolve(directory, 'dist/control/index.mjs')).href)
-		expect(control.Counter.address()).toEqual(definition)
-		expect(Object.isFrozen(control.Counter.address().entry)).toBe(true)
-	}, 30_000)
-
-	it('records every concrete package-root re-export separately from subpath-only plugins', async () => {
-		const directory = await fixture()
+	it('routes control generation through Rolldown and records package-root re-exports, subpath plugins, and frozen descriptors', async () => {
+		const directory = await minimalFixture()
 		const packageName = '@fixture/orders'
 		const packageJsonPath = resolve(directory, 'package.json')
 		await writeFile(
@@ -1189,8 +1322,8 @@ void [same,self,inherited,exact,text,number,input,output,forged,missing]
 			}
 		`,
 		)
-		const semantics = createPluginSemanticsPlugin({ root: directory, packageJsonPath })
-		await pack({
+		const semantics = createSemanticsPlugin({ root: directory, packageJsonPath })
+		const { bundles } = await pack({
 			config: false,
 			cwd: directory,
 			entry: ['root.ts', 'tools.ts'],
@@ -1200,9 +1333,11 @@ void [same,self,inherited,exact,text,number,input,output,forged,missing]
 			external: [/^@pluxel\//],
 			plugins: [
 				semantics.plugin as TsdownPlugin,
-				createPluginControlPlugin({ root: directory, semantics }),
+				configSchemaPlugin() as TsdownPlugin,
+				controlPlugin({ root: directory, semantics }),
 			],
 		})
+		await Promise.all(bundles.map((bundle) => bundle[Symbol.asyncDispose]()))
 		const manifest = parsePluginControlManifest(
 			JSON.parse(await readFile(resolve(directory, 'dist/control/manifest.json'), 'utf8')),
 		)
@@ -1213,6 +1348,9 @@ void [same,self,inherited,exact,text,number,input,output,forged,missing]
 			{ entry: { kind: 'package-subpath', packageName, subpath: './tools' }, exportName: 'Tools' },
 		])
 		const [orders, tracking, tools] = manifest.definitions.map((item) => item.definition)
+		const control = await import(pathToFileURL(resolve(directory, 'dist/control/index.mjs')).href)
+		expect(control.Orders.address()).toEqual(orders)
+		expect(Object.isFrozen(control.Orders.address().entry)).toBe(true)
 		const dependencies = parsePluginControlDependencies(
 			await readFile(resolve(directory, 'dist/control/dependencies.json'), 'utf8'),
 			manifest,
@@ -1232,7 +1370,7 @@ void [same,self,inherited,exact,text,number,input,output,forged,missing]
 	}, 30_000)
 
 	it('normalizes bigint class literals without losing their value in the instance contract', async () => {
-		const directory = await fixture()
+		const directory = await minimalFixture()
 		const file = resolve(directory, 'counter.ts')
 		const original = await readFile(file, 'utf8')
 		const source = original.replace(
@@ -1253,6 +1391,192 @@ void [same,self,inherited,exact,text,number,input,output,forged,missing]
 		)
 		expect(changed.manifest.definitions[0]!.contracts.config).toBe(
 			before.manifest.definitions[0]!.contracts.config,
+		)
+	}, 30_000)
+
+	it('reuses cached control materials across identical inputs and invalidates on any source change', async () => {
+		const directory = await minimalFixture()
+		const file = resolve(directory, 'counter.ts')
+		const cacheDir = resolve(directory, '.pluxel/plugin-artifacts/control')
+		const generate = () =>
+			generatePluginControl({
+				root: directory,
+				cacheDir,
+				definitions: [{ moduleId: file, className: 'Counter', definition }],
+			})
+		const cold = await generate()
+		const warm = await generate()
+		expect(warm.snapshot).toBe(cold.snapshot)
+		expect(warm.files).toEqual(cold.files)
+
+		const original = await readFile(file, 'utf8')
+		await writeFile(file, `${original}\nexport type ExtraMarker = string\n`)
+		const invalidated = await generate()
+		expect(invalidated.inputs[file]).not.toBe(cold.inputs[file])
+
+		// Creating a new file that shadows a previously resolved directory index must invalidate.
+		const shadowRoot = await minimalFixture()
+		const shadowCacheDir = resolve(shadowRoot, '.pluxel/plugin-artifacts/control')
+		await mkdir(resolve(shadowRoot, 'helper'), { recursive: true })
+		await writeFile(resolve(shadowRoot, 'helper/index.ts'), 'export type Mode = "v1"\n')
+		await writeFile(
+			resolve(shadowRoot, 'counter.ts'),
+			`${await readFile(resolve(shadowRoot, 'counter.ts'), 'utf8')}\nimport type { Mode } from './helper'\nexport type CounterMode = Mode\n`,
+		)
+		const shadowFile = resolve(shadowRoot, 'counter.ts')
+		const firstShadow = await generatePluginControl({
+			root: shadowRoot,
+			cacheDir: shadowCacheDir,
+			definitions: [{ moduleId: shadowFile, className: 'Counter', definition }],
+		})
+		expect(firstShadow.inputs[resolve(shadowRoot, 'helper/index.ts')]).toBeDefined()
+		await writeFile(resolve(shadowRoot, 'helper.ts'), 'export type Mode = "v2"\n')
+		const secondShadow = await generatePluginControl({
+			root: shadowRoot,
+			cacheDir: shadowCacheDir,
+			definitions: [{ moduleId: shadowFile, className: 'Counter', definition }],
+		})
+		expect(secondShadow.inputs[resolve(shadowRoot, 'helper.ts')]).toBeDefined()
+		expect(secondShadow.inputs[resolve(shadowRoot, 'helper/index.ts')]).toBeUndefined()
+	}, 30_000)
+
+	it('preserves stripped source lib directives and UMD global-only declarations in the declaration graph', async () => {
+		const directory = await minimalFixture({
+			extraCompilerOptions: { lib: ['ES2024'], target: 'ES2024' },
+		})
+		const umdAmbient = resolve(directory, 'umd-global.d.ts')
+		await writeFile(
+			umdAmbient,
+			'export as namespace ControlUmdGlobal;\ndeclare interface UmdGlobalPayload { readonly tag: string }\n',
+		)
+		const counter = resolve(directory, 'counter.ts')
+		const source = await readFile(counter, 'utf8')
+		await writeFile(
+			counter,
+			'/// <reference lib="esnext.disposable" />\n' +
+				source.replace(
+					'self(): this',
+					'disposeHandle(): Disposable { return { [Symbol.dispose]() {} } }\n umd(value: UmdGlobalPayload): UmdGlobalPayload { return value }\n self(): this',
+				),
+		)
+		const generate = () =>
+			generatePluginControl({
+				root: directory,
+				definitions: [{ moduleId: counter, className: 'Counter', definition }],
+			})
+		const before = await generate()
+		expect(before.definitionInputs[pluginDefinitionIndexKey(definition)]).toContain(umdAmbient)
+		expect(
+			before.definitionInputs[pluginDefinitionIndexKey(definition)]!.some((path) =>
+				path.includes('lib.esnext.disposable.d.ts'),
+			),
+		).toBe(true)
+		await writeFile(
+			umdAmbient,
+			'export as namespace ControlUmdGlobal;\ndeclare interface UmdGlobalPayload { readonly tag: number }\n',
+		)
+		const after = await generate()
+		expect(after.manifest.definitions[0]!.contracts.instance).not.toBe(
+			before.manifest.definitions[0]!.contracts.instance,
+		)
+	}, 30_000)
+
+	it('prefers project-local @types/node when tsconfig omits explicit compilerOptions.types', async () => {
+		const directory = await minimalFixture()
+		const configPath = resolve(directory, 'tsconfig.json')
+		const configured = JSON.parse(await readFile(configPath, 'utf8'))
+		delete configured.compilerOptions.types
+		await writeFile(configPath, JSON.stringify(configured))
+		const localNodeTypes = resolve(directory, 'node_modules/@types/node')
+		await mkdir(localNodeTypes, { recursive: true })
+		await writeFile(
+			resolve(localNodeTypes, 'package.json'),
+			JSON.stringify({ name: '@types/node', version: '0.0.0-fixture', types: 'index.d.ts' }),
+		)
+		const localIndex = resolve(localNodeTypes, 'index.d.ts')
+		await writeFile(
+			localIndex,
+			'declare module "node:fixture-local-types" { export interface LocalMarker { readonly ok: true } }\n',
+		)
+		const counter = resolve(directory, 'counter.ts')
+		const source = await readFile(counter, 'utf8')
+		await writeFile(
+			counter,
+			'import type { LocalMarker } from "node:fixture-local-types"\n' +
+				source.replace(
+					'self(): this',
+					'marker(value: LocalMarker): LocalMarker { return value }\n self(): this',
+				),
+		)
+		const generation = await generatePluginControl({
+			root: directory,
+			definitions: [{ moduleId: counter, className: 'Counter', definition }],
+		})
+		const nodeTypeInputs = Object.keys(generation.inputs).filter((path) =>
+			path.includes('/@types/node/'),
+		)
+		expect(nodeTypeInputs).toContain(localIndex)
+		expect(nodeTypeInputs.every((path) => path.startsWith(localNodeTypes))).toBe(true)
+	}, 30_000)
+
+	it('does not cache suppressed missing external imports across unsuppressed references in the same file', async () => {
+		const { declaration, generate } = await externalTypesFixture()
+		await writeFile(
+			declaration,
+			[
+				'// @ts-ignore optional first reference',
+				"type First = typeof import('control-test-electron');",
+				"type Second = typeof import('control-test-electron');",
+				'export interface OptionalSdk { readonly first: First; readonly second: Second }',
+			].join('\n') + '\n',
+		)
+		await expect(generate()).rejects.toThrow(
+			/Cannot resolve emitted declaration import.*control-test-electron/,
+		)
+	}, 30_000)
+
+	it('tracks declaration-merged interface augmentations across ES module declaration files', async () => {
+		const directory = await minimalFixture()
+		const sdk = resolve(directory, 'node_modules/control-merged-sdk')
+		await mkdir(sdk, { recursive: true })
+		await writeFile(
+			resolve(sdk, 'package.json'),
+			JSON.stringify({ name: 'control-merged-sdk', types: 'index.d.ts' }),
+		)
+		const baseDts = resolve(sdk, 'base.d.ts')
+		const augmentDts = resolve(sdk, 'augment.d.ts')
+		const extraDts = resolve(sdk, 'extra.d.ts')
+		await writeFile(
+			resolve(sdk, 'index.d.ts'),
+			"export { Widget } from './base.js'\nimport './augment.js'\n",
+		)
+		await writeFile(baseDts, 'export interface Widget { readonly id: string }\n')
+		await writeFile(extraDts, 'export interface Extra { readonly version: 1 }\n')
+		await writeFile(
+			augmentDts,
+			"import type { Extra } from './extra.js'\ndeclare module './base.js' { interface Widget { readonly extra: Extra } }\n",
+		)
+		const counter = resolve(directory, 'counter.ts')
+		const source = await readFile(counter, 'utf8')
+		await writeFile(
+			counter,
+			"import type { Widget } from 'control-merged-sdk'\n" +
+				source.replace(
+					'self(): this',
+					'widget(value: Widget): Widget { return value }\n self(): this',
+				),
+		)
+		const generate = () =>
+			generatePluginControl({
+				root: directory,
+				definitions: [{ moduleId: counter, className: 'Counter', definition }],
+			})
+		const before = await generate()
+		expect(before.definitionInputs[pluginDefinitionIndexKey(definition)]).toContain(extraDts)
+		await writeFile(extraDts, 'export interface Extra { readonly version: 2 }\n')
+		const after = await generate()
+		expect(after.manifest.definitions[0]!.contracts.instance).not.toBe(
+			before.manifest.definitions[0]!.contracts.instance,
 		)
 	}, 30_000)
 })

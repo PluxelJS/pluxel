@@ -25,8 +25,8 @@ export function createPackageReview(raw: string | undefined): PackageReview {
 	const { requireLicense, maxArchiveBytes } = reviewPolicy(raw)
 	return (facts) => {
 		if (requireLicense && !facts.license?.trim())
-			throw new MarketError('review-license-required', 'A license declaration is required', 422)
+			throw new MarketError('review_license_required', 'A license declaration is required', 422)
 		if (maxArchiveBytes !== undefined && facts.archiveBytes > maxArchiveBytes)
-			throw new MarketError('review-archive-size', 'The archive exceeds the review size limit', 422)
+			throw new MarketError('review_archive_size', 'The archive exceeds the review size limit', 422)
 	}
 }

@@ -162,7 +162,7 @@ Management 分类按 definition family，新 fork 继承，variants 不拆组。
 | Workbench workspace   | [原生 Worksplit snapshot](FRONTEND.md#原生工作区与文档路由) | 当前版本 Plugin route/target |
 | Pg registry           | node reference                                              | exact reference              |
 | Vault                 | 完整 canonical SHA-256                                      | exact node bytes             |
-| TinyBase snapshot     | pluxel.tinybase / formatVersion 1                           | exact node envelope          |
+| 托管状态snapshot      | pluxel.state / formatVersion 1                              | exact node envelope          |
 | 出站 HTTP 策略        | Host 文档 v1                                                | 宿主默认与完整节点地址       |
 | Cache/Rates namespace | v3 canonical-byte namespace                                 | exact node bytes             |
 
@@ -180,8 +180,8 @@ physical namespace 使用完整 SHA-256。route/reference/CLI/JSON/persistence �
 
 - Core `plugins/runtime/identity.ts`：address/slot/codec；`internal/plugin-address-evidence.ts`、runtime definition：调用证据。
 - Core `logger/categories.ts`、`plugins/runtime/plugin-label.ts`：日志和展示。
-- Rolldown `rolldown/plugins/pluginSemanticsPlugin.ts`：canonicalization。
-- Services `management/api/features/plugins/catalog-projection.ts`：catalog。
+- Rolldown 的 [`compiler/semantics.ts`](../packages/rolldown/src/compiler/semantics.ts) 确定 canonical addresses。
+- Services `management/api/usecases/plugins.ts`：catalog。
 - Workbench `shell/src/workbench/paths.ts`、`app/workbench/session.tsx`：route/target；[Frontend](FRONTEND.md#原生工作区与文档路由)。
 
 回归覆盖 package/source、default/fork、codec round-trip/非法编码、realpath containment、definition-wide HMR、config fork 隔离、family 分类、structured logger owner、HTTP route 和当前格式 reader。变更使用点继续复用本 codec。

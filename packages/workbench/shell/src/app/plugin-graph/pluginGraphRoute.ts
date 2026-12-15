@@ -3,29 +3,32 @@ import {
 	formatPluginNodeRoute,
 	parsePluginDefinitionReference,
 	parsePluginNodeRoute,
-	type PluginDefinitionAddress,
 	type PluginNodeAddress,
 } from '@pluxel/core'
+import type { PluginDependencyGraphEdge } from '@pluxel/services/management/client'
 
 export const PLUGIN_GRAPH_ROUTE = '/plugin-graph'
 
+export type PluginGraphEdgeIdentity = Pick<
+	PluginDependencyGraphEdge,
+	'consumer' | 'requirement' | 'mode'
+>
+
 export type PluginGraphFocus =
 	| Readonly<{ kind: 'node'; address: PluginNodeAddress }>
-	| Readonly<{
-			kind: 'edge'
-			consumer: PluginNodeAddress
-			requirement: PluginDefinitionAddress
-	  }>
+	| (Readonly<{ kind: 'edge' }> & PluginGraphEdgeIdentity)
 
 export function buildPluginGraphNodeHref(address: PluginNodeAddress): string {
 	return `${PLUGIN_GRAPH_ROUTE}/node/${formatPluginNodeRoute(address)}`
 }
 
-export function buildPluginGraphEdgeHref(
-	consumer: PluginNodeAddress,
-	requirement: PluginDefinitionAddress,
-): string {
-	return `${PLUGIN_GRAPH_ROUTE}/edge/${formatPluginNodeRoute(consumer)}/requires/${encodeURIComponent(formatPluginDefinitionReference(requirement))}`
+export function buildPluginGraphEdgeHref({
+	consumer,
+	requirement,
+	mode,
+}: PluginGraphEdgeIdentity): string {
+	const relation = mode === 'required' ? 'requires' : 'optional'
+	return `${PLUGIN_GRAPH_ROUTE}/edge/${formatPluginNodeRoute(consumer)}/${relation}/${encodeURIComponent(formatPluginDefinitionReference(requirement))}`
 }
 
 export function parsePluginGraphFocus(pathname: string): PluginGraphFocus | null {
@@ -52,7 +55,9 @@ export function parsePluginGraphFocus(pathname: string): PluginGraphFocus | null
 				? Object.freeze({ kind: 'node', address: parsedNode.nodeAddress })
 				: null
 		}
-		if (segments[offset] !== 'requires' || offset + 2 !== segments.length) return null
+		const relation = segments[offset]
+		if ((relation !== 'requires' && relation !== 'optional') || offset + 2 !== segments.length)
+			return null
 		const rawRequirement = segments[offset + 1] ?? ''
 		const requirement = parsePluginDefinitionReference(decodeURIComponent(rawRequirement))
 		if (encodeURIComponent(formatPluginDefinitionReference(requirement)) !== rawRequirement) {
@@ -62,6 +67,7 @@ export function parsePluginGraphFocus(pathname: string): PluginGraphFocus | null
 			kind: 'edge',
 			consumer: parsedNode.nodeAddress,
 			requirement,
+			mode: relation === 'requires' ? 'required' : 'optional',
 		})
 	} catch {
 		return null

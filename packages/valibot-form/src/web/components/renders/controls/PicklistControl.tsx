@@ -1,7 +1,8 @@
 import { Autocomplete, MultiSelect, Radio, Select, Stack, TagsInput, Text } from '@mantine/core'
-import { useMemo } from 'react'
+import { useMemo, type ReactElement } from 'react'
 import type { PicklistFieldNode } from '../../../../core/fields'
 import { SegmentedButtons } from '../../SegmentedButtons'
+import { useFormTexts } from '../../internal/formTexts'
 
 interface PicklistControlProps {
 	node: PicklistFieldNode
@@ -99,7 +100,8 @@ export function PicklistControl({
 	'aria-invalid': ariaInvalid,
 	'aria-describedby': ariaDescribedBy,
 	error,
-}: PicklistControlProps) {
+}: PicklistControlProps): ReactElement {
+	const texts = useFormTexts()
 	const accessibilityProps = {
 		id: inputId,
 		'aria-invalid': ariaInvalid,
@@ -144,7 +146,7 @@ export function PicklistControl({
 		)
 	}
 
-	const nothingFound = node.emptyLabel ?? (searchable ? '无匹配项' : undefined)
+	const nothingFound = node.emptyLabel ?? (searchable ? texts.picklist.nothingFound : undefined)
 
 	if (multiple) {
 		const limit = maxValues === undefined ? node.max : Math.min(maxValues, node.max ?? Infinity)

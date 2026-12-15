@@ -1,6 +1,7 @@
-import { useEffect, useId, useMemo, useRef } from 'react'
+import { useEffect, useId, useMemo, useRef, type ReactElement } from 'react'
 import type { FieldNode } from '../../../../core/fields'
 import { useValueRenderer } from '../../internal/fieldRendererContext'
+import { useFormTexts } from '../../internal/formTexts'
 
 /** An unconfirmed collection value has no registered form path. */
 export function PendingScalar({
@@ -15,8 +16,9 @@ export function PendingScalar({
 	onChange: (value: unknown) => void
 	onConfirm: () => void
 	focusKey?: number
-}) {
+}): ReactElement {
 	const renderValue = useValueRenderer()
+	const texts = useFormTexts()
 	const id = useId()
 	const root = useRef<HTMLDivElement>(null)
 	const confirm = useRef(onConfirm)
@@ -54,7 +56,7 @@ export function PendingScalar({
 		[canConfirmWithEnter, id, node, onChange, renderValue, value],
 	)
 	return (
-		<div ref={root} role="group" aria-label="新增项">
+		<div ref={root} role="group" aria-label={texts.array.pendingItemAria}>
 			{control}
 		</div>
 	)

@@ -4,8 +4,8 @@ import { join } from 'node:path'
 import { createHost } from '@pluxel/host'
 import { elysia, createElysiaHandler } from '@pluxel/services/elysia'
 import { workbenchService } from '../src/service'
-import { workbenchHttp } from '../src/http'
-import { workbenchSourceShell } from '../src/dev'
+import { workbenchShellHttp } from '@pluxel/workbench/shell'
+import { workbenchSourceShell } from '@pluxel/workbench/vite'
 import { describe, expect, it, vi } from 'vitest'
 import { build, createServer } from 'vite'
 import { fileURLToPath } from 'node:url'
@@ -112,7 +112,10 @@ describe('Workbench UI HTML rendering', () => {
 			services: [
 				elysia(),
 				workbenchService(),
-				workbenchHttp({ uiBasePath: '/admin', publicDir: fixture.getPath('missing-built-ui') }),
+				workbenchShellHttp({
+					uiBasePath: '/admin',
+					publicDir: fixture.getPath('missing-built-ui'),
+				}),
 			],
 		})
 		try {
@@ -177,7 +180,7 @@ describe('Workbench UI HTML rendering', () => {
 
 describe('packaged shell HTTP boundary', () => {
 	it('reads rebuilt assets for each navigation and rejects an invalid replacement', async () => {
-		const { createWorkbenchShellHandler } = await import('../src/shell')
+		const { createWorkbenchShellHandler } = await import('@pluxel/workbench/shell')
 		await using fixture = await createDiskFixture({
 			'.vite/manifest.json': JSON.stringify({
 				'shell/src/client.tsx': { isEntry: true, file: 'assets/client-before.js' },
@@ -210,7 +213,7 @@ describe('packaged shell HTTP boundary', () => {
 	})
 
 	it('serves navigation and immutable assets while allowing business/API fallthrough', async () => {
-		const { createWorkbenchShellHandler } = await import('../src/shell')
+		const { createWorkbenchShellHandler } = await import('@pluxel/workbench/shell')
 		const publicDir = await mkdtemp(join(tmpdir(), 'workbench-shell-'))
 		try {
 			await mkdir(join(publicDir, '.vite'))
@@ -369,7 +372,7 @@ describe('packaged Shell manifest contract', () => {
 				JSON.stringify({ [entry]: { isEntry: true, file: 'assets/client.js' } }),
 			)
 			await symlink('loop', join(publicDir, 'assets/loop'))
-			const { createWorkbenchShellHandler } = await import('../src/shell')
+			const { createWorkbenchShellHandler } = await import('@pluxel/workbench/shell')
 			const shell = await createWorkbenchShellHandler({ publicDir })
 			const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
 			try {

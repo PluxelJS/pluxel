@@ -1,5 +1,6 @@
 import type { FieldNode } from './fields'
-import type { ArrayMeta, MetaType, MetaValueMap } from './meta'
+import { resolveLocalizedText } from './localizedText'
+import type { ArrayMeta, FormMetaType, FormMetaValueMap } from './meta'
 
 export type FieldData =
 	| null
@@ -161,7 +162,7 @@ const formOptions = {
 	disabled: boolean,
 	readOnly: boolean,
 	hidden: boolean,
-} satisfies Partial<Record<keyof MetaValueMap['form'], Check>>
+} satisfies Partial<Record<keyof FormMetaValueMap['form'], Check>>
 const formMeta = shape(
 	{
 		...formOptions,
@@ -279,30 +280,286 @@ const metadata = {
 		compact: boolean,
 		discriminator: string,
 	},
-} satisfies { [K in MetaType]: Record<keyof MetaValueMap[K], Check> }
+} satisfies { [K in FormMetaType]: Record<keyof FormMetaValueMap[K], Check> }
 
-export function readFieldMetadata<K extends Exclude<MetaType, 'array'>>(
-	type: K,
-	input: MetaValueMap[K] | undefined,
+export type ResolvedMetaValueMap = {
+	form: {
+		title?: string
+		description?: string
+		help?: string
+		hint?: string
+		badge?: string | { label: string; color?: string }
+		section?:
+			| string
+			| {
+					id?: string
+					title?: string
+					description?: string
+					order?: number
+					columns?: number
+			  }
+		layout?: FormMetaValueMap['form']['layout']
+		hideLabel?: boolean
+		hideRequired?: boolean
+		disabled?: boolean
+		readOnly?: boolean
+		hidden?: boolean
+	}
+	string: {
+		control?: FormMetaValueMap['string']['control']
+		placeholder?: string
+		rows?: number
+	}
+	number: {
+		placeholder?: string
+		step?: number
+		format?: FormMetaValueMap['number']['format']
+	}
+	picklist: {
+		entries?: readonly {
+			value: string | number
+			label?: string
+			description?: string
+			group?: string
+			disabled?: boolean
+			accentColor?: string
+		}[]
+		labels?: Partial<Record<string | number, string>>
+		disabled?: readonly (string | number)[]
+		placeholder?: string
+		searchable?: boolean
+		clearable?: boolean
+		max?: number
+		create?: boolean
+		control?: FormMetaValueMap['picklist']['control']
+		emptyLabel?: string
+	}
+	array: {
+		layout?: FormMetaValueMap['array']['layout']
+		columns?: number
+		disableAutoGrid?: boolean
+		addable?: boolean
+		removable?: boolean
+		reorderable?: boolean
+		itemLabel?: string
+		addLabel?: string
+		emptyHint?: string
+		defaultItem?: FieldData
+	}
+	record: {
+		layout?: FormMetaValueMap['record']['layout']
+		addable?: boolean
+		removable?: boolean
+		reorderable?: boolean
+		editableKey?: boolean
+		key?: { label?: string; placeholder?: string; width?: number | string }
+		value?: { label?: string; placeholder?: string; width?: number | string }
+		addLabel?: string
+		emptyHint?: string
+	}
+	object: FormMetaValueMap['object']
+	union: {
+		control?: FormMetaValueMap['union']['control']
+		labels?: Record<string, string>
+		descriptions?: Record<string, string>
+		placeholder?: string
+		searchable?: boolean
+		expose?: FormMetaValueMap['union']['expose']
+		preserve?: boolean
+		compact?: boolean
+		discriminator?: string
+	}
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+	if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+	const proto = Object.getPrototypeOf(value)
+	return proto === Object.prototype || proto === null
+}
+
+function resolveTextSlot(value: unknown, locale: string | undefined, path: string): unknown {
+	if (value === undefined) return undefined
+	return resolveLocalizedText(value, locale, path)
+}
+
+function resolveTextRecord(value: unknown, locale: string | undefined, path: string): unknown {
+	if (!isPlainObject(value)) return value
+	const out: Record<string, unknown> = {}
+	for (const [k, v] of Object.entries(value)) {
+		if (v !== undefined) out[k] = resolveLocalizedText(v, locale, propertyPath(path, k))
+	}
+	return out
+}
+
+function resolveRecordColumn(value: unknown, locale: string | undefined, path: string): unknown {
+	if (!isPlainObject(value)) return value
+	return {
+		...value,
+		...(value.label !== undefined
+			? { label: resolveTextSlot(value.label, locale, `${path}.label`) }
+			: {}),
+		...(value.placeholder !== undefined
+			? { placeholder: resolveTextSlot(value.placeholder, locale, `${path}.placeholder`) }
+			: {}),
+	}
+}
+
+function resolveLocalizedMetadata(
+	type: FormMetaType,
+	input: unknown,
 	path: string,
-): MetaValueMap[K] {
+	locale?: string,
+): unknown {
+	if (!isPlainObject(input)) return input
+	switch (type) {
+		case 'form': {
+			const out: Record<string, unknown> = { ...input }
+			for (const key of ['title', 'description', 'help', 'hint'] as const) {
+				if (out[key] !== undefined) out[key] = resolveTextSlot(out[key], locale, `${path}.${key}`)
+			}
+			if (out.badge !== undefined) {
+				if (isPlainObject(out.badge) && 'label' in out.badge) {
+					out.badge = {
+						...out.badge,
+						label: resolveTextSlot(out.badge.label, locale, `${path}.badge.label`),
+					}
+				} else {
+					out.badge = resolveTextSlot(out.badge, locale, `${path}.badge`)
+				}
+			}
+			if (out.section !== undefined) {
+				if (
+					isPlainObject(out.section) &&
+					('id' in out.section ||
+						'title' in out.section ||
+						'description' in out.section ||
+						'order' in out.section ||
+						'columns' in out.section)
+				) {
+					out.section = {
+						...out.section,
+						...(out.section.title !== undefined
+							? { title: resolveTextSlot(out.section.title, locale, `${path}.section.title`) }
+							: {}),
+						...(out.section.description !== undefined
+							? {
+									description: resolveTextSlot(
+										out.section.description,
+										locale,
+										`${path}.section.description`,
+									),
+								}
+							: {}),
+					}
+				} else {
+					out.section = resolveTextSlot(out.section, locale, `${path}.section`)
+				}
+			}
+			return out
+		}
+		case 'string':
+		case 'number':
+			return {
+				...input,
+				...(input.placeholder !== undefined
+					? { placeholder: resolveTextSlot(input.placeholder, locale, `${path}.placeholder`) }
+					: {}),
+			}
+		case 'picklist': {
+			const out: Record<string, unknown> = { ...input }
+			if (out.placeholder !== undefined)
+				out.placeholder = resolveTextSlot(out.placeholder, locale, `${path}.placeholder`)
+			if (out.emptyLabel !== undefined)
+				out.emptyLabel = resolveTextSlot(out.emptyLabel, locale, `${path}.emptyLabel`)
+			if (out.labels !== undefined)
+				out.labels = resolveTextRecord(out.labels, locale, `${path}.labels`)
+			if (Array.isArray(out.entries)) {
+				out.entries = out.entries.map((entry, idx) =>
+					isPlainObject(entry)
+						? {
+								...entry,
+								...(entry.label !== undefined
+									? { label: resolveTextSlot(entry.label, locale, `${path}.entries[${idx}].label`) }
+									: {}),
+								...(entry.description !== undefined
+									? {
+											description: resolveTextSlot(
+												entry.description,
+												locale,
+												`${path}.entries[${idx}].description`,
+											),
+										}
+									: {}),
+								...(entry.group !== undefined
+									? { group: resolveTextSlot(entry.group, locale, `${path}.entries[${idx}].group`) }
+									: {}),
+							}
+						: entry,
+				)
+			}
+			return out
+		}
+		case 'array': {
+			const out: Record<string, unknown> = { ...input }
+			for (const key of ['itemLabel', 'addLabel', 'emptyHint'] as const) {
+				if (out[key] !== undefined) out[key] = resolveTextSlot(out[key], locale, `${path}.${key}`)
+			}
+			return out
+		}
+		case 'record': {
+			const out: Record<string, unknown> = { ...input }
+			for (const key of ['addLabel', 'emptyHint'] as const) {
+				if (out[key] !== undefined) out[key] = resolveTextSlot(out[key], locale, `${path}.${key}`)
+			}
+			if (out.key !== undefined) out.key = resolveRecordColumn(out.key, locale, `${path}.key`)
+			if (out.value !== undefined)
+				out.value = resolveRecordColumn(out.value, locale, `${path}.value`)
+			return out
+		}
+		case 'union': {
+			const out: Record<string, unknown> = { ...input }
+			if (out.placeholder !== undefined)
+				out.placeholder = resolveTextSlot(out.placeholder, locale, `${path}.placeholder`)
+			if (out.labels !== undefined)
+				out.labels = resolveTextRecord(out.labels, locale, `${path}.labels`)
+			if (out.descriptions !== undefined)
+				out.descriptions = resolveTextRecord(out.descriptions, locale, `${path}.descriptions`)
+			return out
+		}
+		default:
+			return input
+	}
+}
+
+export function readFieldMetadata<K extends Exclude<FormMetaType, 'array'>>(
+	type: K,
+	input: FormMetaValueMap[K] | undefined,
+	path: string,
+	locale?: string,
+): ResolvedMetaValueMap[K] {
 	const label = `${path || 'field'}.${type}Meta`
-	const data = copyData(input === undefined ? {} : input, label, true)
+	const resolved = input === undefined ? {} : resolveLocalizedMetadata(type, input, label, locale)
+	const data = copyData(resolved, label, true)
 	options(data, label, metadata[type])
-	return data as MetaValueMap[K]
+	return data as ResolvedMetaValueMap[K]
 }
 
 export function readArrayMetadata(
 	input: ArrayMeta | undefined,
 	path: string,
-): { options: Omit<ArrayMeta, 'defaultItem'> & { defaultItem?: FieldData }; reason?: string } {
+	locale?: string,
+): {
+	options: Omit<ResolvedMetaValueMap['array'], 'defaultItem'> & { defaultItem?: FieldData }
+	reason?: string
+} {
 	const label = `${path || 'field'}.arrayMeta`
 	if (input === undefined) return { options: {} }
 	const result = Object.fromEntries(dataEntries(record(input, label), label, false))
 	const { defaultItem, ...rawOptions } = result
-	const data = copyData(rawOptions, label, true)
+	const resolvedOptions = resolveLocalizedMetadata('array', rawOptions, label, locale)
+	const data = copyData(resolvedOptions, label, true)
 	options(data, label, arrayOptions)
-	const parsed = data as Omit<ArrayMeta, 'defaultItem'>
+	const parsed = data as Omit<ResolvedMetaValueMap['array'], 'defaultItem'>
 	if (defaultItem === undefined) return { options: parsed }
 	try {
 		return { options: { ...parsed, defaultItem: copyData(defaultItem, `${label}.defaultItem`) } }
@@ -342,6 +599,10 @@ function readNode(input: unknown, path: string, depth: number): void {
 				format: string,
 			}
 			required = { ...baseRequired, control: metadata.string.control }
+			break
+		case 'secret':
+			optional = { minLength: number, maxLength: number, format: string }
+			required = { ...baseRequired, valueKind: oneOf('string', 'json', 'binary') }
 			break
 		case 'number':
 			optional = { ...metadata.number, literal: number, min: number, max: number, integer: boolean }

@@ -44,8 +44,8 @@ async function consoleRead(file, exportName = 'default', input) {
 		process.execPath,
 		[
 			resolve(repository, 'packages/cli/bin/pluxel.mjs'),
-			'dev',
-			'run',
+			'agent',
+			'run-script',
 			resolve(project, 'dev', file),
 			'--export',
 			exportName,
@@ -168,10 +168,11 @@ try {
 		async () => {
 			await page.goto(origin + basepath + studioEntry.placement.path)
 			await expect(page.getByRole('textbox', { name: 'Report title', exact: true })).toBeVisible()
-			await page
-				.locator('.flexlayout__tab_button[aria-selected=true]')
-				.getByRole('button', { name: '复制当前标签页', exact: true })
-				.click()
+			const tabs = page.locator('.flexlayout__tab_button')
+			const initial = await tabs.count()
+			await page.locator('.flexlayout__tab_button[aria-selected=true]').click({ button: 'right' })
+			await page.getByRole('menuitem', { name: '在新标签打开副本', exact: true }).click()
+			await expect(tabs).toHaveCount(initial + 1)
 			await page.locator('.plx-activity [aria-label="插件管理"]').click()
 			await page.getByRole('textbox', { name: '搜索插件', exact: true }).fill('Report')
 			const href = `${basepath}/plugins/${online.studioRoute}`
@@ -228,26 +229,23 @@ try {
 			assert.ok(await originalHandle.evaluate((node) => node.isConnected))
 			await detailTab.click()
 			await assertInputIdentity(originalHandle, pathInput(panel), draft)
-			for (const [controlName, toolName] of [['右侧面板', '当前插件信息']]) {
-				const control = page.getByRole('button', { name: controlName, exact: true })
-				const tool = page.locator(`section[aria-label="${toolName}"]`)
-				await expect(control).toHaveAttribute('aria-pressed', 'false')
-				await expect(tool).toBeHidden()
+			const control = page.getByRole('button', { name: '右侧面板', exact: true })
+			const inspector = page.locator('section[aria-label="当前插件信息"]')
+			await expect(control).toHaveAttribute('aria-pressed', 'false')
+			await expect(inspector).toBeHidden()
+			for (const visible of [true, false, true]) {
 				await control.click()
-				await expect(control).toHaveAttribute('aria-pressed', 'true')
-				await expect(tool).toBeVisible()
-				await control.click()
-				await expect(control).toHaveAttribute('aria-pressed', 'false')
-				await expect(tool).toBeHidden()
-				await assertInputIdentity(originalHandle, pathInput(panel), draft)
-				await control.click()
-				await expect(control).toHaveAttribute('aria-pressed', 'true')
-				await expect(tool).toBeVisible()
+				await expect(control).toHaveAttribute('aria-pressed', String(visible))
+				await expect(inspector).toBeVisible({ visible })
 				await assertInputIdentity(originalHandle, pathInput(panel), draft)
 			}
-			await page.getByRole('tab', { name: '最近日志', exact: true }).click()
-			await expect(page.locator('section[aria-label="插件最近日志面板"]')).toBeVisible()
-			await page.getByRole('tab', { name: '插件信息', exact: true }).click()
+			const bottom = page.getByRole('button', { name: '底部面板', exact: true })
+			const logFilter = page.getByPlaceholder('筛选控制台日志…', { exact: true })
+			await inspector.getByRole('button', { name: '底栏日志', exact: true }).click()
+			await expect(bottom).toHaveAttribute('aria-pressed', 'true')
+			await expect(logFilter).toBeVisible()
+			await bottom.click()
+			await expect(logFilter).toBeHidden()
 			await assertInputIdentity(originalHandle, pathInput(panel), draft)
 			await expect(page).toHaveURL(detailUrl)
 			await expect(detailTab.locator('[aria-label="未保存的更改"]')).toHaveCount(1)
@@ -312,7 +310,6 @@ try {
 				const control = page.getByRole('button', { name, exact: true })
 				if ((await control.getAttribute('aria-pressed')) === 'true') await control.click()
 			}
-			await copyPanel.getByRole('button', { name: '配置目录', exact: true }).click()
 			const firstScroll = await panel.locator('[data-config-scroll-root]').first().elementHandle()
 			const copyScroll = await copyPanel
 				.locator('[data-config-scroll-root]')
@@ -337,7 +334,11 @@ try {
 			})
 			const before = await firstScroll.evaluate(dimensions)
 			assert.equal(before.top, 15)
-			await copyPanel.getByRole('button', { name: '出站探测路径', exact: true }).click()
+			await copyPanel.getByRole('button', { name: '展开配置目录与搜索', exact: true }).click()
+			await page
+				.getByRole('navigation', { name: '展开完整目录与搜索', exact: true })
+				.getByRole('button', { name: '出站探测路径', exact: true })
+				.click()
 			await expect.poll(() => copyScroll.evaluate((node) => node.scrollTop)).toBeGreaterThan(0)
 			await page.waitForTimeout(650)
 			const after = await firstScroll.evaluate(dimensions)
@@ -359,8 +360,8 @@ try {
 		},
 	)
 	await check('batch close cancellation preserves both real dirty documents', async () => {
-		await page.getByRole('button', { name: '工作区', exact: true }).click()
-		await page.getByRole('menuitem', { name: '关闭所有文档（保留布局）', exact: true }).click()
+		await page.getByRole('button', { name: '设置', exact: true }).click()
+		await page.getByRole('button', { name: '关闭所有文档', exact: true }).click()
 		const all = page.getByRole('dialog').filter({ hasText: '将关闭全部文档' })
 		await all.getByRole('button', { name: '关闭所有文档', exact: true }).click()
 		const dirty = page.getByRole('dialog').filter({ hasText: '此文档有未保存的更改' })

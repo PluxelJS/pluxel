@@ -11,4 +11,4 @@ export type {
 	BoundContext,
 } from '@zenfs/core'
 export { writeFileAtomic } from './fs/atomic'
-export type { FsConfig, FsPromises, FsRequirement } from './fs/service'
+export type { ZenFsConfig, FsPromises, FsRequirement } from './fs/service'

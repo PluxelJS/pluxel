@@ -1,6 +1,15 @@
+import { enterOwnerInvocation } from '@pluxel/core/invocation'
 import { BasePlugin, Plugin, withCoreInternalTestHost } from '@pluxel/core/internal/test'
 import { createOwnerContext } from '../../src/context/context-factory'
-import { closeOwnerInvocations, enterOwnerInvocation } from '../../src/internal'
+import { closeOwnerInvocations, ownerInvocationLifetime } from '../../src/internal'
+import {
+	admitConsumerInvocation,
+	assertConsumerInvocationOpen,
+	assertOwnerInvocationOpen,
+	closeConsumerInvocations,
+	openOwnerInvocationSignal,
+	releaseConsumerInvocation,
+} from '../../src/internal/owner-invocations'
 import { describe, expect, it } from 'vitest'
 
 const ownerDrainOrder: string[] = []
@@ -56,6 +65,27 @@ describe('owner invocations', () => {
 		})
 	})
 
+	it('keeps outgoing calls open through owner cleanup and drains them independently', async () => {
+		await withCoreInternalTestHost(async (host) => {
+			const ctx = createOwnerContext(host.ctx, 'cleanup')
+			const withdrawn = new Error('owner withdrawn')
+			const disposed = new Error('cleanup finished')
+			expect(closeOwnerInvocations(ctx, withdrawn)).toBeUndefined()
+			expect(openOwnerInvocationSignal(ctx)).toBeUndefined()
+			expect(() => enterOwnerInvocation(ctx)).toThrow(withdrawn)
+
+			assertConsumerInvocationOpen(ctx)
+			const call = admitConsumerInvocation(ctx)
+			const draining = closeConsumerInvocations(ctx, disposed)
+			expect(draining).toBeInstanceOf(Promise)
+			expect(() => admitConsumerInvocation(ctx)).toThrow(disposed)
+			expect(() => assertOwnerInvocationOpen(ctx)).toThrow(withdrawn)
+			releaseConsumerInvocation(call)
+			await draining
+			expect(() => assertConsumerInvocationOpen(ctx)).toThrow(disposed)
+		})
+	})
+
 	it('combines call cancellation without closing the owner gate', async () => {
 		await withCoreInternalTestHost(async (host) => {
 			const owner = createOwnerContext(host.ctx, 'owner')
@@ -75,10 +105,26 @@ describe('owner invocations', () => {
 		await withCoreInternalTestHost(async (host) => {
 			const owner = createOwnerContext(host.ctx, 'idle-owner')
 			const lease = enterOwnerInvocation(owner)
+			const lifetime = ownerInvocationLifetime(owner)
+			expect(lifetime.closed).toBe(false)
+			expect(lifetime.signal).toBe(lease.signal)
 			lease.dispose()
 			const reason = new Error('idle owner stopped')
+			let closedDuringAbort = false
+			let admissionError: unknown
+			lifetime.signal.addEventListener('abort', () => {
+				closedDuringAbort = lifetime.closed
+				try {
+					enterOwnerInvocation(owner).dispose()
+				} catch (error) {
+					admissionError = error
+				}
+			})
 
 			expect(closeOwnerInvocations(owner, reason)).toBeUndefined()
+			expect(closedDuringAbort).toBe(true)
+			expect(admissionError).toBe(reason)
+			expect(lifetime.closed).toBe(true)
 			expect(lease.signal.aborted).toBe(true)
 			expect(lease.signal.reason).toBe(reason)
 			expect(() => enterOwnerInvocation(owner)).toThrow(reason)

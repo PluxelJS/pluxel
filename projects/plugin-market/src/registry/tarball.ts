@@ -21,7 +21,7 @@ export async function archiveIntegrity(bytes: Uint8Array<ArrayBuffer>): Promise<
 function stringMap(value: unknown, label: string): Record<string, string> {
 	if (value === undefined) return {}
 	if (!object(value) || Object.keys(value).length > 200)
-		throw new MarketError('invalid-package', `${label} must be a bounded dependency map`, 422)
+		throw new MarketError('invalid_package', `${label} must be a bounded dependency map`, 422)
 	for (const [name, range] of Object.entries(value)) {
 		if (
 			!packageName(name) ||
@@ -30,7 +30,7 @@ function stringMap(value: unknown, label: string): Record<string, string> {
 			semver.validRange(range) === null
 		) {
 			throw new MarketError(
-				'invalid-package',
+				'invalid_package',
 				`${label}.${name} must be a published semver range`,
 				422,
 			)
@@ -52,7 +52,7 @@ function pathInPackage(path: string) {
 function exportTargets(value: unknown, depth = 0): string[] {
 	if (depth > 12)
 		throw new MarketError(
-			'invalid-exports',
+			'invalid_exports',
 			'Package exports exceed the supported nesting depth',
 			422,
 		)
@@ -63,7 +63,7 @@ function exportTargets(value: unknown, depth = 0): string[] {
 			!pathInPackage(`package/${value.slice(2)}`)
 		) {
 			throw new MarketError(
-				'invalid-exports',
+				'invalid_exports',
 				'Public exports must name explicit files inside the package',
 				422,
 			)
@@ -73,7 +73,7 @@ function exportTargets(value: unknown, depth = 0): string[] {
 	if (value === null) return []
 	if (Array.isArray(value)) return value.flatMap((entry) => exportTargets(entry, depth + 1))
 	if (!object(value))
-		throw new MarketError('invalid-exports', 'Expected explicit package exports', 422)
+		throw new MarketError('invalid_exports', 'Expected explicit package exports', 422)
 	return Object.entries(value).flatMap(([condition, target]) => {
 		// Authoring conditions are not production exports and may be omitted from npm files.
 		if (['@pluxel/hmr', '@pluxel/source', 'development'].includes(condition)) return []
@@ -96,7 +96,7 @@ export async function inspectTarball(bytes: Uint8Array<ArrayBuffer>, input: Coor
 				transform(chunk, controller) {
 					expanded += chunk.byteLength
 					if (expanded > expandedBytes)
-						throw new MarketError('expanded-size-limit', 'The expanded tarball exceeds 64 MiB', 422)
+						throw new MarketError('expanded_size_limit', 'The expanded tarball exceeds 64 MiB', 422)
 					controller.enqueue(chunk)
 				},
 			}),
@@ -106,17 +106,17 @@ export async function inspectTarball(bytes: Uint8Array<ArrayBuffer>, input: Coor
 		for await (const entry of entries) {
 			fileCount++
 			if (fileCount > maxFiles)
-				throw new MarketError('file-count-limit', 'The tarball exceeds 2048 entries', 422)
+				throw new MarketError('file_count_limit', 'The tarball exceeds 2048 entries', 422)
 			const path = entry.header.name
 			if (!pathInPackage(path) || paths.has(path))
 				throw new MarketError(
-					'invalid-tarball-path',
+					'invalid_tarball_path',
 					'Tarball paths must be unique and stay inside package/',
 					422,
 				)
 			if (entry.header.type !== 'file' && entry.header.type !== 'directory')
 				throw new MarketError(
-					'invalid-tarball-entry',
+					'invalid_tarball_entry',
 					'Links and special files are not accepted',
 					422,
 				)
@@ -161,11 +161,11 @@ export async function inspectTarball(bytes: Uint8Array<ArrayBuffer>, input: Coor
 		}
 	} catch (error) {
 		if (error instanceof MarketError) throw error
-		throw new MarketError('invalid-tarball', 'The tarball is corrupt or unsupported', 422)
+		throw new MarketError('invalid_tarball', 'The tarball is corrupt or unsupported', 422)
 	}
 	if (!object(manifest) || manifest.name !== input.name || manifest.version !== input.version) {
 		throw new MarketError(
-			'package-identity-mismatch',
+			'package_identity_mismatch',
 			'Tarball package.json does not match the requested npm release',
 			422,
 		)
@@ -173,27 +173,27 @@ export async function inspectTarball(bytes: Uint8Array<ArrayBuffer>, input: Coor
 	const peers = stringMap(manifest.peerDependencies, 'peerDependencies')
 	if (!peers['@pluxel/core'])
 		throw new MarketError(
-			'missing-core-peer',
+			'missing_core_peer',
 			'A plugin package must declare its @pluxel/core peer',
 			422,
 		)
 	const targets = exportTargets(manifest.exports)
 	if (!targets.some((path) => /\.(?:mjs|cjs|js)$/.test(path)))
 		throw new MarketError(
-			'missing-runtime-export',
+			'missing_runtime_export',
 			'The package must publish a JavaScript runtime export',
 			422,
 		)
 	for (const path of targets) {
 		if (!files.has(`package/${path}`))
-			throw new MarketError('missing-export-file', `Public export file is missing: ${path}`, 422)
+			throw new MarketError('missing_export_file', `Public export file is missing: ${path}`, 422)
 	}
 	const pluginPackages: Record<string, 'required' | 'optional'> = {}
 	if (object(manifest.pluxel) && manifest.pluxel.pluginPackages !== undefined) {
 		const generated = manifest.pluxel.pluginPackages
 		if (!object(generated) || Object.keys(generated).length > 200)
 			throw new MarketError(
-				'invalid-plugin-dependencies',
+				'invalid_plugin_dependencies',
 				'Invalid generated pluxel.pluginPackages',
 				422,
 			)
@@ -211,7 +211,7 @@ export async function inspectTarball(bytes: Uint8Array<ArrayBuffer>, input: Coor
 					Object.hasOwn(manifest.optionalDependencies, name))
 			) {
 				throw new MarketError(
-					'invalid-plugin-dependencies',
+					'invalid_plugin_dependencies',
 					`Generated Plugin dependency ${name} disagrees with package peer declarations`,
 					422,
 				)

@@ -7,6 +7,8 @@ export type LogsSearch = {
 	displayName?: string
 	context?: string
 	category?: string
+	level?: 'problems'
+	q?: string
 }
 export function validateLogsSearch(search: Record<string, unknown>): LogsSearch {
 	const result: LogsSearch = {}
@@ -22,6 +24,17 @@ export function validateLogsSearch(search: Record<string, unknown>): LogsSearch 
 		if (typeof value !== 'string') throw new TypeError(`日志筛选 ${key} 必须是字符串`)
 		if (value.trim() && !(key === 'stream' && value.trim() === 'default'))
 			result[key] = value.trim()
+	}
+	if (search.level === 'problems' || search.problems === '1' || search.problems === true) {
+		result.level = 'problems'
+	}
+	if (
+		typeof search.q === 'string' ||
+		typeof search.q === 'number' ||
+		typeof search.q === 'boolean'
+	) {
+		const trimmed = String(search.q).trim()
+		if (trimmed) result.q = trimmed
 	}
 	return result
 }

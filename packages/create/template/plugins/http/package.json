@@ -23,6 +23,7 @@
 		"@pluxel/cli": "catalog:pluxel",
 		"@pluxel/core": "catalog:pluxel",
 		"@pluxel/host": "catalog:pluxel",
+		"@pluxel/rolldown": "catalog:pluxel",
 		"@pluxel/services": "catalog:pluxel",
 		"@pluxel/test": "catalog:pluxel",
 		"@types/bun": "catalog:tooling",
@@ -33,16 +34,13 @@
 	"peerDependencies": {
 		"@example/todo-plugin": "*",
 		"@pluxel/core": "catalog:pluxel",
-		"@pluxel/host": "catalog:pluxel",
 		"@pluxel/services": "catalog:pluxel"
-	},
-	"peerDependenciesMeta": {
-		"@pluxel/host": {
-			"optional": true
-		}
 	},
 	"pluxel": {
 		"artifactRoot": "dist",
-		"nodeArtifacts": true
+		"nodeArtifacts": true,
+		"pluginPackages": {
+			"@example/todo-plugin": "required"
+		}
 	}
 }

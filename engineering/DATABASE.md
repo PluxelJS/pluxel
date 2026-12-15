@@ -1,10 +1,10 @@
 # 数据库：owner handle 与数据换代
 
-托管数据库有 `Pg` 和 `Sqlite` 两个方言服务。Host 通过安装器选择驱动，插件直接使用绑定其 schema 的 Drizzle。配置、偏好和有界状态使用 TinyBase。[数据库指南](../docs/plugin-development/database.md) · [TinyBase](TINYBASE.md)
+托管数据库有 `Pg` 和 `Sqlite` 两个方言服务。Host 通过安装器选择驱动，插件直接使用绑定其 schema 的 Drizzle。部署配置使用配置系统，运行时偏好与有界状态使用 `ctx.state`。[数据库指南](../docs/plugin-development/database.md) · [插件状态](STATE.md)
 
 ## Author boundary
 
-插件用所选方言的 `defineDatabase({ schema })` 声明表和演进方式。声明可以由 Drizzle Kit 直接求值。Host 接纳的定义必须包含经构建器校验的迁移历史。两个方言共用 owner 的首次打开、失败重试和调用排空逻辑，每代插件在同一服务上只能打开一个定义。两个入口都用 `PluginDatabaseHandle<typeof definition>` 表达句柄与 schema 的关系。
+插件用所选方言的 `definePgDatabase({ schema })` 或 `defineSqliteDatabase({ schema })` 声明表和演进方式。声明可以由 Drizzle Kit 直接求值。Host 接纳的定义必须包含经构建器校验的迁移历史。两个方言共用 owner 的首次打开、失败重试和调用排空逻辑，每代插件在同一服务上只能打开一个定义。两个入口分别用 `Pg.Handle<typeof definition>` 和 `Sqlite.Handle<typeof definition>` 表达句柄与 schema 的关系。
 
 `init()` 中的 `ctx.service(Pg).use(definition)` 绑定当前 Context owner、准备 migration，返回仅含 `read(callback)` 与 `transaction(callback)` 的 handle。每个 handle 用 definition 的表和 relations 创建 Drizzle client，同一 Host 的 client 共用底层连接资源。共享 definition 只共享结构。作者不取得 driver、pool、长期 session、physical schema 或独立 commit API。
 
@@ -14,7 +14,7 @@
 
 ## Backend ownership
 
-应用从 `@pluxel/services/pg` 导入 `postgres(driver)` 安装一个 owner 服务 `Pg`。子入口 `/pg/pglite` 和 `/pg/node-postgres` 各自返回 `PgDriver`，按需加载对应的原生 optional peer。重复安装 `Pg` 会触发 Host 的 `DUPLICATE_SERVICE`。
+应用从 `@pluxel/services/pg` 导入 `pg(driver)` 安装一个 owner 服务 `Pg`。子入口 `/pg/pglite` 和 `/pg/node-postgres` 各自返回 `PgDriver`，按需加载对应的原生 optional peer。重复安装 `Pg` 会触发 Host 的 `duplicate_service`。
 
 `nodePostgres()` 接受原生 `PoolConfig | Pool`，`pglite()` 接受 `PGliteOptions | PGlite`。两个工厂捕获顶层配置，Host 拥有据此创建的资源。传入的实例由 Host 借用。adapter 关闭时移除自己安装的 PostgreSQL error listener。借用资源须存活到所有 Host 排空，期间保持 pool 并发上限不变。
 
@@ -54,7 +54,7 @@ acquire 与缓存 handle 的 read/transaction 都进入 Core root/owner invocati
 
 ## SQLite 与 D1
 
-`@pluxel/services/sqlite` 拥有 SQLite schema 定义和 `Sqlite` 服务。Host 从同一入口导入 `sqlite(driver)`，通过 `sqlite(libsql(...))` 或 `sqlite(d1(...))` 安装一个 `Sqlite`。混装或重复安装由 Host 的 `DUPLICATE_SERVICE` 检查拒绝。两个驱动共用 owner 调用寿命、定义校验和 Drizzle journal 前缀检查。每代插件复用首次成功打开的 handle。回调直接借用实际驱动的 Drizzle 客户端，两端支持原生查询和原子 batch。驱动在打开时声明是否支持交互式事务，`handle.supportsInteractiveTransactions` 将该能力同步给调用方与类型系统。
+`@pluxel/services/sqlite` 拥有 SQLite schema 定义和 `Sqlite` 服务。Host 从同一入口导入 `sqlite(driver)`，通过 `sqlite(libsql(...))` 或 `sqlite(d1(...))` 安装一个 `Sqlite`。混装或重复安装由 Host 的 `duplicate_service` 检查拒绝。两个驱动共用 owner 调用寿命、定义校验和 Drizzle journal 前缀检查。每代插件复用首次成功打开的 handle。回调直接借用实际驱动的 Drizzle 客户端，两端支持原生查询和原子 batch。驱动在打开时声明是否支持交互式事务，`handle.supportsInteractiveTransactions` 将该能力同步给调用方与类型系统。
 
 本地 libSQL 按 canonical owner 与 lineage 选择持久文件。历史匹配时只读打开。需要追加迁移时获取 SQLite 写锁，在锁内复核历史并调用 `SQLiteAsyncDialect.migrate()`。重建表时由迁移连接在事务外切换外键设置，提交前执行 `foreign_key_check`，业务连接开启外键。新 lineage 首次使用时从空文件开始，切回已有 lineage 时校验并复用文件。
 

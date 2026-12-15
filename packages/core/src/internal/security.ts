@@ -3,8 +3,22 @@ import type { Context as PluxelContext } from '../context/Context'
 export type SecurityEvent = {
 	id: string
 	at: number
-	area: 'adminAccess' | 'vault'
-	action: 'authorize' | 'verify' | 'clear' | 'preflight' | 'unlock' | 'rekey'
+	area: 'managementAccess' | 'vault'
+	action:
+		| 'authorize'
+		| 'verify'
+		| 'clear'
+		| 'preflight'
+		| 'unlock'
+		| 'rekey'
+		| 'metadata'
+		| 'ensureHostKey'
+		| 'generateVaultDeployKey'
+		| 'rotateDataKey'
+		| 'rotateHostKey'
+		| 'provision'
+		| 'export'
+		| 'compact'
 	status: 'success' | 'failure' | 'info'
 	mount?: string
 	reason?: string
@@ -44,6 +58,13 @@ export function recordSecurityEvent(
 	state.seq += 1
 	state.events.unshift(next)
 	if (state.events.length > MAX_EVENTS) state.events.length = MAX_EVENTS
+	if (next.area === 'vault') {
+		try {
+			ctx.root.logger.info('Vault audit {action} {status}', { ...next })
+		} catch {
+			// A logging sink cannot change the outcome of a Vault operation.
+		}
+	}
 	return next
 }
 

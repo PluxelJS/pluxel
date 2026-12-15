@@ -1,8 +1,10 @@
 import { assertDataObject } from './config-records'
-import type { ApplicationEnvironment, PortableApplication } from './application'
-import { captureEnv, startApplicationRoot, type HostInputs } from './embedded-application'
+import type { ApplicationEnvironment, HostStartInputs, PortableApplication } from './application'
+import { startApplicationRoot } from './embedded-application'
+import { captureEnv } from './input-refs'
 import type { CoreFacilitiesConfig, PluginConstructor } from '@pluxel/core'
-import { snapshotVaultBindings, snapshotWorkerCoreFacilitiesConfig } from '@pluxel/core/internal'
+import type { HostDocumentProvider } from '@pluxel/core/host'
+import { requireStateHost, snapshotWorkerCoreFacilitiesConfig } from '@pluxel/core/internal'
 import { createScriptScope } from './agent/sdk'
 import type { PluginApplyReport } from './coordinator'
 import type { ScriptSdk } from './agent/sdk-types'
@@ -12,37 +14,42 @@ export type { PluginHost } from './host'
 export { defineHostService, type HostService, type HostServiceDependencies } from './services'
 export { HostApplicationStartupError } from './application-start'
 
-export type WorkerHostOptions = Pick<HostInputs, 'vaultBindings'>
-
-type WorkerCoreConfig = Omit<CoreFacilitiesConfig, 'zenfs' | 'logtape' | 'vault' | 'http'> &
+export type WorkerCoreConfig = Omit<CoreFacilitiesConfig, 'zenfs' | 'logtape' | 'vault'> &
 	Readonly<{
 		zenfs?: never
 		logtape?: never
-		vault?: Readonly<{ backend?: 'bindings'; deployIdentity?: never; durable?: false }>
-		http?: CoreFacilitiesConfig['http'] & Readonly<{ proxyUrl?: never; allowProxyChanges?: never }>
+		vault?: Exclude<NonNullable<CoreFacilitiesConfig['vault']>, { backend: 'encrypted' }>
 	}>
 
 type Env = ApplicationEnvironment['env']
 type EventContext = { waitUntil(promise: Promise<unknown>): void }
-type EventOptions = Readonly<{
+export type WorkerHostEventOptions = Readonly<{
 	env?: Env
 	ctx: EventContext
 	signal?: AbortSignal
 	responseBody?: never
 }>
-type StreamingEventOptions = Readonly<{
+export type WorkerHostStreamingEventOptions = Readonly<{
 	env?: Env
 	ctx: EventContext
 	signal: AbortSignal
 	responseBody: 'scope'
 }>
 
+export type WorkerHostOptions = Readonly<{
+	/**
+	 * Document namespaces for this Worker deployment. Omit for root-local session storage.
+	 * Read native bindings when a document operation runs inside the current event.
+	 */
+	documents?: HostDocumentProvider
+}>
+
 export interface WorkerHost extends AsyncDisposable {
 	/** Borrow the resident application for this event. The callback owns one isolated script scope. */
-	run<T>(event: EventOptions, run: (sdk: ScriptSdk) => T | Promise<T>): Promise<T>
+	run<T>(event: WorkerHostEventOptions, run: (sdk: ScriptSdk) => T | Promise<T>): Promise<T>
 	/** Keep the event scope until the body closes, errors, or is cancelled. */
 	run(
-		event: StreamingEventOptions,
+		event: WorkerHostStreamingEventOptions,
 		run: (sdk: ScriptSdk) => Response | Promise<Response>,
 	): Promise<Response>
 	/** Select the catalog for the accepted deployment after draining its events. Before startup, only publish the new references. */
@@ -83,17 +90,72 @@ function untilAbort<T>(task: Promise<T>, signal?: AbortSignal): Promise<T> {
 	})
 }
 
+/**
+ * Await at Worker module top level for an in-memory application with a fixed deployment.
+ * All startup hooks run under the module loader's deadline, without I/O, timers or randomness.
+ * Use createWorkerHost if the application needs an event to start.
+ */
+export async function startWorkerHost(
+	application: PortableApplication<WorkerCoreConfig>,
+	input: HostStartInputs = {},
+): Promise<WorkerHost> {
+	if (typeof application !== 'function') throw new TypeError('[host] Application must be a factory')
+	if (arguments.length > 2)
+		throw new TypeError('[host] startWorkerHost expects an application and optional inputs')
+	assertDataObject(input, 'startWorkerHost inputs', ['env'])
+	const env = captureEnv(input.env)
+	let starting = true
+	try {
+		const host = await startApplicationRoot(
+			application,
+			snapshotWorkerCoreFacilitiesConfig,
+			env,
+			() => starting,
+		)
+		return workerDriver(application, undefined, {
+			env,
+			host,
+			ready: Promise.resolve(host),
+			events: new Set(),
+			retired: false,
+		})
+	} finally {
+		// Restore the root's configured deadlines for all subsequent event and catalog operations.
+		starting = false
+	}
+}
+
 /** Create once in module scope. The first event starts the application inside a live I/O context. */
 export function createWorkerHost(
 	application: PortableApplication<WorkerCoreConfig>,
 	options: WorkerHostOptions = {},
 ): WorkerHost {
 	if (typeof application !== 'function') throw new TypeError('[host] Application must be a factory')
-	assertDataObject(options, 'createWorkerHost options', ['vaultBindings'])
-	const vaultBindings =
-		options.vaultBindings === undefined ? undefined : snapshotVaultBindings(options.vaultBindings)
+	if (arguments.length > 2)
+		throw new TypeError('[host] createWorkerHost expects an application and optional options')
+
+	assertDataObject(options, 'WorkerHost options', ['documents'])
+	const documents = options.documents
+	if (
+		documents !== undefined &&
+		(!documents ||
+			typeof documents.open !== 'function' ||
+			typeof documents.retention !== 'function')
+	) {
+		throw new TypeError('[host] WorkerHost documents requires open() and retention()')
+	}
+	return workerDriver(application, documents)
+}
+
+function workerDriver(
+	application: PortableApplication<WorkerCoreConfig>,
+	documents?: HostDocumentProvider,
+	initial?: Resident,
+): WorkerHost {
 	const roots = new Set<Resident>()
-	let current: Resident | undefined
+	const fixedEnv = initial?.env
+	let current = initial
+	if (current) roots.add(current)
 	let pending: Resident | undefined
 	let control: Promise<void> | undefined
 	let shutdown: Promise<void> | undefined
@@ -111,6 +173,11 @@ export function createWorkerHost(
 		if (root.events.size === 0) ctx.waitUntil(destroy(root))
 	}
 	function deploymentEnv(input: Env | undefined) {
+		if (fixedEnv) {
+			if (input !== undefined && captureEnv(input, fixedEnv) !== fixedEnv)
+				throw new TypeError('[host] startWorkerHost uses a fixed deployment environment')
+			return fixedEnv
+		}
 		const env = captureEnv(input, pending?.env ?? current?.env)
 		return pending && env !== pending.env && current ? captureEnv(env, current.env) : env
 	}
@@ -122,7 +189,11 @@ export function createWorkerHost(
 			events: new Set(),
 			retired: false,
 			ready: Promise.resolve().then(() =>
-				startApplicationRoot(application, snapshotWorkerCoreFacilitiesConfig, env, vaultBindings),
+				startApplicationRoot(
+					application,
+					(input) => snapshotWorkerCoreFacilitiesConfig(input, documents),
+					env,
+				),
 			),
 		}
 		const previous = pending
@@ -161,13 +232,16 @@ export function createWorkerHost(
 		return task
 	}
 
-	function run<T>(event: EventOptions, callback: (sdk: ScriptSdk) => T | Promise<T>): Promise<T>
+	function run<T>(
+		event: WorkerHostEventOptions,
+		callback: (sdk: ScriptSdk) => T | Promise<T>,
+	): Promise<T>
 	function run(
-		event: StreamingEventOptions,
+		event: WorkerHostStreamingEventOptions,
 		callback: (sdk: ScriptSdk) => Response | Promise<Response>,
 	): Promise<Response>
 	async function run(
-		event: EventOptions | StreamingEventOptions,
+		event: WorkerHostEventOptions | WorkerHostStreamingEventOptions,
 		callback: (sdk: ScriptSdk) => unknown,
 	) {
 		assertDataObject(event, 'WorkerHost.run event', ['env', 'ctx', 'signal', 'responseBody'])
@@ -208,7 +282,11 @@ export function createWorkerHost(
 						if (root.retired && root.events.size === 0) await destroy(root)
 					},
 				}
-				await scope?.dispose()
+				try {
+					await scope?.dispose()
+				} finally {
+					if (root.host) await requireStateHost(root.host.ctx).flushPending()
+				}
 			} finally {
 				completion.resolve()
 			}
@@ -279,7 +357,7 @@ export function createWorkerHost(
 function retainResponseBody(
 	response: Response,
 	body: ReadableStream<Uint8Array>,
-	{ signal, ctx }: Pick<StreamingEventOptions, 'signal' | 'ctx'>,
+	{ signal, ctx }: Pick<WorkerHostStreamingEventOptions, 'signal' | 'ctx'>,
 	lifetime: { close(): Promise<void>; abort(reason?: unknown): void },
 ): Response {
 	const reader = body.getReader()
@@ -339,3 +417,6 @@ function retainResponseBody(
 	if (signal.aborted) abort()
 	return wrapped
 }
+
+export { definePortableApplication, portablePlugin, type PortableApplication } from './application'
+export { fromEnv, fromSecret, InputBindingError } from './bindings'

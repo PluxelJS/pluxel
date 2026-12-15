@@ -1,4 +1,4 @@
-import type { CatalogOptions, PackageManager } from '../types'
+import type { CatalogOptions, PackageManager, WorkspaceSchema } from '../types'
 import { existsSync } from 'node:fs'
 import process from 'node:process'
 import { findUp } from 'find-up'
@@ -20,9 +20,9 @@ export async function detectWorkspaceRoot(
   return resolve(cwd)
 }
 
-export async function findPackageJsonPaths(options: CatalogOptions): Promise<string[]> {
+export async function findPackageJsonPaths(options: CatalogOptions, workspace?: WorkspaceSchema): Promise<string[]> {
   const { agent = 'pnpm' } = options
-  const { hasWorkspaceConfig, patterns } = await findWorkspacePatterns(options)
+  const { hasWorkspaceConfig, patterns } = await findWorkspacePatterns(options, workspace)
 
   let packagePaths = !options.recursive
     ? ['package.json']

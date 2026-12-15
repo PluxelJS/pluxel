@@ -6,6 +6,7 @@ export interface WorkspacePackageJson {
 	types?: string
 	exports?: unknown
 	workspaces?: string[] | { packages?: string[] }
+	scripts?: Record<string, string>
 	dependencies?: Record<string, string>
 	devDependencies?: Record<string, string>
 	optionalDependencies?: Record<string, string>

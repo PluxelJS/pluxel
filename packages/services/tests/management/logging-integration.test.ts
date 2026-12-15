@@ -1,8 +1,8 @@
 import { configureSync, getConfig, reset } from '@logtape/logtape'
-import { LoggerService } from '@pluxel/core/logger'
 import type { PluginNodeAddress } from '@pluxel/core'
 import {
 	createRuntimeLogging,
+	LoggerService,
 	type RuntimeLoggingManager,
 	type RuntimeLoggingInput,
 } from '@pluxel/core/logging/internal'

@@ -41,4 +41,4 @@ export const DEFAULT_CATALOG_OPTIONS: CatalogOptions = {
   install: true,
 }
 
-export const DEFAULT_IGNORE_PATHS = ['**/node_modules/**']
+export const DEFAULT_IGNORE_PATHS: string[] = ['**/node_modules/**']

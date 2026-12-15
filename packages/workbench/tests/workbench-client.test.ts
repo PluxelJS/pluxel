@@ -5,11 +5,11 @@ import {
 	type WorkbenchViewDeclarationIdentity,
 } from '@pluxel/core/federation'
 import { describe, expect, it, vi } from 'vitest'
+import { WorkbenchPortableValueError } from '@pluxel/workbench'
 import {
 	consumeWorkbenchValue,
 	openWorkbenchEntry,
 	readWorkbenchLayout,
-	WorkbenchPortableValueError,
 	type WorkbenchLayoutEntry,
 	type WorkbenchSessionApi,
 	type WorkbenchContentLayoutEntry,
@@ -458,7 +458,7 @@ describe('remote value owner', () => {
 				},
 			)
 			expect(() => consumeWorkbenchValue(input)).toThrowError(
-				expect.objectContaining({ code: 'WORKBENCH_NON_PORTABLE_VALUE' }),
+				expect.objectContaining({ code: 'workbench_non_portable_value' }),
 			)
 			expect(getter).not.toHaveBeenCalled()
 			expect(dispose).toHaveBeenCalledOnce()
@@ -481,7 +481,7 @@ describe('remote value owner', () => {
 		const dispose = vi.fn()
 		const input = Object.defineProperty({ value: 1 }, Symbol.dispose, { value: dispose })
 		expect(() => consumeWorkbenchValue(input)).toThrowError(
-			expect.objectContaining({ code: 'WORKBENCH_NON_PORTABLE_VALUE' }),
+			expect.objectContaining({ code: 'workbench_non_portable_value' }),
 		)
 		expect(dispose).toHaveBeenCalledOnce()
 	})
@@ -531,7 +531,7 @@ describe('remote value owner', () => {
 		})
 
 		expect(() => consumeWorkbenchValue(input)).toThrowError(
-			expect.objectContaining({ code: 'WORKBENCH_NON_PORTABLE_VALUE' }),
+			expect.objectContaining({ code: 'workbench_non_portable_value' }),
 		)
 		expect(disposeTopLevel).toHaveBeenCalledOnce()
 		expect(disposeNested).not.toHaveBeenCalled()
@@ -555,7 +555,7 @@ describe('remote value owner', () => {
 		}
 		expect(error).toBeInstanceOf(WorkbenchPortableValueError)
 		expect(error).toMatchObject({
-			code: 'WORKBENCH_TRANSPORT_DISPOSE_FAILED',
+			code: 'workbench_transport_dispose_failed',
 			cause: cleanupFailure,
 		})
 		expect(dispose).toHaveBeenCalledOnce()
@@ -578,7 +578,7 @@ describe('remote value owner', () => {
 			error = caught
 		}
 		expect(error).toMatchObject({
-			code: 'WORKBENCH_NON_PORTABLE_VALUE',
+			code: 'workbench_non_portable_value',
 			cause: cleanupFailure,
 		})
 		expect((error as Error).message).toContain('settings payload')
@@ -591,10 +591,10 @@ describe('remote value owner', () => {
 		for (let depth = 0; depth < 66; depth += 1) tooDeep = { nested: tooDeep }
 
 		expect(() => consumeWorkbenchValue(tooDeep)).toThrowError(
-			expect.objectContaining({ code: 'WORKBENCH_PORTABLE_VALUE_TOO_DEEP' }),
+			expect.objectContaining({ code: 'workbench_portable_value_too_deep' }),
 		)
 		expect(() => consumeWorkbenchValue(Array.from({ length: 10_001 }, () => 0))).toThrowError(
-			expect.objectContaining({ code: 'WORKBENCH_PORTABLE_VALUE_TOO_LARGE' }),
+			expect.objectContaining({ code: 'workbench_portable_value_too_large' }),
 		)
 	})
 })

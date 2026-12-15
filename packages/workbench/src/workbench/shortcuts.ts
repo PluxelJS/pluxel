@@ -1,5 +1,5 @@
 import { parsePluginNodeAddress, pluginNodeIndexKey } from '@pluxel/core'
-import type { WorkbenchEntryLink } from './client-protocol.ts'
+import type { WorkbenchEntryLink } from './definition.ts'
 
 /** Reads capability-free data without resolving or opening the referenced entry. */
 export function readWorkbenchEntryLink(input: unknown): WorkbenchEntryLink {

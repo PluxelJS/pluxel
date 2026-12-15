@@ -1,9 +1,9 @@
 import type { RootContext } from '@pluxel/core'
 import { defineHostService, type HostService } from '@pluxel/host'
 import { ElysiaRuntime } from '../elysia/runtime'
-import { AdminAccess } from './access'
+import { ManagementAccessAuthority } from './access'
 import { Management } from './token'
-import type { ManagementEndpointOptions } from './index'
+import type { ManagementEndpointOptions } from './endpoint'
 import { attachManagementHttp } from './http-internal'
 
 /** Optional Workbench bindings are borrowed from the selected Host's service. */
@@ -19,7 +19,11 @@ export function managementHttp(options: ManagementHttpOptions = {}): HostService
 	return defineHostService({
 		name: 'ManagementHTTP',
 		provides: [],
-		requires: { http: ElysiaRuntime, management: Management, authentication: AdminAccess },
+		requires: {
+			http: ElysiaRuntime,
+			management: Management,
+			authentication: ManagementAccessAuthority,
+		},
 		prepare: ({ ctx, effects }) => attachManagementHttp(ctx, effects, options),
 	})
 }

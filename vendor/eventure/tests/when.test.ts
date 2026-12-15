@@ -32,6 +32,23 @@ describe('Eventure when()', () => {
 		expect(calls).toEqual([4]) // 已自动退订，不再触发
 	})
 
+	it('forwards the exact arguments to persistent guards and listeners at every arity', () => {
+		const events = new Eventure<{ input: (...args: unknown[]) => unknown[] }>()
+		const seen: unknown[][] = []
+		events
+			.when('input', (...args) => {
+				seen.push(args)
+				return true
+			})
+			.on((...args) => {
+				seen.push(args)
+				return args
+			})
+		const inputs = [[], [undefined], [1, 2], [1, 2, 3, 4, 5]]
+		for (const args of inputs) events.emit('input', ...args)
+		expect(seen).toEqual(inputs.flatMap((args) => [args, args]))
+	})
+
 	it('at(front).when().once() respects prepend order and predicate', () => {
 		const calls: string[] = []
 

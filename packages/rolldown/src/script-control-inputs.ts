@@ -2,7 +2,8 @@ import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import {
 	parsePluginControlManifest,
 	verifyPluginControlMaterial,
-} from '@pluxel/host/internal/control-manifest'
+	type PluginControlManifest,
+} from '@pluxel/core/internal/control-manifest'
 import type { ScriptInputs } from './script-inputs'
 
 /** Fix the entire declaration/descriptor pair before admitting the pure control module. */
@@ -15,11 +16,22 @@ export async function readScriptControlModule(
 }
 
 /** The exact verified entry also supplies service contracts for erased type-only references. */
-export async function readScriptControlMaterial(inputs: ScriptInputs, id: string) {
+export async function readScriptControlMaterial(
+	inputs: ScriptInputs,
+	id: string,
+): Promise<
+	| {
+			code: string
+			manifest: PluginControlManifest
+			module: string
+	  }
+	| undefined
+> {
 	if (!isAbsolute(id) || !id.endsWith('.mjs')) return undefined
 	let directory = dirname(id)
 	while (true) {
-		const raw = inputs.read(resolve(directory, 'manifest.json'))
+		const manifestPath = resolve(directory, 'manifest.json')
+		const raw = inputs.read(manifestPath)
 		if (raw !== null) {
 			let data: unknown
 			try {
@@ -28,7 +40,7 @@ export async function readScriptControlMaterial(inputs: ScriptInputs, id: string
 				data = null
 			}
 			if (data && typeof data === 'object' && 'compiler' in data && 'definitions' in data) {
-				const manifest = parsePluginControlManifest(data)
+				const manifest = parsePluginControlManifest(data, manifestPath)
 				const module = relative(directory, id).split(sep).join('/')
 				if (
 					![...manifest.definitions, ...manifest.services].some(

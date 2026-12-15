@@ -1,0 +1,91 @@
+name: Finish CI Job
+description: Upload Vite task execution report and persist scoped Vite+ and pnpm caches.
+
+inputs:
+  scope:
+    description: Scoped identifier for this CI job.
+    required: true
+  verify-outcome:
+    description: Outcome of the main verification step.
+    required: true
+  cache-paths:
+    description: Multiline list of Vite task and plugin artifact cache paths to save.
+    required: true
+  task-cache-outcome:
+    description: Outcome of the Vite task cache restore step.
+    required: true
+  task-cache-hit:
+    description: Whether Vite task cache restored an exact hit.
+    required: true
+  task-cache-key:
+    description: Primary cache key for Vite task cache.
+    required: true
+  save-pnpm-store:
+    description: Whether this job should save the pnpm store cache on miss.
+    required: false
+    default: 'false'
+  install-outcome:
+    description: Outcome of vp install step.
+    required: false
+    default: ''
+  pnpm-store-path:
+    description: Resolved pnpm store path.
+    required: false
+    default: ''
+  pnpm-store-cache-outcome:
+    description: Outcome of pnpm store restore step.
+    required: false
+    default: ''
+  pnpm-store-cache-hit:
+    description: Whether pnpm store cache restored an exact hit.
+    required: false
+    default: ''
+  pnpm-store-cache-key:
+    description: Primary cache key for pnpm store.
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Capture Vite task execution details
+      id: task-details
+      if: inputs.verify-outcome != 'skipped'
+      # --last-details repeats the failed task's exit status after printing its report.
+      continue-on-error: true
+      shell: bash
+      run: |
+        mkdir -p .pluxel
+        report=".pluxel/ci-task-details-${{ inputs.scope }}.txt"
+        vp run --last-details > "$report" || true
+        if [ -s "$report" ] && grep -Eq '0 cache misses?([[:space:]]|$)' "$report"; then
+          echo "has-misses=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "has-misses=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Upload task timings and cache results
+      if: inputs.verify-outcome != 'skipped'
+      uses: actions/upload-artifact@v7.0.2
+      with:
+        name: ci-task-report-${{ inputs.scope }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: .pluxel/ci-task-details-${{ inputs.scope }}.txt
+        include-hidden-files: true
+        retention-days: 7
+        if-no-files-found: warn
+
+    - name: Save Vite task cache
+      if: inputs.task-cache-outcome == 'success' && inputs.verify-outcome != 'skipped' && inputs.task-cache-hit != 'true' && steps.task-details.outputs.has-misses == 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ inputs.cache-paths }}
+        key: ${{ inputs.task-cache-key }}
+
+    - name: Save pnpm store
+      if: inputs.save-pnpm-store == 'true' && inputs.install-outcome == 'success' && inputs.pnpm-store-cache-outcome == 'success' && inputs.pnpm-store-cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: |
+          ${{ inputs.pnpm-store-path }}/files
+          ${{ inputs.pnpm-store-path }}/index.db
+        key: ${{ inputs.pnpm-store-cache-key }}

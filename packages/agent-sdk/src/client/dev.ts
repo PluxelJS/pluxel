@@ -1,24 +1,25 @@
-import { lstat, open, readdir, realpath } from 'node:fs/promises'
+import { lstat, readdir, realpath } from 'node:fs/promises'
 import type { Stats } from 'node:fs'
-import { createConnection } from 'node:net'
 import { dirname, resolve, isAbsolute } from 'node:path'
 import { checkAbort } from './signal'
+import {
+	CliInputError,
+	parseInput as parseCliInput,
+	readBoundedFile as readCliFile,
+} from '../cli/input'
 import {
 	SCRIPT_PROTOCOL,
 	type ScriptSubmission,
 	type ScriptControlSubmission,
-	type PluginControlManifestRequest,
-	type PluginControlFileRequest,
-} from '@pluxel/host/internal/agent/runtime'
-import {
-	connectScriptControl,
-	type ScriptControlClient,
-	type ScriptConnectionTarget,
-} from '@pluxel/host/internal/agent/transport'
-import { openScriptSocketSession } from '@pluxel/host/internal/agent/socket'
+} from '@pluxel/host/internal/agent/protocol'
+import type {
+	PluginControlManifestRequest,
+	PluginControlFileRequest,
+	ScriptControlClient,
+} from '@pluxel/host/script-control'
+import type { ScriptConnectionTarget } from '@pluxel/host/internal/agent/transport'
 
 const PROTOCOL = SCRIPT_PROTOCOL
-const MAX_JSON_BYTES = 1024 * 1024
 const MAX_INSTANCES = 128
 
 export interface DevInstance {
@@ -56,6 +57,7 @@ type DevErrorDetails = Readonly<{
 }>
 
 export class DevClientError extends Error {
+	override readonly name = 'DevClientError'
 	readonly runId?: string
 	readonly requestHash?: string
 	readonly context?: DevErrorContext
@@ -139,39 +141,22 @@ function checkPrivate(stat: Stats) {
 	}
 }
 
-export async function readBoundedFile(file: string, limit = MAX_JSON_BYTES): Promise<Buffer> {
-	await using handle = await open(file, 'r')
-	const stat = await handle.stat()
-	if (!stat.isFile()) fail('invalid_input', 'Expected a regular file')
-	const buffer = Buffer.alloc(limit + 1)
-	let size = 0
-	while (size < buffer.length) {
-		const { bytesRead } = await handle.read(buffer, size, buffer.length - size, null)
-		if (!bytesRead) break
-		size += bytesRead
+export async function readBoundedFile(file: string, limit?: number): Promise<Buffer> {
+	try {
+		return await readCliFile(file, limit)
+	} catch (error) {
+		if (error instanceof CliInputError) fail(error.code, error.message)
+		throw error
 	}
-	if (size > limit) fail('input_too_large', `File exceeds ${limit} bytes`)
-	return buffer.subarray(0, size)
 }
 
 export function parseInput(source: string): unknown {
-	if (Buffer.byteLength(source) > MAX_JSON_BYTES)
-		fail('input_too_large', 'JSON input exceeds 1 MiB')
-	let value: unknown
 	try {
-		value = JSON.parse(source)
-	} catch {
-		fail('invalid_input', 'Input must be valid JSON')
+		return parseCliInput(source)
+	} catch (error) {
+		if (error instanceof CliInputError) fail(error.code, error.message)
+		throw error
 	}
-	const visit = (item: unknown, depth: number) => {
-		if (depth > 64) fail('invalid_input', 'JSON input exceeds 64 nesting levels')
-		if (typeof item === 'number' && !Number.isFinite(item))
-			fail('invalid_input', 'JSON numbers must be finite')
-		if (Array.isArray(item)) for (const child of item) visit(child, depth + 1)
-		else if (record(item)) for (const child of Object.values(item)) visit(child, depth + 1)
-	}
-	visit(value, 0)
-	return value
 }
 
 export async function resolveDevRoot(root: string): Promise<string> {
@@ -303,6 +288,13 @@ export async function connectDevInstance(
 			throw error
 		}
 	}
+	const [{ createConnection }, { connectScriptControl }, { openScriptSocketSession }] =
+		await Promise.all([
+			import('node:net'),
+			import('@pluxel/host/internal/agent/transport'),
+			import('@pluxel/host/internal/agent/socket'),
+		])
+	checkAbort(signal)
 	const socket = createConnection(instance.socketPath)
 	const session = openScriptSocketSession<ScriptConnectionTarget>(socket)
 	let timer: ReturnType<typeof setTimeout> | undefined
@@ -358,7 +350,7 @@ export async function connectDevInstance(
 	}
 }
 
-export function publicInstance(instance: DevInstance) {
+export function publicInstance(instance: DevInstance): Omit<DevInstance, 'nonce' | 'socketPath'> {
 	return {
 		protocol: instance.protocol,
 		instanceId: instance.instanceId,

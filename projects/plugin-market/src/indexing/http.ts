@@ -26,7 +26,7 @@ async function submitNotification(request: Request, { db, sources, admin }: Noti
 	const authorization = request.headers.get('Authorization')
 	const notificationAudience = new URL('/v1/notifications', request.url).href
 	if (request.headers.get('Content-Type')?.split(';')[0].trim() !== 'application/json')
-		throw new MarketError('unsupported-media-type', 'Content-Type must be application/json', 415)
+		throw new MarketError('unsupported_media_type', 'Content-Type must be application/json', 415)
 	const input = coordinate(await readJson(request.body, 4096))
 	const source = sourceFor(sources, input.registry)
 	const publishers = source.githubPublishers?.filter((rule) => rule.name === input.name) ?? []
@@ -39,7 +39,7 @@ async function submitNotification(request: Request, { db, sources, admin }: Noti
 		)
 	if (source.access === 'public' && !admin && authorization && publishers.length === 0)
 		throw new MarketError(
-			'github-oidc-publisher-denied',
+			'github_oidc_publisher_denied',
 			'No GitHub publisher is configured for this package',
 			403,
 		)
@@ -63,7 +63,7 @@ async function readNotification(
 	const notificationAudience = new URL('/v1/notifications', request.url).href
 	const row = await findNotification(db, id)
 	const source = row ? sources.find((item) => item.registry === row.registry) : undefined
-	const notFound = () => new MarketError('not-found', 'Receipt not found or expired', 404)
+	const notFound = () => new MarketError('not_found', 'Receipt not found or expired', 404)
 	if (!row || !source) throw notFound()
 	if (source.access === 'admin' && !admin && !hasNotificationToken(source, authorization)) {
 		const publishers = source.githubPublishers?.filter((rule) => rule.name === row.name) ?? []

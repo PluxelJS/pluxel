@@ -1,5 +1,4 @@
 import wretch, { type Wretch } from 'wretch'
-import type { Dispatcher } from 'undici'
 import type { Context, RootContext } from '../context/Context'
 import { admitOwnerInvocation, releaseOwnerInvocation } from '../internal/owner-invocations'
 import { requireHostDocuments } from '../internal/storage'
@@ -17,7 +16,7 @@ import { OutboundHttpError, RequestAdmission } from './admission'
 import {
 	normalizeOutboundHttpSettings,
 	type ResolvedManagedOutboundHttpOptions,
-	type ResolvedOutboundHttpOptions,
+	type ResolvedOutboundHttpConfig,
 } from './options'
 import {
 	compileOutboundHttpPolicy,
@@ -37,35 +36,36 @@ const policyKey = 'policy.json'
 const emptySettings = Object.freeze({})
 const redirectStatuses = new Set([301, 302, 303, 307, 308])
 const attemptSettled = 'Outbound HTTP attempt settled'
-type NodeRequestInit = RequestInit & { dispatcher?: Dispatcher }
-type ProxyResource = { dispatcher: Dispatcher; active: number; notifyIdle?: () => void }
-type Dispatchers = ReadonlyMap<string, ProxyResource>
 
 type Client = { fetch: OutboundFetch; wretch?: Wretch }
-type Applied = ReturnType<typeof compileOutboundHttpPolicy> & { dispatchers: Dispatchers }
+type Applied = ReturnType<typeof compileOutboundHttpPolicy>
 type Caller = {
 	address: PluginNodeAddress
 	key: string
 	log?: { name: string; pluginReference: string }
 }
 
-/** A committed settings change may still be waiting for retired connections to drain. */
-export type OutboundHttpCommit = Readonly<{
-	snapshot: ManagedOutboundHttpSnapshot
-	cleanup: Promise<string | undefined>
-}>
-
-type OutboundHttpManagement = Readonly<{
+export type OutboundHttpManagement = Readonly<{
 	logs?: RuntimeLogStore
 	snapshot(owner: PluginNodeAddress | null): Promise<OutboundHttpSnapshot>
 	save(
 		owner: PluginNodeAddress | null,
 		expectedRevision: number,
 		input: unknown,
-	): Promise<OutboundHttpCommit>
+	): Promise<ManagedOutboundHttpSnapshot>
 }>
 
-export function createOutboundHttpRuntime(root: RootContext, options: ResolvedOutboundHttpOptions) {
+export type OutboundHttpRuntime = {
+	management: OutboundHttpManagement
+	clearNode(owner: PluginNodeAddress): Promise<void>
+	fetchFor: (owner: Context) => OutboundFetch
+	wretchFor(owner: Context): Wretch
+}
+
+export function createOutboundHttpRuntime(
+	root: RootContext,
+	options: ResolvedOutboundHttpConfig,
+): OutboundHttpRuntime {
 	const managed = options.managed ? new ManagedOutboundHttpRuntime(root, options) : undefined
 	const clients = new WeakMap<Context, Client>()
 	const management: OutboundHttpManagement =
@@ -124,13 +124,9 @@ export function createOutboundHttpRuntime(root: RootContext, options: ResolvedOu
 	}
 }
 
-export type OutboundHttpRuntime = ReturnType<typeof createOutboundHttpRuntime>
-
 class ManagedOutboundHttpRuntime {
 	private readonly activity?: Map<string, OutboundHttpActivity>
 	private readonly logs?: RuntimeLogStore
-	private readonly resources = new Set<ProxyResource>()
-	private readonly retirements = new Set<Promise<string | undefined>>()
 	private readonly admission: RequestAdmission
 	private readonly shutdown = new AbortController()
 	private restored?: Promise<Applied>
@@ -187,7 +183,7 @@ class ManagedOutboundHttpRuntime {
 		owner: PluginNodeAddress | null,
 		expectedRevision: number,
 		input: unknown,
-	): Promise<OutboundHttpCommit> {
+	): Promise<ManagedOutboundHttpSnapshot> {
 		const address = owner === null ? null : parsePluginNodeAddress(owner)
 		const settings = input === null ? null : normalizeOutboundHttpSettings(input)
 		return this.enqueue(async () => {
@@ -233,7 +229,8 @@ class ManagedOutboundHttpRuntime {
 	private async restore(): Promise<Applied> {
 		try {
 			this.documents = requireHostDocuments(this.root, 'outbound-http')
-			const applied = await this.prepare(
+			const applied = compileOutboundHttpPolicy(
+				this.options,
 				parseOutboundHttpPolicy(await this.documents.getText(policyKey)),
 			)
 			this.applied = applied
@@ -268,54 +265,13 @@ class ManagedOutboundHttpRuntime {
 		})
 	}
 
-	private async prepare(
-		policy: OutboundHttpPolicy,
-		borrowed: Dispatchers = new Map(),
-	): Promise<Applied> {
-		const compiled = compileOutboundHttpPolicy(this.options, policy)
-		const dispatchers = new Map<string, ProxyResource>()
-		const { createProxyDispatcher } = this.options
-		if (!createProxyDispatcher) return { ...compiled, dispatchers }
-		const acquired: ProxyResource[] = []
-		const proxies = new Set([
-			compiled.host.effective.proxyUrl,
-			...[...compiled.nodes.values()].map(({ effective }) => effective.proxyUrl),
-		])
-		try {
-			for (const url of proxies) {
-				if (url === null) continue
-				const existing = borrowed.get(url)
-				if (existing) {
-					dispatchers.set(url, existing)
-					continue
-				}
-				const proxy = { dispatcher: await createProxyDispatcher(url), active: 0 }
-				acquired.push(proxy)
-				this.resources.add(proxy)
-				dispatchers.set(url, proxy)
-			}
-			return { ...compiled, dispatchers }
-		} catch (error) {
-			return this.releaseCandidate(acquired, error)
-		}
-	}
-
 	private async commit(
 		applied: Applied,
 		owner: PluginNodeAddress | null,
 		settings: OutboundHttpSettings | null,
-	): Promise<OutboundHttpCommit> {
+	): Promise<ManagedOutboundHttpSnapshot> {
 		if (this.writeFault) throw this.writeFault
 		const key = owner === null ? undefined : pluginNodeIndexKey(owner)
-		const previous =
-			key === undefined ? applied.policy.defaults : applied.policy.nodes.get(key)?.settings
-		if (
-			!this.options.limits.allowProxyChanges &&
-			settings?.proxyUrl !== undefined &&
-			settings.proxyUrl !== previous?.proxyUrl
-		)
-			throw new TypeError('[core.http] managed proxy selection is locked by the Host')
-
 		const nodes = new Map(applied.policy.nodes)
 		if (owner !== null && key !== undefined) {
 			if (settings === null) nodes.delete(key)
@@ -326,7 +282,7 @@ class ManagedOutboundHttpRuntime {
 			defaults: owner === null ? (settings ?? emptySettings) : applied.policy.defaults,
 			nodes,
 		}
-		const next = await this.prepare(policy, applied.dispatchers)
+		const next = compileOutboundHttpPolicy(this.options, policy)
 		try {
 			this.shutdown.signal.throwIfAborted()
 			await this.documents!.put(policyKey, serializeOutboundHttpPolicy(policy))
@@ -335,85 +291,25 @@ class ManagedOutboundHttpRuntime {
 				'[core.http] policy commit was not confirmed; inspect outbound-http/' + policyKey,
 				{ cause },
 			)
-			await this.releaseCandidate(
-				changedDispatchers(next.dispatchers, applied.dispatchers),
-				this.writeFault,
-			)
+			throw this.writeFault
 		}
 
 		this.applied = next
-		const retired = changedDispatchers(applied.dispatchers, next.dispatchers)
-		const cleanup = this.closeAgents(retired).then(
-			(): undefined => undefined,
-			() => {
-				this.root.logger.warn('Outbound HTTP settings applied, but a retired proxy failed to close')
-				return 'A retired outbound HTTP proxy failed to close'
-			},
-		)
-		this.retirements.add(cleanup)
-		void cleanup.then(
-			() => this.retirements.delete(cleanup),
-			() => this.retirements.delete(cleanup),
-		)
-		return { snapshot: this.describe(next, owner), cleanup }
-	}
-
-	private async releaseCandidate(
-		agents: readonly ProxyResource[],
-		failure: unknown,
-	): Promise<never> {
-		try {
-			await this.closeAgents(agents)
-		} catch (cleanup) {
-			throw new AggregateError(
-				[failure, cleanup],
-				'[core.http] policy and candidate cleanup failed',
-				{ cause: cleanup },
-			)
-		}
-		throw failure
-	}
-
-	private async closeAgents(agents: readonly ProxyResource[]): Promise<void> {
-		const results = await Promise.allSettled(
-			agents.map(async (agent) => {
-				// An injected Fetch may defer dispatch until after a new policy is published.
-				if (agent.active > 0) {
-					await new Promise<void>((resolve) => {
-						agent.notifyIdle = resolve
-					})
-				}
-				await agent.dispatcher.close()
-				this.resources.delete(agent)
-			}),
-		)
-		const failures = results.flatMap((result) =>
-			result.status === 'rejected' ? [result.reason] : [],
-		)
-		if (failures.length > 0) throw new AggregateError(failures, '[core.http] proxy close failed')
+		return this.describe(next, owner)
 	}
 
 	private async dispose(): Promise<void> {
 		this.shutdown.abort(new DOMException('Outbound HTTP Host closed', 'AbortError'))
 		await this.writeTail
 		await this.restored?.catch((): void => undefined)
-		const results = await Promise.allSettled(
-			[...this.resources].map((agent) => agent.dispatcher.destroy()),
-		)
-		await Promise.allSettled(this.retirements)
-		this.resources.clear()
 		this.activity?.clear()
 		this.logs?.reset()
-		const failures = results.flatMap((result) =>
-			result.status === 'rejected' ? [result.reason] : [],
-		)
-		if (failures.length > 0) throw new AggregateError(failures, '[core.http] proxy shutdown failed')
 	}
 
 	private async send(
 		caller: Caller,
 		input: Parameters<OutboundFetch>[0],
-		init: NodeRequestInit | undefined,
+		init: RequestInit | undefined,
 		lifetime: AbortSignal,
 	): Promise<Response> {
 		if (typeof input === 'string') input = new URL(input)
@@ -455,7 +351,7 @@ class ManagedOutboundHttpRuntime {
 			const initiallyApplied = this.applied ?? (await this.current(signal))
 			const initial = initiallyApplied.nodes.get(key) ?? initiallyApplied.host
 			signal.throwIfAborted()
-			enforce(initial.origins, url.origin, redirect, init?.dispatcher)
+			enforce(initial.origins, url.origin, redirect)
 			const slot = this.admission.acquire(signal)
 			const release = typeof slot === 'function' ? slot : await slot
 			let timeout: ReturnType<typeof setTimeout> | undefined
@@ -464,7 +360,7 @@ class ManagedOutboundHttpRuntime {
 				const applied = this.applied!
 				const policy =
 					applied === initiallyApplied ? initial : (applied.nodes.get(key) ?? applied.host)
-				if (policy !== initial) enforce(policy.origins, url.origin, redirect, init?.dispatcher)
+				if (policy !== initial) enforce(policy.origins, url.origin, redirect)
 				const timeoutMs = policy.effective.timeoutMs
 				if (timeoutMs > 0) {
 					timeout = setTimeout(
@@ -479,7 +375,6 @@ class ManagedOutboundHttpRuntime {
 					signal,
 					redirect ?? (policy.origins === undefined ? undefined : 'error'),
 					policy,
-					applied.dispatchers,
 				)
 				if (this.activity)
 					this.record(
@@ -528,41 +423,30 @@ class ManagedOutboundHttpRuntime {
 		request: Request,
 		signal: AbortSignal,
 		redirect: RequestInit['redirect'],
-		{ effective: settings, defaultHeaders }: Applied['host'],
-		dispatchers: Dispatchers,
+		{ defaultHeaders }: Applied['host'],
 	): Promise<Response> {
 		let headers: Headers | undefined
 		for (const [name, value] of defaultHeaders) {
 			if (!request.headers.has(name)) (headers ??= new Headers(request.headers)).set(name, value)
 		}
-		const proxy = settings.proxyUrl === null ? undefined : dispatchers.get(settings.proxyUrl)
-		if (proxy) proxy.active++
-		try {
-			const requestInit: RequestInit = {
-				signal,
-				...(headers === undefined ? {} : { headers }),
-				...(redirect === undefined ? {} : { redirect: redirect === 'error' ? 'manual' : redirect }),
-			}
-			const dispatcher: NodeRequestInit | undefined = proxy && { dispatcher: proxy.dispatcher }
-			const fetch = this.options.fetch
-			const response = await (fetch
-				? fetch(new Request(request, requestInit), dispatcher)
-				: globalThis.fetch(request, dispatcher ? { ...requestInit, ...dispatcher } : requestInit))
-			if (redirect === 'error') {
-				// A browser's manual redirect can be opaque with status zero.
-				const responseType: string = response.type
-				if (responseType === 'opaqueredirect' || redirectStatuses.has(response.status)) {
-					void response.body?.cancel().catch(() => {})
-					throw new TypeError('Outbound HTTP request encountered a redirect in error mode')
-				}
-			}
-			return response
-		} finally {
-			if (proxy) {
-				proxy.active--
-				if (proxy.active === 0) proxy.notifyIdle?.()
+		const requestInit: RequestInit = {
+			signal,
+			...(headers === undefined ? {} : { headers }),
+			...(redirect === undefined ? {} : { redirect: redirect === 'error' ? 'manual' : redirect }),
+		}
+		const fetch = this.options.fetch
+		const response = await (fetch
+			? fetch(new Request(request, requestInit))
+			: globalThis.fetch(request, requestInit))
+		if (redirect === 'error') {
+			// A browser's manual redirect can be opaque with status zero.
+			const responseType: string = response.type
+			if (responseType === 'opaqueredirect' || redirectStatuses.has(response.status)) {
+				void response.body?.cancel().catch(() => {})
+				throw new TypeError('Outbound HTTP request encountered a redirect in error mode')
 			}
 		}
+		return response
 	}
 
 	private record(
@@ -630,7 +514,7 @@ function bindOwnerFetch(
 	owner: Context,
 	send: (
 		input: Parameters<OutboundFetch>[0],
-		init: NodeRequestInit | undefined,
+		init: RequestInit | undefined,
 		lifetime: AbortSignal,
 	) => Promise<Response>,
 	shutdown?: AbortSignal,
@@ -724,17 +608,10 @@ async function waitForPolicy(policy: Promise<Applied>, signal: AbortSignal): Pro
 	}
 }
 
-function changedDispatchers(previous: Dispatchers, next: Dispatchers): ProxyResource[] {
-	return [...previous].flatMap(([url, dispatcher]) =>
-		next.get(url) === dispatcher ? [] : [dispatcher],
-	)
-}
-
 function enforce(
 	origins: ReadonlySet<string> | undefined,
 	origin: string,
 	redirect: RequestInit['redirect'],
-	dispatcher: Dispatcher | undefined,
 ): void {
 	if (origins !== undefined && !origins.has(origin))
 		throw new OutboundHttpError('origin_denied', 'Outbound HTTP origin is not allowed: ' + origin)
@@ -742,10 +619,5 @@ function enforce(
 		throw new OutboundHttpError(
 			'redirect_denied',
 			'Restricted outbound HTTP requires redirect: error or manual',
-		)
-	if (dispatcher !== undefined)
-		throw new OutboundHttpError(
-			'dispatcher_conflict',
-			'The Host owns Dispatcher selection for managed outbound HTTP',
 		)
 }

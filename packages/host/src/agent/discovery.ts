@@ -7,13 +7,13 @@ import {
 } from '@pluxel/core'
 import { hash } from 'ohash'
 import {
+	captureHostPluginCatalogIdentity,
 	hostPluginCatalogEntriesFromView,
 	hostPluginStatusesFromView,
 	type HostPluginStatusProjectionView,
 	type HostPluginStatusSnapshot,
 	type HostPluginCatalogEntry,
 } from '../status'
-import type { HostPluginGraphCommittedView } from '../coordinator'
 import { ScriptError, type ScriptOperationError } from './sdk-outcomes'
 
 /** Query input is captured at list() invocation. Both identity filters may be combined. */
@@ -30,7 +30,7 @@ export interface ScriptPluginListOptions {
 export type ScriptPluginSnapshot = Readonly<{
 	nodes: readonly HostPluginStatusSnapshot[]
 	catalogRevision: number
-	runtimeStateRevision: number
+	policyRevision: number
 	/** Null when this query has no more nodes. A stale cursor requires restarting at page one. */
 	nextCursor: string | null
 }>
@@ -39,20 +39,9 @@ export type ScriptPluginListError =
 	| ScriptOperationError
 	| Readonly<{ code: 'cursor_stale'; message: string }>
 
-/** @internal Applied membership is stable; Core adjacency arrays are rebuilt on every read. */
-export type ScriptPluginDiscoveryView = HostPluginStatusProjectionView &
-	Readonly<{
-		runtimeStateRevision: number
-		appliedNodes: HostPluginGraphCommittedView['applied']['nodes']
-	}>
-
 type Inventory = Readonly<{
-	catalog: ScriptPluginDiscoveryView['catalog']
-	state: ScriptPluginDiscoveryView['state']
-	sessionIntents: ScriptPluginDiscoveryView['sessionIntents']
-	desiredControl: ScriptPluginDiscoveryView['desiredControl']
-	appliedNodes: ScriptPluginDiscoveryView['appliedNodes']
-	runtimeStateRevision: number
+	matches: ReturnType<typeof captureHostPluginCatalogIdentity>
+	policyRevision: number
 	queryKey: string
 	entries: readonly HostPluginCatalogEntry[]
 	signature: string
@@ -65,7 +54,7 @@ const owners = new WeakMap<object, { id: string; inventory?: Inventory }>()
 /** @internal Called under the original coordinator's committed-read boundary. */
 export function scriptPluginList(
 	owner: object,
-	view: ScriptPluginDiscoveryView,
+	view: HostPluginStatusProjectionView,
 	query: ReturnType<typeof captureScriptPluginListOptions> = captureScriptPluginListOptions(),
 ): ScriptPluginSnapshot {
 	const cursor = query.cursor === undefined ? undefined : parseCursor(query.cursor)
@@ -81,31 +70,21 @@ export function scriptPluginList(
 	let inventory = state.inventory
 	if (
 		!inventory ||
-		inventory.catalog !== view.catalog ||
-		inventory.state !== view.state ||
-		inventory.sessionIntents !== view.sessionIntents ||
-		inventory.desiredControl !== view.desiredControl ||
-		inventory.appliedNodes !== view.appliedNodes ||
-		inventory.runtimeStateRevision !== view.runtimeStateRevision ||
+		!inventory.matches(view) ||
+		inventory.policyRevision !== view.graphPolicy.revision ||
 		inventory.queryKey !== queryKey
 	) {
-		const entries = hostPluginCatalogEntriesFromView(view, query).sort((left, right) =>
-			pluginNodeIndexKey(left.address).localeCompare(pluginNodeIndexKey(right.address)),
-		)
+		const entries = hostPluginCatalogEntriesFromView(view, query)
 		inventory = {
-			catalog: view.catalog,
-			state: view.state,
-			sessionIntents: view.sessionIntents,
-			desiredControl: view.desiredControl,
-			appliedNodes: view.appliedNodes,
-			runtimeStateRevision: view.runtimeStateRevision,
+			matches: captureHostPluginCatalogIdentity(view),
+			policyRevision: view.graphPolicy.revision,
 			queryKey,
 			entries,
 			signature: hash([
 				state.id,
 				queryKey,
 				view.catalog.revision,
-				view.runtimeStateRevision,
+				view.graphPolicy.revision,
 				entries.map((entry) => pluginNodeIndexKey(entry.address)),
 			]),
 		}
@@ -126,13 +105,18 @@ export function scriptPluginList(
 	return Object.freeze({
 		nodes: Object.freeze(hostPluginStatusesFromView(view, entries.slice(offset, end))),
 		catalogRevision: view.catalog.revision,
-		runtimeStateRevision: view.runtimeStateRevision,
+		policyRevision: view.graphPolicy.revision,
 		nextCursor: end < entries.length ? JSON.stringify([1, signature, end]) : null,
 	})
 }
 
 /** @internal Capture and validate caller-owned query input before asynchronous admission. */
-export function captureScriptPluginListOptions(input: ScriptPluginListOptions = {}) {
+export function captureScriptPluginListOptions(input: ScriptPluginListOptions = {}): Readonly<{
+	packageName?: string
+	definition?: PluginDefinitionAddress
+	limit: number
+	cursor: string | undefined
+}> {
 	if (!input || typeof input !== 'object' || Array.isArray(input))
 		throw new TypeError('Plugin discovery requires an options object')
 	for (const key of Object.keys(input)) {

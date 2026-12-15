@@ -1,29 +1,24 @@
 import type { PluginNodeAddress } from '@pluxel/core'
+import type { ConcretePluginDefinitionCandidate } from '@pluxel/core/internal'
 import {
-	listForkIds,
-	pluginCatalogEntry,
-	type HostPluginGraphCommittedView,
+	availablePluginCatalogEntry,
+	type HostPluginGraphCommittedState,
 } from '@pluxel/host/internal'
 
 export class PluginNodeUnavailableError extends Error {
+	override readonly name = 'PluginNodeUnavailableError'
+	readonly code = 'node_unavailable'
+
 	constructor() {
 		super('Plugin node is unavailable in the committed runtime graph policy')
-		this.name = 'PluginNodeUnavailableError'
 	}
 }
 
 export function requireAvailablePluginNode(
-	view: HostPluginGraphCommittedView,
+	view: HostPluginGraphCommittedState,
 	address: PluginNodeAddress,
-) {
-	const entry = pluginCatalogEntry(view.catalog, address.definition)
+): ConcretePluginDefinitionCandidate {
+	const entry = availablePluginCatalogEntry(view.catalog, view.graphPolicy.snapshot, address)
 	if (!entry) throw new PluginNodeUnavailableError()
-	if (
-		address.variant === 'fork' &&
-		(!entry.candidate.declaration.forkable ||
-			!listForkIds(view.runtimeState.state, address.definition).includes(address.forkId))
-	) {
-		throw new PluginNodeUnavailableError()
-	}
 	return entry.candidate
 }

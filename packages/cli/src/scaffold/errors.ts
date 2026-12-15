@@ -1,18 +1,18 @@
 export type ScaffoldErrorCode =
-	| 'TEMPLATE_NOT_FOUND'
-	| 'TEMPLATE_CONTRACT_INVALID'
-	| 'TEMPLATE_SCHEMA_UNSUPPORTED'
-	| 'TEMPLATE_RENDER_INVALID'
-	| 'TEMPLATE_OUTPUT_CONFLICT'
-	| 'TARGET_CONFLICT'
-	| 'INSTALL_FAILED'
+	| 'template_not_found'
+	| 'template_contract_invalid'
+	| 'template_schema_unsupported'
+	| 'template_render_invalid'
+	| 'template_output_conflict'
+	| 'target_conflict'
+	| 'install_failed'
 
 export class ScaffoldError extends Error {
+	override readonly name = 'ScaffoldError'
 	readonly code: ScaffoldErrorCode
 
 	constructor(code: ScaffoldErrorCode, message: string, options?: ErrorOptions) {
 		super(`[${code}] ${message}`, options)
-		this.name = 'ScaffoldError'
 		this.code = code
 	}
 }

@@ -2,11 +2,11 @@ import {
 	runScript,
 	getScriptResult,
 	controlHmr,
-	syncPluginControl,
-	type HostTarget,
-} from '@pluxel/agent-sdk/client'
+	syncControl,
+	type HostConnectionTarget,
+} from '@pluxel/agent-sdk'
 
-declare const target: HostTarget
+declare const target: HostConnectionTarget
 void runScript({
 	target,
 	file: 'task.ts',
@@ -22,17 +22,15 @@ void getScriptResult('receipt', { target: { root: '.' } })
 // @ts-expect-error HMR belongs to a development instance.
 void controlHmr({ target: { endpoint: 'https://host.test' }, action: 'apply' })
 // @ts-expect-error Material publication requires an explicit destination.
-void syncPluginControl({ target })
+void syncControl({ target })
 
-void syncPluginControl({ target, out: '.pluxel/control', packageName: '@acme/plugin' }).then(
-	(result) => {
-		const statement: string | undefined = result.definitions[0]?.importStatement
-		const serviceStatement: string | undefined = result.services[0]?.importStatement
-		void [statement, serviceStatement]
-	},
-)
+void syncControl({ target, out: '.pluxel/control', packageName: '@acme/plugin' }).then((result) => {
+	const statement: string | undefined = result.definitions[0]?.importStatement
+	const serviceStatement: string | undefined = result.services[0]?.importStatement
+	void [statement, serviceStatement]
+})
 // @ts-expect-error A material sync selects either a package or a complete definition.
-void syncPluginControl({
+void syncControl({
 	target,
 	out: '.pluxel/control',
 	packageName: '@acme/plugin',

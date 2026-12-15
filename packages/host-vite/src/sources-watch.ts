@@ -114,7 +114,7 @@ export async function watchPluginSource(
 				new TypeError(
 					`[host-vite] Plugin source physical path changed: ${path}; ${materialized} now resolves to ${physical}. Restore the captured path or restart the Vite application to resolve parent aliases again`,
 				),
-				{ code: 'PLUGIN_SOURCE_PATH_CHANGED', file: path },
+				{ code: 'plugin_source_path_changed', file: path },
 			)
 		if (leaf === undefined && declaration.file !== undefined) return []
 		return await discoverPluginSources({ root: options.root, sources: [resolvedSource] }).catch(
@@ -155,12 +155,16 @@ export async function watchPluginSource(
 	const validate = (read: boolean): Promise<readonly string[]> => {
 		cancelTimer()
 		validations++
+		let reportFailure = !read
 		const result = processing.then(async () => {
 			if (closed) throw new Error('[host-vite] source watcher is closed')
 			// Take the batch only when its turn starts, including any previous failed
 			// validation. Notifications arriving during this snapshot stay pending.
 			const batch = pending
 			const reconcile = full
+			// An explicit read can win the race with a scheduled observer validation.
+			// Its shared snapshot still owes the observer a diagnostic for the new evidence.
+			reportFailure ||= dirty
 			pending = new Map()
 			full = false
 			dirty = false
@@ -193,8 +197,7 @@ export async function watchPluginSource(
 			} else for (const [file, type] of batch) publish(file, type, paths)
 			return Object.freeze([...entries].sort())
 		})
-		// Explicit reads own their failures; background validation reports through onError.
-		// Both keep one serial IO owner, and close drains the accepted operation.
+		// Explicit reads alone reject directly. Close drains the same serial IO owner.
 		processing = result.then(
 			(): undefined => {
 				validations--
@@ -204,7 +207,7 @@ export async function watchPluginSource(
 			(error: unknown) => {
 				validations--
 				schedule()
-				if (!read && !closed) options.onError(error)
+				if (reportFailure && !closed) options.onError(error)
 			},
 		)
 		return result
@@ -232,11 +235,20 @@ export async function watchPluginSource(
 		watcher.on(type, (file) => observed(file, type))
 	// Chokidar omits rejected/dangling links. Raw events only request validation by
 	// the same discovery; regular file admission waits for its SDK observer.
-	watcher.on('raw', (_event, file) => {
-		if (ready && !closed && related(normalize(resolve(file)), root)) {
-			dirty = true
-			schedule()
-		}
+	watcher.on('raw', (_event, file, details) => {
+		if (!ready || closed) return
+		// Native events name a child relative to its watched directory (or omit the name).
+		// Polling reports an absolute path. Neither is relative to the process working directory.
+		const directory =
+			details &&
+			typeof details === 'object' &&
+			'watchedPath' in details &&
+			typeof details.watchedPath === 'string'
+				? details.watchedPath
+				: watchRoot
+		if (!related(normalize(resolve(directory, file ?? '')), path)) return
+		dirty = true
+		schedule()
 	})
 	try {
 		await new Promise<void>((resolveReady, reject) => {

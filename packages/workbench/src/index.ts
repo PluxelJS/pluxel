@@ -8,6 +8,7 @@ export type {
 	WorkbenchContentData,
 	WorkbenchDefinition,
 	WorkbenchDefinedEntry,
+	WorkbenchEntryLink,
 	WorkbenchIcon,
 	WorkbenchPlacement,
 	WorkbenchPlacementInput,
@@ -16,5 +17,11 @@ export type {
 	WorkbenchView,
 } from './workbench/definition.ts'
 
-export type { WorkbenchEntryLink } from './workbench/client-protocol.ts'
 export { Workbench } from './token'
+export {
+	assertWorkbenchPortableValue,
+	WorkbenchPortableValueError,
+	type WorkbenchPortableValue,
+	type WorkbenchPortableValueErrorCode,
+} from './workbench/portable-value'
+export { createWorkbenchWatch, type WorkbenchWatchOptions } from './workbench/watch'

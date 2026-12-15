@@ -94,16 +94,16 @@ export type GitHubNotificationPublisher = { workflowRef: string; runId: string; 
 export type NotificationDetail = Receipt & {
 	diagnostic: string | null
 	githubPublisher: GitHubNotificationPublisher | null
-	retry: 'available' | 'not-failed' | 'attempts-exhausted' | 'provenance-runtime-unsupported'
+	retry: 'available' | 'not_failed' | 'attempts_exhausted' | 'provenance_runtime_unsupported'
 }
 
 export class MarketError extends Error {
+	override readonly name = 'MarketError'
 	readonly code: string
 	readonly status: number
 	readonly retryable: boolean
 	constructor(code: string, message: string, status = 400, retryable = false) {
 		super(message)
-		this.name = 'MarketError'
 		this.code = code
 		this.status = status
 		this.retryable = retryable
@@ -135,7 +135,7 @@ export function coordinate(value: unknown): Coordinate {
 		Object.keys(value).length !== 3
 	) {
 		throw new MarketError(
-			'invalid-coordinate',
+			'invalid_coordinate',
 			'Expected a configured registry, a package name and an exact version',
 		)
 	}
@@ -148,7 +148,7 @@ export function registryBase(value: string): string {
 	try {
 		url = new URL(value)
 	} catch {
-		throw new MarketError('invalid-registry', 'Expected an absolute registry base URL')
+		throw new MarketError('invalid_registry', 'Expected an absolute registry base URL')
 	}
 	if (
 		(url.protocol !== 'https:' &&
@@ -161,7 +161,7 @@ export function registryBase(value: string): string {
 		/\/\//.test(url.pathname)
 	)
 		throw new MarketError(
-			'invalid-registry',
+			'invalid_registry',
 			'Registry URLs require HTTPS (or loopback HTTP), without credentials, query or fragment',
 		)
 	return url.href.replace(/\/$/, '')
@@ -198,7 +198,7 @@ export function repositoryAuthor(owner: string, avatarUrl: string | null): Marke
 
 export function pageLimit(value: unknown = 20): number {
 	if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > 50)
-		throw new MarketError('invalid-limit', 'limit must be an integer from 1 to 50')
+		throw new MarketError('invalid_limit', 'limit must be an integer from 1 to 50')
 	return value
 }
 
@@ -225,7 +225,7 @@ export function decodeCursor(raw: string | undefined, scope: string): unknown {
 			throw new Error('Mismatched query')
 		return value.after
 	} catch {
-		throw new MarketError('invalid-cursor', 'Invalid cursor or changed query; restart the query')
+		throw new MarketError('invalid_cursor', 'Invalid cursor or changed query; restart the query')
 	}
 }
 
@@ -236,7 +236,7 @@ export function packageIdentity(value: unknown): PackageIdentity {
 		!packageName(value.name) ||
 		Object.keys(value).length !== 2
 	)
-		throw new MarketError('invalid-package', 'Expected registry and canonical package name')
+		throw new MarketError('invalid_package', 'Expected registry and canonical package name')
 	return { registry: registryBase(value.registry), name: value.name }
 }
 
@@ -244,7 +244,7 @@ export async function readBytes(
 	body: ReadableStream<Uint8Array> | null,
 	limit: number,
 ): Promise<Uint8Array<ArrayBuffer>> {
-	if (!body) throw new MarketError('missing-body', 'Expected a response body', 502, true)
+	if (!body) throw new MarketError('missing_body', 'Expected a response body', 502, true)
 	const reader = body.getReader()
 	const chunks: Uint8Array[] = []
 	let size = 0
@@ -254,7 +254,7 @@ export async function readBytes(
 			if (chunk.done) break
 			size += chunk.value.byteLength
 			if (size > limit)
-				throw new MarketError('size-limit', 'The input exceeds the allowed byte limit', 413)
+				throw new MarketError('size_limit', 'The input exceeds the allowed byte limit', 413)
 			chunks.push(chunk.value)
 		}
 	} catch (error) {
@@ -283,6 +283,6 @@ export function parseJsonBytes(bytes: Uint8Array): unknown {
 	try {
 		return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown
 	} catch {
-		throw new MarketError('invalid-json', 'Expected UTF-8 JSON')
+		throw new MarketError('invalid_json', 'Expected UTF-8 JSON')
 	}
 }

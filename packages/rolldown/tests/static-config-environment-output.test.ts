@@ -6,7 +6,7 @@ import { createDistributionManifest } from '../src/distribution'
 import {
 	renderStaticApplicationEnvironmentExample,
 	writeStaticConfigEnvironmentExample,
-} from '../src/cli/static-config-environment-output'
+} from '../src/tsdown/environment-output'
 
 const roots: string[] = []
 

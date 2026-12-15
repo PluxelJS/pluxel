@@ -27,7 +27,7 @@ source commit declare MIT but contain no standalone license file; its author met
 are included, with the MIT terms reproduced below.
 
 To rebuild, use the [Pluxel repository](https://github.com/PluxelJS/pluxel), the release's lockfile,
-`packages/core/tsdown.config.ts` and these patch files:
+`packages/core/vite.config.ts` and these patch files:
 
 ```sh
 vp install --frozen-lockfile

@@ -9,9 +9,10 @@ const evidenceMarker = Symbol.for('@pluxel/core/plugin-node-address-evidence')
 
 /** @internal A marked value lost the exact registration required for execution evidence. */
 export class DetachedPluginNodeAddressError extends TypeError {
+	override readonly name = 'DetachedPluginNodeAddressError'
+	readonly code = 'detached_plugin_node_address'
 	constructor() {
 		super('[pluxel/core] Plugin address evidence was copied or detached')
-		this.name = 'DetachedPluginNodeAddressError'
 	}
 }
 

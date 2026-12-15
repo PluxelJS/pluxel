@@ -13,8 +13,8 @@ import {
 	type ScriptCode,
 	type ScriptControlSubmission,
 	type ScriptSubmission,
-} from '@pluxel/host/internal/agent/runtime'
-import type { ScriptControlClient } from '@pluxel/host/internal/agent/transport'
+} from '@pluxel/host/internal/agent/protocol'
+import type { ScriptControlClient } from '@pluxel/host/script-control'
 import {
 	connectDevInstance,
 	DevClientError,
@@ -32,22 +32,18 @@ import {
 	parseRemoteEndpoint,
 	type ScriptReceipt,
 } from './receipt'
-import {
-	syncPluginControl as writePluginControl,
-	parseControlSyncSelection,
-	type ControlMaterialSource,
-	type ControlSyncResult,
-} from './materials'
+import type { ControlMaterialSource, ControlSyncResult } from './materials'
+import { parseControlSyncSelection } from './control-selection'
 import {
 	HostClientError,
-	type HostTarget,
-	type LocalHostTarget,
+	type HostConnectionTarget,
+	type LocalHostConnectionTarget,
 	type HostCredentials,
 	type HostDiscovery,
 	type ScriptRunOptions,
 	type HmrControlOptions,
 	type ScriptRunResult,
-	type ReceiptQueryOptions,
+	type ScriptReceiptOptions,
 	type ControlSyncOptions,
 } from './contracts'
 
@@ -82,7 +78,7 @@ function credentials(input?: HostCredentials): HostCredentials | undefined {
 	}
 	return result
 }
-function target(input: HostTarget): HostTarget {
+function target(input: HostConnectionTarget): HostConnectionTarget {
 	object(input, ['root', 'profile', 'instance', 'endpoint', 'credentials'])
 	if (input.endpoint !== undefined) {
 		if (input.root !== undefined || input.profile !== undefined || input.instance !== undefined)
@@ -95,10 +91,14 @@ function target(input: HostTarget): HostTarget {
 	}
 	if (input.credentials !== undefined)
 		invalid('Local targets use console authentication; omit credentials')
-	text(input.root, 'root')
+	if (input.root !== undefined) text(input.root, 'root')
 	if (input.profile !== undefined) text(input.profile, 'profile')
 	if (input.instance !== undefined) text(input.instance, 'instance')
-	return { root: resolve(input.root), profile: input.profile, instance: input.instance }
+	return {
+		root: input.root === undefined ? undefined : resolve(input.root),
+		profile: input.profile,
+		instance: input.instance,
+	}
 }
 function signal(input?: AbortSignal): AbortSignal | undefined {
 	if (input !== undefined && !(input instanceof AbortSignal))
@@ -155,7 +155,7 @@ async function connected<T extends Disposable, R>(
 }
 
 export async function listHosts(
-	input: LocalHostTarget & { readonly signal?: AbortSignal },
+	input: LocalHostConnectionTarget & { readonly signal?: AbortSignal },
 ): Promise<HostDiscovery> {
 	try {
 		object(input, ['root', 'profile', 'instance', 'signal'])
@@ -353,7 +353,7 @@ export async function controlHmr(input: HmrControlOptions): Promise<ScriptRunRes
 
 async function query(
 	receipt: string,
-	input: ReceiptQueryOptions,
+	input: ScriptReceiptOptions,
 	method: 'result' | 'cancel',
 ): Promise<ScriptRunResult> {
 	try {
@@ -395,18 +395,18 @@ async function query(
 }
 export function getScriptResult(
 	receipt: string,
-	options: ReceiptQueryOptions = {},
+	options: ScriptReceiptOptions = {},
 ): Promise<ScriptRunResult> {
 	return query(receipt, options, 'result')
 }
 export function cancelScript(
 	receipt: string,
-	options: ReceiptQueryOptions = {},
+	options: ScriptReceiptOptions = {},
 ): Promise<ScriptRunResult> {
 	return query(receipt, options, 'cancel')
 }
 
-export async function syncPluginControl(input: ControlSyncOptions): Promise<ControlSyncResult> {
+export async function syncControl(input: ControlSyncOptions): Promise<ControlSyncResult> {
 	try {
 		object(input, ['target', 'out', 'signal', 'packageName', 'definition'])
 		const selected = target(input.target)
@@ -447,9 +447,15 @@ export async function syncPluginControl(input: ControlSyncOptions): Promise<Cont
 				[Symbol.dispose]: () => connection[Symbol.dispose](),
 			}
 		}
-		return await connected(open, cancellation, (connection) =>
-			writePluginControl({ source: connection.source, out, ...selection, signal: cancellation }),
-		)
+		return await connected(open, cancellation, async (connection) => {
+			const { syncControl: writePluginControl } = await import('./materials')
+			return writePluginControl({
+				source: connection.source,
+				out,
+				...selection,
+				signal: cancellation,
+			})
+		})
 	} catch (cause) {
 		throw failure(cause, 'control_sync_failed')
 	}

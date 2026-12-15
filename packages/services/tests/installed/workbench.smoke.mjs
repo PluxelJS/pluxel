@@ -13,6 +13,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { resolvePrepackedTarball } from '../../../../scripts/pack-local-packages.mjs'
 
 const pluginRoot = resolve(import.meta.dirname, '../..')
 const workspace = resolve(pluginRoot, '../..')
@@ -27,8 +28,17 @@ function run(command, args, cwd) {
 }
 
 try {
-	run('pnpm', ['run', 'build'], pluginRoot)
-	const packed = JSON.parse(run('pnpm', ['pack', '--json', '--pack-destination', root], pluginRoot))
+	const prepacked = await resolvePrepackedTarball('@pluxel/services')
+	let tarball
+	if (prepacked) {
+		tarball = prepacked
+	} else {
+		run('pnpm', ['run', 'build'], pluginRoot)
+		const packed = JSON.parse(
+			run('pnpm', ['pack', '--json', '--pack-destination', root], pluginRoot),
+		)
+		tarball = packed.filename
+	}
 	const nodeModules = join(root, 'node_modules')
 	mkdirSync(join(nodeModules, '@pluxel'), { recursive: true })
 	for (const name of ['core', 'host', 'commands', 'test', 'workbench']) {
@@ -49,7 +59,7 @@ try {
 	}
 	const plugin = join(nodeModules, '@pluxel/services')
 	mkdirSync(plugin, { recursive: true })
-	run('tar', ['-xzf', packed.filename, '-C', plugin, '--strip-components=1'], root)
+	run('tar', ['-xzf', tarball, '-C', plugin, '--strip-components=1'], root)
 	const inventory = await readWorkbenchFederationDeploymentInventory(join(plugin, 'dist'))
 	assert.equal(inventory.producers.length, 1)
 	const producer = inventory.producers[0]
@@ -80,7 +90,7 @@ try {
 		`
 import assert from 'node:assert/strict'
 import { createServiceInternalTestHost } from '@pluxel/services/internal/test'
-import { elysia } from '@pluxel/services/elysia'; import { commands } from '@pluxel/services/commands'; import { nodeModules } from '@pluxel/services/node'; import { workers } from '@pluxel/services/workers';
+import { elysia } from '@pluxel/services/elysia'; import { commands } from '@pluxel/commands/pluxel'; import { nodeModules } from '@pluxel/services/node'; import { workers } from '@pluxel/services/workers';
 import { VaultAdminPlugin } from '@pluxel/services/plugins'
 import { WorkbenchHost } from '@pluxel/workbench/server'
 import { newWebSocketRpcSession } from 'capnweb'

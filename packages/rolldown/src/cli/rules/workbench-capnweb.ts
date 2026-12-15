@@ -9,20 +9,14 @@ export function workbenchCapnwebRule(
 	const field = pkg.pluxel
 	const manifest =
 		field && typeof field === 'object' && !Array.isArray(field)
-			? { ...(field as Record<string, unknown>) }
+			? (field as Record<string, unknown>)
 			: {}
-	const messages: string[] = []
-	for (const [key, next] of [
-		['workbenchCapnweb', context.workbenchCapnwebVersion],
-		['tinybase', context.tinybaseVersion],
-	] as const) {
-		if (manifest[key] === next) continue
-		if (next) manifest[key] = next
-		else delete manifest[key]
-		messages.push(`pluxel.${key} ${next ? `set to ${next}` : 'removed'}`)
-	}
-	if (messages.length === 0) return undefined
-	if (Object.keys(manifest).length > 0) pkg.pluxel = manifest
-	else delete pkg.pluxel
-	return messages
+	const key = 'workbenchCapnweb'
+	const next = context.workbenchCapnwebVersion
+	if (manifest[key] === next) return undefined
+	return [
+		next
+			? `Declare pluxel.${key} as ${JSON.stringify(next)} before packaging.`
+			: `Remove the stale pluxel.${key} marker before packaging.`,
+	]
 }

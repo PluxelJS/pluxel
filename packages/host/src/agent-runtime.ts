@@ -9,10 +9,6 @@ export {
 	PLUGIN_CONTROL_CHUNK_BYTES,
 	PLUGIN_CONTROL_CACHE_MS,
 	type PluginControlMaterialsSnapshot,
-	type PluginControlManifestIndex,
-	type PluginControlManifestRequest,
-	type PluginControlFileRequest,
-	type PluginControlFileChunk,
 	type PluginControlMaterialReader,
 } from './agent/materials'
 export {

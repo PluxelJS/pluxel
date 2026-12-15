@@ -24,7 +24,7 @@ import {
 	collectRows,
 	loadReferenceReport,
 	printRowsTable,
-	renderMarkdown,
+	renderLifecycleReport,
 	resolveReferencePath,
 	selectReferenceTasks,
 	isLatencyRegression,
@@ -128,16 +128,12 @@ const mainReport = toMainReport({
 	referenceCompatibility,
 })
 
-const markdown = renderMarkdown({
-	report: mainReport,
-	taskMetadata,
-	regressionTolerancePct: tolerancePct,
-})
+const { summary, details } = renderLifecycleReport(mainReport, tolerancePct)
 
 writeReports({
 	benchmarksDir,
 	mainReport,
-	markdown,
+	markdown: `# Core plugin lifecycle benchmark\n\n${summary}\n\n${details}\n`,
 })
 
 const measuredComparison = comparison.filter((item) => item.status === 'measured')

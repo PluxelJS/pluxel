@@ -183,7 +183,7 @@ export function WorkbenchDocumentRoot({ children }: { children: ReactNode }) {
 				?.querySelector<HTMLElement>(
 					'input:not(:disabled), textarea:not(:disabled), [contenteditable="true"]',
 				)
-				?.focus(),
+				?.focus({ preventScroll: true }),
 	})
 	useEffect(() => {
 		session.documents.set(content.id, state)

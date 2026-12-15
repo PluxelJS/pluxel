@@ -25,17 +25,15 @@ import {
 import { type ServiceInternalTestHostOptions } from './options'
 
 import {
-	applyHostStatePatch,
 	createPluginCatalogSnapshot,
 	requirePluginHostCoordinator,
 	PluginGraphRejectedError,
-	hostStatePatch,
+	hostGraphPolicyPatch,
 	type PluginCatalogEntryInput,
 	type PluginHostCoordinator,
-	type HostStatePatchOperation,
-	requireHostStateStore,
-	isPluginAutoStartEnabled,
-	type HostStateStore,
+	type HostGraphPolicyPatchOperation,
+	requireHostPolicyStore,
+	type HostPolicyStore,
 	type HostConfigStore,
 	mergeConfigRecords,
 } from '@pluxel/host/internal'
@@ -51,7 +49,6 @@ type TypedTarget<TPlugin extends PluginConstructor> = TPlugin | PluginNodeHandle
 export type ServiceInternalTestConfigHandle<TPlugin extends PluginConstructor> =
 	CoreHostConfigHandle<TPlugin> & {
 		setAutoStart(autoStart: boolean): void
-		autoStart(): boolean
 	}
 
 /**
@@ -65,7 +62,7 @@ export interface ServiceInternalTestHarness extends AsyncDisposable {
 	readonly pluginService: PluginService
 	readonly configService: ReturnType<typeof requireConfigService>
 	readonly coordinator: PluginHostCoordinator<CommitSummary>
-	readonly stateStore: HostStateStore
+	readonly stateStore: HostPolicyStore
 	fetch(request: Request): Promise<Response>
 	add(plugin: PluginConstructor): ServiceInternalTestHarness
 	add(plugins: readonly PluginConstructor[]): ServiceInternalTestHarness
@@ -100,25 +97,6 @@ export interface ServiceInternalTestHarness extends AsyncDisposable {
 	dispose(): Promise<void>
 }
 
-/** Root-only authority for service tests that do not need a staged catalog. */
-export interface ServiceInternalTestContext extends AsyncDisposable {
-	readonly ctx: RootContext
-	readonly root: RootContext
-	dispose(): Promise<void>
-}
-
-function assertCoreCommit(
-	result: Awaited<ReturnType<ReturnType<PluginService['beginUpdate']>['commit']>>,
-	pluginService: PluginService,
-): CommitSummary {
-	if (result.ok === false) {
-		throw result.err instanceof Error ? result.err : new Error(String(result.err))
-	}
-	const summary = pluginService.lastCommit
-	if (!summary) throw new Error('Service internal test Core commit omitted CommitSummary')
-	return summary
-}
-
 function assertCommitStarted(summary: CommitSummary): void {
 	const failed = collectPluginLifecycleNotStarted(summary.lifecycleReport).map(
 		(plugin) => plugin.definition.exportName,
@@ -142,14 +120,14 @@ export async function createServiceInternalTestHarness(
 	const ctx = application.ctx
 	const pluginService = requirePluginService(ctx)
 	const configService = requireConfigService(ctx) as HostConfigStore
-	const stateStore = requireHostStateStore(ctx)
+	const stateStore = requireHostPolicyStore(ctx)
 	const coordinator = requirePluginHostCoordinator(ctx)
 
 	const addressByImplementation = new WeakMap<PluginConstructor, PluginDefinitionAddress>()
 	let committedEntries = new Map<string, PluginCatalogEntryInput>()
 	let draftEntries = new Map(committedEntries)
 	let catalogDirty = false
-	let stateOperations: HostStatePatchOperation[] = []
+	let stateOperations: HostGraphPolicyPatchOperation[] = []
 	let lifecycleCommands: Array<{
 		address: PluginNodeAddress
 		desiredState: 'running' | 'stopped'
@@ -186,7 +164,7 @@ export async function createServiceInternalTestHarness(
 	}
 	const stagePlugin = (plugin: PluginConstructor): void =>
 		stageCatalogCandidate(candidateFor(plugin))
-	const stageState = (...operations: readonly HostStatePatchOperation[]): void => {
+	const stageState = (...operations: readonly HostGraphPolicyPatchOperation[]): void => {
 		stateOperations.push(...operations)
 	}
 
@@ -224,20 +202,26 @@ export async function createServiceInternalTestHarness(
 	}
 
 	const commit = async (allowFailure: boolean): Promise<CommitSummary> => {
-		return coordinator.runExclusive('service-internal-test', async (session) => {
+		return coordinator.runExclusive('service_internal_test', async (session) => {
 			const currentCatalog = coordinator.catalogSnapshot()
 			const catalog = catalogDirty
 				? createPluginCatalogSnapshot(currentCatalog.revision + 1, draftEntries.values())
 				: undefined
 			const coldBoot = firstCommit
+			await configService.prepareDefinitions(
+				[...draftEntries.values()].map(({ candidate }) => candidate.implementation),
+			)
 			for (const { owner, input } of pendingConfig.values()) {
 				const authority = draftEntries.get(pluginDefinitionIndexKey(owner.definition))?.candidate
 					.declaration.config
 				if (!authority) throw new Error('[services/test] Config requires an admitted Plugin schema')
+				const candidate = await configService.prepareConfigEdit(owner, authority, {
+					managed: input,
+				})
 				const validation = await configService.validateEffective(
 					owner,
 					authority,
-					configService.composeConfig(owner, input),
+					candidate.effective,
 				)
 				if (validation.ok === false)
 					throw Object.assign(new Error('[services/test] Config validation failed'), {
@@ -249,7 +233,8 @@ export async function createServiceInternalTestHarness(
 					authority,
 					expectedRevision: configService.getConfigRevision(owner),
 					value: validation.output,
-					managed: input,
+					managed: candidate.managed,
+					candidate,
 				})
 				try {
 					await configService.flush()
@@ -262,11 +247,13 @@ export async function createServiceInternalTestHarness(
 			pendingConfig.clear()
 			const report = await session.update({
 				...(catalog ? { catalog } : {}),
-				...(stateOperations.length > 0 ? { statePatch: hostStatePatch(...stateOperations) } : {}),
+				...(stateOperations.length > 0
+					? { graphPolicyPatch: hostGraphPolicyPatch(...stateOperations) }
+					: {}),
 				...(lifecycleCommands.length > 0 ? { lifecycleCommands } : {}),
 				...(retryStartNodes.length > 0 ? { retryStartNodes } : {}),
 				...(restartNodes.length > 0 ? { restartNodes } : {}),
-				reason: 'service-internal-test',
+				reason: 'service_internal_test',
 				mode: coldBoot ? 'cold-boot' : 'live',
 			})
 			firstCommit = false
@@ -281,15 +268,18 @@ export async function createServiceInternalTestHarness(
 				throw new PluginGraphRejectedError(report.reconciliation)
 			}
 
-			const summary =
-				report.core.status === 'committed'
-					? report.core.summary
-					: assertCoreCommit(
-							await pluginService
-								.beginUpdate({ reason: 'service-internal-test-lifecycle-retry' })
-								.commit(),
-							pluginService,
-						)
+			let summary: CommitSummary
+			if (report.core.status === 'committed') summary = report.core.summary
+			else {
+				const result = await pluginService
+					.beginUpdate({ reason: 'service_internal_test_lifecycle_retry' })
+					.commit()
+				if (result.ok === false)
+					throw result.err instanceof Error
+						? result.err
+						: new Error(String(result.err), { cause: result.err })
+				summary = result.val
+			}
 			if (!allowFailure) assertCommitStarted(summary)
 			return summary
 		})
@@ -316,7 +306,7 @@ export async function createServiceInternalTestHarness(
 				if (current.entries.length > 0) {
 					await coordinator.update({
 						catalog: createPluginCatalogSnapshot(current.revision + 1, []),
-						reason: 'service-internal-test-dispose',
+						reason: 'service_internal_test_dispose',
 						mode: 'live',
 					})
 				}
@@ -445,11 +435,6 @@ export async function createServiceInternalTestHarness(
 				},
 				rev: () => configService.getConfigRevision(owner),
 				setAutoStart: (autoStart) => stageState({ type: 'set-auto-start', node: owner, autoStart }),
-				autoStart: () =>
-					isPluginAutoStartEnabled(
-						applyHostStatePatch(stateStore.snapshot(), hostStatePatch(...stateOperations)),
-						owner,
-					),
 			}
 		}) as ServiceInternalTestHarness['cfg'],
 		plugins: () => [...draftEntries.values()].map((entry) => entry.candidate.implementation),
@@ -458,45 +443,4 @@ export async function createServiceInternalTestHarness(
 	})
 	harness = internalHarness
 	return internalHarness
-}
-
-/** Creates a raw Host root for framework service tests without a Plugin transaction harness. */
-export async function createServiceInternalTestContext(
-	config: ServiceInternalTestHostOptions = {},
-	rootOptions: ServiceInternalTestRootOptions = {},
-): Promise<ServiceInternalTestContext> {
-	const application = await createServiceTestApplication(config, rootOptions)
-	const ctx = application.ctx
-	const pluginService = requirePluginService(ctx)
-	requirePluginHostCoordinator(ctx)
-	let disposal: Promise<void> | undefined
-	const dispose = (): Promise<void> => {
-		if (disposal) return disposal
-		disposal = (async () => {
-			const errors: unknown[] = []
-			try {
-				await closeOwnerInvocations(ctx.root)
-			} catch (error) {
-				errors.push(error)
-			}
-			try {
-				pluginService.resetDraft()
-			} catch (error) {
-				errors.push(error)
-			}
-			try {
-				await application.close()
-			} catch (error) {
-				errors.push(error)
-			}
-			if (errors.length > 0) {
-				throw new AggregateError(
-					errors,
-					'[pluxel/test] Service internal test context disposal failed',
-				)
-			}
-		})()
-		return disposal
-	}
-	return Object.freeze({ ctx, root: ctx, dispose, [Symbol.asyncDispose]: dispose })
 }

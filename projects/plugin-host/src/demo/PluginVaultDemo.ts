@@ -13,9 +13,8 @@ const KV_PROFILE = 'demo.profile'
 export class PluginVaultDemo extends BasePlugin {
 	override async init() {
 		const vault = this.ctx.vault
-		const space = vault.namespace()
-		const kv = space.kv()
-		const notes = space.blobs().open('notes')
+		const kv = vault.kv()
+		const notes = vault.blobs().open('notes')
 
 		await this.ensureToken(kv)
 		await this.bumpCounter(kv)
@@ -24,7 +23,6 @@ export class PluginVaultDemo extends BasePlugin {
 			lastSeenAt: Date.now(),
 		})
 		await notes.writeText(`vault-demo:${Date.now()}`)
-		await vault.flush()
 
 		const token = await kv.get(KV_TOKEN)
 		const profile = await kv.get(KV_PROFILE)

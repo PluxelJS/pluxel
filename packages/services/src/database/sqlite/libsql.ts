@@ -1,8 +1,12 @@
 import { resolve } from 'node:path'
 import type { SqliteDriver } from '../../sqlite'
 
+export interface LibsqlOptions {
+	readonly directory: string
+}
+
 /** Open a local SQLite file for each plugin owner and migration lineage on first use. */
-export function libsql(options: { directory: string }): SqliteDriver {
+export function libsql(options: LibsqlOptions): SqliteDriver {
 	if (
 		typeof options?.directory !== 'string' ||
 		!options.directory.trim() ||

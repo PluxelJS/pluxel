@@ -1,12 +1,13 @@
 import { BasePlugin, formatPluginNodeReference, Plugin } from '@pluxel/core'
 import { requirePluginService } from '@pluxel/core/internal'
-import { OUTBOUND_HTTP_LOG_STREAM_ID, type RuntimeLogEvent } from '@pluxel/core/logging/protocol'
-import { createHost } from '@pluxel/host'
+import { OUTBOUND_HTTP_LOG_STREAM_ID, type RuntimeLogEvent } from '@pluxel/core/logging'
+import { plugin as declarePlugin, createHost } from '@pluxel/host'
 import { RpcStub } from 'capnweb'
 import { expect, it, vi } from 'vitest'
 import { managementAccess } from '../../src/management/access'
 import { createRuntimeManagementClient } from '../../src/management/client'
-import { createHostManagementTarget, management } from '../../src/management/service'
+import { management } from '@pluxel/services/management'
+import { createHostManagementTarget } from '@pluxel/services/management/endpoint'
 
 @Plugin({ forkable: true })
 class OutboundWorker extends BasePlugin {
@@ -21,7 +22,7 @@ it('controls an addressed Wretch caller through Management and removes settings 
 		return new Response(request.headers.get('accept-language'))
 	})
 	await using host = await createHost({
-		plugins: [{ plugin: OutboundWorker }],
+		plugins: [declarePlugin(OutboundWorker)],
 		coreConfig: {
 			http: { fetch: transport, allowedOrigins: ['https://outbound.test'] },
 		},
@@ -57,7 +58,7 @@ it('controls an addressed Wretch caller through Management and removes settings 
 	expect(await client.outboundHttp.get(null)).toMatchObject({
 		activity: [{ owner: fork, lastOrigin: 'https://outbound.test', received: 1, lastStatus: 200 }],
 	})
-	const denied = await client.outboundHttp.save(fork, localized.snapshot.revision, {
+	const denied = await client.outboundHttp.save(fork, localized.revision, {
 		allowedOrigins: [],
 	})
 	await expect(plugin.read('https://outbound.test/receipt')).rejects.toThrow(
@@ -114,9 +115,9 @@ it('controls an addressed Wretch caller through Management and removes settings 
 	expect(lines()).toHaveLength(2)
 
 	expect(await client.forks.remove(fork)).toMatchObject({ ok: true, status: 'removed' })
-	await expect(
-		client.outboundHttp.save(fork, denied.snapshot.revision, { timeoutMs: 900 }),
-	).rejects.toThrow(/unavailable/)
+	await expect(client.outboundHttp.save(fork, denied.revision, { timeoutMs: 900 })).rejects.toThrow(
+		/unavailable/,
+	)
 	expect(await client.forks.ensure({ fork })).toMatchObject({ ok: true })
 	await expect(client.outboundHttp.get(fork)).resolves.toHaveProperty('settings', {})
 })
@@ -138,7 +139,7 @@ it('projects unmanaged status and rejects management writes across RPC', async (
 
 it('batches live outbound records in sequence order', async () => {
 	await using host = await createHost({
-		plugins: [{ plugin: OutboundWorker }],
+		plugins: [declarePlugin(OutboundWorker)],
 		coreConfig: { http: { fetch: async () => new Response(null, { status: 204 }) } },
 	})
 	const owner = OutboundWorker.nodeAddress()

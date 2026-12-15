@@ -1,4 +1,8 @@
-import { pluginDefinitionIndexKey, type PluginConstructor } from '@pluxel/core'
+import {
+	pluginDefinitionAddressEqual,
+	pluginDefinitionIndexKey,
+	type PluginConstructor,
+} from '@pluxel/core'
 import { hostViteProfile, type HostViteProfile } from './profile'
 import { installHostViteShutdown } from './internal/host-session'
 import { createHostDependencyWatch } from './dependency-watch'
@@ -9,10 +13,11 @@ import { randomUUID } from 'node:crypto'
 import type { ProjectScriptsAttachment } from './console/attachment'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { resolveHostEnv } from '@pluxel/host/environment'
 import {
 	resolveHostApplication,
 	prepareHostApplication,
-	type HostApplicationFactory,
+	type NodeApplication,
 	type ResolvedHostApplication,
 	type PluginHost,
 	type PluginApplyReport,
@@ -20,6 +25,9 @@ import {
 } from '@pluxel/host'
 import {
 	createResolvedHost,
+	hasControlConsumerService,
+	hasBoundConfig,
+	installHostControlPreparation,
 	loadNativeHostServiceControls,
 	installPluginSources,
 	setHostCatalogProvenance,
@@ -28,6 +36,7 @@ import {
 	readLoadedPluginModule,
 	resolveNativeImport,
 	readLoadedHostApplicationModule,
+	readViteAssembly,
 	type PluginCatalogProvenance,
 	installHostRecentUpdates,
 	PluginRecentUpdateTracker,
@@ -43,11 +52,12 @@ import {
 	createViteDiagnostics,
 	createHostDiagnostics,
 } from './internal/update-error'
-import { createPluginSourceVitePipeline } from '@pluxel/rolldown/vite'
+import { createHostVitePipeline } from '@pluxel/rolldown/internal/vite'
 import { normalizePath, type Plugin, type PluginOption, type ViteDevServer } from 'vite'
 import {
 	createHostViteDriver,
 	HostViteClosedError,
+	HostVitePendingError,
 	type HostViteBatch,
 	type HostViteChange,
 } from './driver'
@@ -62,12 +72,14 @@ import {
 	hostEnvironment,
 	HOST_VITE_ENVIRONMENT,
 } from './environment'
-import { hostSingletons } from './singletons'
+import { hostViteSingletons } from './singletons'
 import { attachHostVitePlugins, type HostViteCandidate, type HostViteCatalog } from './attachments'
 import {
+	captureHostPluginControlInputs,
 	emptyHostPluginControls,
 	prepareHostPluginControls,
 	installHostServiceControls,
+	type CapturedHostPluginControlInputs,
 	type HostPluginControls,
 } from './control'
 
@@ -76,6 +88,8 @@ export type HostViteOptions = Readonly<{
 	entry: string
 	/** Enable the local TypeScript console. @default false */
 	scripts?: boolean
+	/** Prepare source controls before Host startup and each update. Development defaults to on-demand. @default false */
+	controls?: boolean
 	/** Shallow immutable startup bindings shared by the application factory and prepare; omitted means an empty record. */
 	bindings?: Readonly<Record<string, unknown>>
 	/** Observe each settled Vite update, including initial evaluation and Host replacement. */
@@ -85,19 +99,22 @@ export type HostViteOptions = Readonly<{
 }>
 
 class HostInitializationError extends Error {
+	override readonly name = 'HostInitializationError'
+	readonly code = 'host_initialization_failed'
 	constructor(cause: unknown) {
 		super('[host-vite] Host initialization failed', { cause })
 	}
 }
 
 /** Host Vite assembly owning one runner, source evaluator and candidate protocol. */
-export function host(options: HostViteOptions): PluginOption[] {
+export function hostVite(options: HostViteOptions): PluginOption[] {
 	for (const key of Object.keys(options))
-		if (!['entry', 'scripts', 'bindings', 'onUpdateSettled'].includes(key))
+		if (!['entry', 'scripts', 'controls', 'bindings', 'onUpdateSettled'].includes(key))
 			throw new TypeError(`[host-vite] unsupported ${key}`)
 	const {
 		entry: inputEntry,
 		scripts: enableScripts,
+		controls: enableControls,
 		bindings: inputBindings,
 		onUpdateSettled,
 	} = options
@@ -105,6 +122,8 @@ export function host(options: HostViteOptions): PluginOption[] {
 		throw new TypeError('[host-vite] entry is required')
 	if (enableScripts !== undefined && typeof enableScripts !== 'boolean')
 		throw new TypeError('[host-vite] scripts must be a boolean')
+	if (enableControls !== undefined && typeof enableControls !== 'boolean')
+		throw new TypeError('[host-vite] controls must be a boolean')
 	if (onUpdateSettled !== undefined && typeof onUpdateSettled !== 'function')
 		throw new TypeError('[host-vite] onUpdateSettled must be a function')
 	if (
@@ -119,17 +138,16 @@ export function host(options: HostViteOptions): PluginOption[] {
 	const moduleBytes = createHostModuleBytes()
 	let profile: HostViteProfile = 'development'
 	let translationsWatch: ReturnType<typeof createHostDependencyWatch> | undefined
-	const pipeline = createPluginSourceVitePipeline({
+	const pipeline = createHostVitePipeline({
 		environment: HOST_VITE_ENVIRONMENT,
+		applicationEntry: () => (profile === 'development' ? entry : undefined),
 		watchParaglideInputs: async (files) => translationsWatch?.replace(files),
-		get packageMode() {
-			return profile === 'production' ? 'distribution' : 'development'
-		},
+		matchesDisk: (rawId, code) => moduleBytes.matchesLoaded(rawId, code),
 	})
 	const driver = createHostViteDriver({
 		apply: async (batch) => {
 			if (batch.full || batch.changes.some((change) => change.kind === 'source')) await apply(batch)
-			else await updateArtifacts(batch.changes[0]?.file)
+			else await updateArtifacts(batch)
 		},
 		onError: (error) => report(error),
 	})
@@ -139,10 +157,16 @@ export function host(options: HostViteOptions): PluginOption[] {
 	let sources: ReturnType<typeof createHostSourceEvaluator>
 	let active: PluginHost | undefined
 	let application: ResolvedHostApplication | undefined
-	let applicationFactory: HostApplicationFactory | undefined
+	let applicationFactory: NodeApplication | undefined
 	let fixedApplication: ResolvedHostApplication | undefined
 	let provenance = new Map<PluginConstructor, PluginCatalogProvenance>()
 	let controls = emptyHostPluginControls()
+	let completedControls = emptyHostPluginControls()
+	let controlRevision = 0
+	let controlAbort: AbortController | undefined
+	let controlPending: Promise<void> | undefined
+	let deferredControls: (() => void) | undefined
+	let pinControls = false
 	let files = new Set<string>()
 	let acceptedCatalog: HostViteCatalog | undefined
 	let acceptedSources:
@@ -170,6 +194,107 @@ export function host(options: HostViteOptions): PluginOption[] {
 	const report = (error: unknown): void => {
 		diagnostics.error('Vite Host update failed', { error })
 	}
+	const syncWatchedDependencies = async (): Promise<void> => {
+		await dependencies?.replace(
+			[...new Set([...files, ...controls.dependencies])].filter(
+				(file) =>
+					!sources.covers(file) &&
+					!pipeline.paraglide.isGenerated(file) &&
+					!pipeline.paraglide.tracks(file),
+			),
+		)
+	}
+	const cancelPendingControls = (): Promise<void> | undefined => {
+		deferredControls = undefined
+		const abort = controlAbort
+		const pending = controlPending
+		controlAbort = undefined
+		controlPending = undefined
+		abort?.abort()
+		return pending
+	}
+	const waitForControls = async (signal?: AbortSignal): Promise<void> => {
+		for (;;) {
+			signal?.throwIfAborted()
+			const pending = controlPending
+			if (!pending) return
+			await raceAbort(pending, signal)
+			signal?.throwIfAborted()
+			if (controlPending === pending) return
+		}
+	}
+	const requestControls = async (host: PluginHost, signal?: AbortSignal): Promise<void> => {
+		signal?.throwIfAborted()
+		if (closing || host !== active) throw new HostViteClosedError()
+		const revision = controlRevision
+		if (deferredControls) {
+			// A first request cannot build the accepted snapshot from unapplied disk inputs.
+			driver.assertApplied()
+			deferredControls()
+		}
+		// A subsequent pause must keep serving this snapshot across rejected/unapplied edits.
+		pinControls = true
+		await waitForControls(signal)
+		if (closing || host !== active) throw new HostViteClosedError()
+		if (revision !== controlRevision) throw new HostVitePendingError()
+	}
+	const stageControls = (
+		captured: CapturedHostPluginControlInputs,
+		committedPlugins: readonly PluginConstructor[],
+		baseProvenance: ReadonlyMap<PluginConstructor, PluginCatalogProvenance>,
+	): void => {
+		cancelPendingControls()
+		const revision = ++controlRevision
+		if (driver.status().mode === 'auto') pinControls = false
+		if (!captured.needsSourceAnalysis) {
+			controls = captured.immediateControls
+			completedControls = captured.immediateControls
+			return
+		}
+		// Keep previously discovered type-only dependency watches active until this revision finishes.
+		controls = {
+			...captured.immediateControls,
+			dependencies: controls.dependencies,
+			owners: controls.owners,
+		}
+		deferredControls = () => {
+			deferredControls = undefined
+			const previous = completedControls
+			const abort = new AbortController()
+			controlAbort = abort
+			const task = (async () => {
+				try {
+					const prepared = await prepareHostPluginControls({
+						captured,
+						previous,
+						signal: abort.signal,
+						offload: true,
+					})
+					if (closing || abort.signal.aborted || controlRevision !== revision) return
+					await driver.enqueue(async () => {
+						if (closing || abort.signal.aborted || controlRevision !== revision || !active) return
+						const updatedProvenance = withControlsProvenance(baseProvenance, prepared)
+						installHostServiceControls(active.ctx, prepared)
+						setHostCatalogProvenance(active.ctx, updatedProvenance)
+						await active.updateCatalog(committedPlugins)
+						provenance = updatedProvenance
+						controls = prepared
+						completedControls = prepared
+						await syncWatchedDependencies()
+					})
+				} catch (error) {
+					if (closing || abort.signal.aborted || error instanceof HostViteClosedError) return
+					diagnostics.error('Vite Host control preparation failed', { error })
+				} finally {
+					if (controlAbort === abort) controlAbort = undefined
+					if (controlPending === task) controlPending = undefined
+				}
+			})()
+			controlPending = task
+		}
+		// Only a material consumer pins manual batches. Automatic saves never prefetch.
+		if (pinControls) deferredControls()
+	}
 	const create = async (
 		declaration: ResolvedHostApplication,
 		facts: ReadonlyMap<PluginConstructor, PluginCatalogProvenance>,
@@ -178,6 +303,8 @@ export function host(options: HostViteOptions): PluginOption[] {
 	): Promise<PluginHost> => {
 		const instance = await createResolvedHost(declaration, entry)
 		try {
+			if (profile === 'development' && enableControls !== true)
+				installHostControlPreparation(instance.ctx, (signal) => requestControls(instance, signal))
 			installHostServiceControls(instance.ctx, candidateControls)
 			await loadNativeHostServiceControls(instance.ctx, server.config.root)
 			setHostCatalogProvenance(instance.ctx, facts)
@@ -236,22 +363,28 @@ export function host(options: HostViteOptions): PluginOption[] {
 			for (const change of batch.changes) {
 				if (change.kind !== 'source') continue
 				if (change.type === 'update' && !recovery.matches(change.file)) {
-					if (dependencies?.covers(change.file) && (await moduleBytes.unchanged(change.file)))
+					// A separate transform request can load new bytes before this batch.
+					// Only an accepted application snapshot can acknowledge an edit.
+					if (
+						sourceSnapshot &&
+						dependencies?.covers(change.file) &&
+						(await moduleBytes.unchanged(change.file, sourceSnapshot.bytes))
+					)
 						continue
 					if (validatedSources && sourceSnapshot?.entries.has(change.file)) {
-						const unchanged = await Promise.all(
-							Array.from(collectHostImportFiles(server, change.file), (file) =>
-								moduleBytes.unchanged(file, sourceSnapshot.bytes),
-							),
+						const changed = await moduleBytes.changed(
+							collectHostImportFiles(server, change.file),
+							sourceSnapshot.bytes,
 						)
-						if (unchanged.every(Boolean)) continue
+						if (changed.length === 0) continue
 					}
 				}
 				changes.push(change)
 			}
 			if (!batch.full && changes.length === 0) {
-				if (batch.changes.some((change) => change.kind === 'artifact'))
-					await updateArtifacts(batch.changes[0]?.file)
+				const attachment = active ? attachments.get(active) : undefined
+				if (batch.changes.some(({ kind, file }) => kind === 'artifact' || attachment?.tracks(file)))
+					await updateArtifacts(batch)
 				return
 			}
 			const sourceChanges = changes.filter(
@@ -271,17 +404,19 @@ export function host(options: HostViteOptions): PluginOption[] {
 			if (sourceChanges.length > 0 || batch.full) {
 				invalidateHostChangedModules({
 					server,
-					changes: [
-						...sourceChanges.map(({ file }) => ({
-							file,
-							reloadDependencies: sources.covers(file),
-						})),
-						...new Set(sourceChanges.flatMap(({ file }) => [...(controls.owners.get(file) ?? [])])),
-					].map((change) =>
-						typeof change === 'string' ? { file: change, reloadDependencies: false } : change,
-					),
+					changes: sourceChanges.map(({ file, type }) => ({
+						file,
+						type,
+						allowMissing: sources.covers(file),
+					})),
+					controls,
 					applicationFiles: recovery.invalidationFiles(files),
-					changedDependencies: await moduleBytes.changed(dependenciesToCheck),
+					changedDependencies: await moduleBytes.changed(
+						dependenciesToCheck,
+						sourceSnapshot?.bytes,
+						{ onlyLoaded: true },
+					),
+					recovering: sourceChanges.some(({ file }) => recovery.matches(file)),
 					recoverMissingImports:
 						// An unavailable Host can retain evaluated modules from an attempt whose
 						// compiler facts rolled back. Retry those modules with the repaired one.
@@ -298,25 +433,56 @@ export function host(options: HostViteOptions): PluginOption[] {
 		const candidate = beginHostCandidate({ entry, semantics: pipeline.semantics, recovery })
 		let sourceCandidate: HostSourceCandidate<ResolvedHostApplication> | undefined
 		let nextSourceBytes: ReadonlyMap<string, string> | undefined
+		let nextBaseProvenance: Map<PluginConstructor, PluginCatalogProvenance> | undefined
 		let nextProvenance = provenance
 		let nextControls = controls
+		let capturedControls: CapturedHostPluginControlInputs | undefined
 		let nextCatalog: HostViteCatalog | undefined
 		let accepted = false
 		let restored = false
 		let replacement = false
 		let compensation: ResolvedHostApplication | undefined
-		let nextFactory: HostApplicationFactory | undefined
+		let nextFactory: NodeApplication | undefined
 		let nextFixed: ResolvedHostApplication | undefined
 		let lifecycle: PluginApplyReport | undefined
 		let updateError: RuntimeUpdateError | null = null
 		const started = performance.now()
 		const previousCatalog = active?.catalog()
+		const previousFiles = files
 		recentUpdates.beginUpdate(
 			batch?.changes.length === 1
 				? portableUpdatePath(batch.changes[0]!.file, server.config.root)
 				: null,
 		)
 		let artifactCandidate: HostViteCandidate | undefined
+		let artifactSettlement: Promise<void> | undefined
+		const settleModules = async (accept: boolean): Promise<void> => {
+			let observed: ReadonlySet<string> = previousFiles
+			if (accept) await candidate.accept()
+			else {
+				const rejected = await candidate.reject()
+				if (!rejected) return
+				observed = rejected.modules
+			}
+			// Once a dependency leaves the application, edits to it need not reach our
+			// watchers. A future import must acquire its transform and namespace again.
+			const changes = []
+			for (const file of observed) {
+				if (files.has(file)) continue
+				moduleBytes.forget(server, file)
+				// Lazily externalized native/third-party modules leave Vite's graph once first
+				// fetched, without leaving the application; invalidating them would evict importers.
+				if (isHostNativeModule(server, file)) continue
+				changes.push({ file, allowMissing: true })
+			}
+			if (changes.length > 0)
+				invalidateHostChangedModules({
+					server,
+					changes,
+					applicationFiles: files,
+					recoverMissingImports: false,
+				})
+		}
 		const settle = async (accept: boolean): Promise<void> => {
 			if (accept && sourceCandidate && nextSourceBytes)
 				acceptedSources = { entries: sourceCandidate.sourceFiles, bytes: nextSourceBytes }
@@ -325,7 +491,7 @@ export function host(options: HostViteOptions): PluginOption[] {
 					accept ? artifactCandidate?.commit() : artifactCandidate?.rollback(),
 				),
 				accept ? sourceCandidate?.accept() : sourceCandidate?.reject(),
-				accept ? candidate.accept() : candidate.reject(),
+				settleModules(accept),
 			])
 			const errors = results.flatMap((result) =>
 				result.status === 'rejected' ? [result.reason] : [],
@@ -340,7 +506,7 @@ export function host(options: HostViteOptions): PluginOption[] {
 					if (affected.length > 0 || !active) {
 						invalidateHostChangedModules({
 							server,
-							changes: affected.map((file) => ({ file, reloadDependencies: true })),
+							changes: affected.map((file) => ({ file, allowMissing: true })),
 							applicationFiles: recovery.invalidationFiles(files),
 							recoverMissingImports: !active,
 						})
@@ -351,24 +517,26 @@ export function host(options: HostViteOptions): PluginOption[] {
 					throw new TypeError(
 						'[host-vite] Application must default-export defineHostApplication(factory)',
 					)
-				nextFactory = namespace.default as HostApplicationFactory
-				// Source-only changes reuse this Host's startup snapshot and fixed assembly.
-				// A re-evaluated application factory is a new assembly, including its closures.
+				nextFactory = namespace.default as NodeApplication
+				const assembly = readViteAssembly(nextFactory)
+				const reused =
+					active && fixedApplication && applicationFactory
+						? reuseApplication(fixedApplication, applicationFactory, nextFactory)
+						: undefined
 				const declared =
-					active && nextFactory === applicationFactory && fixedApplication
-						? fixedApplication
-						: await resolveHostApplication(nextFactory, {
-								root: server.config.root,
-								mode: profile,
-								env: { ...process.env, NODE_ENV: profile },
-								bindings,
-							})
+					reused ??
+					(await resolveHostApplication(nextFactory, {
+						root: server.config.root,
+						mode: profile,
+						env: { ...process.env, NODE_ENV: profile },
+						bindings,
+					}))
 				nextFixed = declared
 				sourceCandidate = await sources.evaluate({
 					application: declared,
 					entryFiles: collectHostImportFiles(server, entry),
 				})
-				nextSourceBytes = moduleBytes.snapshot(sourceCandidate.sourceModules)
+				nextSourceBytes = moduleBytes.snapshot(server, sourceCandidate.files)
 				if (closing) throw new HostViteClosedError()
 				const next = sourceCandidate.application
 				nextCatalog = Object.freeze({
@@ -411,14 +579,25 @@ export function host(options: HostViteOptions): PluginOption[] {
 					}
 				}
 
-				nextControls = await prepareHostPluginControls({
+				capturedControls = captureHostPluginControlInputs({
 					server,
 					entry,
 					plugins: next.plugins,
 					semantics: pipeline.semantics,
-					previous: controls,
+					analyzeSources:
+						enableControls === true ||
+						enableScripts === true ||
+						hasControlConsumerService(next.services),
 				})
-				nextProvenance = new Map(
+				const eagerControls = profile === 'production' || enableControls === true
+				nextControls =
+					eagerControls && capturedControls.needsSourceAnalysis
+						? await prepareHostPluginControls({
+								captured: capturedControls,
+								previous: completedControls,
+							})
+						: capturedControls.immediateControls
+				nextBaseProvenance = new Map(
 					next.plugins.map((plugin) => {
 						const definition = plugin.address()
 						let artifactKind = pipeline.semantics.classifyDefinitionArtifact(
@@ -436,7 +615,12 @@ export function host(options: HostViteOptions): PluginOption[] {
 									kind: 'vite',
 									origin: 'fixed',
 									artifact: { kind: artifactKind },
-									update: { kind: 'host-reload' },
+									update: {
+										kind:
+											assembly && !hasBoundConfig(declared.config, plugin)
+												? 'definition-hmr'
+												: 'host-reload',
+									},
 								}
 							: {
 									kind: 'vite',
@@ -449,13 +633,12 @@ export function host(options: HostViteOptions): PluginOption[] {
 							{
 								execution,
 								sourceFiles: sourceCandidate!.sourceFilesByPlugin.get(plugin),
-								control: nextControls.metadata.get(pluginDefinitionIndexKey(definition)),
 							},
 						]
 					}),
 				)
-				const replace =
-					!active || sourceCandidate.declarationsChanged || nextFactory !== applicationFactory
+				nextProvenance = withControlsProvenance(nextBaseProvenance, nextControls)
+				const replace = !reused || sourceCandidate.declarationsChanged
 				if (replace) {
 					replacement = true
 					recentUpdates.updatePhase('application-reload')
@@ -471,6 +654,7 @@ export function host(options: HostViteOptions): PluginOption[] {
 						nextHost = await create(next, nextProvenance, nextCatalog, nextControls)
 						if (closing) throw new HostViteClosedError()
 						lifecycle = await nextHost.start()
+						if (!closing) attachments.get(nextHost)?.afterStart()
 					} catch (error) {
 						const failure = await closeFailedHost(nextHost, error)
 						throw previousHost ? failure : new HostInitializationError(failure)
@@ -482,7 +666,7 @@ export function host(options: HostViteOptions): PluginOption[] {
 						installHostServiceControls(active!.ctx, nextControls)
 						setHostCatalogProvenance(active!.ctx, nextProvenance)
 						recentUpdates.updatePhase('artifacts')
-						artifactCandidate = await attachments.get(active!)?.prepareCandidate(nextCatalog)
+						artifactCandidate = await attachments.get(active!)?.prepareCandidate(nextCatalog, batch)
 						recentUpdates.updatePhase('commit')
 						lifecycle = await active!.updateCatalog(next.plugins, {
 							onGraphCommitted() {
@@ -500,18 +684,25 @@ export function host(options: HostViteOptions): PluginOption[] {
 				applicationFactory = nextFactory
 				fixedApplication = nextFixed
 				provenance = nextProvenance
-				controls = nextControls
 				acceptedCatalog = nextCatalog
 				files = sourceCandidate.files
+				if (
+					profile === 'development' &&
+					enableControls !== true &&
+					capturedControls &&
+					nextBaseProvenance
+				) {
+					stageControls(capturedControls, next.plugins, nextBaseProvenance)
+				} else {
+					cancelPendingControls()
+					controlRevision += 1
+					controls = nextControls
+					completedControls = nextControls
+				}
 				await settle(true)
-				await dependencies?.replace(
-					[...new Set([...files, ...controls.dependencies])].filter(
-						(file) =>
-							!sources.covers(file) &&
-							!pipeline.paraglide.isGenerated(file) &&
-							!pipeline.paraglide.tracks(file),
-					),
-				)
+				await syncWatchedDependencies()
+				artifactSettlement = artifactCandidate?.afterCommit?.()
+				await artifactSettlement
 			})
 		} catch (error) {
 			let failure = error
@@ -521,18 +712,23 @@ export function host(options: HostViteOptions): PluginOption[] {
 					applicationFactory = nextFactory
 					fixedApplication = nextFixed
 					provenance = nextProvenance
-					controls = nextControls
 					acceptedCatalog = nextCatalog
 					files = sourceCandidate.files
+					if (
+						profile === 'development' &&
+						enableControls !== true &&
+						capturedControls &&
+						nextBaseProvenance
+					) {
+						stageControls(capturedControls, sourceCandidate.application.plugins, nextBaseProvenance)
+					} else {
+						cancelPendingControls()
+						controlRevision += 1
+						controls = nextControls
+						completedControls = nextControls
+					}
 					await settle(true)
-					await dependencies?.replace(
-						[...new Set([...files, ...controls.dependencies])].filter(
-							(file) =>
-								!sources.covers(file) &&
-								!pipeline.paraglide.isGenerated(file) &&
-								!pipeline.paraglide.tracks(file),
-						),
-					)
+					await syncWatchedDependencies()
 				} else {
 					if (active) setHostCatalogProvenance(active.ctx, provenance)
 					await settle(false)
@@ -543,6 +739,17 @@ export function host(options: HostViteOptions): PluginOption[] {
 					'[host-vite] update settlement failed',
 					{ cause: error },
 				)
+			}
+			if (accepted && !artifactSettlement) {
+				try {
+					await artifactCandidate?.afterCommit?.()
+				} catch (settlementError) {
+					failure = new AggregateError(
+						[failure, settlementError],
+						'[host-vite] artifact settlement failed',
+						{ cause: failure },
+					)
+				}
 			}
 			// Compensation borrows only committed semantic facts, outside the rejected candidate scope.
 			if (!accepted && compensation && !closing) {
@@ -556,6 +763,7 @@ export function host(options: HostViteOptions): PluginOption[] {
 					restoredHost = await create(restoredApplication, provenance, acceptedCatalog!, controls)
 					if (closing) throw new HostViteClosedError()
 					lifecycle = await restoredHost.start()
+					if (!closing) attachments.get(restoredHost)?.afterStart()
 					active = restoredHost
 					application = restoredApplication
 					fixedApplication = restoredFixed
@@ -629,24 +837,31 @@ export function host(options: HostViteOptions): PluginOption[] {
 		}
 	}
 
-	const updateArtifacts = async (file?: string): Promise<void> => {
+	const updateArtifacts = async (batch: HostViteBatch): Promise<void> => {
 		if (!active || closing) return
 		const candidate = beginHostCandidate({ entry, semantics: pipeline.semantics, recovery })
 		let prepared: HostViteCandidate | undefined
 		let committed = false
+		let artifactSettlement: Promise<void> | undefined
 		let updateError: RuntimeUpdateError | null = null
 		const started = performance.now()
-		recentUpdates.beginUpdate(file ? portableUpdatePath(file, server.config.root) : null)
+		recentUpdates.beginUpdate(
+			batch.changes.length === 1
+				? portableUpdatePath(batch.changes[0]!.file, server.config.root)
+				: null,
+		)
 		recentUpdates.updatePhase('artifacts')
 		try {
 			await candidate.run(async () => {
-				prepared = await attachments.get(active!)?.prepareCandidate(acceptedCatalog!)
+				prepared = await attachments.get(active!)?.prepareCandidate(acceptedCatalog!, batch)
 			})
 			if (closing) throw new HostViteClosedError()
 			committed = true
 			prepared?.commit()
 			recentUpdates.updatePhase('commit')
 			await candidate.accept()
+			artifactSettlement = prepared?.afterCommit?.()
+			await artifactSettlement
 		} catch (error) {
 			let failure = error
 			const results = await Promise.allSettled([
@@ -654,6 +869,9 @@ export function host(options: HostViteOptions): PluginOption[] {
 					return !committed ? prepared?.rollback() : undefined
 				}),
 				committed ? candidate.accept() : candidate.reject(),
+				committed && !artifactSettlement
+					? Promise.resolve().then(() => prepared?.afterCommit?.())
+					: undefined,
 			])
 			const errors = results.flatMap((result) =>
 				result.status === 'rejected' ? [result.reason] : [],
@@ -721,6 +939,7 @@ export function host(options: HostViteOptions): PluginOption[] {
 	const close = (): Promise<void> =>
 		(shutdown ??= (async () => {
 			closing = true
+			const pendingControls = cancelPendingControls()
 			const drained = driver.close()
 			const errors: unknown[] = []
 			for (const dispose of [
@@ -729,6 +948,7 @@ export function host(options: HostViteOptions): PluginOption[] {
 				() => dependencies?.close(),
 				() => translationsWatch?.close(),
 				() => recovery.close(),
+				() => pendingControls,
 				() => drained,
 				() => stopObservingUpdates?.(),
 				() => active?.close(),
@@ -757,6 +977,13 @@ export function host(options: HostViteOptions): PluginOption[] {
 			profile = hostViteProfile(config.plugins ?? [])
 			if (profile === 'production' && enableScripts)
 				throw new TypeError('[host-vite] scripts is available only in development')
+			const hostEnv = resolveHostEnv(process.env)
+			return {
+				server: {
+					host: hostEnv.hostBind ?? config.server?.host ?? '127.0.0.1',
+					...(hostEnv.hostPort !== undefined ? { port: hostEnv.hostPort, strictPort: true } : {}),
+				},
+			}
 		},
 		apply: 'serve',
 		applyToEnvironment(environment) {
@@ -839,9 +1066,19 @@ export function host(options: HostViteOptions): PluginOption[] {
 					isGeneratedDependency: pipeline.paraglide.isGenerated,
 					control: async (action, run) => {
 						await driver.control(action, run.signal)
+						if (action === 'resume') pinControls = false
+						if (
+							action === 'pause' ||
+							(action === 'apply' &&
+								!driver.status().pending.files &&
+								!driver.status().pending.full)
+						) {
+							await waitForControls(run.signal)
+						}
 						return { hmr: driver.status(), application: applicationStatus() }
 					},
 					prepare: async (_file, signal) => {
+						if (driver.status().mode === 'paused') driver.assertApplied()
 						await driver.settled()
 						signal.throwIfAborted()
 						driver.assertApplied()
@@ -854,7 +1091,10 @@ export function host(options: HostViteOptions): PluginOption[] {
 			async handler(context) {
 				if (this.environment.name !== HOST_VITE_ENVIRONMENT || closing) return undefined
 				try {
-					if (pipeline.paraglide.tracks(context.file)) return []
+					if (pipeline.paraglide.tracks(context.file)) {
+						if (!translationsWatch?.covers(context.file)) await update(context.file, context.type)
+						return []
+					}
 					scripts?.observed(context.file)
 					if (sources.covers(context.file)) return undefined
 					if (dependencies?.covers(context.file)) return undefined
@@ -886,7 +1126,7 @@ export function host(options: HostViteOptions): PluginOption[] {
 	}
 	return [
 		lifecycle,
-		hostSingletons(),
+		hostViteSingletons(),
 		hostEnvironment(),
 		moduleBytes.plugin,
 		...pipeline.plugins,
@@ -903,4 +1143,63 @@ async function closeFailedHost(instance: PluginHost | undefined, error: unknown)
 			cause: error,
 		})
 	}
+}
+
+function withControlsProvenance(
+	base: ReadonlyMap<PluginConstructor, PluginCatalogProvenance>,
+	controls: HostPluginControls,
+): Map<PluginConstructor, PluginCatalogProvenance> {
+	return new Map(
+		[...base].map(([plugin, value]) => [
+			plugin,
+			{
+				...value,
+				control: controls.metadata.get(pluginDefinitionIndexKey(plugin.address())),
+			},
+		]),
+	)
+}
+
+function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+	if (!signal) return promise
+	signal.throwIfAborted()
+	return new Promise<T>((resolvePromise, rejectPromise) => {
+		const onAbort = () => rejectPromise(signal.reason)
+		signal.addEventListener('abort', onAbort, { once: true })
+		void promise.then(
+			(value): undefined => {
+				signal.removeEventListener('abort', onAbort)
+				resolvePromise(value)
+				return undefined
+			},
+			(error): undefined => {
+				signal.removeEventListener('abort', onAbort)
+				rejectPromise(error)
+				return undefined
+			},
+		)
+	})
+}
+
+// Reuse validated node inputs only for the exact ordered definition slots.
+function reuseApplication(
+	fixed: ResolvedHostApplication,
+	previous: NodeApplication,
+	next: NodeApplication,
+): ResolvedHostApplication | undefined {
+	if (previous === next) return fixed
+	const assembly = readViteAssembly(next)
+	if (!assembly || assembly.assemble !== readViteAssembly(previous)?.assemble) return undefined
+	const { plugins } = assembly
+	if (plugins.length !== fixed.plugins.length) return undefined
+	for (const [index, plugin] of plugins.entries()) {
+		const original = fixed.plugins[index]!
+		if (plugin === original) continue
+		if (
+			!pluginDefinitionAddressEqual(plugin.address(), original.address()) ||
+			hasBoundConfig(fixed.config, plugin)
+		)
+			return undefined
+	}
+	return Object.freeze({ ...fixed, plugins })
 }

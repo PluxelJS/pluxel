@@ -1,14 +1,20 @@
+import { m } from '#i18n/messages'
 import { Skeleton, Stack } from '@mantine/core'
 import { IconPuzzle } from '@tabler/icons-react'
-import { memo, useCallback, useMemo, useLayoutEffect } from 'react'
+import { memo, useMemo, useLayoutEffect } from 'react'
 import { EmptyState, ErrorState } from '../../../components'
+import { useOptionalAppLocale } from '../../frames/AppLocaleProvider'
 import { usePluginConfig } from '../config/usePluginConfig'
 import { PluginScopeProvider } from './context'
 import { RightPane } from './RightPane'
 import { useCurrentPathname } from '../../router/useCurrentRoute'
 import { parsePluginDetailHref } from '../../../workbench/paths'
 import { usePluginDetailSearch } from './pluginDetailSearchState'
-import { useDocumentWorkspace, useOptionalWorkbenchDocument } from '../../workbench/document'
+import {
+	useDocumentPlugin,
+	useDocumentWorkspace,
+	useOptionalWorkbenchDocument,
+} from '../../workbench/document'
 import { useOptionalWorkspaceSession } from '../../workbench/workspaceContext'
 import { usePluginDetail } from './usePluginDetail'
 import { PLUGIN_OUTBOUND_HTTP_PATH } from '../../outbound-http/paths'
@@ -28,107 +34,69 @@ export interface PluginScreenProps {
 }
 
 export const PluginScreen = memo(function PluginScreen({ pluginRoute }: PluginScreenProps) {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
 	const pathname = useCurrentPathname()
 	const search = usePluginDetailSearch()
-	const restPath = parsePluginDetailHref(pathname)?.path ?? ''
+	const parsedDetail = useMemo(() => parsePluginDetailHref(pathname), [pathname])
+	const restPath = parsedDetail?.path ?? ''
 	const isConfig = !restPath || restPath === '/config' || restPath === PLUGIN_OUTBOUND_HTTP_PATH
-	useDocumentWorkspace(search.entry || !isConfig ? 'apps' : 'plugins')
-	const {
-		detail,
-		ready,
-		listed,
-		hasStatusSnapshot,
-		statusEntry,
-		dependencyGraph,
-		error,
-		loading,
-		refetch,
-	} = usePluginDetail(pluginRoute)
-	const pluginLabel = detail?.label ?? pluginRoute
-	const description = detail?.desc ?? ''
+	useDocumentWorkspace(!isConfig ? 'apps' : 'plugins')
+	const { status, hasStatusSnapshot, dependencyGraph, error, loading, refetch } =
+		usePluginDetail(pluginRoute)
 	const document = useOptionalWorkbenchDocument()
 	const session = useOptionalWorkspaceSession()
-	const titleSync =
-		document && session && detail && !search.entry && isConfig ? (
-			<PluginDocumentTitle session={session} pluginRoute={pluginRoute} pluginLabel={pluginLabel} />
-		) : null
-
-	const owner = detail?.address
+	useDocumentPlugin(status?.address ?? parsedDetail?.target, isConfig ? search.entry : undefined)
 	const configState = usePluginConfig(
-		ready && restPath !== PLUGIN_OUTBOUND_HTTP_PATH ? owner : undefined,
+		!search.entry && isConfig && restPath !== PLUGIN_OUTBOUND_HTTP_PATH
+			? status?.address
+			: undefined,
 	)
-
-	const handleRefetch = useCallback(async () => {
-		await refetch()
-	}, [refetch])
-
-	const contextValue = useMemo(() => {
-		if (!detail || !owner || !statusEntry) return null
-		return {
-			owner,
-			pluginRoute,
-			pluginLabel,
-			description,
-			dependencyGraph,
-			status: statusEntry,
-			refetch: handleRefetch,
-		}
-	}, [
-		dependencyGraph,
-		description,
-		pluginLabel,
-		owner,
-		pluginRoute,
-		handleRefetch,
-		statusEntry,
-		detail,
-	])
 
 	if (!pluginRoute) {
 		return (
 			<EmptyState
 				icon={<IconPuzzle size={28} stroke={1.5} />}
-				title="请选择一个插件"
-				description="从左侧列表选择插件以查看详情。"
+				title={m['plugin.selectPromptTitle']({}, opts)}
+				description={m['plugin.selectPromptDesc']({}, opts)}
 				minHeight="100%"
 			/>
 		)
 	}
 
-	if (pluginRoute && hasStatusSnapshot && !listed && !loading) {
+	if (hasStatusSnapshot && !status && !loading) {
 		return (
 			<EmptyState
 				icon={<IconPuzzle size={28} stroke={1.5} />}
-				title="插件不存在"
-				description={`未找到插件：${pluginRoute}`}
+				title={m['plugin.notFoundTitle']({}, opts)}
+				description={m['plugin.notFoundDesc']({ route: pluginRoute }, opts)}
 				minHeight="100%"
 			/>
 		)
 	}
 
-	if (error && !ready) {
+	if (error && !status) {
 		return (
 			<ErrorState
-				title="加载失败"
-				message={error.message || '无法加载插件详情，请重试'}
+				title={m['plugin.loadErrorTitle']({}, opts)}
+				message={error.message || m['plugin.loadErrorFallback']({}, opts)}
 				onRetry={() => void refetch()}
 				minHeight="100%"
 			/>
 		)
 	}
 
-	if (!ready)
-		return (
-			<>
-				{titleSync}
-				<PluginSkeleton />
-			</>
-		)
-	if (!contextValue) return titleSync
+	if (!status) return <PluginSkeleton />
 
 	return (
-		<PluginScopeProvider value={contextValue}>
-			{titleSync}
+		<PluginScopeProvider value={{ status, dependencyGraph, refetch }}>
+			{document && session && isConfig ? (
+				<PluginDocumentTitle
+					session={session}
+					pluginRoute={pluginRoute}
+					pluginLabel={status.label.text}
+				/>
+			) : null}
 			<div className="plx-pluginDocument">
 				<RightPane config={configState} />
 			</div>

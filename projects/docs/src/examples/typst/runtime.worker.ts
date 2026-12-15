@@ -1,13 +1,21 @@
-import { defineHostApplication } from '@pluxel/host/application'
-import { startHost, type PluginHost } from '@pluxel/host/embedded'
+import { definePortableApplication } from '@pluxel/host/application'
+import { portablePlugin, startEmbeddedHost, type PluginHost } from '@pluxel/host/embedded'
 import { TypstPlugin } from '@pluxel/plugin-typst/wasm'
 import compilerWasmUrl from '@myriaddreamin/typst-ts-web-compiler/wasm?url&no-inline'
 import rendererWasmUrl from '@myriaddreamin/typst-ts-renderer/wasm?url&no-inline'
-import fontUrl from '../../assets/fonts/LXGWWenKai-Regular.ttf?url&no-inline'
+import exampleFont from '../../../.cache/typst-example/example.ttf?inline'
+import fullFontUrl from '../../assets/fonts/LXGWWenKai-Regular.ttf?url&no-inline'
 import { ReportPlugin } from './report-plugin'
 import { ThemePlugin } from './theme-plugin'
-import { ThemePlugin as ColorThemePlugin } from './theme-plugin?example-theme=color'
-import type { ExampleRequest, ExampleResponse, ThemeVersion } from './protocol'
+// The transformed variant is still TypeScript when Rolldown filters module IDs.
+import { ThemePlugin as ColorThemePlugin } from './theme-plugin?example-theme=color&lang.ts'
+import {
+	startupTimeoutMs,
+	type ExampleFont,
+	type ExampleRequest,
+	type ExampleResponse,
+	type ThemeVersion,
+} from './protocol'
 
 let host: PluginHost | undefined
 let starting: Promise<void> | undefined
@@ -17,31 +25,38 @@ function send(message: ExampleResponse) {
 	postMessage(message)
 }
 
-const application = defineHostApplication(() => ({
-	plugins: [
-		{
-			plugin: TypstPlugin,
-			config: {
-				compilerWasmUrl: new URL(compilerWasmUrl, self.location.href).href,
-				rendererWasmUrl: new URL(rendererWasmUrl, self.location.href).href,
-				fontUrls: [new URL(fontUrl, self.location.href).href],
-			},
-		},
-		{ plugin: ThemePlugin },
-		{ plugin: ReportPlugin, autoStart: true },
-	],
-}))
+async function start(font: ExampleFont) {
+	// The Worker owns the local file URL until termination.
+	const fontUrls =
+		font === 'full'
+			? [new URL(fullFontUrl, self.location.href).href]
+			: font === 'example'
+				? [exampleFont]
+				: [exampleFont, URL.createObjectURL(font)]
+	const application = definePortableApplication(() => ({
+		plugins: [
+			portablePlugin(TypstPlugin, {
+				startTimeoutMs: startupTimeoutMs,
+				config: {
+					compilerWasmUrl: new URL(compilerWasmUrl, self.location.href).href,
+					rendererWasmUrl: new URL(rendererWasmUrl, self.location.href).href,
+					fontUrls,
+				},
+			}),
+			portablePlugin(ThemePlugin),
+			portablePlugin(ReportPlugin, { autoStart: true }),
+		],
+	}))
 
-async function start() {
-	host = await startHost(application)
+	host = await startEmbeddedHost(application)
 	const status = await host.status()
 	if (status.summary.running !== 3) {
 		throw new Error(
-			status.statuses.flatMap((plugin) => plugin.issues.map((issue) => issue.message)).join('\n') ||
+			status.statuses.flatMap((entry) => entry.issues.map((issue) => issue.message)).join('\n') ||
 				'插件未全部启动。',
 		)
 	}
-	send({ type: 'ready', plugins: status.statuses.map((plugin) => plugin.rootExportName) })
+	send({ type: 'ready', plugins: status.statuses.map((entry) => entry.rootExportName) })
 }
 
 async function replace(theme: ThemeVersion) {
@@ -70,8 +85,8 @@ async function replace(theme: ThemeVersion) {
 		replaced: pluginChanges.replaced.map(({ to }) => to.definition.exportName),
 		restarted: pluginChanges.restarted.map((node) => node.definition.exportName),
 		retained: status.statuses
-			.filter((plugin) => !changed.has(plugin.rootExportName))
-			.map((plugin) => plugin.rootExportName),
+			.filter((entry) => !changed.has(entry.rootExportName))
+			.map((entry) => entry.rootExportName),
 	})
 }
 
@@ -89,7 +104,7 @@ async function failed(error: unknown) {
 
 addEventListener('message', (event: MessageEvent<ExampleRequest>) => {
 	if (event.data.type === 'start' && !starting) {
-		starting = start().catch(failed)
+		starting = start(event.data.font).catch(failed)
 	} else if (event.data.type === 'replace') {
 		replacing = replace(event.data.theme).catch(failed)
 	} else if (event.data.type === 'stop') {

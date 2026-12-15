@@ -23,13 +23,13 @@ const LIFECYCLE_PHASES = [
 	'attachment',
 ] as const
 const LIFECYCLE_KINDS = [
-	'resolve-failed',
-	'config-failed',
-	'start-failed',
-	'dependency-blocked',
-	'drain-failed',
-	'attachment-setup-failed',
-	'attachment-cleanup-failed',
+	'resolve_failed',
+	'config_failed',
+	'start_failed',
+	'dependency_blocked',
+	'drain_failed',
+	'attachment_setup_failed',
+	'attachment_cleanup_failed',
 ] as const
 
 /** Complete application facts shared by SDK, management RPC and UI consumers. */
@@ -82,14 +82,7 @@ export function parsePluginApplyReportSnapshot(
 	const value = object(input, label)
 	shape(
 		value,
-		[
-			'catalogRevision',
-			'runtimeStateRevision',
-			'reconciliation',
-			'core',
-			'persistence',
-			'writtenFields',
-		],
+		['catalogRevision', 'policyRevision', 'reconciliation', 'core', 'persistence', 'writtenFields'],
 		[],
 		label,
 	)
@@ -112,10 +105,7 @@ export function parsePluginApplyReportSnapshot(
 		persistence: parseHostPersistenceResult(value.persistence, `${label}.persistence`),
 		writtenFields: policyFields(value.writtenFields, HOST_POLICY_FIELDS, `${label}.writtenFields`),
 		catalogRevision: nonNegativeInteger(value.catalogRevision, `${label}.catalogRevision`),
-		runtimeStateRevision: nonNegativeInteger(
-			value.runtimeStateRevision,
-			`${label}.runtimeStateRevision`,
-		),
+		policyRevision: nonNegativeInteger(value.policyRevision, `${label}.policyRevision`),
 		reconciliation: Object.freeze(
 			array(value.reconciliation, `${label}.reconciliation`).map((item, index) =>
 				reconciliationIssue(item, `${label}.reconciliation[${index}]`),

@@ -13,6 +13,7 @@ description: 将特定逻辑编译为独立的 Node ESM 产物，或将 CPU 密�
 在宿主配置中，`servicesPreset()` 默认已包含 Node 模块与 Worker 服务。如果手动装配宿主，请显式挂载 `nodeModules()` 与 `workers()`：
 
 ```ts
+import { defineHostApplication } from '@pluxel/host'
 import { nodeModules } from '@pluxel/services/node'
 import { workers } from '@pluxel/services/workers'
 
@@ -20,6 +21,14 @@ export default defineHostApplication(() => ({
 	services: [nodeModules(), workers()],
 }))
 ```
+
+独立 Node 开发宿主使用 `@pluxel/rolldown` 编译模块源码。在安装 `nodeModules()` 后，从 `@pluxel/services/node/vite` 导入并调用 `attachNodeArtifactCompiler(host.ctx)`，在关闭宿主前等待返回对象的 `dispose()`。Vite 开发宿主使用 `@pluxel/services/node/vite` 的 `nodeArtifacts()`。
+
+开发宿主和 `createTestHost` 可以同时使用本地源码与已发布的插件。保留默认的 `nodeModules()`，本地任务按需编译，发行包里的任务按声明所在包的清单读取并校验 SHA-256。发行包缺少产物或校验失败时，任务加载会失败，不会尝试编译同名源码。显式配置 `nodeModules({ root })` 或 `nodeModules({ resolve })` 时，整个宿主都使用指定的产物来源。
+
+独立模块与 Worker 任务会打包普通 JS 和 TS 依赖。可静态解析的 `import` 和 `require()` 分别按对应的包导出条件选择入口。使用原生扩展时，请在导入它的包中直接声明 `dependencies` 或 `optionalDependencies`，并使用静态默认导入或具名导入。原生扩展的子路径会保留，同一个制品里同名原生包只能指向一个加载入口。通过 `require()` 或动态导入加载原生扩展会在构建时报错。
+
+构建遇到分析阶段未收录的文件会报 `file outside source analysis`。如果构建期间移动了文件或替换了依赖，待文件稳定后重新构建。如果错误持续出现，检查是否用 `import.meta.glob` 或运行时拼接的路径引入了额外文件。可以把每个路径写成独立的字面量导入，再根据条件选择。
 
 ## 独立 Node 模块（defineNodeModule）
 

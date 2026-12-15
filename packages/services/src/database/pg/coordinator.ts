@@ -10,12 +10,7 @@ import { grantExtensionUsage, resolveExtensionSchemas } from './extensions'
 import { validateMigrationArtifact } from '../node-migrations'
 import { prepareDatabaseSystem, SYSTEM_SCHEMA } from './system'
 import type { PgDriver, DatabaseAdapter } from './driver'
-import type {
-	DatabaseDefinition,
-	PluginDatabaseClient,
-	PluginDatabaseHandle,
-	PluginDatabaseTransaction,
-} from '../../pg'
+import type { Pg } from '../../pg'
 
 type AnyDatabase = PgDatabase<PgQueryResultHKT, any>
 
@@ -108,21 +103,21 @@ class DatabaseCoordinator {
 		root.effects.defer(() => this.dispose(), { tag: 'DatabaseCoordinator' })
 	}
 
-	async acquire<Definition extends DatabaseDefinition>(
+	async acquire<Definition extends Pg.Definition>(
 		owner: CoreContext,
 		ownerId: string,
 		definition: Definition,
 		artifact: DatabaseArtifact,
-	): Promise<PluginDatabaseHandle<Definition>> {
+	): Promise<Pg.Handle<Definition>> {
 		const { client, instance } = await this.prepare(ownerId, definition, artifact)
 		return new OwnerDatabaseHandle<Definition>(this, owner, instance, client)
 	}
 
-	operation<Definition extends DatabaseDefinition, Result>(
+	operation<Definition extends Pg.Definition, Result>(
 		instance: PreparedDatabaseInstance,
-		client: PluginDatabaseClient<Definition>,
+		client: Pg.Client<Definition>,
 		readonly: boolean,
-		callback: (tx: PluginDatabaseTransaction<Definition>) => Result | Promise<Result>,
+		callback: (tx: Pg.Transaction<Definition>) => Result | Promise<Result>,
 	): Promise<Result> {
 		if (this.disposed) {
 			return Promise.reject(new Error('[pluxel/pg] database coordinator is stopped'))
@@ -173,11 +168,11 @@ class DatabaseCoordinator {
 		}
 	}
 
-	private async prepare<Definition extends DatabaseDefinition>(
+	private async prepare<Definition extends Pg.Definition>(
 		ownerId: string,
 		definition: Definition,
 		artifact: DatabaseArtifact,
-	): Promise<{ client: PluginDatabaseClient<Definition>; instance: PreparedDatabaseInstance }> {
+	): Promise<{ client: Pg.Client<Definition>; instance: PreparedDatabaseInstance }> {
 		const tables = schemaTableNames(definition)
 		validateMigrationArtifact(artifact)
 		const fingerprint = databaseArtifactFingerprint(definition, artifact, tables)
@@ -200,7 +195,7 @@ class DatabaseCoordinator {
 
 	private async prepareOwner(
 		ownerId: string,
-		definition: DatabaseDefinition,
+		definition: Pg.Definition,
 		artifact: DatabaseArtifact,
 		fingerprint: string,
 		tables: readonly string[],
@@ -430,16 +425,14 @@ class DatabaseCoordinator {
 	}
 }
 
-class OwnerDatabaseHandle<
-	Definition extends DatabaseDefinition,
-> implements PluginDatabaseHandle<Definition> {
+class OwnerDatabaseHandle<Definition extends Pg.Definition> implements Pg.Handle<Definition> {
 	private active = true
 
 	constructor(
 		private readonly coordinator: DatabaseCoordinator,
 		private readonly owner: CoreContext,
 		private readonly instance: PreparedDatabaseInstance,
-		private readonly client: PluginDatabaseClient<Definition>,
+		private readonly client: Pg.Client<Definition>,
 	) {
 		owner.effects.defer(
 			() => {
@@ -449,14 +442,12 @@ class OwnerDatabaseHandle<
 		)
 	}
 
-	read<Result>(
-		callback: (db: PluginDatabaseClient<Definition>) => Result | Promise<Result>,
-	): Promise<Result> {
+	read<Result>(callback: (db: Pg.Client<Definition>) => Result | Promise<Result>): Promise<Result> {
 		return this.run(true, callback)
 	}
 
 	transaction<Result>(
-		callback: (tx: PluginDatabaseTransaction<Definition>) => Result | Promise<Result>,
+		callback: (tx: Pg.Transaction<Definition>) => Result | Promise<Result>,
 	): Promise<Result> {
 		return this.run(false, callback)
 	}
@@ -468,7 +459,7 @@ class OwnerDatabaseHandle<
 
 	private run<Result>(
 		readonly: boolean,
-		callback: (tx: PluginDatabaseTransaction<Definition>) => Result | Promise<Result>,
+		callback: (tx: Pg.Transaction<Definition>) => Result | Promise<Result>,
 	): Promise<Result> {
 		if (!this.active) {
 			return Promise.reject(new Error('[pluxel/pg] database handle owner has stopped'))
@@ -493,13 +484,13 @@ class OwnerDatabaseHandle<
 
 const coordinators = new WeakMap<CoreContext, DatabaseCoordinator>()
 
-export function acquirePgDatabase<Definition extends DatabaseDefinition>(
+export function acquirePgDatabase<Definition extends Pg.Definition>(
 	owner: CoreContext,
 	ownerId: string,
 	definition: Definition,
 	artifact: DatabaseArtifact,
 	open: PgDriver,
-): Promise<PluginDatabaseHandle<Definition>> {
+): Promise<Pg.Handle<Definition>> {
 	const root = owner.root
 	let coordinator = coordinators.get(root)
 	if (!coordinator) {
@@ -511,7 +502,7 @@ export function acquirePgDatabase<Definition extends DatabaseDefinition>(
 
 /** @internal Owner-scoped table invalidation primitive. */
 export function subscribeDatabaseHandle(
-	handle: PluginDatabaseHandle,
+	handle: Pg.Handle,
 	tables: readonly unknown[],
 	listener: () => void,
 ): () => void {
@@ -522,7 +513,7 @@ export function subscribeDatabaseHandle(
 	return handle.subscribe(names, listener)
 }
 
-function schemaTableNames(definition: DatabaseDefinition): string[] {
+function schemaTableNames(definition: Pg.Definition): string[] {
 	const names: string[] = []
 	for (const value of Object.values(definition.schema)) {
 		if (!is(value, PgTable)) continue
@@ -574,7 +565,7 @@ function ownerSearchPath(ownerSchema: string, extensions: readonly string[]): st
 }
 
 function databaseArtifactFingerprint(
-	definition: DatabaseDefinition,
+	definition: Pg.Definition,
 	artifact: DatabaseArtifact,
 	tables = schemaTableNames(definition),
 ): string {

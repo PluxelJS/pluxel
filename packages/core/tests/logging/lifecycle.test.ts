@@ -9,7 +9,7 @@ import { Passthrough } from '@pluxel/core/fs'
 import { createCoreContextHost, prepareCoreContext } from '@pluxel/core/host'
 import { requireHostDocuments } from '@pluxel/core/internal'
 import { createPluginLogPolicyStore, parsePluginLogPolicySnapshot } from '@pluxel/core/logging'
-import { createHost, defineHostService } from '@pluxel/host'
+import { plugin, createHost, defineHostService } from '@pluxel/host'
 import { expect, it } from 'vitest'
 
 @Plugin()
@@ -171,7 +171,7 @@ it('keeps logging through service and Plugin cleanup, and commits policy before 
 	}
 	try {
 		const host = await createHost({
-			plugins: [{ plugin: LifecycleLogger }],
+			plugins: [plugin(LifecycleLogger)],
 			coreConfig: {
 				zenfs: storage,
 				logtape: {

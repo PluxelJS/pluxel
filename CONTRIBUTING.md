@@ -16,7 +16,7 @@
 
 ## 本地环境搭建
 
-准备全局 Vite+、Node.js 24+、hk 与 Pitchfork，安装方式见[工作区工具链](./docs/development/workspace-toolchain.md)。在仓库根目录运行：
+准备全局 Vite+、Node.js 26+、hk 与 Pitchfork，安装方式见[工作区工具链](./docs/development/workspace-toolchain.md)。在仓库根目录运行：
 
 ```sh
 git clone --recurse-submodules https://github.com/PluxelJS/pluxel.git

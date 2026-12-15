@@ -1,4 +1,4 @@
-import type { NodeKey, Token } from './graph'
+import type { NodeKey, Token } from './indexes'
 
 const showHandle = (value: unknown): string => {
 	if (typeof value === 'string') return value
@@ -13,26 +13,28 @@ const showHandle = (value: unknown): string => {
 
 export type GraphBuildIssue =
 	| {
-			kind: 'InvalidDeclaration'
+			kind: 'invalid_declaration'
 			nodeKey: NodeKey
 			message: string
 	  }
 	| {
-			kind: 'TokenConflict'
+			kind: 'token_conflict'
 			token: Token
 			owners: readonly NodeKey[]
 	  }
 	| {
-			kind: 'MissingDependency'
+			kind: 'missing_dependency'
 			nodeKey: NodeKey
 			token: Token
 	  }
 	| {
-			kind: 'CircularDependency'
+			kind: 'circular_dependency'
 			chain: readonly NodeKey[]
 	  }
 
 export class GraphBuildError extends Error {
+	override readonly name = 'GraphBuildError'
+	readonly code = 'graph_build_failed'
 	public readonly issues: readonly GraphBuildIssue[]
 
 	constructor(issues: readonly GraphBuildIssue[]) {
@@ -41,19 +43,20 @@ export class GraphBuildError extends Error {
 		Object.setPrototypeOf(this, GraphBuildError.prototype)
 	}
 
-	public format(): string {
+	public format(describe?: (key: NodeKey) => string | undefined): string {
 		if (this.issues.length === 0) return 'No build issues.'
+		const label = (key: NodeKey) => describe?.(key) ?? showHandle(key)
 		return this.issues
 			.map((issue) => {
 				switch (issue.kind) {
-					case 'InvalidDeclaration':
-						return `[InvalidDeclaration] ${showHandle(issue.nodeKey)} | ${issue.message}`
-					case 'TokenConflict':
-						return `[TokenConflict] ${showHandle(issue.token)} | owners: ${issue.owners.map(showHandle).join(', ')}`
-					case 'MissingDependency':
-						return `[MissingDependency] ${showHandle(issue.nodeKey)} -> ${showHandle(issue.token)}`
-					case 'CircularDependency':
-						return `[CircularDependency] ${issue.chain.map(showHandle).join(' -> ')}`
+					case 'invalid_declaration':
+						return `[invalid_declaration] ${label(issue.nodeKey)} | ${issue.message}`
+					case 'token_conflict':
+						return `[token_conflict] ${label(issue.token)} | owners: ${issue.owners.map(label).join(', ')}`
+					case 'missing_dependency':
+						return `[missing_dependency] ${label(issue.nodeKey)} -> ${label(issue.token)}`
+					case 'circular_dependency':
+						return `[circular_dependency] ${issue.chain.map(label).join(' -> ')}`
 				}
 			})
 			.join('\n')

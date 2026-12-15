@@ -1,9 +1,10 @@
 import { BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'
+import { createStore } from '@pluxel/core/store'
 import type { Workbench } from '@pluxel/workbench'
 import { BotWorkspacePlugin } from './BotWorkspacePlugin'
-import { BotStore, simulatedBots } from './BotStore'
+import { BotStore, simulatedBots, type BotSourceState } from './BotStore'
 import { DiscordBotWorkbench } from './DiscordBot.workbench'
-import { channelTable, DiscordChannelTarget, validateDiscordChannels } from './DiscordChannels'
+import { DiscordChannelTarget, validateDiscordChannels } from './DiscordChannels'
 
 const WorkbenchRef = defineServiceRef<Workbench>()
 
@@ -13,7 +14,7 @@ export class TelegramBotPlugin extends BasePlugin {
 		super()
 	}
 	override async init(): Promise<() => void> {
-		const store = await this.ctx.tinybase.open()
+		const store = await this.ctx.state.open<BotSourceState>({ bots: {} })
 		return this.workspace.registerSource({
 			id: 'telegram',
 			label: 'Telegram',
@@ -29,15 +30,21 @@ export class DiscordBotPlugin extends BasePlugin {
 		super()
 	}
 	override async init(): Promise<() => void> {
-		const store = await this.ctx.tinybase.open()
+		const store = await this.ctx.state.open<BotSourceState>({ bots: {} })
 		const bots = simulatedBots('discord')
-		const botStore = new BotStore(bots, store, [channelTable])
-		validateDiscordChannels(store, bots)
+		const botStore = new BotStore(bots, store, ['discordNotificationChannels'])
+		validateDiscordChannels(store.state, bots)
 		const publication = this.ctx.service(WorkbenchRef)?.publish(DiscordBotWorkbench, {
 			editor: ({ params }) => {
 				const bot = bots.find(({ id }) => id === params.bot)
 				if (!bot) throw new Error(`Unknown Discord bot: ${params.bot}`)
-				return new DiscordChannelTarget(bot, store, () => this.ctx.tinybase.flush())
+				return {
+					api: new DiscordChannelTarget(bot, store, () => this.ctx.state.flush()),
+					store: createStore(() => ({
+						name: bot.name,
+						channelId: store.state.discordNotificationChannels?.[bot.id] ?? null,
+					})),
+				}
 			},
 		})
 		return this.workspace.registerSource({
@@ -58,7 +65,7 @@ export class WeComBotPlugin extends BasePlugin {
 		super()
 	}
 	override async init(): Promise<() => void> {
-		const store = await this.ctx.tinybase.open()
+		const store = await this.ctx.state.open<BotSourceState>({ bots: {} })
 		return this.workspace.registerSource({
 			id: 'wecom',
 			label: '企业微信',

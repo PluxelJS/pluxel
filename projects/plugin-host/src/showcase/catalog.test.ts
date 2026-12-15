@@ -51,10 +51,10 @@ describe('plugin-host catalog', () => {
 		expect(s3?.[0]).toMatchObject({
 			autoStart: true,
 			config: {
-				buckets: [
-					{ id: 'drafts', backend: { bucketName: 'draft-previews' } },
-					{ id: 'releases', backend: { bucketName: 'released-reports' } },
-				],
+				buckets: {
+					drafts: { backend: { bucketName: 'draft-previews' } },
+					releases: { backend: { bucketName: 'released-reports' } },
+				},
 			},
 		})
 		expect(

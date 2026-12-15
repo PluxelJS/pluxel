@@ -214,7 +214,9 @@ function compileBlock(
 		case 'table': {
 			const [header, ...rows] = node.children
 			if (!header) throw nodeError(sourcePath, node, 'table must contain a header')
-			const align = node.align.map((value): WorkbenchContentTableAlignment => value ?? null)
+			const align = (node.align ?? header.children.map((): null => null)).map(
+				(value): WorkbenchContentTableAlignment => value ?? null,
+			)
 			return {
 				type: 'table',
 				align,
@@ -368,7 +370,7 @@ function headingText(nodes: readonly PhrasingContent[]): string {
 					return headingText(node.children)
 				case 'image':
 				case 'imageReference':
-					return node.alt
+					return node.alt ?? ''
 				default:
 					return ''
 			}

@@ -1,5 +1,6 @@
 import { type Workbench, workbench } from '@pluxel/workbench'
 import { parsePluginNodeAddress, defineServiceRef, formatPluginNodeReference } from '@pluxel/core'
+import { createStore } from '@pluxel/core/store'
 import { requirePluginService } from '@pluxel/core/internal'
 import { workbenchFederationExpose, workbenchFederationProducerName } from '@pluxel/core/federation'
 import { RpcTarget, type RpcStub } from 'capnweb'
@@ -122,6 +123,8 @@ class InteractiveContentPlugin extends BasePlugin {
 	failFactory = false
 	failSubscribe = false
 	loadCalls = 0
+	useStore = false
+	readonly contentStore = createStore({ status: { count: 0 } })
 
 	protected override init() {
 		this.ctx.service(WorkbenchRef)?.publish(InteractiveContentWorkbench, {
@@ -129,13 +132,23 @@ class InteractiveContentPlugin extends BasePlugin {
 				contentSignal = signal
 				if (this.factoryGate) await this.factoryGate
 				if (this.failFactory) throw new Error('Content factory failed')
+				if (this.useStore)
+					return {
+						store: this.contentStore,
+						actions: {
+							refresh: () =>
+								this.contentStore.setState(({ status }) => ({
+									status: { count: status.count + 1 },
+								})),
+						},
+					}
 				return {
 					subscribe: (changed) => {
 						if (this.failSubscribe) throw new Error('Content subscription failed')
 						contentSubscriptions += 1
 						contentChanged = changed
 						return {
-							[Symbol.dispose]: () => {
+							unsubscribe: () => {
 								contentUnsubscribed += 1
 							},
 						}
@@ -458,6 +471,54 @@ describe('Workbench publication', () => {
 		expect(disposeObserver).toHaveBeenCalledTimes(1)
 		session.dispose()
 		expect(contentUnsubscribed - disposedBefore).toBe(1)
+	})
+
+	it('reads Interactive Content slots from a native Store and updates after an action', async () => {
+		await using host = await createServiceInternalTestHarness({ workbench: true })
+		host.add(InteractiveContentPlugin)
+		host.start(InteractiveContentPlugin)
+		await host.commit()
+		const owner = host.require(InteractiveContentPlugin)
+		owner.useStore = true
+		const subscription = vi.spyOn(owner.contentStore, 'subscribe')
+		const target = InteractiveContentPlugin.nodeAddress()
+		const session = host.ctx.service(WorkbenchHost).createSession(localPrincipal, () => {})
+		try {
+			const layout = session.target.layoutDto({ target })
+			const opened = await session.target.openEntry({
+				layoutRevision: layout.revision,
+				target,
+				descriptor: layout.entries[0]!.descriptor,
+			})
+			if (
+				opened.ok === false ||
+				opened.value.kind !== 'content' ||
+				opened.value.mode !== 'interactive'
+			)
+				throw new Error('Expected Interactive Content')
+			const receive = retainedContentObserver(() => {})
+			await expect(opened.value.root.subscribeDto(receive.observer)).resolves.toMatchObject({
+				ok: true,
+				data: { status: { count: 0 } },
+			})
+			await expect(opened.value.root.runDto('refresh')).resolves.toMatchObject({
+				action: { ok: true },
+				data: { ok: true, data: { status: { count: 1 } } },
+			})
+			owner.contentStore.setState(() => ({ status: { count: 2 } }))
+			await expect
+				.poll(() => receive.observer)
+				.toHaveBeenLastCalledWith(
+					expect.objectContaining({
+						ok: true,
+						data: { status: { count: 2 } },
+					}),
+				)
+			expect(subscription).toHaveBeenCalledOnce()
+		} finally {
+			session.dispose()
+			subscription.mockRestore()
+		}
 	})
 
 	it.each(['session', 'provider'] as const)(

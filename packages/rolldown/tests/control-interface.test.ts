@@ -76,7 +76,7 @@ export type Input = Readonly<{ mode: Modes; previous?: Input }>;
 		source: 'class.d.ts',
 		line: 8,
 	})
-	expect(() => inspector.inspect({ ...target, member: 'hidden' })).toThrow(RangeError)
+	expect(inspector.inspect({ ...target, member: 'hidden' }).members).toEqual([])
 })
 
 it('reports instantiated types for inherited accessors, callbacks and nested results', async () => {

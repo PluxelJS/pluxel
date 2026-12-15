@@ -99,6 +99,28 @@ it('keeps late fields and functions off the dependency surface', async () => {
 	expect(() => provider.callableGetter).toThrow(/plugin_caller_view_callable_field_unsupported/)
 })
 
+it('requires an actual facade receiver and invokes a method with a shadowed call property', async () => {
+	await using host = createCoreInternalTestHost()
+	host.add([Consumer, Provider])
+	await host.commit()
+	const { provider } = host.require(Consumer)
+	const forged = Object.create(provider) as Provider
+	expect(() => forged.increment()).toThrow(/Invalid Plugin caller facade/)
+	expect(() => forged.ctx).toThrow(/Invalid Plugin caller facade/)
+	expect(() => {
+		forged.value = 1
+	}).toThrow(/Invalid Plugin caller facade/)
+
+	// A decorated method can carry arbitrary metadata, including a shadowed Function.call.
+	Object.defineProperty(Provider.prototype.increment, 'call', { configurable: true, value: 0 })
+	try {
+		expect(provider.increment()).toBe(1)
+		expect(host.require(Provider).value).toBe(1)
+	} finally {
+		Reflect.deleteProperty(Provider.prototype.increment, 'call')
+	}
+})
+
 it('withdraws cached reads, writes, and methods after replacing the provider', async () => {
 	class Replacement extends Provider {}
 	lowerTestReplacement(Provider, Replacement)
@@ -107,8 +129,10 @@ it('withdraws cached reads, writes, and methods after replacing the provider', a
 	const { provider: previous } = await host.start(Consumer)
 	const cached = previous.increment
 
+	const slot = host.require(Provider).ctx.pluginInfo.nodeSlot
 	host.replace(Provider, Replacement)
-	await host.commit()
+	const { pluginChanges } = await host.commit()
+	expect(pluginChanges.replaced).toEqual([{ from: slot, to: slot }])
 	const replacement = host.require(Provider)
 	expect(replacement).toBeInstanceOf(Replacement)
 	expect(host.require(Consumer).provider.increment()).toBe(1)

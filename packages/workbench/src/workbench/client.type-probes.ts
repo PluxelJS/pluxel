@@ -1,8 +1,5 @@
-import {
-	consumeWorkbenchValue,
-	type WorkbenchSnapshot,
-	type WorkbenchPortableValue,
-} from './client.ts'
+import { consumeWorkbenchValue, type WorkbenchSnapshot } from './client.ts'
+import type { WorkbenchPortableValue } from './portable-value.ts'
 
 type DomainDto = {
 	name: string

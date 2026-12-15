@@ -1,5 +1,5 @@
 import {
-	type LoggingOptions,
+	type RuntimeLoggingHostOptions,
 	type PluginLogPolicySnapshot,
 	type RuntimeLoggingInput,
 } from '@pluxel/core/logging'
@@ -127,7 +127,7 @@ describe('Core native LogTape declarations', () => {
 			defaultLevel: 'debug',
 			overrides: [],
 		}
-		const options: LoggingOptions = {
+		const options: RuntimeLoggingHostOptions = {
 			debugTopics: ['hmr:*'],
 			profile: 'production',
 			initialPluginPolicy,

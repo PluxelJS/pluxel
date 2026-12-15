@@ -28,7 +28,7 @@ export type PluginExecutionSnapshot =
 			kind: 'vite'
 			origin: 'fixed'
 			artifact: Readonly<{ kind: 'source-module' | 'built-module' }>
-			update: Readonly<{ kind: 'host-reload' }>
+			update: Readonly<{ kind: 'host-reload' | 'definition-hmr' }>
 	  }>
 	| Readonly<{
 			kind: 'vite'
@@ -180,13 +180,13 @@ export function cloneRuntimeUpdateSnapshot(input: unknown): RuntimeUpdateSnapsho
 export type PluginUpdateLifecycleIssue = Readonly<{
 	phase: 'resolve' | 'config' | 'start' | 'dependency' | 'drain' | 'attachment'
 	kind:
-		| 'resolve-failed'
-		| 'config-failed'
-		| 'start-failed'
-		| 'dependency-blocked'
-		| 'drain-failed'
-		| 'attachment-setup-failed'
-		| 'attachment-cleanup-failed'
+		| 'resolve_failed'
+		| 'config_failed'
+		| 'start_failed'
+		| 'dependency_blocked'
+		| 'drain_failed'
+		| 'attachment_setup_failed'
+		| 'attachment_cleanup_failed'
 	message: string
 	blockedBy: string | null
 }>
@@ -230,14 +230,17 @@ export function clonePluginExecutionSnapshot(
 			: artifact === 'source-module' || artifact === 'built-module',
 		label,
 	)
-	const expected =
-		kind === 'native' ? 'next-start' : origin === 'fixed' ? 'host-reload' : 'definition-hmr'
-	assertCombination(update.kind === expected, label)
+	assertCombination(
+		kind === 'native'
+			? update.kind === 'next-start'
+			: update.kind === 'definition-hmr' || (origin === 'fixed' && update.kind === 'host-reload'),
+		label,
+	)
 	return Object.freeze({
 		kind,
 		origin,
 		artifact: Object.freeze({ kind: artifact }),
-		update: Object.freeze({ kind: expected }),
+		update: Object.freeze({ kind: update.kind }),
 	}) as PluginExecutionSnapshot
 }
 
@@ -316,20 +319,20 @@ export function clonePluginRecentUpdateSnapshot(
 		const kind = oneOf(
 			issue.kind,
 			[
-				'resolve-failed',
-				'config-failed',
-				'start-failed',
-				'dependency-blocked',
-				'drain-failed',
-				'attachment-setup-failed',
-				'attachment-cleanup-failed',
+				'resolve_failed',
+				'config_failed',
+				'start_failed',
+				'dependency_blocked',
+				'drain_failed',
+				'attachment_setup_failed',
+				'attachment_cleanup_failed',
 			],
 			`${label}.issue.kind`,
 		)
 		if (
 			phase === 'attachment'
-				? kind !== 'attachment-setup-failed' && kind !== 'attachment-cleanup-failed'
-				: kind !== (phase === 'dependency' ? 'dependency-blocked' : `${phase}-failed`)
+				? kind !== 'attachment_setup_failed' && kind !== 'attachment_cleanup_failed'
+				: kind !== (phase === 'dependency' ? 'dependency_blocked' : `${phase}_failed`)
 		)
 			invalid(`${label}.issue contains invalid phase/kind`)
 		if (typeof issue.message !== 'string') invalid(`${label}.issue.message must be a string`)

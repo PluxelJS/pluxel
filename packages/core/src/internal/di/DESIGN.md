@@ -1,37 +1,25 @@
-# Core DI kernel
+# Core 内部依赖图
 
-本目录是 Plugin graph 使用的内部增量 DI 实现，不是公开通用容器。插件作者只声明 constructor dependency；框架约束见 [CORE.md](../../../../../engineering/CORE.md)。
+[PluginDefinitions](../../plugins/runtime/PluginDefinitions.ts) 把插件节点转换成 [DraftGraph](./graph.ts) 声明。节点以 interned `PluginNodeSlot` 为 key，可以提供多个 token。每个 token 只能有一个有效提供者。声明中的 `create` 在激活时按 `deps` 的原顺序接收实例。`optionalDeps` 参与排序、环检测和重启，允许缺失，不传入构造函数。
 
-## 数据与职责
+## 从草稿到已提交图
 
-| 实现                                               | 所有权                                                         |
-| -------------------------------------------------- | -------------------------------------------------------------- |
-| [graph.ts](./graph.ts) 的 `DraftGraph`             | staged provider 声明、dirty slots、编译和提交                  |
-| `GraphSnapshot`                                    | 已验证声明、token owner、required/optional 正反向边与 revision |
-| `Runtime`                                          | 对指定 snapshot 同步解析和激活 provider                        |
-| [InstanceStore.ts](./InstanceStore.ts)             | 按节点身份保存实例，供多个 snapshot 的 Runtime 共享            |
-| [errors.ts](./errors.ts)、[result.ts](./result.ts) | 图验证错误与 Result                                            |
+1. 草稿只保存相对已提交图的编辑。撤回新增声明或恢复原声明会消除对应编辑，全部抵消时沿用已提交快照。`put` 按 key 写入或更新声明，`remove` 撤回节点。级联删除按草稿当前的必需边计算，已改绑的消费者使用最新输入，可选观察者保留。
+2. `build()` 首次从空图开始，后续沿用已提交的图。先撤回变动的 token 再分配提供者，只重算修改过的声明和改绑 token 的直接消费者。token 冲突、必需依赖缺失和环均通过 [GraphBuildError](./errors.ts) 报告。
+3. `commit()` 发布已验证的候选图，并拒绝已过时的构建结果。若构建后又编辑过草稿，后续改动留到下一次构建。`reset()` 丢弃未提交的编辑。外层事务负责并发协调和生命周期提交资格。
 
-`NodeKey` 是节点身份，`Token` 是查找入口；一个节点可提供多个 token，同一 token 不能有多个有效 provider。Plugin 层传入 interned slot，不能用 class name 或 displayName 替代身份。
+[快照索引](./indexes.ts) 共享未修改的 radix 表页和 token 索引。必需输入保留构造参数的位置和重复项。排序和环检测对同一提供者只访问一次。反向索引按消费者去重，每批只记录变化的成员，发布时一次更新受影响的列表。未解析的可选 token 仍保留消费者，提供者出现时可以重新关联。
 
-Provider 明确声明 `deps`、`optionalDeps`、`cache` 与 class/factory/value。没有 reflection 或 autowiring；required 参数顺序保留。Optional edge 参与排序与重启关系，provider 缺失不使图验证或激活失败。
+`delta.added` 和 `removed` 分别记录新增和撤回的 key。同一 key 的声明改变才进入 `replaced`。`affected` 是这次重算输入的节点集合。token 换了提供者时，原节点与新节点各自按身份计算变更，操作顺序不影响分类。
 
-## 编译与提交
+## 实例与生命周期
 
-1. 修改 draft 声明，记录 touched slot 与 token ownership 变化。
-2. 计算 affected closure，解析依赖并验证缺失、重复与循环；复用未变化的 snapshot 数据。
-3. build 产生候选 `graph`、`delta`、`instances` 与 `runtime`，由上层协调生命周期后 `commit()`；`reset()` 撤回 staged 状态。
+[`Runtime`](./runtime.ts) 绑定单个快照，跨快照按节点 key 共享实例表。首次解析沿必需边用显式栈构造实例，保留参数顺序与重复输入。构造失败时清除本次解析标记，已成功的提供者仍可复用。
 
-`delta` 区分 added、removed、replaced、affected 与 retargetedTokens。affected 表示需要重新评估的依赖闭包，不代表全部删除或立即重建。候选构建不提前改写 committed graph；不要跳过候选版本校验发布过时结果。
+`PluginDefinitions` 用节点记录身份区分实现换代和依赖配置编辑，提交时清除撤回或换代的实例。[CommitPlan](../../plugins/runtime/plugin-service/CommitPlan.ts) 对比新旧图中必需构造参数的最终 slot，避免中途改绑再恢复导致无效重启。
 
-Snapshot 使用数字 slot、分块表与按需 activator/edge caches，规划缓存绑定 draft state 和 mutation version。优化须保留旧 snapshot 的可读性、token retargeting 与 rollback 边界。
+[PluginService](../../plugins/runtime/PluginService.ts) 在旧图上追踪运行中的下游，按依赖顺序停启和释放资源。可选提供者首次就绪时，先确认启动成功，再刷新已有观察者。对外的 `CommitSummary.pluginChanges.replaced` 保留同一节点的 `from` 和 `to`。生命周期细节见 [Core 生命周期](../../../../../engineering/CORE_LIFECYCLE_SEMANTICS.md)。
 
-## 缓存与生命周期
+## 验证
 
-`retain` provider 从共享的 InstanceStore 读取当前实例，`fresh` 按调用构造。外部替换、删除和清空立即对共享该 store 的所有 Runtime 生效。值为 `undefined` 时单独检查 key 是否存在。按 slot 记录的激活中节点仅占用当前递归调用所需的空间。
-
-Kernel 不启动或停止 Plugin，不 drain effects，不拥有 Vite/HMR、持久化、Host 运行意图或异步资源协议。这些工作由 Core lifecycle 与 Host coordinator 按 graph facts 执行。
-
-## 验证与性能
-
-修改需覆盖多 token、provider 冲突、缺失 required、optional provider 加入/撤回、循环、替换、stale commit、retain/fresh 与实例缓存失效。历史对照数据见 [DI benchmark](../../../benchmarks/di-kernel-vs-diod.md)，不能用单次微基准推导整体 Host 性能。
+在 `packages/core` 运行 `vp test run tests/internal/di tests/plugins`，覆盖快照、改绑、冲突、深链、级联、实例失效和下游实际换代。`vp run bench:di` 将当前测量写入 `.bench-results/di/`。[迁移期基准](../../../benchmarks/di-migration-vs-diod.md) 保留当时的工作负载和环境。

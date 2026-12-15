@@ -16,13 +16,19 @@ export type DatabaseBuildArtifact = Readonly<{
 }>
 
 type JournalEntry = Readonly<{ idx: number; tag: string; when: number; breakpoints: boolean }>
-export type DatabaseHistory = Awaited<ReturnType<typeof readDatabaseHistory>>
+export type DatabaseHistory = {
+	dialect: DatabaseDialect
+	lineage: string
+	journalSource: string
+	tags: string[]
+	migrations: MigrationMeta[]
+}
 
 export async function readDatabaseHistory(
 	migrationsDir: string,
 	dialect: DatabaseDialect,
 	watch?: (path: string) => void,
-) {
+): Promise<DatabaseHistory> {
 	const manifestPath = join(migrationsDir, databaseManifestFile)
 	watch?.(manifestPath)
 	const lineage = await readDatabaseLineage(manifestPath, false)
@@ -154,7 +160,7 @@ export async function writeDatabaseHistory(
 	await writeFile(join(directory, 'meta/_journal.json'), history.journalSource, { flag: 'wx' })
 }
 
-export function requireDatabaseMigrations(history: DatabaseHistory) {
+export function requireDatabaseMigrations(history: DatabaseHistory): DatabaseHistory {
 	if (history.migrations.length === 0)
 		throw new Error('[database] a database definition must carry at least one migration')
 	return history
@@ -197,7 +203,7 @@ export async function readDatabaseInputs(
 export async function writeDatabaseInputs(
 	directory: string,
 	{ history, snapshots }: DatabaseInputs,
-) {
+): Promise<void> {
 	await writeDatabaseHistory(directory, history)
 	for (const { file, contents } of snapshots)
 		await writeFile(join(directory, 'meta', file), contents, { flag: 'wx' })

@@ -1,4 +1,4 @@
-import { host } from '@pluxel/host-vite'
+import { hostVite } from '@pluxel/host-vite'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { createServer, type RunnableDevEnvironment } from 'vite'
 import { expect, it } from 'vitest'
@@ -75,7 +75,7 @@ async function runFixture(
 		logLevel: 'silent',
 		server: { middlewareMode: true },
 		appType: 'custom',
-		plugins: [serviceSingletons(), ...host({ entry: fixture.getPath('app.ts') })],
+		plugins: [serviceSingletons(), ...hostVite({ entry: fixture.getPath('app.ts') })],
 	})
 	try {
 		const environment = server.environments.pluxel as RunnableDevEnvironment

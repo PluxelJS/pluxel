@@ -11,11 +11,11 @@ export function corePluginGraphDriver(ctx: Context): CorePluginGraphDriver<Commi
 			const update = registry.beginUpdate(options)
 			return {
 				materializeNode: (address, candidate) => update.materializeNode(address, candidate),
-				dematerializeNode: (address, operationOptions) =>
-					update.dematerializeNode(address, operationOptions),
-				restartNode: (address, operationOptions) => update.restartNode(address, operationOptions),
-				replaceDefinition: (address, candidate, operationOptions) =>
-					update.replaceDefinition(address, candidate, operationOptions),
+				// Reconciliation already enumerated every removal against the final bindings.
+				dematerializeNode: (address) =>
+					update.dematerializeNode(address, { cascadeDependents: false }),
+				restartNode: (address) => update.restartNode(address),
+				replaceDefinition: (address, candidate) => update.replaceDefinition(address, candidate),
 				setProviderDefault: (token, provider) => update.setProviderDefault(token, provider),
 				setDependencyOverride: (consumer, requirement, provider) =>
 					update.setDependencyOverride(consumer, requirement, provider),
@@ -25,13 +25,11 @@ export function corePluginGraphDriver(ctx: Context): CorePluginGraphDriver<Commi
 						async commit(commitOptions): Promise<CommitSummary> {
 							const result = await prepared.commit(commitOptions)
 							if (result.ok === false) {
-								throw result.err instanceof Error ? result.err : new Error(String(result.err))
+								throw result.err instanceof Error
+									? result.err
+									: new Error(String(result.err), { cause: result.err })
 							}
-							const summary = registry.lastCommit
-							if (!summary) {
-								throw new Error('[host:reconciliation] Core commit omitted CommitSummary')
-							}
-							return summary
+							return result.val
 						},
 						rollback: () => prepared.rollback(),
 					}

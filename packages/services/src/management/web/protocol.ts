@@ -1,5 +1,11 @@
 import type {
-	HostStateConfigurationSnapshot,
+	DeploymentReloadFailure,
+	DeploymentReloadSnapshot,
+	HostPolicySnapshot,
+	HostPluginControlSnapshot,
+	HostPluginStatusIssue,
+	HostPluginStatusOverview,
+	HostPluginStatusSnapshot,
 	PluginApplyReportSnapshot as PluginApplyReport,
 } from '@pluxel/host'
 /** Versioned, framework-neutral management protocol types shared by clients and servers. */
@@ -7,41 +13,29 @@ import {
 	type PluginDefinitionAddress,
 	type PluginForkNodeAddress,
 	type PluginNodeAddress,
+	type PluginNodeLabel,
 } from '@pluxel/core'
 import type {
 	ManagedOutboundHttpSnapshot,
 	OutboundHttpActivity,
 	OutboundHttpEffectiveSettings,
-	OutboundHttpSaveResult,
 	OutboundHttpSettings,
 	OutboundHttpSnapshot,
 } from '@pluxel/core/host'
 import type { FieldNode } from 'valibot-form'
 import { type HostApplicationMeta } from '../product-contract'
 import { type PluxelPlatformSnapshot } from '../platform'
-import {
-	type PluginExecutionSnapshot,
-	type PluginRecentUpdateSnapshot,
-} from '@pluxel/host/internal/protocol'
-export type {
-	PluginArtifactSnapshot,
-	PluginExecutionSnapshot,
-	PluginRecentUpdateSnapshot,
-	PluginUpdateBatchSnapshot,
-	PluginUpdateLifecycleIssue,
-} from '@pluxel/host/internal/protocol'
 export type { VaultKeyPair } from '@pluxel/core/vault'
 export type {
 	ManagedOutboundHttpSnapshot,
 	OutboundHttpActivity,
 	OutboundHttpEffectiveSettings,
-	OutboundHttpSaveResult,
 	OutboundHttpSettings,
 	OutboundHttpSnapshot,
 }
 
-export const RUNTIME_MANAGEMENT_PROTOCOL_MAJOR = 17 as const
-export const RUNTIME_MANAGEMENT_CAPABILITIES = Object.freeze([
+export const RUNTIME_MANAGEMENT_PROTOCOL_MAJOR = 22 as const
+export const RUNTIME_MANAGEMENT_CAPABILITIES: readonly [
 	'plugin-catalog',
 	'plugins.status',
 	'runtime.updates',
@@ -49,6 +43,22 @@ export const RUNTIME_MANAGEMENT_CAPABILITIES = Object.freeze([
 	'plugins.config',
 	'plugins.control-materials',
 	'host.policy',
+	'host.deployment',
+	'plugins.dependencies',
+	'plugins.forks',
+	'logging',
+	'outbound-http',
+	'security',
+	'vault',
+] = Object.freeze([
+	'plugin-catalog',
+	'plugins.status',
+	'runtime.updates',
+	'plugins.lifecycle',
+	'plugins.config',
+	'plugins.control-materials',
+	'host.policy',
+	'host.deployment',
 	'plugins.dependencies',
 	'plugins.forks',
 	'logging',
@@ -73,52 +83,15 @@ export type RuntimeMeta = Readonly<{
 	workbench: Readonly<{ enabled: boolean }>
 }>
 
-export type PluginStatusIssue = Readonly<{
-	id: string
-	code:
-		| 'consumer_unavailable'
-		| 'requirement_removed'
-		| 'provider_unavailable'
-		| 'provider_incompatible'
-		| 'fork_not_allowed'
-		| 'fork_default_forbidden'
-		| 'provider_default_requires_abstract'
-		| 'explicit_binding_invalid'
-		| 'missing_required_provider'
-		| 'definition_unavailable'
-		| 'resolve-failed'
-		| 'config-failed'
-		| 'start-failed'
-		| 'dependency-blocked'
-		| 'drain-failed'
-		| 'attachment-setup-failed'
-		| 'attachment-cleanup-failed'
-		| 'control_analysis_failed'
-		| 'control_source_changed'
-	message: string
-}>
-
-export type PluginControlSnapshot = Readonly<{
-	autoStart: boolean
-	sessionIntent: 'inherit' | 'run' | 'stop'
-	desiredState: 'running' | 'stopped'
-	activationReason: 'auto-start' | 'session' | 'dependency' | null
-	lifecycleState: 'running' | 'stopped'
-}>
-
-export type PluginStatusSnapshot = PluginControlSnapshot &
-	Readonly<{
-		address: PluginNodeAddress
+export type PluginStatusIssue = HostPluginStatusIssue
+export type PluginControlSnapshot = Readonly<HostPluginControlSnapshot>
+export type PluginStatusSnapshot = Readonly<
+	HostPluginStatusSnapshot & {
 		reference: string
 		route: string
-		displayName: string
-		label: Readonly<{ title: string; qualifier?: string; text: string }>
-		rootExportName: string
-		availability: 'available' | 'unavailable'
-		issues: readonly PluginStatusIssue[]
-		execution: PluginExecutionSnapshot
-		recentUpdate: PluginRecentUpdateSnapshot | null
-	}>
+		label: PluginNodeLabel
+	}
+>
 
 export type PluginCatalogSectionBasis =
 	| Readonly<{ kind: 'dependency'; definition: PluginDefinitionAddress }>
@@ -133,24 +106,24 @@ export type PluginCatalogSection = Readonly<{
 	nodes: readonly PluginNodeAddress[]
 }>
 
-export type PluginStatePolicy = Pick<
-	HostStateConfigurationSnapshot,
+export type PluginDeploymentPolicy = Pick<
+	HostPolicySnapshot,
 	'readonly' | 'managedRevision' | 'nodeModes' | 'selections'
 > &
 	Readonly<{
 		mode: Pick<
-			HostStateConfigurationSnapshot['mode'],
+			HostPolicySnapshot['mode'],
 			'autoStart' | 'forks' | 'providerDefaults' | 'dependencyOverrides'
 		>
-		providerDefaultsSource: HostStateConfigurationSnapshot['sources']['providerDefaults']
+		providerDefaultsSource: HostPolicySnapshot['sources']['providerDefaults']
 		providerDefaultsShadowed: boolean
 	}>
 
 export type PluginCatalogSnapshot = Readonly<{
-	statePolicy: PluginStatePolicy
+	policy: PluginDeploymentPolicy
 	plugins: readonly PluginStatusSnapshot[]
 	sections: readonly PluginCatalogSection[]
-	summary: Readonly<{ total: number; running: number; stopped: number; autoStart: number }>
+	summary: Readonly<HostPluginStatusOverview['summary']>
 }>
 
 export type PluginStatusQueryResult =
@@ -162,70 +135,27 @@ export type PluginStatusQueryResult =
 			error: string
 	  }>
 
-export type ConfigPatch = import('@pluxel/host').HostConfigMutation
 export type ManagedInputMutationOptions = Readonly<{ expectedManagedRevision?: string }>
-export type ConfigFieldMutation = Readonly<{
-	fieldPath: string
-	value: unknown
-}>
+export type ForkMutationOptions = ManagedInputMutationOptions &
+	Readonly<{ expectedConfigManagedRevision?: string }>
 export type ConfigValidationErrors = Extract<
 	ConfigResultErr,
 	{ code: 'validation_failed' }
 >['errors']
 
-export type PluginReconciliationIssue =
-	| Readonly<{
-			kind: 'consumer_unavailable'
-			consumer: PluginNodeAddress
-			message: string
-	  }>
-	| Readonly<{
-			kind: 'requirement_removed'
-			binding: 'dependency-override'
-			consumer: PluginNodeAddress
-			requirement: PluginDefinitionAddress
-			provider: PluginNodeAddress
-			message: string
-	  }>
-	| Readonly<{
-			kind: 'provider_unavailable' | 'provider_incompatible'
-			binding: 'provider-default' | 'dependency-override'
-			consumer?: PluginNodeAddress
-			requirement: PluginDefinitionAddress
-			provider: PluginNodeAddress
-			message: string
-	  }>
-	| Readonly<{
-			kind: 'fork_not_allowed'
-			node: PluginNodeAddress
-			message: string
-	  }>
-	| Readonly<{
-			kind: 'fork_default_forbidden' | 'provider_default_requires_abstract'
-			requirement: PluginDefinitionAddress
-			provider: PluginNodeAddress
-			message: string
-	  }>
-	| Readonly<{
-			kind: 'explicit_binding_invalid'
-			binding: 'provider-default' | 'dependency-override'
-			consumer?: PluginNodeAddress
-			requirement: PluginDefinitionAddress
-			provider: PluginNodeAddress
-			message: string
-	  }>
-	| Readonly<{
-			kind: 'missing_required_provider'
-			consumer: PluginNodeAddress
-			requirement: PluginDefinitionAddress
-			message: string
-	  }>
+export type DeploymentReloadResult =
+	| Readonly<{ ok: true; value: DeploymentReloadSnapshot }>
+	| (Readonly<{ ok: false }> & DeploymentReloadFailure)
+
+export type PluginReconciliationIssue = PluginApplyReport['reconciliation'][number]
 
 export type {
 	PluginApplyLifecycleErrorInfo,
 	PluginApplyLifecycleIssue,
 	PluginApplyCommitSummary,
 	PluginApplyReportSnapshot as PluginApplyReport,
+	PluginExecutionSnapshot,
+	PluginRecentUpdateSnapshot,
 } from '@pluxel/host'
 
 export type ConfigResultOk = import('@pluxel/host').HostPluginConfigResultOk<PluginApplyReport>
@@ -242,18 +172,24 @@ export type RuntimeJsonValue =
 	| { readonly [key: string]: RuntimeJsonValue }
 export type RuntimeJsonObject = Readonly<{ [key: string]: RuntimeJsonValue }>
 
-export type ConfigPresentationPlanV3 = Readonly<{
+export type ConfigPresentationOptions = Readonly<{
+	locale?: string
+}>
+
+export type ConfigPresentationPlan = Readonly<{
 	version: 3
 	sections: readonly Readonly<{
 		path: readonly string[]
 		fieldName: string
+		title?: string
+		description?: string
 		fields: readonly FieldNode[]
 	}>[]
 }>
 
 export type ConfigPresentationResultOk = Readonly<{
 	ok: true
-	plan: ConfigPresentationPlanV3
+	plan: ConfigPresentationPlan
 }>
 
 export type ConfigPresentationResultErr = Readonly<{
@@ -491,12 +427,20 @@ export type EnsureForkResult =
 	  }>
 	| Readonly<{
 			ok: false
+			code: 'invalid_config'
+			state: 'unchanged'
+			error: string
+			errors?: ConfigValidationErrors
+	  }>
+	| Readonly<{
+			ok: false
 			code:
 				| 'policy_shadowed'
 				| 'mutation_rejected'
 				| 'revision_conflict'
 				| 'invalid_input'
 				| 'invalid_fork_address'
+				| 'unlock_required'
 				| 'definition_unavailable'
 				| 'not_forkable'
 				| 'consumer_unavailable'
@@ -532,6 +476,7 @@ export type RemoveForkResult =
 					code:
 						| 'invalid_input'
 						| 'invalid_fork_address'
+						| 'unlock_required'
 						| 'graph_rejected'
 						| 'mutation_rejected'
 						| 'policy_shadowed'
@@ -625,5 +570,5 @@ export type OutboundHttpHandleApi = Readonly<{
 		owner: PluginNodeAddress | null,
 		expectedRevision: number,
 		settings: OutboundHttpSettings | null,
-	): Promise<OutboundHttpSaveResult>
+	): Promise<ManagedOutboundHttpSnapshot>
 }>

@@ -1,7 +1,7 @@
 import { access, writeFile } from 'node:fs/promises'
 import { createFixture } from 'fs-fixture'
 import { describe, expect, it } from 'vitest'
-import { inspectPlugin } from '@pluxel/agent-sdk/source'
+import { inspectPlugin } from '@pluxel/agent-sdk'
 
 const owner = `
 import { BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'

@@ -3,8 +3,9 @@ import { createHash } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { normalizePath, type ViteDevServer } from 'vite'
-import { checkProjectScript } from '@pluxel/rolldown/scripts'
+import { createProjectScriptChecker } from '@pluxel/rolldown/scripts'
 import type { RootContext } from '@pluxel/core'
+import { prepareHostControls } from '@pluxel/host/internal'
 import {
 	executeHostScript,
 	readPluginControlMaterials,
@@ -56,6 +57,7 @@ export async function attachProjectScripts(
 	options: AttachProjectScriptsOptions,
 ): Promise<ProjectScriptsAttachment> {
 	const root = await realpath(options.server.config.root)
+	const checkProjectScript = createProjectScriptChecker()
 	const scripts = new Map<string, Map<string, string>>()
 	const observedHashes = new Map<string, string>()
 	const observationWaiters = new Set<() => void>()
@@ -68,7 +70,8 @@ export async function attachProjectScripts(
 	const server = await startProjectScriptServer({
 		root,
 		control: options.control,
-		materials: () => {
+		materials: async () => {
+			if (closed) throw new ScriptExecutionError('dev_unavailable', 'Dev host is not available')
 			const host = options.getHost()
 			if (!host || closed)
 				throw new ScriptExecutionError('dev_unavailable', 'Dev host is not available')
@@ -150,6 +153,16 @@ export async function attachProjectScripts(
 				createHash('sha256').update(checkedEntry).digest('hex') !== code.sourceHash
 			)
 				throw new ScriptExecutionError('source_changed', 'Script changed before type checking')
+			// Constructor-backed project scripts use the evaluated implementation directly.
+			if (checked.usesControl) {
+				await prepareHostControls(host.ctx, run.signal)
+				options.assertApplied?.()
+				if (options.getHost()?.epoch !== host.epoch)
+					throw new ScriptExecutionError(
+						'host_changed',
+						'Dev host changed during control preparation',
+					)
+			}
 			const exports = await importHostModule<Record<string, unknown>>(options.server, file)
 			options.assertApplied?.()
 			run.signal.throwIfAborted()

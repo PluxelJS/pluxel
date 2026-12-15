@@ -78,9 +78,9 @@
 .plx-workspace__toolbar {
 	background: var(--plx-canvas);
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
+	grid-template-columns: minmax(0, 1fr) minmax(240px, 420px) minmax(0, 1fr);
 	align-items: center;
-	gap: 6px;
+	gap: 12px;
 	padding-inline: 12px;
 	min-height: 44px;
 	flex: 0 0 auto;
@@ -90,34 +90,67 @@
 	flex: 0 1 auto;
 	max-width: 240px;
 	min-width: 0;
-	padding-inline: 4px 16px;
+	padding-inline: 4px 8px;
 }
-/* The search entry reads as a command field: muted label, shortcut on the trailing edge.
-   It and the brand give way first; the workspace menu button never shrinks. */
-.plx-workspace__search-button {
-	color: var(--mantine-color-dimmed);
-	flex: 0 1 220px;
-	font-weight: 400;
+.plx-workspace__center {
+	display: flex;
+	align-items: center;
+	justify-content: center;
 	min-width: 0;
+	width: 100%;
 }
-.plx-workspace__primary > .plx-workspace__workspace-menu {
-	flex: none;
+/* Centered Command Center bar: crisp border, subtle raised surface, shortcut pinned right. */
+.plx-workspace__search-button {
+	width: 100%;
+	max-width: 420px;
+	height: 30px;
+	padding-inline: 10px;
+	background: var(--plx-raised);
+	border-color: var(--plx-border);
+	color: var(--mantine-color-dimmed);
+	font-weight: 450;
+	min-width: 0;
+	transition:
+		background-color 120ms ease,
+		border-color 120ms ease,
+		color 120ms ease;
+}
+.plx-workspace__search-button:hover {
+	background: var(--plx-hover-bg);
+	border-color: color-mix(in srgb, var(--mantine-primary-color-filled) 38%, var(--plx-border));
+	color: var(--mantine-color-text);
 }
 .plx-workspace__search-button .mantine-Button-inner {
 	justify-content: flex-start;
+	width: 100%;
+}
+.plx-workspace__search-button .mantine-Button-label {
+	flex: 1;
+	min-width: 0;
 }
 .plx-workspace__search-label {
 	display: inline-flex;
 	align-items: center;
 	gap: 10px;
+	width: 100%;
+	min-width: 0;
+}
+.plx-workspace__search-text {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 .plx-workspace__toolbar kbd {
-	border: 1px solid var(--mantine-color-default-border);
+	margin-inline-start: auto;
+	flex-shrink: 0;
+	border: 1px solid var(--plx-border);
 	border-radius: var(--mantine-radius-xs);
+	background: var(--plx-canvas);
 	color: var(--mantine-color-dimmed);
 	font: inherit;
 	font-size: var(--mantine-font-size-xs);
-	padding: 0 4px;
+	line-height: 1.3;
+	padding: 0 5px;
 }
 .plx-workspace__layout {
 	flex: 1;
@@ -134,8 +167,196 @@
 	min-height: 240px;
 }
 .plx-workspace__notification {
-	border-bottom: 1px solid var(--mantine-color-default-border);
-	padding-bottom: 8px;
+	border: 1px solid var(--plx-border);
+	border-left: 3px solid var(--mantine-color-gray-5);
+	border-radius: var(--mantine-radius-sm);
+	background: var(--plx-raised);
+	padding: 8px 10px;
+}
+.plx-workspace__notification[data-tone='error'] {
+	border-left-color: var(--mantine-color-red-6);
+}
+.plx-workspace__notification[data-tone='warning'] {
+	border-left-color: var(--mantine-color-yellow-6);
+}
+.plx-workspace__notification[data-tone='success'] {
+	border-left-color: var(--mantine-color-teal-6);
+}
+.plx-workspace__notification[data-tone='info'] {
+	border-left-color: var(--mantine-primary-color-filled);
+}
+.plx-workspace__notification-dot {
+	flex: 0 0 7px;
+	width: 7px;
+	height: 7px;
+	border-radius: 999px;
+	background: var(--mantine-primary-color-filled);
+}
+.plx-workspace__notification-dot[data-tone='error'] {
+	background: var(--mantine-color-red-6);
+}
+.plx-workspace__notification-dot[data-tone='warning'] {
+	background: var(--mantine-color-yellow-6);
+}
+.plx-workspace__notification-dot[data-tone='success'] {
+	background: var(--mantine-color-teal-6);
+}
+.plx-workspace__notifications-button {
+	position: relative;
+	overflow: visible;
+}
+.plx-workspace__notifications-badge {
+	position: absolute;
+	top: -3px;
+	right: -4px;
+	min-width: 16px;
+	height: 16px;
+	padding: 0 4px;
+	border-radius: 999px;
+	background: var(--mantine-primary-color-filled);
+	color: #fff;
+	font-size: 10px;
+	font-weight: 700;
+	line-height: 16px;
+	text-align: center;
+	font-variant-numeric: tabular-nums;
+	box-shadow: 0 0 0 1.5px var(--plx-canvas);
+	pointer-events: none;
+}
+.plx-workspace__notifications-badge[data-tone='error'] {
+	background: var(--mantine-color-red-6);
+}
+.plx-workspace__notifications-badge[data-tone='warning'] {
+	background: var(--mantine-color-yellow-7);
+}
+
+/* Global high-priority HMR fault banner */
+.plx-updateBanner {
+	flex: 0 0 auto;
+	border-top: 1px solid var(--plx-border);
+	border-bottom: 1px solid var(--plx-border);
+	background: color-mix(in srgb, var(--mantine-color-yellow-light) 70%, var(--mantine-color-body));
+	color: var(--mantine-color-text);
+}
+.plx-updateBanner[data-severity='error'] {
+	background: color-mix(in srgb, var(--mantine-color-red-light) 78%, var(--mantine-color-body));
+	border-bottom-color: color-mix(in srgb, var(--mantine-color-red-6) 35%, var(--plx-border));
+}
+.plx-updateBanner__bar {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 34px;
+	padding: 4px 12px;
+	flex-wrap: nowrap;
+	min-width: 0;
+}
+.plx-updateBanner__icon {
+	flex: 0 0 auto;
+	color: var(--mantine-color-yellow-7);
+}
+.plx-updateBanner[data-severity='error'] .plx-updateBanner__icon {
+	color: var(--mantine-color-red-6);
+}
+.plx-updateBanner__title {
+	flex: 0 0 auto;
+	white-space: nowrap;
+}
+.plx-updateBanner__file {
+	flex: 0 1 220px;
+	min-width: 0;
+}
+.plx-updateBanner__summary {
+	flex: 1 1 140px;
+	min-width: 0;
+	opacity: 0.88;
+}
+.plx-updateBanner__actions {
+	flex: 0 0 auto;
+}
+.plx-updateBanner__details {
+	border-top: 1px solid color-mix(in srgb, var(--plx-border) 80%, transparent);
+	background: var(--plx-raised);
+	max-height: 200px;
+	overflow: auto;
+	padding: 8px 14px;
+}
+
+/* Unified compact Host & Runtime pill in toolbar */
+.plx-hostStatus__trigger {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 26px;
+	padding: 0 9px;
+	border: 1px solid var(--plx-border);
+	border-radius: 999px;
+	background: var(--plx-raised);
+	color: var(--mantine-color-dimmed);
+	font: inherit;
+	font-size: var(--mantine-font-size-xs);
+	font-weight: 550;
+	line-height: 1;
+	white-space: nowrap;
+	cursor: pointer;
+	transition:
+		background-color 100ms ease,
+		border-color 100ms ease,
+		color 100ms ease;
+}
+.plx-hostStatus__trigger:hover {
+	background: var(--plx-hover-bg);
+	color: var(--mantine-color-text);
+}
+.plx-hostStatus__trigger:focus-visible {
+	outline: 2px solid var(--mantine-primary-color-filled);
+	outline-offset: -1px;
+}
+.plx-hostStatus__trigger[data-tone='info'] {
+	border-color: color-mix(in srgb, var(--mantine-color-blue-6) 40%, var(--plx-border));
+	color: var(--mantine-color-blue-light-color);
+}
+.plx-hostStatus__trigger[data-tone='warning'] {
+	border-color: color-mix(in srgb, var(--mantine-color-yellow-6) 50%, var(--plx-border));
+	background: var(--mantine-color-yellow-light);
+	color: var(--mantine-color-yellow-light-color);
+	font-weight: 600;
+}
+.plx-hostStatus__dot {
+	width: 7px;
+	height: 7px;
+	border-radius: 999px;
+	background: var(--mantine-color-teal-6);
+	flex-shrink: 0;
+}
+.plx-hostStatus__spin {
+	animation: plx-hostStatus-spin 1s linear infinite;
+	flex-shrink: 0;
+}
+@keyframes plx-hostStatus-spin {
+	from {
+		transform: rotate(0deg);
+	}
+	to {
+		transform: rotate(360deg);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.plx-hostStatus__spin {
+		animation: none;
+	}
+}
+@media (max-width: 720px) {
+	.plx-hostStatus__label {
+		display: none;
+	}
+	.plx-hostStatus__trigger {
+		padding: 0 7px;
+	}
+	.plx-updateBanner__file,
+	.plx-updateBanner__summary {
+		display: none;
+	}
 }
 
 .plx-workspace__tab-label {
@@ -181,25 +402,6 @@
 	padding-block: 5px;
 	padding-inline: 10px 6px;
 	margin-inline-end: 2px;
-}
-/*
- * The duplicate-tab control sits after the active tab in reserved space:
- * 8px gap + 24px control + 8px gap. It never overlaps the tab's background or close button.
- */
-.plx-workspace .flexlayout__tab_button:has(.plx-workspace__after-tab) {
-	position: relative;
-	margin-inline-end: 40px;
-	overflow: visible;
-}
-.plx-workspace .plx-workspace__after-tab {
-	position: absolute;
-	inset-inline-end: -32px;
-	top: 50%;
-	transform: translateY(-50%);
-	width: 24px;
-	min-width: 24px;
-	height: 24px;
-	min-height: 24px;
 }
 /* Selected tab in an inactive tabset keeps a neutral fill; the focused tabset lifts it onto the surface. */
 .plx-workspace .flexlayout__tabset-selected .flexlayout__tab_button--selected {
@@ -408,6 +610,14 @@
 	overflow: auto;
 	padding: var(--plx-page-padding);
 }
+.plx-document-tabs > .plx-document-tabs__panel[data-panel-mode='flush'] {
+	overflow: hidden;
+	padding: 0;
+}
+.plx-document-tabs > .plx-document-tabs__panel[data-panel-mode='flush-scroll'] {
+	overflow: auto;
+	padding: 0;
+}
 @container plx-document-tabs (max-height: 360px) {
 	.plx-document-tabs__heading {
 		padding-block: var(--mantine-spacing-xs);
@@ -417,78 +627,43 @@
 	}
 }
 .plx-documentOutline {
+	border-right: 1px solid var(--plx-border);
+	display: flex;
+	flex: 0 0 232px;
+	flex-direction: column;
+	height: 100%;
 	min-height: 0;
 	min-width: 0;
-}
-
-@media (max-width: 680px) {
-	.plx-workspace__utilities .plx-workspace__update-status {
-		max-width: 28px;
-		overflow: hidden;
-		padding-inline: 4px;
-	}
-	.plx-workspace__utilities .plx-workspace__update-status .mantine-Button-label {
-		display: none;
-	}
-	.plx-workspace__notifications-button {
-		min-width: var(--button-height);
-		padding-inline: 4px;
-	}
-	.plx-workspace__notifications-button .mantine-Button-label {
-		display: none;
-	}
-	.plx-workspace__notifications-button .mantine-Button-section[data-position='left'] {
-		margin-inline-end: 0;
-	}
-	.plx-workspace__notifications-button .mantine-Button-section[data-position='right'] {
-		margin-inline-start: 4px;
-	}
+	overflow: hidden;
+	padding: 14px 12px;
 }
 
 @media (max-width: 450px) {
-	.plx-workspace__toolbar {
-		grid-template-columns: minmax(0, 1fr) auto auto;
-	}
 	.plx-workspace__brand {
 		max-width: 70px;
 	}
 	.plx-workspace__utilities {
-		gap: 0;
+		gap: 4px;
 	}
 	.plx-workspace__search-button {
-		padding-inline: 4px;
-	}
-}
-
-@media (max-width: 400px) {
-	.plx-workspace__toolbar {
-		grid-template-columns: minmax(0, 1fr) auto;
-		grid-template-areas:
-			'primary utilities'
-			'layout layout';
-		padding-block: 4px;
-		row-gap: 2px;
-	}
-	.plx-workspace__primary {
-		grid-area: primary;
-	}
-	.plx-workspace__utilities {
-		grid-area: utilities;
-	}
-	.plx-workspace__layout-controls {
-		grid-area: layout;
+		padding-inline: 6px;
 	}
 }
 
 .plx-workspace__primary {
+	justify-self: start;
 	min-width: 0;
 	overflow: hidden;
 }
 .plx-workspace__layout-controls {
-	justify-self: center;
+	padding: 2px;
+	border-radius: var(--mantine-radius-sm);
+	border: 1px solid var(--plx-border);
+	background: var(--plx-raised);
 }
 .plx-workspace__utilities {
 	justify-self: end;
+	flex: 0 0 auto;
 	min-width: 0;
 }
 .plx-plugin-tool {
@@ -501,38 +676,93 @@
 }
 .plx-plugin-tool .plx-plugin-tool__heading {
 	flex: 0 0 auto;
-	padding: 6px var(--plx-panel-padding);
+	padding: 8px var(--plx-panel-padding);
+	border-bottom: 1px solid var(--plx-border);
 }
 .plx-plugin-tool .plx-plugin-tool__scroll {
 	flex: 1;
 	min-height: 0;
-	overflow: auto;
+	min-width: 0;
+	overflow-x: hidden;
+	overflow-y: auto;
+}
+.plx-plugin-tool .plx-plugin-tool__scroll > * {
+	max-width: 100%;
+	min-width: 0;
 }
 @media (max-width: 1100px) {
+	.plx-workspace__toolbar {
+		grid-template-columns: minmax(0, auto) minmax(180px, 320px) minmax(0, 1fr);
+		gap: 8px;
+	}
 	.plx-workspace__search-button kbd {
 		display: none;
 	}
 }
 @media (max-width: 900px) {
+	.plx-workspace__toolbar {
+		display: flex;
+		justify-content: space-between;
+		gap: 6px;
+		padding-inline: 8px;
+	}
 	.plx-workspace__brand {
-		max-width: 100px;
+		max-width: 110px;
+	}
+	.plx-workspace__center {
+		flex: 1 1 160px;
+		justify-content: flex-start;
+	}
+	.plx-workspace__search-button {
+		max-width: 220px;
+	}
+	.plx-workspace .flexlayout__layout {
+		inset: 0 4px 4px 0;
+	}
+	.plx-workspace .flexlayout__tabset_tabbar_outer {
+		min-height: 36px;
+	}
+	.plx-workspace .flexlayout__tab_button {
+		max-width: 180px;
+		padding-block: 4px;
+		padding-inline: 8px 5px;
+	}
+	.plx-workspace .flexlayout__tab_button_content {
+		min-width: 0;
+		overflow: hidden;
+	}
+	.plx-workspace .flexlayout__border_button {
+		padding: 6px;
+	}
+	.plx-workspace .flexlayout__splitter {
+		min-height: 6px;
+		min-width: 6px;
 	}
 }
 @media (max-width: 680px) {
 	.plx-workspace__brand {
 		display: none;
 	}
+	.plx-workspace__center {
+		flex: 0 0 auto;
+		width: auto;
+	}
 	.plx-workspace__search-label {
 		display: none;
 	}
 	.plx-workspace__search-button {
+		width: 30px;
+		padding-inline: 0;
 		min-width: 0;
+	}
+	.plx-workspace__search-button .mantine-Button-inner {
+		justify-content: center;
 	}
 	.plx-workspace__search-button .mantine-Button-section {
 		margin: 0;
 	}
 	.plx-workspace__primary {
-		gap: 0;
+		display: none;
 	}
 }
 
@@ -588,13 +818,31 @@
 	background: var(--plx-hover-bg);
 	color: var(--mantine-color-text);
 }
-.plx-activity__item[aria-current='page'] {
+.plx-activity__item[aria-current='page'],
+.plx-activity__item[data-panel-open='true'] {
 	background: var(--plx-selected-bg);
+	color: var(--mantine-color-text);
+}
+.plx-activity__item[data-workspace-active='true']:not([data-panel-open='true']) {
 	color: var(--mantine-color-text);
 }
 .plx-activity__item:focus-visible {
 	outline: 2px solid var(--mantine-primary-color-filled);
 	outline-offset: -2px;
+}
+.plx-activity__item[data-unavailable='true'] {
+	opacity: 0.56;
+	cursor: default;
+}
+.plx-activity__unavailableDot {
+	position: absolute;
+	right: -2px;
+	bottom: -2px;
+	width: 7px;
+	height: 7px;
+	border-radius: 999px;
+	background: var(--mantine-color-orange-6);
+	border: 1.5px solid var(--plx-canvas);
 }
 .plx-activity__mode {
 	margin-top: auto;
@@ -612,12 +860,177 @@
 	opacity: 0.5;
 	cursor: default;
 }
-// Hide only the redundant navigation strip; native content and splitter keep their geometry.
-.plx-workspace--unified-navigation .flexlayout__border.plx-navigation-border {
+.plx-activity__iconWrap {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	overflow: visible !important;
+}
+.plx-activity__badgeDot {
+	position: absolute;
+	top: -5px;
+	right: -7px;
+	min-width: 15px;
+	height: 15px;
+	padding: 0 3px;
+	border-radius: 999px;
+	background: var(--mantine-color-red-6);
+	color: #fff;
+	font-size: 9.5px;
+	font-weight: 700;
+	line-height: 15px;
+	text-align: center;
+	font-variant-numeric: tabular-nums;
+	box-shadow: 0 0 0 1.5px var(--plx-raised);
+}
+.plx-activity__labelWrap {
+	display: inline-flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+	flex: 1;
+	min-width: 0;
+}
+.plx-activity__badgeInline {
+	flex: 0 0 auto;
+	min-width: 18px;
+	height: 16px;
+	padding: 0 5px;
+	border-radius: 999px;
+	background: var(--mantine-color-red-6);
+	color: #fff;
+	font-size: 10px;
+	font-weight: 700;
+	line-height: 16px;
+	text-align: center;
+	font-variant-numeric: tabular-nums;
+}
+// Always hide FlexLayout's vertical left border strip; ActivityRail and LeftPanelHeader own left navigation.
+.plx-workspace .flexlayout__border.plx-navigation-border {
 	width: 0;
 	min-width: 0;
 	flex: 0 0 0;
 	border: 0;
 	overflow: hidden;
 	visibility: hidden;
+}
+
+.plx-leftPanelHeader {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding: 6px 8px;
+	border-bottom: 1px solid var(--plx-border);
+	background: var(--plx-canvas);
+	flex-shrink: 0;
+	min-width: 0;
+}
+.plx-pluginCatalogPage > .plx-leftPanelHeader {
+	margin: calc(var(--plx-panel-padding) * -1) calc(var(--plx-panel-padding) * -1)
+		var(--plx-panel-padding);
+}
+.plx-leftPanelHeader__tabs {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	flex: 1;
+	min-width: 0;
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+.plx-leftPanelHeader__tabs::-webkit-scrollbar {
+	display: none;
+}
+.plx-leftPanelHeader__tab {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	max-width: 180px;
+	min-width: 0;
+	flex-shrink: 0;
+	border-radius: var(--mantine-radius-sm);
+	color: var(--mantine-color-dimmed);
+	transition:
+		background-color 100ms ease,
+		color 100ms ease;
+}
+.plx-leftPanelHeader__tab:hover {
+	background: var(--plx-hover-bg);
+	color: var(--mantine-color-text);
+}
+.plx-leftPanelHeader__tab[data-active='true'] {
+	background: var(--plx-selected-bg);
+	color: var(--mantine-color-text);
+}
+.plx-leftPanelHeader__tabButton {
+	display: inline-flex;
+	align-items: center;
+	min-width: 0;
+	height: 24px;
+	padding: 0 8px;
+	border: 0;
+	border-radius: inherit;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	font-size: var(--mantine-font-size-xs);
+	font-weight: 500;
+	line-height: 1;
+	cursor: pointer;
+}
+.plx-leftPanelHeader__tabButton:has(+ .plx-leftPanelHeader__close) {
+	padding-inline-end: 4px;
+}
+.plx-leftPanelHeader__tabButton > span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.plx-leftPanelHeader__tabButton:focus-visible {
+	outline: 2px solid var(--mantine-primary-color-filled);
+	outline-offset: -2px;
+}
+.plx-leftPanelHeader__close {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 18px;
+	height: 18px;
+	margin-inline-end: 3px;
+	padding: 0;
+	border: 0;
+	border-radius: var(--mantine-radius-xs);
+	background: transparent;
+	color: var(--mantine-color-dimmed);
+	cursor: pointer;
+	flex-shrink: 0;
+}
+.plx-leftPanelHeader__close:hover {
+	background: var(--plx-hover-bg);
+	color: var(--mantine-color-text);
+}
+.plx-leftPanelHeader__close:focus-visible {
+	outline: 2px solid var(--mantine-primary-color-filled);
+	outline-offset: -1px;
+}
+.plx-leftPanelHeader__collapse {
+	flex-shrink: 0;
+}
+
+@media (max-width: 900px) {
+	.plx-activity {
+		flex-basis: 42px;
+		gap: 4px;
+		padding: 4px 4px 6px;
+	}
+	.plx-activity[data-mode='labels'] {
+		flex-basis: 128px;
+	}
+	.plx-activity__item {
+		gap: 8px;
+		min-height: 32px;
+		padding: 6px;
+	}
 }

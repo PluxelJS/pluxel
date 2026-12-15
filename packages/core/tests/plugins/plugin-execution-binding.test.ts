@@ -94,7 +94,7 @@ describe('Core immediate execution policy', () => {
 		await vi.advanceTimersByTimeAsync(1)
 		assertPluginLifecycleIssue(await commit, DefaultTimeoutPlugin, {
 			phase: 'start',
-			kind: 'start-failed',
+			kind: 'start_failed',
 			message: 'start timeout after 1500ms',
 		})
 		expect(signal.aborted).toBe(true)
@@ -140,7 +140,7 @@ it('pins node, definition and Host deadlines for each starting generation', asyn
 		] as const) {
 			assertPluginLifecycleIssue(summary, node, {
 				phase: 'start',
-				kind: 'start-failed',
+				kind: 'start_failed',
 				message: `start timeout after ${timeout}ms`,
 			})
 			expect(host.isRunning(node)).toBe(false)

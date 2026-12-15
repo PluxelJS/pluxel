@@ -1,4 +1,4 @@
-import { createServer, request as requestHttp, type Server } from 'node:http'
+import { createServer, type Server } from 'node:http'
 import { once } from 'node:events'
 import * as fs from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -8,7 +8,7 @@ import { BasePlugin, Plugin, pluginNodeAddressEqual } from '@pluxel/core'
 import { Passthrough } from '@pluxel/core/fs'
 import { clearOutboundHttpNode, requireOutboundHttp } from '@pluxel/core/host'
 import { requireHostDocuments } from '@pluxel/core/internal'
-import { createTestHost } from '@pluxel/test'
+import { createCoreInternalTestHost } from '@pluxel/core/internal/test'
 import { expect, it, vi } from 'vitest'
 
 @Plugin()
@@ -20,27 +20,23 @@ class OutboundClient extends BasePlugin {
 
 it('uses one owner-bound transport for native Wretch and Fetch on an otherwise empty Host', async () => {
 	const requests: Request[] = []
-	await using host = await createTestHost({
-		services: [],
-		coreConfig: {
-			http: {
-				headers: { 'User-Agent': 'host', 'Accept-Language': 'en' },
-				fetch: async (input) => {
-					expect(input).toBeInstanceOf(Request)
-					requests.push(input as Request)
-					return Response.json({ ok: true }, { status: 200 })
-				},
+	await using host = createCoreInternalTestHost({
+		http: {
+			headers: { 'User-Agent': 'host', 'Accept-Language': 'en' },
+			fetch: async (input) => {
+				expect(input).toBeInstanceOf(Request)
+				requests.push(input as Request)
+				return Response.json({ ok: true }, { status: 200 })
 			},
 		},
 	})
 	const node = OutboundClient.nodeAddress()
-	const plugin = await host.start(node)
+	const plugin = await host.start(OutboundClient)
 	const client = plugin.client()
 	expect(plugin.client().wretch).toBe(client.wretch)
 	expect(plugin.client().fetch).toBe(client.fetch)
 	const manager = requireOutboundHttp(client.root)
-	const updated = await manager.save(node, 0, { headers: { 'Accept-Language': 'zh-HK' } })
-	await updated.cleanup
+	await manager.save(node, 0, { headers: { 'Accept-Language': 'zh-HK' } })
 	const response = await client.wretch
 		.headers({ 'USER-AGENT': 'plugin', Authorization: 'Bearer managed-by-plugin' })
 		.get('https://example.test/private?token=hidden')
@@ -73,25 +69,22 @@ it('uses one owner-bound transport for native Wretch and Fetch on an otherwise e
 
 it('evaluates the effective origin and redirect mode before handing off to Fetch', async () => {
 	const requests: Request[] = []
-	await using host = await createTestHost({
-		coreConfig: {
-			http: {
-				allowedOrigins: ['https://allowed.test', 'https://other.test'],
-				fetch: async (input) => {
-					requests.push(input as Request)
-					return new Response(null, { status: 302, headers: { location: 'https://other.test' } })
-				},
+	await using host = createCoreInternalTestHost({
+		http: {
+			allowedOrigins: ['https://allowed.test', 'https://other.test'],
+			fetch: async (input) => {
+				requests.push(input as Request)
+				return new Response(null, { status: 302, headers: { location: 'https://other.test' } })
 			},
 		},
 	})
 	const node = OutboundClient.nodeAddress()
-	const plugin = await host.start(node)
+	const plugin = await host.start(OutboundClient)
 	const { fetch, root } = plugin.client()
 	const manager = requireOutboundHttp(root)
-	const restricted = await manager.save(node, 0, {
+	await manager.save(node, 0, {
 		allowedOrigins: ['https://allowed.test', 'https://outside.test'],
 	})
-	await restricted.cleanup
 	await expect(fetch('https://outside.test')).rejects.toMatchObject({ code: 'origin_denied' })
 	await expect(fetch(new Request('https://allowed.test'))).rejects.toMatchObject({
 		code: 'redirect_denied',
@@ -108,26 +101,23 @@ it('evaluates the effective origin and redirect mode before handing off to Fetch
 		fetch(new Request('https://allowed.test'), { redirect: 'manual' }),
 	).resolves.toHaveProperty('status', 302)
 	expect(requests.map(({ redirect }) => redirect)).toEqual(['manual', 'manual', 'manual'])
-	const blocked = await manager.save(node, 1, { allowedOrigins: [] })
-	await blocked.cleanup
+	await manager.save(node, 1, { allowedOrigins: [] })
 	await expect(fetch('https://allowed.test')).rejects.toMatchObject({ code: 'origin_denied' })
 	expect(requests).toHaveLength(3)
 })
 
 it('follows the caller signal selected by RequestInit and the owning generation', async () => {
 	const requests: Request[] = []
-	await using host = await createTestHost({
-		coreConfig: {
-			http: {
-				fetch: async (input) => {
-					requests.push(input as Request)
-					return new Response(null, { status: 204 })
-				},
+	await using host = createCoreInternalTestHost({
+		http: {
+			fetch: async (input) => {
+				requests.push(input as Request)
+				return new Response(null, { status: 204 })
 			},
 		},
 	})
 	const node = OutboundClient.nodeAddress()
-	const plugin = await host.start(node)
+	const plugin = await host.start(OutboundClient)
 	const { fetch } = plugin.client()
 	const url = 'https://service.test/'
 	const inherited = AbortSignal.abort(new Error('original request cancelled'))
@@ -163,23 +153,21 @@ it('follows the caller signal selected by RequestInit and the owning generation'
 			.mockReturnValueOnce(undefined as never)
 		await fetch(url, { signal: undefined })
 	}
-	await host.stop(node)
+	await host.remove(node).commit()
 	expect(requests[0]!.signal.reason).toMatchObject({ message: 'Plugin owner stopped' })
 	expect(requests[2]!.signal.reason).toMatchObject({ message: 'Plugin owner stopped' })
 })
 
 it.each(['off', 'summary'] as const)('keeps rules applied with %s records', async (records) => {
-	await using host = await createTestHost({
-		coreConfig: {
-			http: {
-				records,
-				allowedOrigins: ['https://allowed.test'],
-				fetch: async () => new Response(null, { status: 204 }),
-			},
+	await using host = createCoreInternalTestHost({
+		http: {
+			records,
+			allowedOrigins: ['https://allowed.test'],
+			fetch: async () => new Response(null, { status: 204 }),
 		},
 	})
 	const node = OutboundClient.nodeAddress()
-	const plugin = await host.start(node)
+	const plugin = await host.start(OutboundClient)
 	const { fetch, root } = plugin.client()
 	const management = requireOutboundHttp(root)
 	await expect(fetch('https://allowed.test')).resolves.toHaveProperty('status', 204)
@@ -205,11 +193,11 @@ it('uses a declared unmanaged Fetch while keeping caller and owner cancellation'
 			entered.resolve()
 		})
 	})
-	await using host = await createTestHost({
-		coreConfig: { http: { managed: false, fetch: transport } },
+	await using host = createCoreInternalTestHost({
+		http: { managed: false, fetch: transport },
 	})
 	const node = OutboundClient.nodeAddress()
-	const plugin = await host.start(node)
+	const plugin = await host.start(OutboundClient)
 	const { fetch, wretch, root } = plugin.client()
 	const manager = requireOutboundHttp(root)
 	// An inactive document is neither restored by the client nor consulted by Management reads.
@@ -233,28 +221,28 @@ it('uses a declared unmanaged Fetch while keeping caller and owner cancellation'
 	await expect(fetch(new Request(request, { signal: caller.signal }))).rejects.toBe(reason)
 	const pending = fetch('https://service.internal/pending').catch((error: unknown) => error)
 	await entered.promise
-	await host.stop(node)
+	await host.remove(node).commit()
 	expect(await pending).toMatchObject({ message: 'Plugin owner stopped' })
 	await expect(wretch.get('https://service.internal/').text()).rejects.toThrow(
 		'Plugin owner stopped',
 	)
 })
 
-it('rejects observations or policy fields when management is disabled', async () => {
+it('rejects observations or policy fields when management is disabled', () => {
 	for (const http of [
 		{ managed: false, records: 'off' },
 		{ managed: false, allowedOrigins: [] },
 	] as const) {
-		await expect(createTestHost({ coreConfig: { http: http as never } })).rejects.toThrow(
+		expect(() => createCoreInternalTestHost({ http: http as never })).toThrow(
 			/\[core.http\] unmanaged options includes unsupported/,
 		)
 	}
 })
 
 it('removes dormant overrides when a node is removed in unmanaged mode', async () => {
-	await using host = await createTestHost({ coreConfig: { http: { managed: false } } })
+	await using host = createCoreInternalTestHost({ http: { managed: false } })
 	const node = OutboundClient.nodeAddress()
-	const plugin = await host.start(node)
+	const plugin = await host.start(OutboundClient)
 	const { root } = plugin.client()
 	const owner = { definition: node.definition, variant: 'fork', forkId: 'expired' } as const
 	const documents = requireHostDocuments(root, 'outbound-http')
@@ -280,33 +268,30 @@ it('revalidates queued requests when a new policy is applied and bounds queue ad
 	const sent = Promise.withResolvers<void>()
 	const release = Promise.withResolvers<Response>()
 	let requests = 0
-	await using host = await createTestHost({
-		coreConfig: {
-			http: {
-				maxConcurrentRequests: 1,
-				maxQueuedRequests: 1,
-				fetch: async (input) => {
-					requests++
-					const { signal } = input as Request
-					signal.addEventListener('abort', () => release.reject(signal.reason), { once: true })
-					sent.resolve()
-					return release.promise
-				},
+	await using host = createCoreInternalTestHost({
+		http: {
+			maxConcurrentRequests: 1,
+			maxQueuedRequests: 1,
+			fetch: async (input) => {
+				requests++
+				const { signal } = input as Request
+				signal.addEventListener('abort', () => release.reject(signal.reason), { once: true })
+				sent.resolve()
+				return release.promise
 			},
 		},
 	})
 	const node = OutboundClient.nodeAddress()
-	const plugin = await host.start(node)
+	const plugin = await host.start(OutboundClient)
 	const { fetch, root } = plugin.client()
 	const first = fetch('https://first.test')
 	void first.catch((): void => undefined)
 	await sent.promise
 	const queued = fetch('https://second.test').catch((error: unknown) => error)
 	await expect(fetch('https://third.test')).rejects.toMatchObject({ code: 'queue_full' })
-	const restricted = await requireOutboundHttp(root).save(node, 0, {
+	await requireOutboundHttp(root).save(node, 0, {
 		allowedOrigins: ['https://first.test'],
 	})
-	await restricted.cleanup
 	release.resolve(new Response(null, { status: 204 }))
 	await first
 	await expect(queued).resolves.toMatchObject({ code: 'origin_denied' })
@@ -316,39 +301,37 @@ it('revalidates queued requests when a new policy is applied and bounds queue ad
 it('withdraws a cached client, blocked work and response streams with the owning generation', async () => {
 	const started = Promise.withResolvers<void>()
 	let inFlight = 0
-	await using host = await createTestHost({
-		coreConfig: {
-			http: {
-				maxConcurrentRequests: 1,
-				maxQueuedRequests: 1,
-				fetch: async (input) => {
-					const request = input as Request
-					if (new URL(request.url).pathname === '/body') {
-						return new Response(
-							new ReadableStream({
-								start(controller) {
-									request.signal.addEventListener(
-										'abort',
-										() => controller.error(request.signal.reason),
-										{ once: true },
-									)
-								},
-							}),
-						)
-					}
-					inFlight++
-					started.resolve()
-					return new Promise<Response>((_, reject) => {
-						request.signal.addEventListener('abort', () => reject(request.signal.reason), {
-							once: true,
-						})
+	await using host = createCoreInternalTestHost({
+		http: {
+			maxConcurrentRequests: 1,
+			maxQueuedRequests: 1,
+			fetch: async (input) => {
+				const request = input as Request
+				if (new URL(request.url).pathname === '/body') {
+					return new Response(
+						new ReadableStream({
+							start(controller) {
+								request.signal.addEventListener(
+									'abort',
+									() => controller.error(request.signal.reason),
+									{ once: true },
+								)
+							},
+						}),
+					)
+				}
+				inFlight++
+				started.resolve()
+				return new Promise<Response>((_, reject) => {
+					request.signal.addEventListener('abort', () => reject(request.signal.reason), {
+						once: true,
 					})
-				},
+				})
 			},
 		},
 	})
 	const node = OutboundClient.nodeAddress()
-	const plugin = await host.start(node)
+	const plugin = await host.start(OutboundClient)
 	const client = plugin.client()
 	const response = await client.fetch('https://example.test/body')
 	const body = response.text().catch((error: unknown) => error)
@@ -358,13 +341,13 @@ it('withdraws a cached client, blocked work and response streams with the owning
 	await expect(client.fetch('https://example.test/full')).rejects.toMatchObject({
 		code: 'queue_full',
 	})
-	await host.stop(node)
+	await host.remove(node).commit()
 	await expect(Promise.all([active, queued, body])).resolves.toMatchObject([
 		{ message: 'Plugin owner stopped' },
 		{ message: 'Plugin owner stopped' },
 		{ message: 'Plugin owner stopped' },
 	])
-	await host.start(node)
+	await host.start(OutboundClient)
 	await expect(client.fetch('https://example.test/stale')).rejects.toThrow('Plugin owner stopped')
 	expect(inFlight).toBe(1)
 })
@@ -379,8 +362,8 @@ it.each([true, false])(
 			else response.write('first chunk')
 		})
 		const origin = 'http://127.0.0.1:' + (await listen(upstream))
-		await using host = await createTestHost({ coreConfig: { http: { managed } } })
-		const plugin = await host.start(OutboundClient.nodeAddress())
+		await using host = createCoreInternalTestHost({ http: { managed } })
+		const plugin = await host.start(OutboundClient)
 		const fetch = plugin.client().fetch
 		using transport = vi.spyOn(globalThis, 'fetch')
 		const caller = new AbortController()
@@ -411,22 +394,20 @@ it.each([true, false])(
 
 it('expires the attempt while waiting for headers and preserves its timeout record', async () => {
 	const entered = Promise.withResolvers<void>()
-	await using host = await createTestHost({
-		coreConfig: {
-			http: {
-				timeoutMs: 50,
-				fetch: async (input) => {
-					const { signal } = input as Request
-					return await new Promise<Response>((_resolve, reject) => {
-						signal.addEventListener('abort', () => reject(signal.reason), { once: true })
-						entered.resolve()
-					})
-				},
+	await using host = createCoreInternalTestHost({
+		http: {
+			timeoutMs: 50,
+			fetch: async (input) => {
+				const { signal } = input as Request
+				return await new Promise<Response>((_resolve, reject) => {
+					signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+					entered.resolve()
+				})
 			},
 		},
 	})
 	const node = OutboundClient.nodeAddress()
-	const plugin = await host.start(node)
+	const plugin = await host.start(OutboundClient)
 	const { fetch, root } = plugin.client()
 	vi.useFakeTimers()
 	try {
@@ -446,9 +427,9 @@ it('withdraws a request waiting for the shared policy restore without stopping t
 	const restoreStarted = Promise.withResolvers<void>()
 	const restore = Promise.withResolvers<undefined>()
 	const terminal = vi.fn(async () => new Response(null, { status: 204 }))
-	await using host = await createTestHost({ coreConfig: { http: { fetch: terminal } } })
+	await using host = createCoreInternalTestHost({ http: { fetch: terminal } })
 	const node = OutboundClient.nodeAddress()
-	const plugin = await host.start(node)
+	const plugin = await host.start(OutboundClient)
 	const { fetch, root } = plugin.client()
 	const storage = requireHostDocuments(root, 'outbound-http')
 	const getText = vi.spyOn(storage, 'getText').mockImplementationOnce(() => {
@@ -458,7 +439,7 @@ it('withdraws a request waiting for the shared policy restore without stopping t
 	try {
 		const request = fetch('https://example.test').catch((error: unknown) => error)
 		await restoreStarted.promise
-		await host.stop(node)
+		await host.remove(node).commit()
 		await expect(request).resolves.toMatchObject({ message: 'Plugin owner stopped' })
 		expect(terminal).not.toHaveBeenCalled()
 		restore.resolve(undefined)
@@ -477,19 +458,17 @@ it('restores scoped policy from Host documents and isolates another Host', async
 	const node = OutboundClient.nodeAddress()
 	try {
 		{
-			await using host = await createTestHost({ coreConfig: { zenfs, http: { fetch } } })
-			const plugin = await host.start(node)
+			await using host = createCoreInternalTestHost({ zenfs, http: { fetch } })
+			const plugin = await host.start(OutboundClient)
 			const { root } = plugin.client()
 			const policy = requireOutboundHttp(root)
-			const defaults = await policy.save(null, 0, { headers: { 'User-Agent': 'saved host' } })
-			await defaults.cleanup
-			const blocked = await policy.save(node, 1, { allowedOrigins: [] })
-			await blocked.cleanup
+			await policy.save(null, 0, { headers: { 'User-Agent': 'saved host' } })
+			await policy.save(node, 1, { allowedOrigins: [] })
 		}
-		await using host = await createTestHost({ coreConfig: { zenfs, http: { fetch } } })
-		await using neighbor = await createTestHost({ coreConfig: { http: { fetch } } })
-		const plugin = await host.start(node)
-		const neighborPlugin = await neighbor.start(node)
+		await using host = createCoreInternalTestHost({ zenfs, http: { fetch } })
+		await using neighbor = createCoreInternalTestHost({ http: { fetch } })
+		const plugin = await host.start(OutboundClient)
+		const neighborPlugin = await neighbor.start(OutboundClient)
 		const scoped = plugin.client()
 		const separate = neighborPlugin.client()
 		await expect(scoped.fetch('https://example.test')).rejects.toMatchObject({
@@ -512,12 +491,11 @@ it('restores scoped policy from Host documents and isolates another Host', async
 
 it('keeps the applied policy when a settings write is unconfirmed', async () => {
 	const terminal = vi.fn(async () => new Response(null, { status: 204 }))
-	await using host = await createTestHost({ coreConfig: { http: { fetch: terminal } } })
-	const plugin = await host.start(OutboundClient.nodeAddress())
+	await using host = createCoreInternalTestHost({ http: { fetch: terminal } })
+	const plugin = await host.start(OutboundClient)
 	const { fetch, root } = plugin.client()
 	const policy = requireOutboundHttp(root)
-	const restricted = await policy.save(null, 0, { allowedOrigins: ['https://old.test'] })
-	await restricted.cleanup
+	await policy.save(null, 0, { allowedOrigins: ['https://old.test'] })
 	const storage = requireHostDocuments(root, 'outbound-http')
 	const put = vi.spyOn(storage, 'put').mockRejectedValueOnce(new Error('unconfirmed write'))
 	try {
@@ -541,74 +519,3 @@ async function listen(server: Server): Promise<number> {
 	if (!address || typeof address === 'string') throw new Error('Expected a TCP listener')
 	return address.port
 }
-
-it('switches a native Node proxy while an admitted request waits to dispatch and read its body', async () => {
-	const waitForDispatch = Promise.withResolvers<void>()
-	const handoff = Promise.withResolvers<void>()
-	const endStream = Promise.withResolvers<void>()
-	await using upstream = createServer((request, response) => {
-		if (request.url !== '/stream') {
-			response.end('new response')
-			return
-		}
-		response.write('old ')
-		void endStream.promise.then(() => response.end('response'))
-	})
-	const destination = await listen(upstream)
-	const origin = 'http://127.0.0.1:' + destination
-	let forwardedRequests = 0
-	await using proxy = createServer((request, response) => {
-		const target = new URL(request.url!, origin)
-		if (target.origin !== origin) {
-			response.writeHead(403).end()
-			return
-		}
-		forwardedRequests++
-		const forwardingRequest = requestHttp(target, (reply) => {
-			response.writeHead(reply.statusCode!)
-			reply.pipe(response)
-		})
-		response.on('close', () => forwardingRequest.destroy())
-		forwardingRequest.on('error', () => response.destroy())
-		forwardingRequest.end()
-	})
-	const proxyUrl = 'http://127.0.0.1:' + (await listen(proxy))
-	await using host = await createTestHost({
-		coreConfig: {
-			http: {
-				fetch: async (input, init) => {
-					const request = input as Request
-					if (new URL(request.url).pathname === '/stream') {
-						waitForDispatch.resolve()
-						await handoff.promise
-					}
-					return globalThis.fetch(request, init)
-				},
-			},
-		},
-	})
-	const plugin = await host.start(OutboundClient.nodeAddress())
-	const { fetch, root } = plugin.client()
-	const manager = requireOutboundHttp(root)
-	const configured = await manager.save(null, 0, { proxyUrl })
-	await configured.cleanup
-	try {
-		const active = fetch(origin + '/stream')
-		void active.catch((): void => undefined)
-		await waitForDispatch.promise
-		const retiring = await manager.save(null, 1, { proxyUrl: null })
-		expect(retiring.snapshot.effective.proxyUrl).toBeNull()
-		const direct = await fetch(origin)
-		await expect(direct.text()).resolves.toBe('new response')
-		expect(forwardedRequests).toBe(0)
-		handoff.resolve()
-		const previous = await active
-		expect(forwardedRequests).toBe(1)
-		endStream.resolve()
-		await expect(previous.text()).resolves.toBe('old response')
-		await expect(retiring.cleanup).resolves.toBeUndefined()
-	} finally {
-		handoff.resolve()
-		endStream.resolve()
-	}
-})

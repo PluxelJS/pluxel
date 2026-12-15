@@ -5,6 +5,7 @@ import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { PluginNodeAddress } from '../../plugins/runtime/identity'
 import { ConfigService, type PluginConfigRecordSnapshot } from './ConfigService'
 import { collectConfigDefaults } from './ops'
+import { decodeConfigRecord } from '../../internal/config-values'
 
 const ObjectSchema: StandardSchemaV1<unknown, { answer?: number }> = {
 	'~standard': {
@@ -120,12 +121,9 @@ describe('ConfigService', () => {
 			expect(() =>
 				configService.patchConfig(owner, { [Symbol('answer')]: 42 } as Record<string, unknown>),
 			).toThrow(/symbol key/i)
-			expect(() => configService.patchConfig(owner, { answer: undefined })).toThrow(
-				/portable data/i,
-			)
-			expect(() => configService.patchConfig(owner, { answer: Number.POSITIVE_INFINITY })).toThrow(
-				/portable data/i,
-			)
+			configService.patchConfig(owner, { answer: undefined, maximum: Infinity })
+			expect(Object.hasOwn(configService.getRawConfig(owner), 'answer')).toBe(true)
+			expect(configService.getRawConfig(owner).maximum).toBe(Infinity)
 			expect(() => configService.patchConfig(owner, null as never)).toThrow(/plain object/i)
 			expect(() => configService.patchConfig(owner, [] as never)).toThrow(/plain object/i)
 			const arrayAccessor = Object.defineProperty([0], '0', {
@@ -141,11 +139,7 @@ describe('ConfigService', () => {
 			expect(reads).toBe(0)
 
 			const prototypeKey = JSON.parse('{"__proto__":{"polluted":true}}') as Record<string, unknown>
-			configService.patchConfig(owner, prototypeKey)
-			const snapshot = configService.getRawConfig(owner)
-			expect(Object.getPrototypeOf(snapshot)).toBe(Object.prototype)
-			expect(Object.hasOwn(snapshot, '__proto__')).toBe(true)
-			expect(snapshot.__proto__).toEqual({ polluted: true })
+			expect(() => configService.patchConfig(owner, prototypeKey)).toThrow(/unsafe config field/i)
 			expect(({} as { polluted?: boolean }).polluted).toBeUndefined()
 		})
 	})
@@ -229,6 +223,65 @@ describe('ConfigService', () => {
 			expect(Object.isFrozen(value.nested)).toBe(true)
 			expect(Object.isFrozen(value.nested.values)).toBe(true)
 		})
+	})
+
+	it('retains Blob slice bytes across validation and rejects altered attachment descriptors', async () => {
+		await withCoreInternalTestHost(async (host) => {
+			const service = requireConfigService(host.ctx)
+			const owner = host.cfg(P).owner
+			const source = new Blob(['abcd']).slice(1, 3, 'text/plain')
+			service.patchConfig(owner, { file: source })
+			const authority = { schema: ObjectSchema }
+			const initial = await service.ensureValidated(owner, authority)
+			const file = initial.file as Blob
+			expect(file).not.toBe(source)
+			expect(await file.text()).toBe('bc')
+			expect((service.getValidatedConfig(owner, authority).file as Blob).type).toBe('text/plain')
+			const get = vi.fn(() => Blob)
+			const impostor = Object.defineProperty(new Blob(), 'constructor', { get })
+			expect(() => service.patchConfig(owner, { file: impostor })).toThrow(
+				/Unexpected attachment property/,
+			)
+			expect(get).not.toHaveBeenCalled()
+			expect(() =>
+				service.patchConfig(owner, { file: Object.assign(new Blob(), { note: 'metadata' }) }),
+			).toThrow(/Unexpected attachment property/)
+		})
+	})
+
+	it('shares an asynchronous validation for one input revision and keeps raw input distinct from output', async () => {
+		await withCoreInternalTestHost(async (host) => {
+			const owner = host.cfg(P).owner
+			const service = requireConfigService(host.ctx)
+			const release = Promise.withResolvers<void>()
+			const validate = vi.fn(async () => {
+				await release.promise
+				return { value: { answer: 12 } }
+			})
+			const authority = {
+				schema: { '~standard': { version: 1, vendor: 'test', validate } },
+			} as const
+			service.patchConfig(owner, { answer: '12' })
+			const first = service.ensureValidated(owner, authority)
+			const second = service.ensureValidated(owner, authority)
+			release.resolve()
+			expect(await Promise.all([first, second])).toEqual([{ answer: 12 }, { answer: 12 }])
+			expect(validate).toHaveBeenCalledTimes(1)
+			expect(service.getRawConfig(owner)).toEqual({ answer: '12' })
+		})
+	})
+
+	it.each([
+		['date', 'invalid'],
+		['date', '+010000-01-01T00:00:00.000Z'],
+		['bigint', '-0'],
+		['bytes', 'bad!'],
+		['blob', 'YQ==', 'TEXT/PLAIN'],
+		['file', 'YQ==', 'TEXT/PLAIN', 'name', 0],
+	])('rejects noncanonical wire values (%s) using the same error', (...tag) => {
+		expect(() => decodeConfigRecord({ value: { $pluxel: tag } })).toThrow(
+			'Invalid management config encoding',
+		)
 	})
 
 	it('computes and caches defaults from one explicit semantic input', async () => {

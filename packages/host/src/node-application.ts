@@ -9,7 +9,7 @@ import {
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { readFile, realpath } from 'node:fs/promises'
 import { installedPackageFacts } from './shared-packages'
-import { resolveApplicationBindings } from './input-bindings'
+import { resolveApplicationBindings, type UnverifiedVaultInput } from './input-bindings'
 import { createNativeSourceLoader } from './native-source-loader'
 import { discoverPluginSources } from './source-discovery'
 import { installPluginSources, snapshotPluginSource } from './source-contract'
@@ -24,6 +24,9 @@ import {
 import { snapshotPolicyArray } from './policy-input'
 import { startHostApplication } from './application-start'
 import { declareApplication, type ApplicationDefinition } from './application-factory'
+import type { HostStartInputs } from './application'
+import { assertDataObject } from './config-records'
+import { captureEnv } from './input-refs'
 export { prepareHostApplication } from './application-start'
 
 export type HostStartupContext<
@@ -31,6 +34,8 @@ export type HostStartupContext<
 > = Readonly<{
 	root: string
 	mode: 'development' | 'production' | 'test'
+	/** Offline preflight evaluates declarations without starting a Host. Factories skip startup IO. */
+	validateOnly?: true
 	env: Readonly<Record<string, string | undefined>>
 	bindings: TBindings
 	deployment?: Readonly<{
@@ -42,13 +47,31 @@ export type HostStartupContext<
 	}>
 }>
 /** Complete application configuration evaluated once for each fresh Host. */
-export type HostApplicationFactory = (
+export type NodeApplication = (
 	startup: HostStartupContext,
 ) => HostApplication | Promise<HostApplication>
 
 /** Node applications receive the full loader startup context. */
-export const defineHostApplication: ApplicationDefinition<HostApplicationFactory> =
-	declareApplication
+export const defineHostApplication: ApplicationDefinition<NodeApplication> = declareApplication
+
+/** Start an in-process Node application whose catalog already belongs to the caller. */
+export async function startHost(
+	application: NodeApplication,
+	input: HostStartInputs = {},
+): Promise<PluginHost> {
+	if (typeof application !== 'function') throw new TypeError('[host] Application must be a factory')
+	assertDataObject(input, 'startHost inputs', ['env'])
+	const startup = snapshotStartup({
+		root: process.cwd(),
+		mode: 'production',
+		env: captureEnv(input.env),
+		bindings: {},
+	})
+	const resolved = await evaluateHostApplication(application, startup, 'direct')
+	const host = await createResolvedHost(resolved)
+	await startHostApplication(resolved, host)
+	return host
+}
 
 export type ResolvedHostApplication = ResolvedHostOptions &
 	Readonly<{
@@ -58,6 +81,7 @@ export type ResolvedHostApplication = ResolvedHostOptions &
 		prepare?: HostApplication['prepare']
 		acceptStartup?: HostApplication['acceptStartup']
 		launch?: HostApplication['launch']
+		unverifiedVault?: readonly UnverifiedVaultInput[]
 	}>
 function record(input: unknown, label: string): Record<string, unknown> {
 	if (!input || typeof input !== 'object' || Array.isArray(input))
@@ -72,13 +96,15 @@ function snapshotStartup(input: HostStartupContext): HostStartupContext {
 	const startup = record(input, '[host] startup')
 	assertFields(
 		startup,
-		new Set(['root', 'mode', 'env', 'bindings', 'deployment']),
+		new Set(['root', 'mode', 'env', 'bindings', 'deployment', 'validateOnly']),
 		'[host] startup',
 	)
 	if (typeof startup.root !== 'string' || !isAbsolute(startup.root))
 		throw new TypeError('[host] startup.root must be absolute')
 	if (!['development', 'production', 'test'].includes(startup.mode as string))
 		throw new TypeError('[host] startup.mode must be development, production or test')
+	if (startup.validateOnly !== undefined && startup.validateOnly !== true)
+		throw new TypeError('[host] startup.validateOnly must be true when present')
 	const env = record(startup.env, '[host] startup.env')
 	for (const [key, value] of Object.entries(env))
 		if (value !== undefined && typeof value !== 'string')
@@ -122,7 +148,7 @@ function snapshotStartup(input: HostStartupContext): HostStartupContext {
 
 /** Evaluate a fresh application against an isolated startup snapshot. */
 export async function resolveHostApplication(
-	factory: HostApplicationFactory,
+	factory: NodeApplication,
 	input: HostStartupContext,
 ): Promise<ResolvedHostApplication> {
 	if (typeof factory !== 'function') throw new TypeError('[host] Application must be a factory')
@@ -130,11 +156,12 @@ export async function resolveHostApplication(
 }
 
 async function evaluateHostApplication(
-	factory: HostApplicationFactory,
+	factory: NodeApplication,
 	startup: HostStartupContext,
+	driver: 'direct' | 'managed' = 'managed',
 ): Promise<ResolvedHostApplication> {
 	const application = await factory(startup)
-	assertApplicationShape(application, 'managed')
+	assertApplicationShape(application, driver)
 	const { options, bindings } = snapshotHostDeclarations(application)
 	const resolved = { ...options, coreConfig: snapshotCoreFacilitiesConfig(application.coreConfig) }
 	const sources = Object.freeze(
@@ -148,10 +175,25 @@ async function evaluateHostApplication(
 		)
 	recordLoadedApplicationPlugins(factory, resolved.plugins)
 	const { prepare, acceptStartup, launch } = application
-	const bound = await resolveApplicationBindings(resolved, bindings, startup.env, (path) =>
-		readFile(resolve(startup.root, path), 'utf8'),
+	const unverifiedVault: UnverifiedVaultInput[] | undefined = startup.validateOnly ? [] : undefined
+	const bound = await resolveApplicationBindings(
+		resolved,
+		bindings,
+		startup.env,
+		(path) => readFile(resolve(startup.root, path)),
+		unverifiedVault,
 	)
-	return Object.freeze({ ...bound, startup, sources, prepare, acceptStartup, launch })
+	return Object.freeze({
+		...bound,
+		startup,
+		sources,
+		prepare,
+		acceptStartup,
+		launch,
+		get unverifiedVault() {
+			return unverifiedVault && Object.freeze([...unverifiedVault])
+		},
+	})
 }
 /**
  * Start from a fresh Node launcher before importing the application or its business dependency graph.
@@ -161,7 +203,7 @@ async function evaluateHostApplication(
 export async function runHostApplication(
 	entry: string,
 	options: Readonly<{
-		startup: Omit<HostStartupContext, 'deployment'>
+		startup: Omit<HostStartupContext, 'deployment' | 'validateOnly'>
 		/** Packages whose public entries share the application's exact installation. Core/Host are always shared. */
 		sharedPackages?: readonly string[]
 	}>,
@@ -171,6 +213,8 @@ export async function runHostApplication(
 	record(options, '[host] native application options')
 	if (Object.hasOwn(record(options.startup, '[host] startup'), 'deployment'))
 		throw new TypeError('[host] native module startup cannot declare a frozen deployment')
+	if (Object.hasOwn(options.startup, 'validateOnly'))
+		throw new TypeError('[host] native module startup cannot declare validation mode')
 	for (const key of Object.keys(options))
 		if (!['startup', 'sharedPackages'].includes(key))
 			throw new TypeError(`[host] native application unsupported ${key}`)
@@ -265,7 +309,9 @@ export async function runHostApplication(
 }
 
 /** Native module deliveries carry the same compiled application identity as static deliveries. */
-async function readModuleDeployment(entry: string): Promise<HostStartupContext['deployment']> {
+export async function readModuleDeployment(
+	entry: string,
+): Promise<HostStartupContext['deployment']> {
 	const root = installedPackageFacts(entry)?.root ?? dirname(entry)
 	let text: string
 	try {

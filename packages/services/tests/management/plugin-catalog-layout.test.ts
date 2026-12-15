@@ -1,4 +1,4 @@
-import { CatalogLayout } from '@pluxel/services/management/service'
+import { CatalogLayout } from '@pluxel/services/management'
 import { requireFs, requireHostDocuments } from '@pluxel/core/internal'
 import {
 	defineServiceRef,
@@ -22,7 +22,7 @@ const CatalogLayoutRef = defineServiceRef<CatalogLayout>()
 const hosts: ServiceInternalTestHost[] = []
 afterEach(async () => {
 	vi.restoreAllMocks()
-	await Promise.all(hosts.splice(0).map((host) => host.dispose()))
+	await Promise.all(hosts.splice(0).map((host) => host.close()))
 })
 const definition = (name: string): PluginDefinitionAddress => ({
 	entry: { kind: 'package-root', packageName: `@example/${name.toLowerCase()}` },
@@ -241,7 +241,7 @@ describe('editable group document', () => {
 		const manager = requireFs(host.ctx)
 		const documents = requireHostDocuments(host.ctx, 'management')
 		const cause = new Error('disk full')
-		vi.spyOn(manager, 'documents').mockReturnValue({
+		vi.spyOn(manager, 'open').mockReturnValue({
 			getText: (key) => documents.getText(key),
 			stat: (key) => documents.stat(key),
 			put: async () => {

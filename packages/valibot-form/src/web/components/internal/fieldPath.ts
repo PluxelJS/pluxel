@@ -1,9 +1,9 @@
 import { makePathArray } from '@tanstack/react-form'
 
-export type FieldPath = readonly (string | number)[]
+export type FormFieldPath = readonly (string | number)[]
 
 /** Only register paths that TanStack can represent without changing literal keys. */
-export function fieldName(path: FieldPath): string | undefined {
+export function fieldName(path: FormFieldPath): string | undefined {
 	// Empty string is parsed as a property, not a whole-value/root boundary.
 	if (path.some((part) => part === '')) return undefined
 	const name = path.reduce<string>(
@@ -19,7 +19,7 @@ export function fieldName(path: FieldPath): string | undefined {
 		: undefined
 }
 
-export function readPath(value: unknown, path: FieldPath): unknown {
+export function readPath(value: unknown, path: FormFieldPath): unknown {
 	for (const key of path) {
 		if (value === null || typeof value !== 'object' || !Object.hasOwn(value, key)) return undefined
 		value = (value as Record<string | number, unknown>)[key]
@@ -27,7 +27,7 @@ export function readPath(value: unknown, path: FieldPath): unknown {
 	return value
 }
 
-export function writePath(value: unknown, path: FieldPath, next: unknown): unknown {
+export function writePath(value: unknown, path: FormFieldPath, next: unknown): unknown {
 	if (path.length === 0) return next
 	const [key, ...rest] = path
 	const child = readPath(value, [key!])

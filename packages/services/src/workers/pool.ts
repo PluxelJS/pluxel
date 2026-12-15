@@ -1,6 +1,6 @@
 import { Worker, type Transferable } from 'node:worker_threads'
 import { pathToFileURL } from 'node:url'
-import type { WorkersConfig } from './declaration'
+import type { WorkersOptions } from './declaration'
 
 type WorkerRequest = Readonly<{
 	taskId: number
@@ -57,7 +57,7 @@ export type WorkerThreadPoolOptions = Readonly<{
 	/** Maximum slots that may execute tasks concurrently. */
 	maxThreads: number
 	idleTimeoutMs: number
-	worker?: WorkersConfig['worker']
+	worker?: WorkersOptions['worker']
 }>
 
 const WORKER_ENTRY_SOURCE = `

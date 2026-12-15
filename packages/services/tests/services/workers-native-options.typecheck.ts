@@ -1,7 +1,7 @@
 import { SHARE_ENV, type WorkerOptions } from 'node:worker_threads'
-import { workers, type WorkersConfig } from '@pluxel/services/workers'
+import { workers, type WorkersOptions } from '@pluxel/services/workers'
 
-const native: NonNullable<WorkersConfig['worker']> = {
+const native: NonNullable<WorkersOptions['worker']> = {
 	argv: ['task-worker', 17],
 	env: SHARE_ENV,
 	execArgv: ['--no-warnings'],

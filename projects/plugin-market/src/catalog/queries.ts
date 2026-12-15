@@ -30,7 +30,7 @@ const filterFields = new Set(['query', 'registry', 'official', 'category', 'tag'
 
 function oneValue(params: URLSearchParams, name: string): string | undefined {
 	const values = params.getAll(name)
-	if (values.length > 1) throw new MarketError('invalid-query', `${name} accepts one value`)
+	if (values.length > 1) throw new MarketError('invalid_query', `${name} accepts one value`)
 	return values[0]
 }
 
@@ -43,21 +43,21 @@ function filterSet(
 	const values = params.getAll(name)
 	if (values.length === 0) return undefined
 	if (values.length > 20 || !values.every(valid))
-		throw new MarketError('invalid-query', `Use up to 20 valid ${name} values`)
+		throw new MarketError('invalid_query', `Use up to 20 valid ${name} values`)
 	return [...new Set(normalize ? values.map(normalize) : values)].sort()
 }
 
 export function catalogQuery(params: URLSearchParams, paged: boolean): PackageQuery {
 	for (const key of params.keys()) {
 		if (!filterFields.has(key) && !(paged && (key === 'cursor' || key === 'limit')))
-			throw new MarketError('invalid-query', `Unsupported query field: ${key}`)
+			throw new MarketError('invalid_query', `Unsupported query field: ${key}`)
 	}
 	const query = oneValue(params, 'query')
 	if (query !== undefined && query.length > 100)
-		throw new MarketError('invalid-query', 'query must contain at most 100 characters')
+		throw new MarketError('invalid_query', 'query must contain at most 100 characters')
 	const official = oneValue(params, 'official')
 	if (official !== undefined && official !== 'true' && official !== 'false')
-		throw new MarketError('invalid-query', 'official must be true or false')
+		throw new MarketError('invalid_query', 'official must be true or false')
 	const limit = oneValue(params, 'limit')
 	return {
 		query,
@@ -192,7 +192,7 @@ export async function listPackages(
 			!registries[after.source] ||
 			Object.keys(after).length !== 2
 		)
-			throw new MarketError('invalid-cursor', 'Invalid package cursor; restart the query')
+			throw new MarketError('invalid_cursor', 'Invalid package cursor; restart the query')
 		beyondCursor = or(
 			gt(packages.name, after.name),
 			and(eq(packages.name, after.name), gt(packages.registry, registries[after.source])),

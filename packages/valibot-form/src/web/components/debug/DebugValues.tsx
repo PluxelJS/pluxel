@@ -1,14 +1,17 @@
 // DebugValues.tsx
 import { Paper, Tabs } from '@mantine/core'
+import type { ReactElement } from 'react'
+import { useFormTexts } from '../internal/formTexts'
 
-export function DebugValues({ formValues }: { formValues: any }) {
+export function DebugValues({ formValues }: { formValues: any }): ReactElement {
 	const { values, errorMap, errors } = formValues
+	const texts = useFormTexts()
 
 	return (
 		<Tabs defaultValue="values" variant="pills">
 			<Tabs.List mb="xs">
-				<Tabs.Tab value="values">表单值</Tabs.Tab>
-				<Tabs.Tab value="errors">错误信息</Tabs.Tab>
+				<Tabs.Tab value="values">{texts.debug.valuesTab}</Tabs.Tab>
+				<Tabs.Tab value="errors">{texts.debug.errorsTab}</Tabs.Tab>
 			</Tabs.List>
 
 			<Tabs.Panel value="values">

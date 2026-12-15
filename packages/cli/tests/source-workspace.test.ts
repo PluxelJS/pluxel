@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import {
 	lstat,
 	mkdtemp,
@@ -6,6 +8,7 @@ import {
 	readFile,
 	readdir,
 	readlink,
+	realpath,
 	rm,
 	symlink,
 	writeFile,
@@ -20,6 +23,7 @@ import {
 	readSourceCheckoutRegistry,
 } from '../src/source/config'
 import {
+	applicationSourceHook,
 	buildSourceWorkspace,
 	createPnpmInvocation,
 	sourceChildEnvironment,
@@ -28,6 +32,7 @@ import {
 	diagnoseSourceWorkspacePlan,
 	ensureSourcePnpmfileBootstrap,
 	materializeSourceOverrides,
+	removeStaleArchiveNodeModules,
 	selectSourceBuildTargets,
 	writeSourcePnpmfile,
 } from '../src/source/execution'
@@ -35,6 +40,7 @@ import {
 	createSourceWorkspacePlan,
 	type ResolvedSourceCheckout,
 	sourceCheckoutInstallOverrides,
+	verifySourceSingletons,
 } from '../src/source/plan'
 import { registerSourceCheckout } from '../src/source/registry'
 import { scanSourceWorkspace, sourcePackageNeedsBuild } from '../src/source/workspace'
@@ -44,26 +50,17 @@ vi.mock('node:fs/promises', async (original) => {
 	return { ...actual, readdir: vi.fn(actual.readdir) }
 })
 
-// These fixture repositories model a release CLI with explicitly registered sources.
-vi.mock('../src/source/registry', async (original) => {
-	const actual = await original<typeof import('../src/source/registry')>()
-	return {
-		...actual,
-		resolveSourceCheckouts: (path: string) =>
-			Object.entries(readSourceCheckoutRegistry(path).checkouts).map(([repository, root]) => ({
-				repository,
-				root,
-				origin:
-					repository === 'https://github.com/PluxelJS/pluxel'
-						? ('cli' as const)
-						: ('registered' as const),
-			})),
-	}
-})
+const cliCheckout = vi.hoisted(() => ({ path: '' }))
+const coreRepository = 'https://github.com/PluxelJS/pluxel'
+vi.mock('../src/source/registry', async (original) => ({
+	...(await original<typeof import('../src/source/registry')>()),
+	discoverCliCheckout: () => (cliCheckout.path ? { [coreRepository]: cliCheckout.path } : {}),
+}))
 
 const temporaryRoots: string[] = []
 
 afterEach(async () => {
+	cliCheckout.path = ''
 	await Promise.all(
 		temporaryRoots.splice(0).map((path) => rm(path, { recursive: true, force: true })),
 	)
@@ -130,6 +127,8 @@ describe('source workspace membership', () => {
 		await writeJson(resolve(root, 'packages/excluded/package.json'), { name: 'excluded' })
 		await writeJson(resolve(root, 'vendor/one/react/package.json'), { name: 'react' })
 		await writeJson(resolve(root, 'artifacts/deep/package.json'), { name: 'artifact' })
+		await writeJson(resolve(root, 'host/web/package.json'), { name: 'web' })
+		await writeJson(resolve(root, 'packages/active/src/deep/package.json'), { name: 'deep' })
 		await writeFile(
 			resolve(root, 'pnpm-workspace.yaml'),
 			"packages:\n  - host\n  - packages/*\n  - '!packages/excluded'\n  - vendor/{one,two}/react\n",
@@ -142,9 +141,28 @@ describe('source workspace membership', () => {
 			'react',
 			'root',
 		])
-		expect(vi.mocked(readdir).mock.calls.map(([directory]) => directory)).not.toContain(
-			resolve(root, 'artifacts'),
+		const visited = vi.mocked(readdir).mock.calls.map(([directory]) => directory)
+		for (const path of ['artifacts', 'host/web', 'packages/active/src'])
+			expect(visited).not.toContain(resolve(root, path))
+	})
+
+	it('keeps overlapping, recursive and compound member globs reachable', async () => {
+		const root = await createTemporaryRoot()
+		await writeJson(resolve(root, 'package.json'), { private: true })
+		for (const dir of ['host', 'host/web', 'plugins/x/y/z', 'tools/nested/lib', 'tools/cli'])
+			await writeJson(resolve(root, dir, 'package.json'), { name: dir })
+		await writeFile(
+			resolve(root, 'pnpm-workspace.yaml'),
+			"packages: ['host', 'host/web', 'plugins/**', 'tools/{nested/lib,cli}']\n",
 		)
+		const workspace = await scanSourceWorkspace(root)
+		expect([...workspace.packagesByName.keys()].sort()).toEqual([
+			'host',
+			'host/web',
+			'plugins/x/y/z',
+			'tools/cli',
+			'tools/nested/lib',
+		])
 	})
 
 	it('keeps catalog-only pnpm workspaces at the root package', async () => {
@@ -160,9 +178,114 @@ describe('source workspace membership', () => {
 })
 
 describe('source workspace planning', () => {
+	it('pins independent consumer worktrees and switches only the requested repository', async () => {
+		const root = await createTemporaryRoot()
+		const repository = 'https://example.com/acme/provider'
+		const original = resolve(root, 'first')
+		const next = resolve(root, 'next')
+		const consumer = resolve(root, 'consumer')
+		for (const provider of [original, next]) {
+			await createWorkspace(provider, { 'pkg/package.json': { name: '@acme/dep' } })
+			execFileSync('git', ['init', '-q', provider])
+			execFileSync('git', ['-C', provider, 'remote', 'add', 'origin', repository])
+		}
+		await createWorkspace(
+			consumer,
+			{ 'app/package.json': { name: 'app', dependencies: { '@acme/dep': '*' } } },
+			[repository],
+		)
+		const registryPath = resolve(root, 'registry.json')
+		await writeJson(registryPath, { version: 1, checkouts: { [repository]: next } })
+		const plan = () => createSourceWorkspacePlan({ root: consumer, registryPath })
+		const initial = await plan()
+		expect(initial.checkouts[0]?.root).toBe(next)
+		await writeJson(resolve(consumer, '.pluxel/development.json'), {
+			version: 1,
+			source: { kind: 'git', root: original, version: '1' },
+			complete: true,
+			checkouts: { [repository]: original },
+		})
+		await writeFile(registryPath, 'invalid unrelated registry')
+		const bound = await plan()
+		expect(bound.checkouts[0]).toMatchObject({ root: original, origin: 'bound' })
+		const switched = await createSourceWorkspacePlan({
+			root: consumer,
+			registryPath,
+			checkout: next,
+		})
+		expect(switched.checkouts[0]).toMatchObject({ root: next, origin: 'explicit' })
+		await expect(
+			createSourceWorkspacePlan({ root: consumer, registryPath, checkout: resolve(next, 'pkg') }),
+		).rejects.toThrow('Git worktree root')
+		execFileSync('git', [
+			'-C',
+			next,
+			'remote',
+			'set-url',
+			'origin',
+			'https://example.com/unrelated',
+		])
+		await expect(
+			createSourceWorkspacePlan({ root: consumer, registryPath, checkout: next }),
+		).rejects.toThrow('is not a source')
+	})
+
+	it('migrates its old hook and preserves a custom hook alongside the committed helper', async () => {
+		const root = await createTemporaryRoot()
+		ensureSourcePnpmfileBootstrap(root)
+		ensureSourcePnpmfileBootstrap(root, true)
+		expect(applicationSourceHook(root)).toBe('.pnpmfile.cjs')
+		const custom = 'module.exports = { hooks: {} }\n'
+		await writeFile(resolve(root, '.pnpmfile.cjs'), custom)
+		expect(() => ensureSourcePnpmfileBootstrap(root, true)).toThrow('Commit both files')
+		expect(await readFile(resolve(root, '.pnpmfile.cjs'), 'utf8')).toBe(custom)
+		await writeFile(
+			resolve(root, '.pnpmfile.cjs'),
+			"module.exports = require('./pluxel.pnpmfile.cjs')\n",
+		)
+		ensureSourcePnpmfileBootstrap(root, true)
+		expect(applicationSourceHook(root)).toBe('pluxel.pnpmfile.cjs')
+	})
+	it.each(['.pnpmfile.cjs', 'pluxel.pnpmfile.cjs'])(
+		'refreshes a committed generated %s only while its original bytes match',
+		async (file) => {
+			const root = await createTemporaryRoot()
+			const old = '// Generated by pluxel source install. Older version.\n'
+			const rootPath = resolve(root, '.pnpmfile.cjs')
+			if (file !== '.pnpmfile.cjs')
+				await writeFile(rootPath, "module.exports = require('./pluxel.pnpmfile.cjs')\n")
+			await writeFile(resolve(root, file), old)
+			await writeJson(resolve(root, '.ci/pluxel/manifest.json'), {
+				inputs: { [file]: createHash('sha256').update(old).digest('hex') },
+			})
+			expect(applicationSourceHook(root, true)).toBe(file)
+			execFileSync('git', ['init', '-q', root])
+			execFileSync('git', ['-C', root, 'add', '-A'])
+			execFileSync('git', [
+				'-C',
+				root,
+				'-c',
+				'user.name=source test',
+				'-c',
+				'user.email=test@example.org',
+				'-c',
+				'core.hooksPath=/dev/null',
+				'commit',
+				'-qm',
+				'original',
+			])
+			await writeFile(resolve(root, file), old + '// user edit\n')
+			expect(() => ensureSourcePnpmfileBootstrap(root, true)).toThrow(/custom.*(hook|pnpm)/i)
+			expect(await readFile(resolve(root, file), 'utf8')).toBe(old + '// user edit\n')
+			await writeFile(resolve(root, file), old)
+			ensureSourcePnpmfileBootstrap(root, true)
+			expect(applicationSourceHook(root)).toBe(file)
+		},
+	)
 	it('installs a nested checkout with the same implicit CLI source as a direct consumer', async () => {
 		const root = await createTemporaryRoot()
 		const upstream = resolve(root, 'pluxel')
+		cliCheckout.path = upstream
 		const middle = resolve(root, 'chatbot')
 		const consumer = resolve(root, 'app')
 		await createWorkspace(upstream, {
@@ -219,6 +342,7 @@ describe('source workspace planning', () => {
 	it('does not replace independent npm pncat with the CLI build dependency', async () => {
 		const root = await createTemporaryRoot()
 		const upstream = resolve(root, 'upstream')
+		cliCheckout.path = upstream
 		const consumer = resolve(root, 'consumer')
 		// Use the actual package identities so accidentally naming the private fork
 		// "pncat" reproduces the source overlay collision.
@@ -254,6 +378,8 @@ describe('source workspace planning', () => {
 				version: '1.0.0',
 				scripts: { build: 'build-a' },
 				devDependencies: { '@acme/unused': '^1.0.0' },
+				peerDependencies: { '@acme/unused': '^1.0.0' },
+				peerDependenciesMeta: { '@acme/unused': { optional: true } },
 			},
 			'unused/package.json': { name: '@acme/unused', version: '1.0.0' },
 		})
@@ -306,6 +432,10 @@ describe('source workspace planning', () => {
 		})
 		expect(plan.overrides).not.toHaveProperty('@acme/unused')
 
+		for (const checkout of plan.checkouts) {
+			execFileSync('git', ['init', '-q', checkout.root])
+			execFileSync('git', ['-C', checkout.root, 'remote', 'add', 'origin', checkout.repository])
+		}
 		const beforeInstall = await diagnoseSourceWorkspacePlan(plan)
 		expect(beforeInstall.errors).toEqual(
 			expect.arrayContaining([expect.stringContaining('Source overlay is not installed')]),
@@ -318,8 +448,19 @@ describe('source workspace planning', () => {
 			writeSourcePnpmfile(checkout.root, stable)
 		}
 		const stable = materializeSourceOverrides(consumer, plan.overrides, plan.checkouts)
-		ensureSourcePnpmfileBootstrap(consumer)
+		ensureSourcePnpmfileBootstrap(consumer, true)
 		writeSourcePnpmfile(consumer, stable)
+		const uninstalled = await diagnoseSourceWorkspacePlan(plan)
+		expect(uninstalled.errors).toEqual(
+			expect.arrayContaining([expect.stringContaining('(not installed)')]),
+		)
+		for (const [member, name, target] of [
+			[resolve(consumer, 'app'), 'b', resolve(middle, 'b')],
+			[resolve(middle, 'b'), 'a', resolve(upstream, 'a')],
+		] as const) {
+			await mkdir(resolve(member, 'node_modules/@acme'), { recursive: true })
+			await symlink(target, resolve(member, 'node_modules/@acme', name), 'dir')
+		}
 		const afterInstall = await diagnoseSourceWorkspacePlan(plan)
 		expect(afterInstall.errors).toEqual([])
 	})
@@ -432,13 +573,26 @@ describe('source workspace planning', () => {
 		})
 		await writeFile(
 			resolve(provider, 'node_modules/vite-plus/launcher.mjs'),
-			"import { writeFileSync } from 'node:fs'; writeFileSync('observed.json', JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), workspace: process.env.PNPM_CONFIG_WORKSPACE_DIR }));",
+			"import { writeFileSync } from 'node:fs'; writeFileSync('observed.json', JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), workspace: process.env.PNPM_CONFIG_WORKSPACE_DIR, targets: process.env.PLUXEL_SOURCE_BUILD_TARGETS }));",
 		)
 		await buildSourceWorkspace({ plan, force: true, log: () => {} })
 		expect(JSON.parse(await readFile(resolve(provider, 'observed.json'), 'utf8'))).toEqual({
 			args: ['run', '--no-cache', '@acme/lib#build'],
 			cwd: provider,
 			workspace: provider,
+		})
+		await writeJson(resolve(provider, 'package.json'), {
+			name: 'provider',
+			devDependencies: { 'vite-plus': '*' },
+			pluxel: { sourceBuildTask: 'source:compile' },
+		})
+		const aggregate = await createSourceWorkspacePlan({ root: consumer, registryPath })
+		await buildSourceWorkspace({ plan: aggregate, log: () => {} })
+		expect(JSON.parse(await readFile(resolve(provider, 'observed.json'), 'utf8'))).toEqual({
+			args: ['run', '--workspace-root', 'source:compile'],
+			cwd: provider,
+			workspace: provider,
+			targets: '["@acme/lib"]',
 		})
 	})
 
@@ -481,14 +635,18 @@ describe('source workspace planning', () => {
 				pluxel: { sourceBuild: false },
 			}),
 		).toBe(false)
-		expect(createSourceBuildArgs(['@acme/app'], true)).toEqual([['run', '@acme/app#build']])
-		expect(createSourceBuildArgs(['@acme/app', '@acme/shared'], true, true)).toEqual([
-			['run', '--no-cache', '@acme/app#build'],
-			['run', '--no-cache', '@acme/shared#build'],
+		const names = ['@acme/app', '@acme/shared']
+		expect(createSourceBuildArgs(names, true, true, 'source:compile')).toEqual([
+			['run', '--no-cache', '--workspace-root', 'source:compile'],
+		])
+		expect(createSourceBuildArgs(names, true)).toEqual([
+			['run', '@acme/app#build'],
+			['run', '@acme/shared#build'],
 		])
 		expect(createSourceBuildArgs(['@acme/app'], false)).toEqual([
 			['--filter', '@acme/app...', '--if-present', 'run', 'build'],
 		])
+		expect(() => createSourceBuildArgs(names, false, false, 'source:compile')).toThrow('Vite+')
 
 		const artifact = {
 			name: '@acme/artifact',
@@ -596,10 +754,12 @@ describe('source workspace planning', () => {
 				await symlink(shared, resolve(source, 'b/node_modules/react'), 'dir')
 			else if (installation === 'conflicting') await mkdir(resolve(source, 'b/node_modules/react'))
 			const plan = createSourceWorkspacePlan({ root: consumer, registryPath })
-			const outcome = await plan.then(
-				(value) => value.overrides.react.replace(source, '<source>'),
-				(error: Error) => error.message,
-			)
+			const outcome = await plan
+				.then((value) => {
+					verifySourceSingletons(value)
+					return value.overrides.react.replace(source, '<source>')
+				})
+				.catch((error: Error) => error.message)
 			const expected = {
 				shared: 'link:<source>/a/node_modules/react',
 				missing: expect.stringContaining('Cannot resolve singleton react for @acme/b'),
@@ -703,6 +863,126 @@ describe('source workspace planning', () => {
 				},
 			]),
 		).toThrow(/contains the consumer workspace/i)
+	})
+
+	it('warns when consumer and source checkout resolve different physical copies of identity-sensitive peers', async () => {
+		const root = await createTemporaryRoot()
+		const provider = resolve(root, 'provider')
+		const consumer = resolve(root, 'consumer')
+		const repository = 'https://github.com/acme/provider'
+		await createWorkspace(provider, {
+			'http/package.json': {
+				name: '@acme/http',
+				version: '1.0.0',
+				peerDependencies: { elysia: '^1.0.0' },
+				devDependencies: { 'drizzle-orm': '^0.45.0' },
+			},
+		})
+		execFileSync('git', ['init', '-q', provider])
+		execFileSync('git', ['-C', provider, 'remote', 'add', 'origin', repository])
+		await createWorkspace(
+			consumer,
+			{
+				'app/package.json': {
+					name: '@acme/app',
+					version: '1.0.0',
+					dependencies: { '@acme/http': '^1.0.0', elysia: '^1.0.0', 'drizzle-orm': '^0.45.0' },
+				},
+			},
+			[repository],
+		)
+		const registryPath = resolve(root, 'source-checkouts.json')
+		await writeJson(registryPath, {
+			version: 1,
+			checkouts: { [repository]: provider },
+		})
+
+		const plan = await createSourceWorkspacePlan({ root: consumer, registryPath })
+		const stable = materializeSourceOverrides(consumer, plan.overrides, plan.checkouts)
+		ensureSourcePnpmfileBootstrap(consumer, true)
+		writeSourcePnpmfile(consumer, stable)
+		await mkdir(resolve(consumer, 'app/node_modules/@acme'), { recursive: true })
+		await symlink(
+			resolve(provider, 'http'),
+			resolve(consumer, 'app/node_modules/@acme/http'),
+			'dir',
+		)
+
+		await writeJson(resolve(provider, 'node_modules/elysia/package.json'), {
+			name: 'elysia',
+			version: '1.0.0',
+		})
+		await writeJson(resolve(consumer, 'node_modules/elysia/package.json'), {
+			name: 'elysia',
+			version: '1.0.0',
+		})
+		await writeJson(resolve(provider, 'node_modules/drizzle-orm/package.json'), {
+			name: 'drizzle-orm',
+			version: '0.45.0',
+		})
+		await writeJson(resolve(consumer, 'node_modules/drizzle-orm/package.json'), {
+			name: 'drizzle-orm',
+			version: '0.45.0',
+		})
+
+		vi.mocked(readdir).mockClear()
+		const duplicate = await diagnoseSourceWorkspacePlan(plan)
+		expect(vi.mocked(readdir).mock.calls.filter(([dir]) => dir === consumer)).toHaveLength(1)
+		expect(duplicate.errors).toEqual([])
+		expect(duplicate.warnings).toEqual([
+			`Duplicate physical installation of elysia between consumer (${await realpath(resolve(consumer, 'node_modules/elysia'))}) and source checkout (${await realpath(resolve(provider, 'node_modules/elysia'))}); add "elysia" to pluxel.sources.jsonc#singletons and re-run pluxel source install to avoid nominal type or runtime mismatches.`,
+		])
+
+		await rm(resolve(consumer, 'node_modules/elysia'), { recursive: true, force: true })
+		await symlink(
+			resolve(provider, 'node_modules/elysia'),
+			resolve(consumer, 'node_modules/elysia'),
+			'dir',
+		)
+		const shared = await diagnoseSourceWorkspacePlan(plan)
+		expect(shared.errors).toEqual([])
+		expect(shared.warnings).toEqual([])
+
+		await rm(resolve(consumer, 'node_modules/elysia'), { recursive: true, force: true })
+		await writeJson(resolve(consumer, 'node_modules/elysia/package.json'), {
+			name: 'elysia',
+			version: '1.0.0',
+		})
+		await writeJson(resolve(consumer, 'pluxel.sources.jsonc'), {
+			version: 1,
+			sources: [repository],
+			singletons: ['elysia'],
+		})
+		const withSingleton = await createSourceWorkspacePlan({ root: consumer, registryPath })
+		const singletonDiagnostics = await diagnoseSourceWorkspacePlan(withSingleton)
+		expect(singletonDiagnostics.warnings).toEqual([])
+	})
+
+	it('removes stale .ci/pluxel/node_modules while preserving committed archive files', async () => {
+		const root = await createTemporaryRoot()
+		expect(removeStaleArchiveNodeModules(root)).toBe(false)
+
+		await writeJson(resolve(root, '.ci/pluxel/manifest.json'), { version: 1, packages: [] })
+		await writeFile(resolve(root, '.ci/pluxel/pnpm-lock.yaml'), "lockfileVersion: '9.0'\n")
+		await writeFile(resolve(root, '.ci/pluxel/pkg-deadbeef.tgz'), 'tarball-bytes')
+		await writeJson(resolve(root, '.ci/pluxel/node_modules/@pluxel/core/package.json'), {
+			name: '@pluxel/core',
+			version: '1.0.0',
+		})
+
+		expect(removeStaleArchiveNodeModules(root)).toBe(true)
+		expect(existsSync(resolve(root, '.ci/pluxel/node_modules'))).toBe(false)
+		expect(JSON.parse(await readFile(resolve(root, '.ci/pluxel/manifest.json'), 'utf8'))).toEqual({
+			version: 1,
+			packages: [],
+		})
+		expect(await readFile(resolve(root, '.ci/pluxel/pnpm-lock.yaml'), 'utf8')).toBe(
+			"lockfileVersion: '9.0'\n",
+		)
+		expect(await readFile(resolve(root, '.ci/pluxel/pkg-deadbeef.tgz'), 'utf8')).toBe(
+			'tarball-bytes',
+		)
+		expect(removeStaleArchiveNodeModules(root)).toBe(false)
 	})
 })
 

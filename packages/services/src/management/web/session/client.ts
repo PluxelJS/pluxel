@@ -1,9 +1,9 @@
 import { parseRuntimeLogoutResult } from './validation'
 import { newWebSocketRpcSession, type RpcStub, type RpcTarget } from 'capnweb'
-import type { ScriptControlTarget } from '@pluxel/host/internal/agent/transport'
-import { providerStepSnapshot } from '../../services/admin-access/authentication'
-import type { ManagementAuthenticationProviderStep } from '../../services/admin-access/types'
-import { ADMIN_ACCESS_COOKIE_COMMIT_PATH } from '../../services/admin-access/transport'
+import type { ScriptControlTarget } from '@pluxel/host/script-control'
+import { providerStepSnapshot } from '../../services/management-access/authentication'
+import type { ManagementAuthenticationProviderStep } from '../../services/management-access/types'
+import { MANAGEMENT_ACCESS_COOKIE_COMMIT_PATH } from '../../services/management-access/transport'
 import {
 	RUNTIME_SESSION_PATH,
 	type RuntimeLogoutResult,
@@ -69,7 +69,7 @@ class RuntimeSessionClientImpl<
 
 	constructor(options: RuntimeSessionClientOptions) {
 		const endpoint = runtimeSessionUrl(options.endpoint)
-		const cookieCommit = new URL(ADMIN_ACCESS_COOKIE_COMMIT_PATH, endpoint)
+		const cookieCommit = new URL(MANAGEMENT_ACCESS_COOKIE_COMMIT_PATH, endpoint)
 		cookieCommit.protocol = cookieCommit.protocol === 'wss:' ? 'https:' : 'http:'
 		this.cookieCommitUrl = cookieCommit.href
 		const socket = (options.webSocket ?? ((url) => new WebSocket(url)))(endpoint)

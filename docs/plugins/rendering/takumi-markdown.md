@@ -153,7 +153,7 @@ export async function renderDocument(
 	try {
 		return Result.ok(await renderer.render(source, options))
 	} catch (error) {
-		if (error instanceof MarkdownError && error.code === 'MARKDOWN_TOO_LARGE') {
+		if (error instanceof MarkdownError && error.code === 'markdown_too_large') {
 			return Result.err(new DocumentTooLarge({ message: '文档字符数超出限制，请适当精简' }))
 		}
 		throw error

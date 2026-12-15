@@ -1,12 +1,15 @@
 import { resolveContextService } from '@pluxel/core/internal'
 import { type RootContext, type EffectsScope } from '@pluxel/core'
-import { enterOwnerInvocation } from '@pluxel/core/host'
+import { enterOwnerInvocation } from '@pluxel/core/invocation'
 import { ElysiaRuntime } from '../elysia/runtime'
 import type { ElysiaApplicationCarrier } from '../elysia/elysia-application-carrier'
 import type { WSConnectionData } from 'elysia/ws'
-import { AdminAccess } from './access'
-import { createHostManagementTarget } from './service'
-import { createManagementEndpoint, type ManagementPeer } from './index'
+import { ManagementAccessAuthority } from './access'
+import {
+	createHostManagementTarget,
+	createManagementEndpoint,
+	type ManagementPeer,
+} from './endpoint'
 import { matchesRuntimeSessionUpgrade } from './web/session/ingress'
 import { RUNTIME_SESSION_PATH } from './web/session/protocol'
 
@@ -24,7 +27,7 @@ export async function attachManagementHttp(
 	const scriptModule = options.scripts === true ? await import('./scripts') : undefined
 	const scripts = scriptModule?.createManagementScripts(ctx, effects)
 	const endpoint = createManagementEndpoint({
-		authentication: resolveContextService(ctx, AdminAccess),
+		authentication: resolveContextService(ctx, ManagementAccessAuthority),
 		createManagement: (session) => createHostManagementTarget(ctx, session),
 		...scripts,
 		...options.bindings?.(ctx),
@@ -44,7 +47,7 @@ export async function attachManagementHttp(
 		{ tag: 'ManagementEndpoint', phase: 'shutdown' },
 	)
 	const http = resolveContextService(ctx, ElysiaRuntime)
-	for (const prefix of ['/__pluxel/runtime', '/__pluxel/admin-access']) {
+	for (const prefix of ['/__pluxel/runtime', '/__pluxel/management-access']) {
 		const unmount = http.mountEndpoint({
 			prefix,
 			matchesWebSocketRoute: matchesRuntimeSessionUpgrade,

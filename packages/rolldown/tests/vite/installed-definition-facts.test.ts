@@ -3,7 +3,7 @@ import { createServer } from 'vite'
 import { expect, it } from 'vitest'
 import { pluginDefinitionIndexKey } from '@pluxel/core'
 import { PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
-import { createPluginSourceVitePipeline } from '../../src/vite/plugin-source'
+import { createHostVitePipeline } from '../../src/vite/pluxel'
 
 it('observes compiled ABI facts in physical installed packages without lowering their raw source', async () => {
 	const definition = {
@@ -31,10 +31,9 @@ __setPluginDefinition(Built, ${JSON.stringify({ abiVersion: PLUGIN_LOWERING_ABI_
 			'export class BasePlugin {}; export const Plugin = () => (plugin) => plugin;',
 		'node_modules/@pluxel/core/toolchain.mjs': 'export const __setPluginDefinition = () => {};',
 	})
-	const pipeline = createPluginSourceVitePipeline({
+	const pipeline = createHostVitePipeline({
 		root: fixture.path,
-		lintGuard: false,
-		configSource: false,
+		environment: 'ssr',
 	})
 	const server = await createServer({
 		root: fixture.path,

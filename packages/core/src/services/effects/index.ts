@@ -1,12 +1,11 @@
 export { EffectsDisposedError, EffectsFrozenError, EffectGuard } from './EffectsService'
 export type {
-	AcquireFn,
+	EffectAcquireFn,
 	Cleanup,
 	DisposableLike,
-	EffectGuardHost,
 	Effects,
 	EffectsMeta,
 	EffectsScope,
-	Phase,
-	ReleaseFn,
+	EffectsPhase,
+	EffectReleaseFn,
 } from './EffectsService'

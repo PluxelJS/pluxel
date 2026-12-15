@@ -1,4 +1,4 @@
-import { encodeListenerPosition, type PositionKind } from './core/registration'
+import { encodeListenerPosition, subscriptionSignal, type PositionKind } from './core/registration'
 import { combineGuardPredicate, type GuardPredicate, normalizeTimes } from './ext/limitSingle'
 import type {
 	EventDescriptor,
@@ -36,11 +36,25 @@ export class ChannelListenerScope<D extends EventDescriptor> implements EvtChann
 	) {}
 
 	public on(listener: EventListener<D>, options?: SubscriptionOptions): Unsubscribe {
-		return this.add(listener, 0, this.posKind, this.posValue, this.predicate, options?.signal)
+		return this.add(
+			listener,
+			0,
+			this.posKind,
+			this.posValue,
+			this.predicate,
+			subscriptionSignal(options),
+		)
 	}
 
 	public once(listener: EventListener<D>, options?: SubscriptionOptions): Unsubscribe {
-		return this.add(listener, 1, this.posKind, this.posValue, this.predicate, options?.signal)
+		return this.add(
+			listener,
+			1,
+			this.posKind,
+			this.posValue,
+			this.predicate,
+			subscriptionSignal(options),
+		)
 	}
 
 	public many(
@@ -49,7 +63,14 @@ export class ChannelListenerScope<D extends EventDescriptor> implements EvtChann
 		options?: SubscriptionOptions,
 	): Unsubscribe {
 		normalizeTimes(times)
-		return this.add(listener, times, this.posKind, this.posValue, this.predicate, options?.signal)
+		return this.add(
+			listener,
+			times,
+			this.posKind,
+			this.posValue,
+			this.predicate,
+			subscriptionSignal(options),
+		)
 	}
 
 	public when(predicate: GuardPredicate<D>): EvtChannelScope<D> {

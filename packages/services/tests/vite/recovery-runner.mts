@@ -2,16 +2,147 @@ import assert from 'node:assert/strict'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, relative, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { requirePluginService } from '@pluxel/core/internal'
+import type { PluginHost } from '@pluxel/host'
 import { readHostPluginStatusOverview, readHostRecentUpdates } from '@pluxel/host/internal'
-import { openWorkbenchFixture } from './workbench-fixture.mts'
+import { hostVite } from '@pluxel/host-vite'
+import { createLogger, createServer, type ViteDevServer } from 'vite'
 
 const fixtureRoot = process.env.PLUXEL_WORKBENCH_HMR_ROOT!
 const root = resolve(fixtureRoot, 'app')
 const outsideRoot = resolve(fixtureRoot, 'external')
-await mkdir(root, { recursive: true })
+await mkdir(resolve(root, 'src'), { recursive: true })
 await mkdir(outsideRoot, { recursive: true })
-const { server, currentHost, assertRunningVersion, eventually } = await openWorkbenchFixture(root)
+
+const ownerInitialSource = `import { BasePlugin, Plugin } from '@pluxel/core'
+
+export const version = 'initial'
+
+@Plugin()
+export class Owner extends BasePlugin {
+	readonly version = version
+}
+
+export { Dependent } from './dependent'
+`
+
+const dependentSource = `import { BasePlugin, Plugin } from '@pluxel/core'
+import { Owner } from './index'
+
+@Plugin()
+export class Dependent extends BasePlugin {
+	constructor(private readonly owner: Owner) {
+		super()
+	}
+	version() {
+		return this.owner.version
+	}
+}
+`
+
+const applicationSource = `import { plugin, defineHostApplication } from '@pluxel/host'
+import { Owner, Dependent } from './src/index'
+
+export default defineHostApplication((startup) => ({
+	name: 'watcher-recovery',
+	plugins: [plugin(Owner, { autoStart: true }), plugin(Dependent, { autoStart: true })],
+	services: [],
+	prepare({ host }) {
+		startup.bindings.capture(host)
+	},
+}))
+`
+
+process.chdir(root)
+await Promise.all([
+	writeFile(
+		resolve(root, 'package.json'),
+		JSON.stringify({
+			name: '@fixture/watcher-recovery',
+			type: 'module',
+			exports: { '.': './src/index.ts' },
+		}),
+	),
+	writeFile(resolve(root, 'pluxel.static.ts'), applicationSource),
+	writeFile(resolve(root, 'src/index.ts'), ownerInitialSource),
+	writeFile(resolve(root, 'src/dependent.ts'), dependentSource),
+])
+
+let host: PluginHost | undefined
+const errors: string[] = []
+const logger = createLogger('silent')
+logger.error = (message, options) => {
+	errors.push(options?.error ? `${message}: ${String(options.error)}` : message)
+}
+const server: ViteDevServer = await createServer({
+	configFile: false,
+	root,
+	cacheDir: resolve(root, '.vite-cache'),
+	customLogger: logger,
+	optimizeDeps: { noDiscovery: true, include: [] },
+	plugins: hostVite({
+		entry: resolve(root, 'pluxel.static.ts'),
+		bindings: {
+			capture(value: unknown) {
+				host = value as PluginHost
+			},
+		},
+	}),
+	server: { host: '127.0.0.1', port: 0 },
+})
+const currentHost = () => {
+	assert.ok(host, errors.join('\n'))
+	return host
+}
+const waitForWatcherEvent = (event: 'add' | 'change', targetFile: string) =>
+	new Promise<void>((resolveEvent, rejectEvent) => {
+		const timer = setTimeout(() => {
+			server.watcher.off(event, listener)
+			rejectEvent(new Error(`Timed out waiting for watcher ${event}: ${targetFile}`))
+		}, 10_000)
+		const listener = (file: string) => {
+			if (resolve(file) !== resolve(targetFile)) return
+			clearTimeout(timer)
+			server.watcher.off(event, listener)
+			resolveEvent()
+		}
+		server.watcher.on(event, listener)
+	})
+
+async function eventually(check: () => void | Promise<void>): Promise<void> {
+	const deadline = Date.now() + 25_000
+	while (true) {
+		try {
+			await check()
+			return
+		} catch (error) {
+			if (Date.now() >= deadline)
+				throw new Error(
+					`${String(error)}\nLatest update: ${JSON.stringify(host && readHostRecentUpdates(host.ctx)?.latestUpdate())}\nVite errors:\n${errors.join('\n')}`,
+					{ cause: error },
+				)
+		}
+		await delay(20)
+	}
+}
+
 try {
+	await server.listen()
+	const { statuses } = await currentHost().status()
+	const owner = statuses.find((item) => item.address.definition.exportName === 'Owner')!.address
+	const dependent = statuses.find(
+		(item) => item.address.definition.exportName === 'Dependent',
+	)!.address
+	const service = () => requirePluginService(currentHost().ctx)
+	const assertRunningVersion = async (version: string) => {
+		assert.equal(service().isRunning(owner), true, JSON.stringify(currentHost().catalog()))
+		assert.equal(service().isRunning(dependent), true, JSON.stringify(currentHost().catalog()))
+		const ownerInstance = service().getInstance(owner)!
+		const dependentInstance = service().getInstance(dependent)!
+		assert.equal(Reflect.get(ownerInstance, 'version'), version)
+		assert.equal(Reflect.get(dependentInstance, 'version').call(dependentInstance), version)
+	}
+
 	await eventually(() => assertRunningVersion('initial'))
 	const ownerPath = resolve(root, 'src/index.ts')
 	const ownerSource = await readFile(ownerPath, 'utf8')
@@ -29,11 +160,13 @@ try {
 		})
 	}
 	// The new module is absent from the committed closure. Fixing only it must retry the application.
+	const newHelperPath = resolve(root, 'src/new-helper.ts')
+	const newHelperAdded = waitForWatcherEvent('add', newHelperPath)
 	await writeFile(
-		resolve(root, 'src/new-helper.ts'),
+		newHelperPath,
 		"throw new Error('NEW_HELPER_BROKEN'); export const helperVersion = 'broken'\n",
 	)
-	await delay(200)
+	await newHelperAdded
 	await expectRejected(() => writeFile(ownerPath, withHelper('./new-helper')), 'NEW_HELPER_BROKEN')
 	await assertRunningVersion('initial')
 	const evaluationError = readHostRecentUpdates(currentHost().ctx)?.latestUpdate()?.error
@@ -41,10 +174,7 @@ try {
 	assert.match(evaluationError?.file ?? '', /new-helper\.ts$/)
 	assert.ok(evaluationError?.importChain.some((file) => file.endsWith('src/index.ts')))
 	assert.ok(evaluationError?.importChain.some((file) => file.endsWith('new-helper.ts')))
-	await writeFile(
-		resolve(root, 'src/new-helper.ts'),
-		"export const helperVersion = 'helper-fixed'\n",
-	)
+	await writeFile(newHelperPath, "export const helperVersion = 'helper-fixed'\n")
 	await eventually(() => assertRunningVersion('helper-fixed'))
 
 	// An unresolved import has no graph node. Creation must recover through its observed importer.
@@ -141,8 +271,10 @@ try {
 		sequence = latest?.sequence
 	})
 	assert.ok(sequence !== undefined)
-	await writeFile(resolve(root, 'src/new-helper.ts'), "throw new Error('ABANDONED_HELPER')\n")
-	await delay(400)
+	const abandonedChanged = waitForWatcherEvent('change', newHelperPath)
+	await writeFile(newHelperPath, "throw new Error('ABANDONED_HELPER')\n")
+	await abandonedChanged
+	await delay(150)
 	await assertRunningVersion('initial')
 	const afterAbandonedUpdate = await readHostPluginStatusOverview(currentHost().ctx)
 	assert.equal(afterAbandonedUpdate.statuses[0]?.recentUpdate?.batch.sequence, sequence)

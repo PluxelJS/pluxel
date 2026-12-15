@@ -18,39 +18,22 @@ import {
 	parsePluginControlFileChunk,
 	type PluginControlMaterialReader,
 	type PluginControlMaterialsSnapshot,
-	type PluginControlManifestIndex,
-	type PluginControlManifestRequest,
-	type PluginControlFileRequest,
-	type PluginControlFileChunk,
 } from './materials'
+import type {
+	PluginControlFileRequest,
+	PluginControlManifestRequest,
+	ScriptControlClient,
+	ScriptControlResponse,
+	ScriptControlTarget,
+	ScriptTargetDescription,
+} from '../script-control'
 
-export const SCRIPT_CONTROL_PROTOCOL = SCRIPT_PROTOCOL
+export const SCRIPT_CONTROL_PROTOCOL: typeof SCRIPT_PROTOCOL = SCRIPT_PROTOCOL
 const CONTROL_RESPONSE_LIMITS = {
 	bytes: 4 * SCRIPT_VALUE_BYTES,
 	depth: 68,
 	nodes: 100_128,
 }
-export type ScriptTargetDescription = Readonly<{
-	protocol: typeof SCRIPT_PROTOCOL
-	instanceId: string
-	codeKinds: readonly ('project' | 'artifact')[]
-	[key: string]: unknown
-}>
-export type ScriptControlResponse<T> =
-	| Readonly<{ ok: true; value: T }>
-	| Readonly<{ ok: false; error: ScriptFailure }>
-
-/** The same target is carried by local sockets and authenticated runtime sessions. */
-export interface ScriptControlTarget extends RpcTarget {
-	describe(input: unknown): Promise<ScriptControlResponse<ScriptTargetDescription>>
-	submit(input: unknown): Promise<ScriptControlResponse<ScriptRunSnapshot>>
-	result(input: unknown): Promise<ScriptControlResponse<ScriptRunSnapshot>>
-	cancel(input: unknown): Promise<ScriptControlResponse<ScriptRunSnapshot>>
-	control(input: unknown): Promise<ScriptControlResponse<ScriptRunSnapshot>>
-	materials(input: unknown): Promise<ScriptControlResponse<PluginControlManifestIndex>>
-	materialFile(input: unknown): Promise<ScriptControlResponse<PluginControlFileChunk>>
-}
-
 /** A private carrier authenticates a connection before it grants the shared control target. */
 export interface ScriptConnectionTarget extends RpcTarget {
 	connect(credentials: unknown): Promise<ScriptControlResponse<ScriptControlTarget>>
@@ -248,17 +231,6 @@ class ScriptControlTargetImpl extends RpcTarget implements ScriptControlTarget {
 		)
 		this.#materials?.[Symbol.dispose]()
 	}
-}
-
-export interface ScriptControlClient extends Disposable {
-	describe(): Promise<ScriptTargetDescription>
-	submit(input: ScriptSubmission): Promise<ScriptRunSnapshot>
-	/** Wait up to waitMs (0..1000) for settlement; omission reads immediately. */
-	result(runId: string, waitMs?: number): Promise<ScriptRunSnapshot>
-	cancel(runId: string): Promise<ScriptRunSnapshot>
-	control(input: ScriptControlSubmission): Promise<ScriptRunSnapshot>
-	materials(input?: PluginControlManifestRequest): Promise<PluginControlManifestIndex>
-	materialFile(input: PluginControlFileRequest): Promise<PluginControlFileChunk>
 }
 
 /** Owns the supplied stub. The first description fixes its owner; reconnection never retargets it. */

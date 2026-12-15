@@ -6,7 +6,7 @@ import {
 	type MountConfiguration,
 } from '@zenfs/core'
 import { expect, it } from 'vitest'
-import { snapshotFsConfig } from '../../src/fs/config'
+import { snapshotZenFsConfig } from '../../src/fs/config'
 import { writeFileAtomic } from '../../src/fs'
 import { createCoreTestHost, getCoreTestHostContext } from '../../src/internal-test'
 import { requireFs } from '../../src/internal/storage'
@@ -51,7 +51,7 @@ it('snapshots native declarations without preparing backends or copying opaque r
 		const child = { backend, label: 'child', channel }
 		const mount = { backend, label: 'parent', channel, child }
 		const input = { mounts: { 'data/': mount, '/borrowed': borrowed }, durableMounts: ['data/'] }
-		const snapshot = snapshotFsConfig(input)
+		const snapshot = snapshotZenFsConfig(input)
 		expect({ creates, checks, readies }).toEqual({ creates: 0, checks: 0, readies: 0 })
 		expect(snapshot).not.toBe(input)
 		expect(Object.keys(snapshot.mounts)).toEqual(['/data', '/borrowed', '/'])
@@ -85,19 +85,19 @@ it('snapshots native declarations without preparing backends or copying opaque r
 it.each([null, false, 42, 'storage', []])(
 	'rejects explicit malformed storage input: %j',
 	(input) => {
-		expect(() => Reflect.apply(snapshotFsConfig, undefined, [input])).toThrow(TypeError)
+		expect(() => Reflect.apply(snapshotZenFsConfig, undefined, [input])).toThrow(TypeError)
 	},
 )
 
 it('applies omitted defaults and rejects invalid declarations before Core construction', () => {
-	const snapshot = snapshotFsConfig({})
+	const snapshot = snapshotZenFsConfig({})
 	expect(snapshot.mounts['/']).toBe(InMemory)
 	expect(snapshot.durableMounts).toEqual([])
-	expect(() => snapshotFsConfig({ mounts: { data: InMemory, '/data': InMemory } })).toThrow(
+	expect(() => snapshotZenFsConfig({ mounts: { data: InMemory, '/data': InMemory } })).toThrow(
 		'duplicate mount point',
 	)
 	expect(() =>
-		snapshotFsConfig({ mounts: { '/': InMemory }, durableMounts: ['/undeclared'] }),
+		snapshotZenFsConfig({ mounts: { '/': InMemory }, durableMounts: ['/undeclared'] }),
 	).toThrow('undeclared mount')
 })
 

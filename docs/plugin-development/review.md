@@ -3,11 +3,10 @@ title: 插件开发检查清单
 description: 在提交插件代码前，核对依赖声明、配置 Schema、资源释放与单元测试。
 ---
 
-在提交插件代码或发起 Pull Request 前，建议对照以下关键项进行快速自查：
+先在插件包运行 `vp exec pluxel lint` 检查声明与依赖。修复方式见[插件包指南](../development/plugin-package.md#检查与修复)。
 
 ## 1. 依赖与生命周期
 
-- [ ] 必需依赖是否已在构造函数中以强类型参数声明，且对应的提供方包已添加到 `package.json` 的依赖中？
 - [ ] 开放式动态扩展（如多平台适配器、通知渠道、模型 Provider）是否采用[中心注册表 + `declare module`](./model.md#registry-pattern) 反转依赖方向，避免中心或业务插件通过直接/可选依赖与具体扩展耦合生命周期？
 - [ ] 在 `init()` 阶段创建的外部资源（定时器、外部监听、Worker 任务）是否均已通过 `this.ctx.effects.defer()` 登记了清理逻辑？
 - [ ] 插件在经历停止或重启后，是否能够干净退出且无悬挂的后台 Promise？

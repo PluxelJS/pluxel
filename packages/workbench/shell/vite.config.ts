@@ -1,13 +1,13 @@
 import { defineConfig } from 'vite'
 import { fileURLToPath } from 'node:url'
-import { pluxelParaglideVitePlugin } from '@pluxel/rolldown/vite/paraglide'
+import { i18nVitePlugin } from '@pluxel/rolldown/internal/i18n'
 import {
-	buildPluxelFrontendResolveConditions,
+	createPluxelUiResolveConditions,
 	createPluxelUiChunkGroups,
 	PLUXEL_TABLER_ICONS_ESM_ENTRY_SPECIFIER,
 	PLUXEL_UI_DEDUPE_PACKAGES,
 	PLUXEL_UI_OPTIMIZE_DEPS_INCLUDE,
-} from '@pluxel/rolldown/workspace/vite'
+} from './ui-vite-config'
 import react from '@vitejs/plugin-react'
 import { tanstackRouter } from '@tanstack/router-plugin/vite'
 
@@ -17,7 +17,7 @@ const MANTINE_SASS_ENTRY = fileURLToPath(
 
 export default defineConfig(({ mode }) => {
 	const isDev = mode !== 'production'
-	const resolveConditions = buildPluxelFrontendResolveConditions(mode)
+	const resolveConditions = createPluxelUiResolveConditions(mode)
 
 	return {
 		root: import.meta.dirname,
@@ -42,7 +42,7 @@ export default defineConfig(({ mode }) => {
 		},
 
 		plugins: [
-			pluxelParaglideVitePlugin({ root: fileURLToPath(new URL('..', import.meta.url)) }),
+			i18nVitePlugin({ root: fileURLToPath(new URL('..', import.meta.url)) }),
 			tanstackRouter({
 				target: 'react',
 				autoCodeSplitting: true,
@@ -69,14 +69,25 @@ export default defineConfig(({ mode }) => {
 		},
 
 		build: {
-			sourcemap: isDev ? true : 'hidden',
+			sourcemap: isDev,
 			rolldownOptions: {
 				output: {
 					codeSplitting: {
 						groups: [
 							{
+								name: 'i18n-messages',
+								test: /^\0?virtual:paraglide\/[^/]+\/messages\//,
+								priority: 100,
+							},
+							{
 								name: 'plugin-graph-layout',
 								test: /[\\/]node_modules[\\/]@dagrejs[\\/]/,
+								priority: 100,
+								entriesAware: true,
+							},
+							{
+								name: 'yaml-editor',
+								test: /[\\/]node_modules[\\/](?:@codemirror|@lezer|yaml)[\\/]/,
 								priority: 100,
 								entriesAware: true,
 							},

@@ -1,7 +1,11 @@
-import { defineHostApplication } from '@pluxel/host/application'
-import { envBinding, InputBindingError } from '@pluxel/host/bindings'
-import { createWorkerHost } from '@pluxel/host/cloudflare'
-import * as v from 'valibot'
+import {
+	definePortableApplication,
+	portablePlugin,
+	fromEnv,
+	InputBindingError,
+} from '@pluxel/host/application'
+
+import { createWorkerHost, startWorkerHost } from '@pluxel/host/cloudflare'
 import { RequestConsumer } from './consumer'
 import { ExtraProvider, RequestProvider } from './provider'
 
@@ -19,17 +23,12 @@ async function barrier(path: string) {
 	await response.text()
 }
 
-const application = defineHostApplication(() => ({
+const application = definePortableApplication(() => ({
 	plugins: [
-		{
-			plugin: RequestProvider,
-			envBindings: [
-				envBinding({
-					vault: { schema: v.object({ probe: v.string() }), mapping: { probe: 'HOST_PROBE' } },
-				}),
-			],
-		},
-		{ plugin: RequestConsumer, autoStart: true },
+		portablePlugin(RequestProvider, {
+			vault: { probe: fromEnv('HOST_PROBE') },
+		}),
+		portablePlugin(RequestConsumer, { autoStart: true }),
 	],
 	services: [
 		{
@@ -53,6 +52,19 @@ const application = defineHostApplication(() => ({
 	},
 }))
 const worker = createWorkerHost(application)
+
+let launches = 0
+const fixed = await startWorkerHost(
+	definePortableApplication(({ env }) => ({
+		plugins: [portablePlugin(ExtraProvider, { autoStart: env.FEATURE === 'on' })],
+		acceptStartup: ({ status }) => status.summary.running === 1,
+		launch() {
+			launches++
+		},
+	})),
+	{ env: { FEATURE: 'on' } },
+)
+const moduleLaunches = launches
 
 function load(request: Request, env: Env, ctx: WorkerContext, id: string) {
 	// Select fixed test deployment inputs without copying native event bindings into a root.
@@ -99,7 +111,7 @@ function load(request: Request, env: Env, ctx: WorkerContext, id: string) {
 	})
 	if (id === 'vault-missing')
 		return reply.catch((error: unknown) => {
-			if (error instanceof InputBindingError && error.code === 'MISSING_INPUT')
+			if (error instanceof InputBindingError && error.code === 'missing_input')
 				return Response.json({ code: error.code }, { status: 422 })
 			throw error
 		})
@@ -157,6 +169,24 @@ function stream(request: Request, bindings: Env, ctx: WorkerContext, id: string)
 export default {
 	async fetch(request: Request, env: Env, ctx: WorkerContext) {
 		const id = new URL(request.url).pathname.slice(1)
+		if (id === 'fixed') {
+			return fixed.run({ ctx }, async (sdk) => {
+				const { instance } = await sdk.plugin(ExtraProvider.nodeAddress()).instance()
+				const config = await sdk.deployment.status()
+				const policy = await sdk.policy.get()
+				return Response.json({
+					moduleLaunches,
+					launches,
+					value: await instance.read(),
+					configRevision: config.managedRevision,
+					policyRevision: policy.managedRevision,
+				})
+			})
+		}
+		if (id === 'fixed-close') {
+			await fixed.close()
+			return new Response(null, { status: 204 })
+		}
 		if (id === 'settled') return Response.json(settled)
 		if (id === 'admission') return Response.json(thirdFetchStarted)
 		if (id === 'update') {

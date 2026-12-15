@@ -1,63 +1,90 @@
 import { expect, it } from 'vitest'
-import { DraftGraph, factoryProvider, Runtime } from '../../../src/internal/di'
+import { DraftGraph, Runtime } from '../../../src/internal/di'
 
-it('retains undefined until a shared store replaces or clears it', () => {
-	const key = Symbol('service')
-	let calls = 0
+it('shares retained instances by node and rebuilds only withdrawn generations', () => {
 	const draft = new DraftGraph()
-	draft.put(
-		factoryProvider({
-			key,
-			use: (): undefined => {
-				calls++
-				return undefined
-			},
-		}),
-	)
+	draft.put({ key: 'provider', tokens: ['service'], create: () => ({}) })
+	draft.put({ key: 'consumer', deps: ['service'], create: (service) => ({ service }) })
+	draft.put({ key: 'isolated', create: () => ({}) })
 	const built = draft.build()
-	if ('err' in built) throw built.err
-	const runtime = built.val.runtime
-	expect(runtime.ensure(key)).toBeUndefined()
-	expect(runtime.ensure(key)).toBeUndefined()
-	expect(calls).toBe(1)
-	draft.instances.set(key, false)
-	expect(runtime.ensure(key)).toBe(false)
-	draft.instances.clear()
-	expect(runtime.ensure(key)).toBeUndefined()
-	expect(calls).toBe(2)
+	if (built.ok === false) throw built.err
+	const graph = built.val.commit()
+	const observer = new Runtime(graph)
+	draft.put({ key: 'added', create: () => ({}) })
+	const next = draft.build()
+	if (next.ok === false) throw next.err
+	const mutator = observer.forGraph(next.val.commit())
+	expect(() => observer.ensureByKey('added')).toThrow('Unknown node key')
+	expect(mutator.ensureByKey('added')).toEqual({})
+	const first = observer.ensureByKey<{ service: unknown }>('consumer')
+	const isolated = observer.ensureByKey('isolated')
+	expect(first.service).toBe(mutator.ensureByKey('provider'))
+
+	mutator.deleteMany(new Set(['provider', 'consumer']).values())
+	expect(observer.peekByKey('provider')).toBeUndefined()
+	expect(observer.peekByKey('consumer')).toBeUndefined()
+	const second = mutator.ensureByKey<{ service: unknown }>('consumer')
+	expect(second.service).not.toBe(first.service)
+	expect(observer.ensureByKey('consumer')).toBe(second)
+	expect(observer.ensureByKey('isolated')).toBe(isolated)
 })
 
-it('refreshes retained aliases across runtimes after consuming a one-shot invalidation iterable', () => {
-	const token = Symbol('alias')
-	const first = Symbol('first service')
-	const second = Symbol('second service')
-	const ephemeral = Symbol('fresh service')
+it('resolves a deep chain from a cold graph without using the JavaScript call stack', () => {
 	const draft = new DraftGraph()
-	draft.put(factoryProvider({ key: first, tokens: [token], use: () => ({}) }))
-	draft.put(factoryProvider({ key: second, use: () => ({}) }))
-	draft.put(factoryProvider({ key: ephemeral, cache: 'fresh', use: () => ({}) }))
-	const built = draft.build()
-	if ('err' in built) throw built.err
-	built.val.commit()
-
-	const observer = new Runtime(draft.graph, draft.instances)
-	const mutator = new Runtime(draft.graph, draft.instances)
-	const oldFirst = observer.ensure(token)
-	const oldSecond = observer.ensure(second)
-	expect(mutator.ensure(first)).toBe(oldFirst)
-	expect(observer.ensure(ephemeral)).not.toBe(observer.ensure(ephemeral))
-
-	function* withdrawn() {
-		yield first
-		yield second
+	const keys = Array.from({ length: 12_000 }, () => Symbol())
+	for (const [index, key] of keys.entries()) {
+		draft.put({
+			key,
+			deps: index === 0 ? [] : [keys[index - 1]!],
+			create: (depth) => (depth === undefined ? 1 : Number(depth) + 1),
+		})
 	}
-	mutator.deleteMany(withdrawn())
-	expect(observer.peek(token)).toBeUndefined()
-	expect(observer.peek(second)).toBeUndefined()
-	const newFirst = mutator.ensure(first)
-	const newSecond = mutator.ensure(second)
-	expect(newFirst).not.toBe(oldFirst)
-	expect(newSecond).not.toBe(oldSecond)
-	expect(observer.ensure(token)).toBe(newFirst)
-	expect(observer.ensure(second)).toBe(newSecond)
+	const built = draft.build()
+	if (built.ok === false) throw built.err
+	const runtime = new Runtime(built.val.commit())
+	expect(runtime.ensureByKey(keys.at(-1)!)).toBe(keys.length)
+})
+
+it('retries a failed construction without losing cached undefined or repeating shared inputs', () => {
+	const draft = new DraftGraph()
+	const calls: string[] = []
+	const failure = new Error('provider unavailable')
+	let fail = true
+	draft.put({
+		key: 'empty',
+		create: () => {
+			calls.push('empty')
+		},
+	})
+	draft.put({
+		key: 'value',
+		tokens: ['alias'],
+		deps: ['empty'],
+		create: () => {
+			calls.push('value')
+			if (fail) throw failure
+			return {}
+		},
+	})
+	draft.put({
+		key: 'observer',
+		create: () => {
+			throw new Error('unexpected optional activation')
+		},
+	})
+	draft.put({
+		key: 'consumer',
+		deps: ['empty', 'alias', 'value', 'empty'],
+		optionalDeps: ['observer'],
+		create: (...inputs) => inputs,
+	})
+	const built = draft.build()
+	if (built.ok === false) throw built.err
+	const runtime = new Runtime(built.val.commit())
+	expect(() => runtime.ensureByKey('consumer')).toThrow(failure)
+	fail = false
+	const inputs = runtime.ensureByKey<unknown[]>('consumer')
+	expect(inputs).toEqual([undefined, {}, {}, undefined])
+	expect(inputs[1]).toBe(inputs[2])
+	expect(calls).toEqual(['empty', 'value', 'value'])
 })

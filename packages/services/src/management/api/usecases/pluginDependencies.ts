@@ -1,5 +1,6 @@
 import {
-	pluginDefinitionAddressEqual,
+	parsePluginNodeAddress,
+	pluginDefinitionIndexKey,
 	pluginNodeAddressEqual,
 	type Context,
 	type PluginDefinitionAddress,
@@ -7,14 +8,16 @@ import {
 } from '@pluxel/core'
 import {
 	PluginGraphRejectedError,
-	HostStateMutationRejectedError,
-	HostStatePersistenceError,
+	HostPolicyReadOnlyError,
+	HostPolicyPersistenceError,
 	HostPolicyRevisionConflictError,
 	HostPolicyMutationRejectedError,
 	requirePluginHostCoordinator,
-	hostStatePatch,
+	hostGraphPolicyPatch,
+	indexHostGraphPolicy,
 	listForkIds,
-	type HostPluginGraphCommittedView,
+	nodePolicyKey,
+	type HostPluginGraphCommittedState,
 	type HostOperationOptions,
 	projectPluginApplyReport,
 } from '@pluxel/host/internal'
@@ -26,84 +29,74 @@ import type {
 } from '../../web/protocol'
 import { PluginNodeUnavailableError, requireAvailablePluginNode } from './pluginNode'
 
-function consumerOverride(
-	view: HostPluginGraphCommittedView,
+/** Inspect desired bindings, including unavailable choices, without selecting a new provider. */
+export function selectPluginRequirement(
+	view: HostPluginGraphCommittedState,
 	consumer: PluginNodeAddress,
 	requirement: PluginDefinitionAddress,
-): PluginNodeAddress | undefined {
-	return view.runtimeState.state.dependencyOverrides.find(
-		(entry) =>
-			pluginNodeAddressEqual(entry.consumerAddress, consumer) &&
-			pluginDefinitionAddressEqual(entry.requirementAddress, requirement),
-	)?.providerAddress
+) {
+	const policy = indexHostGraphPolicy(view.graphPolicy.snapshot)
+	const key = pluginDefinitionIndexKey(requirement)
+	const override = policy.dependencyOverrides.get(nodePolicyKey({ consumer, requirement }))
+	const direct = view.catalog.declarations.has(key)
+	const inherited = direct
+		? parsePluginNodeAddress({ definition: requirement, variant: 'default' })
+		: (policy.providerDefaults.get(key) ?? view.applied.providerDefaults.get(key)?.provider)
+	return { override, inherited, direct }
 }
 
-function configuredProviderDefault(
-	view: HostPluginGraphCommittedView,
-	token: PluginDefinitionAddress,
-): PluginNodeAddress | undefined {
-	return view.runtimeState.state.providerDefaults.find((entry) =>
-		pluginDefinitionAddressEqual(entry.token, token),
-	)?.provider
-}
-
+/** One catalog walk per inspection. A default policy cannot target a fork. */
 function providerOptions(
-	view: HostPluginGraphCommittedView,
-	token: PluginDefinitionAddress,
-): PluginProviderOption[] {
-	const state = view.runtimeState.state
-	const output: PluginProviderOption[] = []
-	for (const entry of view.catalog.entries) {
-		const declaration = entry.candidate.declaration
-		if (
-			!pluginDefinitionAddressEqual(declaration.address, token) &&
-			(!declaration.provides || !pluginDefinitionAddressEqual(declaration.provides, token))
-		) {
-			continue
-		}
-		const addresses: PluginNodeAddress[] = [{ definition: declaration.address, variant: 'default' }]
-		if (declaration.forkable) {
-			for (const forkId of listForkIds(state, declaration.address)) {
-				addresses.push({ definition: declaration.address, variant: 'fork', forkId })
-			}
-		}
-		for (const address of addresses) {
-			output.push({
+	view: HostPluginGraphCommittedState,
+	requirements: readonly PluginDefinitionAddress[],
+	scope: 'consumer' | 'default',
+) {
+	const options = new Map(
+		requirements.map((requirement) => [
+			pluginDefinitionIndexKey(requirement),
+			[] as PluginProviderOption[],
+		]),
+	)
+	if (options.size === 0) return options
+	for (const declaration of view.catalog.declarations.values()) {
+		const direct = options.get(pluginDefinitionIndexKey(declaration.address))
+		const provided =
+			declaration.provides && options.get(pluginDefinitionIndexKey(declaration.provides))
+		if (!direct && !provided) continue
+		const add = (address: PluginNodeAddress) => {
+			const option: PluginProviderOption = {
 				address,
 				displayName: declaration.displayName,
 				availability: 'available',
-			})
+			}
+			direct?.push(option)
+			provided?.push(option)
+		}
+		add({ definition: declaration.address, variant: 'default' })
+		if (scope === 'consumer' && declaration.forkable) {
+			for (const forkId of listForkIds(view.graphPolicy.snapshot, declaration.address))
+				add({ definition: declaration.address, variant: 'fork', forkId })
 		}
 	}
-	return output
+	return options
 }
 
 function projectConsumerRequirements(
-	view: HostPluginGraphCommittedView,
+	view: HostPluginGraphCommittedState,
 	consumer: PluginNodeAddress,
 ): PluginConsumerRequirementState[] {
-	const declaration = requireAvailablePluginNode(view, consumer).declaration
-	return declaration.requires.map((requirement) => {
-		const override = consumerOverride(view, consumer, requirement) ?? null
-		const options = providerOptions(view, requirement)
-		const inheritedProvider =
-			configuredProviderDefault(view, requirement) ??
-			options.find(
-				(option) =>
-					option.address.variant === 'default' &&
-					pluginDefinitionAddressEqual(option.address.definition, requirement),
-			)?.address ??
-			null
+	const { requires } = requireAvailablePluginNode(view, consumer).declaration
+	if (requires.length === 0) return []
+	const options = providerOptions(view, requires, 'consumer')
+	return requires.map((requirement) => {
+		const key = pluginDefinitionIndexKey(requirement)
+		const { override, inherited } = selectPluginRequirement(view, consumer, requirement)
 		return {
 			requirement,
-			kind: options.some(
-				(option) => !pluginDefinitionAddressEqual(option.address.definition, requirement),
-			)
-				? 'abstract'
-				: 'plugin',
-			consumerOverride: override,
-			inheritedProvider,
-			options,
+			kind: view.definitionRoles.get(key)?.role === 'abstract' ? 'abstract' : 'plugin',
+			consumerOverride: override ?? null,
+			inheritedProvider: inherited ?? null,
+			options: options.get(key)!,
 		}
 	})
 }
@@ -116,8 +109,8 @@ export async function setPluginConsumerOverride(
 	options?: HostOperationOptions,
 ): Promise<PluginDependencyMutationResult> {
 	try {
-		const report = await requirePluginHostCoordinator(ctx).updateRuntimeState(
-			hostStatePatch({
+		const report = await requirePluginHostCoordinator(ctx).updateGraphPolicy(
+			hostGraphPolicyPatch({
 				type: 'set-dependency-override',
 				consumer,
 				requirement,
@@ -138,62 +131,52 @@ export async function setPluginProviderPolicyDefault(
 	provider: PluginNodeAddress | null,
 	options?: HostOperationOptions,
 ): Promise<PluginDependencyMutationResult> {
-	let token: PluginDefinitionAddress | undefined
 	try {
-		const declaration = await requirePluginHostCoordinator(ctx).readCommitted(
-			(view) => requireAvailablePluginNode(view, policyOwner).declaration,
+		return await requirePluginHostCoordinator(ctx).runExclusive(
+			'provider-default',
+			async (session): Promise<PluginDependencyMutationResult> => {
+				const token = providerPolicyToken(session.state(), policyOwner)
+				if (!token)
+					return {
+						ok: false,
+						code: 'provider_policy_unavailable',
+						state: 'unchanged',
+						error: 'Plugin node does not own an abstract provider policy',
+					}
+				const report = await session.update({
+					graphPolicyPatch: hostGraphPolicyPatch({ type: 'set-provider-default', token, provider }),
+					expectedManagedRevision: options?.expectedManagedRevision,
+					mode: 'live',
+				})
+				return { ok: true, status: 'applied', report: projectPluginApplyReport(ctx, report) }
+			},
 			options,
 		)
-		token = policyOwner.variant === 'default' ? declaration.provides : undefined
 	} catch (error) {
-		if (error instanceof PluginNodeUnavailableError) {
+		if (error instanceof PluginNodeUnavailableError)
 			return {
 				ok: false,
 				code: 'provider_policy_unavailable',
 				state: 'unchanged',
 				error: error.message,
 			}
-		}
-		throw error
-	}
-	if (!token) {
-		return {
-			ok: false,
-			code: 'provider_policy_unavailable',
-			state: 'unchanged',
-			error: 'Plugin node does not own an abstract provider policy',
-		}
-	}
-	return setPluginProviderDefault(ctx, token, provider, options)
-}
-
-/** Shared token-based policy mutation for host control surfaces. */
-export async function setPluginProviderDefault(
-	ctx: Context,
-	token: PluginDefinitionAddress,
-	provider: PluginNodeAddress | null,
-	options?: HostOperationOptions,
-): Promise<PluginDependencyMutationResult> {
-	try {
-		const report = await requirePluginHostCoordinator(ctx).updateRuntimeState(
-			hostStatePatch({ type: 'set-provider-default', token, provider }),
-			'provider-default',
-			options,
-		)
-		return { ok: true, status: 'applied', report: projectPluginApplyReport(ctx, report) }
-	} catch (error) {
 		return dependencyMutationFailure(error)
 	}
+}
+
+function providerPolicyToken(view: HostPluginGraphCommittedState, policyOwner: PluginNodeAddress) {
+	const declaration = requireAvailablePluginNode(view, policyOwner).declaration
+	return policyOwner.variant === 'default' ? declaration.provides : undefined
 }
 
 function dependencyMutationFailure(error: unknown): PluginDependencyMutationResult {
 	if (
 		error instanceof HostPolicyRevisionConflictError ||
-		error instanceof HostPolicyMutationRejectedError
+		error instanceof HostPolicyReadOnlyError
 	) {
 		return { ok: false, code: error.code, state: 'unchanged', error: error.message }
 	}
-	if (error instanceof HostStateMutationRejectedError) {
+	if (error instanceof HostPolicyMutationRejectedError) {
 		switch (error.code) {
 			case 'policy_shadowed':
 			case 'consumer_unavailable':
@@ -221,7 +204,7 @@ function dependencyMutationFailure(error: unknown): PluginDependencyMutationResu
 			error: error.message,
 		}
 	}
-	if (error instanceof HostStatePersistenceError) {
+	if (error instanceof HostPolicyPersistenceError) {
 		return {
 			ok: false,
 			code: 'persistence_failed',
@@ -233,18 +216,19 @@ function dependencyMutationFailure(error: unknown): PluginDependencyMutationResu
 }
 
 function projectProviderPolicy(
-	view: HostPluginGraphCommittedView,
+	view: HostPluginGraphCommittedState,
 	policyOwner: PluginNodeAddress,
 ): PluginProviderPolicyInfo | null {
-	const declaration = requireAvailablePluginNode(view, policyOwner).declaration
-	const token = policyOwner.variant === 'default' ? declaration.provides : undefined
+	const token = providerPolicyToken(view, policyOwner)
 	if (!token) return null
-	const defaultProvider = configuredProviderDefault(view, token) ?? null
+	const key = pluginDefinitionIndexKey(token)
+	const defaultProvider =
+		indexHostGraphPolicy(view.graphPolicy.snapshot).providerDefaults.get(key) ?? null
 	return {
 		token,
 		defaultProvider,
 		policyOwnerIsDefault: !!defaultProvider && pluginNodeAddressEqual(defaultProvider, policyOwner),
-		options: providerOptions(view, token).filter((option) => option.address.variant === 'default'),
+		options: providerOptions(view, [token], 'default').get(key)!,
 	}
 }
 
@@ -258,6 +242,7 @@ export function inspectPluginConsumerRequirements(
 		options,
 	)
 }
+
 export function inspectPluginProviderPolicy(
 	ctx: Context,
 	policyOwner: PluginNodeAddress,

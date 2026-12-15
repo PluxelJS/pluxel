@@ -1,12 +1,12 @@
 import { defineConfig } from 'vite-plus'
-import { buildTask, checkCache } from '../../scripts/vite-tasks'
+import { pluginPackage, pluxelMemberTasks } from '@pluxel/rolldown/config'
 
 export default defineConfig({
+	pack: {
+		entry: ['src/index.ts'],
+		plugins: [pluginPackage()],
+	},
 	run: {
-		tasks: {
-			compile: buildTask('pluxel build'),
-			'check-tests': { command: 'vp test run', dependsOn: ['compile'], cache: checkCache },
-			'check-types': { command: 'tsc --noEmit --pretty false', cache: checkCache },
-		},
+		tasks: pluxelMemberTasks(),
 	},
 })

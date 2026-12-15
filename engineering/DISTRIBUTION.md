@@ -4,9 +4,9 @@
 
 ## Finalization 所有权
 
-`pluxel()` 在 server chunks、`pluxel-deployment.json`、Workbench/public、Node artifacts 和 nf3 residual packages 组装完成后调用 `createDistributionManifest()`，输出 `pluxel-distribution.json`。声明 config environment bootstrap 的应用在此之前生成 `.env.example` 并纳入 inventory，真实 `.env` 不参与生成或加载。
+`pluxelApplication()` 在 server chunks、`pluxel-deployment.json`、Workbench/public、Node artifacts 和 nf3 residual packages 组装完成后调用 `createDistributionManifest()`，输出 `pluxel-distribution.json`。声明 config environment bootstrap 的应用在此之前生成 `.env.example` 并纳入 inventory，真实 `.env` 不参与生成或加载。
 
-后续还有任务写入 `dist/` 时，release pipeline 在最后一次写入后显式运行 `pluxel distribution create ./dist`，调用同一 finalizer。Application name、catalog hash、Node target 与 headless/workbench variant 来自 deployment metadata，`pluxel()` 不接收 claims、signer 或 trust 配置。
+后续还有任务写入 `dist/` 时，release pipeline 在最后一次写入后显式运行 `pluxel distribution create ./dist`，调用同一 finalizer。Application name、catalog hash、Node target 与 headless/workbench variant 来自 deployment metadata，`pluxelApplication()` 不接收 claims、signer 或 trust 配置。
 
 ## Artifact set v1
 
@@ -27,27 +27,27 @@ V1 证明 file set、regular file size/SHA-256 和 symlink target。Mtime、owne
 
 `createDistributionStatement()` 生成确定性的 in-toto Statement v1 bytes，唯一 subject 是 manifest 原始 bytes 的 SHA-256。Predicate 只接受 `version`、`revision`、`distributionId`，至少一个存在；claims 由 issuer 提供。
 
-`createDssePreAuthenticationEncoding()` 生成标准 DSSE PAE bytes。流水线在外部签名，再用 `createDistributionDsseEnvelope()` / `serializeDistributionDsseEnvelope()` 写入 `pluxel-distribution.dsse.json`。Build API 不接收 private key、KMS client、callback、shell command 或 trust policy。
+`createDistributionDssePreAuthenticationEncoding()` 生成标准 DSSE PAE bytes。流水线在外部签名，再用 `createDistributionDsseEnvelope()` / `serializeDistributionDsseEnvelope()` 写入 `pluxel-distribution.dsse.json`。Build API 不接收 private key、KMS client、callback、shell command 或 trust policy。
 
 V1 offline verification 使用调用方显式提供的 Ed25519 public key，至少一份 trusted signature 验证成功。`keyid` 为空或为 `fingerprintDistributionKey()` 生成的 SHA-256 SPKI fingerprint，制品旁的 key 本身不能建立信任。Threshold、certificate chain、transparency log、revocation 和 trusted timestamp 留给外部系统。
 
 Report 使用 `reportVersion: 1`、`verifierVersion: 1`、稳定 top-level code 和 difference list。检查按以下优先级报告：
 
-1. `MANIFEST_ABSENT`
-2. `ATTESTATION_ABSENT`
-3. `ATTESTATION_UNSUPPORTED`
-4. `ATTESTATION_INVALID`
-5. `SIGNATURE_UNTRUSTED`
-6. `SUBJECT_MISMATCH`
-7. `MANIFEST_INVALID`
-8. `ARTIFACT_MISMATCH`
-9. `VERIFIED`
+1. `manifest_absent`
+2. `attestation_absent`
+3. `attestation_unsupported`
+4. `attestation_invalid`
+5. `signature_untrusted`
+6. `subject_mismatch`
+7. `manifest_invalid`
+8. `artifact_mismatch`
+9. `verified`
 
 ## 可选 Delivery marker
 
 `markDistribution()` 写入 `pluxel-delivery.json`，仅含 schema version 和随机 256-bit base64url token。Distribution 外的私有 delivery record 保存同一 token 和 release claims 的 `distributionId`。Marker 不含客户身份，也不修改其他制品或运行行为。
 
-`correlateDistribution()` 只返回 `DELIVERY_MARK_MATCH` 或 `DELIVERY_MARK_NONE`，表示 token 与私有 record 是否相等，不证明使用者身份、授权或保管链。Token 可删除、复制或移植；来源调查需要独立保存 record，并另行提供签名、可信时间戳或 append-only 约束。
+`correlateDistribution()` 只返回 `delivery_mark_match` 或 `delivery_mark_none`，表示 token 与私有 record 是否相等，不证明使用者身份、授权或保管链。Token 可删除、复制或移植；来源调查需要独立保存 record，并另行提供签名、可信时间戳或 append-only 约束。
 
 ## 动态来源的证明范围
 

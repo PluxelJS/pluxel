@@ -1,6 +1,6 @@
 # @pluxel/create
 
-创建固定的 Pluxel 示例工作区，要求 Node.js 24+。
+创建固定的 Pluxel 示例工作区，要求 Node.js 26+。
 
 ```sh
 vp create @pluxel my-workspace
@@ -13,12 +13,13 @@ vp create @pluxel my-workspace --no-install
 
 模板是 `@example/*` monorepo：独立 `host/web` 包、一份宿主 Vite 配置、一份支持可选动态来源的应用声明、同源 Todo API、测试与构建治理。Vite+ 统一安装、执行与任务调度，package scripts 提供操作入口，`hk.pkl` 管理检查与 Git hooks，`pitchfork.toml` 管理开发服务、端口分配与就绪检查。`mise.toml` 提供工具安装与版本固定。应用与 Workbench 共用一个 Vite listener。
 
-准备好全局 Vite+、Node.js 24+ 与 Pitchfork 后运行，安装方式见[工作区工具链](../../docs/development/workspace-toolchain.md)：
+准备好全局 Vite+、Node.js 26+ 与 Pitchfork 后运行，安装方式见[工作区工具链](../../docs/development/workspace-toolchain.md)：
 
 ```sh
 cd my-workspace
 vp install
 vp run setup
+vp run check
 vp run dev
 ```
 
@@ -30,7 +31,7 @@ vp run dev
 
 本包无 runtime dependencies，也不加载 `@pluxel/cli`。后者只是生成工作区的开发依赖，为用户提供 `pluxel new` 与构建命令。
 
-`tsdown.config.ts` 生成带 shebang 的 `create-pluxel` Node 24 ESM 单文件入口，并复制固定 `template/` 到 `dist/template/`。构建完成时根据当前可发布包 manifest 更新发布模板的 Pluxel catalog；源码模板不是发布版本的另一套权威。文件位置见[实现索引](IMPLEMENTATION_INDEX.md)。
+`vite.config.ts#pack` 生成带 shebang 的 `create-pluxel` Node 26 ESM 单文件入口，并复制固定 `template/` 到 `dist/template/`。构建完成时根据当前可发布包 manifest 更新发布模板的 Pluxel catalog；源码模板不是发布版本的另一套权威。文件位置见[实现索引](IMPLEMENTATION_INDEX.md)。
 
 ## 验证
 

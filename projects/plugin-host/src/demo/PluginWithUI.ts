@@ -1,5 +1,9 @@
-import type { Workbench } from '@pluxel/workbench'
-import { assertWorkbenchDto, createWorkbenchWatch } from '@pluxel/workbench/server'
+import {
+	type Workbench,
+	assertWorkbenchPortableValue,
+	createWorkbenchWatch,
+} from '@pluxel/workbench'
+
 // Direct Workbench demo: one definition, fresh Cap'n Web roots, Plugin-owned watch semantics.
 
 import { BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'
@@ -117,7 +121,7 @@ class PluginWithUITarget extends RpcTarget implements PluginWithUIApi {
 
 	snapshotDto(): PluginWithUISnapshot {
 		const snapshot = this.plugin.snapshot()
-		assertWorkbenchDto(snapshot)
+		assertWorkbenchPortableValue(snapshot)
 		return snapshot
 	}
 

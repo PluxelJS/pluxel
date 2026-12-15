@@ -1,7 +1,11 @@
 import { compareLogLevel, type LogLevel, type LogRecord, type Sink } from '@logtape/logtape'
-import { formatPluginNodeReference } from '../plugins/runtime/identity'
+import {
+	formatPluginNodeReference,
+	parsePluginNodeAddress,
+	type PluginNodeAddress,
+} from '../plugins/runtime/identity'
 import { formatPluginNodeStandaloneLabel } from '../plugins/runtime/plugin-label'
-import { readPluginLogIdentity } from '../logger/categories'
+import { readPluginLogIdentity } from './categories'
 import { captureCaller, formatLogName, isReservedLogProperty } from './host'
 import type { RuntimeLogError, RuntimeLogLine } from './protocol'
 import { toPortableLogValue } from './serialization'
@@ -169,6 +173,15 @@ function pickExtraProps(
 	return out
 }
 
+function readAttributedPluginNode(value: unknown): PluginNodeAddress | undefined {
+	if (!value || typeof value !== 'object') return undefined
+	try {
+		return parsePluginNodeAddress(value)
+	} catch {
+		return undefined
+	}
+}
+
 function toRuntimeLogLineInput(
 	record: LogRecord,
 	opts: {
@@ -188,7 +201,8 @@ function toRuntimeLogLineInput(
 			? (record.properties as Record<string, unknown>)
 			: (Object.create(null) as Record<string, unknown>)
 
-	const plugin = readPluginLogIdentity(record.category)?.node
+	const categoryPlugin = readPluginLogIdentity(record.category)?.node
+	const plugin = categoryPlugin ?? readAttributedPluginNode(rawProps.plugin)
 	const pluginReference = plugin ? formatPluginNodeReference(plugin) : undefined
 	const pluginDisplayName = rawProps.pluginDisplayName
 	const pluginLabel =
@@ -199,7 +213,7 @@ function toRuntimeLogLineInput(
 	const name =
 		typeof rawProps.name === 'string'
 			? (rawProps.name as string)
-			: pluginLabel && context
+			: categoryPlugin && pluginLabel && context
 				? formatLogName(context, pluginLabel)
 				: context
 

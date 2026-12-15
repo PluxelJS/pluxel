@@ -29,28 +29,43 @@ it('releases a failed observer and retries the same dependency set', async () =>
 	expect(repaired.close).toHaveBeenCalledOnce()
 })
 
-it('keeps the accepted observer live when an expanded dependency set cannot open', async () => {
-	const accepted = Object.assign(new EventEmitter(), { close: vi.fn(async () => {}) })
+it('preserves the previous set on failure and retries the full replacement', async () => {
+	const accepted = Object.assign(new EventEmitter(), {
+		close: vi.fn(async () => {}),
+		add: vi.fn(),
+		unwatch: vi.fn(),
+		lifecycle: { drain: vi.fn(async () => {}) },
+	})
 	const failed = Object.assign(new EventEmitter(), { close: vi.fn(async () => {}) })
+	const repaired = Object.assign(new EventEmitter(), { close: vi.fn(async () => {}) })
 	vi.mocked(watch)
 		.mockReturnValueOnce(accepted as never)
 		.mockReturnValueOnce(failed as never)
+		.mockReturnValueOnce(repaired as never)
 	const onChange = vi.fn(async () => {})
 	const owner = createHostDependencyWatch({ onChange, onError: vi.fn() })
 	const initial = owner.replace(['/app.mjs'])
 	accepted.emit('ready')
 	await initial
 	const failure = new Error('WATCH_STARTUP_FAILED')
-	const replacement = owner.replace(['/app.mjs', '/dependency.mjs'])
+	const replacement = owner.replace(['/dependency.mjs'])
 	failed.emit('error', failure)
+	failed.emit('error', new Error('ANOTHER_PATH_FAILED'))
 	await expect(replacement).rejects.toBe(failure)
 	expect(owner.covers('/app.mjs')).toBe(true)
 	expect(owner.covers('/dependency.mjs')).toBe(false)
 	expect(accepted.close).not.toHaveBeenCalled()
 	accepted.emit('change', '/app.mjs')
 	await vi.waitFor(() => expect(onChange).toHaveBeenCalledWith('/app.mjs', 'update'))
-	await owner.close()
+	const retry = owner.replace(['/dependency.mjs'])
+	expect(owner.covers('/app.mjs')).toBe(true)
+	repaired.emit('ready')
+	await retry
+	expect(owner.covers('/app.mjs')).toBe(false)
+	expect(owner.covers('/dependency.mjs')).toBe(true)
 	expect(accepted.close).toHaveBeenCalledOnce()
+	await owner.close()
+	expect(repaired.close).toHaveBeenCalledOnce()
 	expect(failed.close).toHaveBeenCalledOnce()
 })
 

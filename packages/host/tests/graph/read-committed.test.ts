@@ -6,10 +6,11 @@ import {
 } from '@pluxel/core'
 import {
 	createPluginCatalogSnapshot,
-	hostStatePatch,
+	hostGraphPolicyPatch,
 	PluginHostCoordinator,
 	type CorePluginDependencyAdjacency,
 	type CorePluginGraphDriver,
+	type HostPluginGraphCommittedView,
 } from '@pluxel/host/internal'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -62,56 +63,51 @@ describe('PluginHostCoordinator committed reads', () => {
 		const coordinator = new PluginHostCoordinator(store, core)
 		const update = coordinator.update({
 			catalog: createPluginCatalogSnapshot(1, [{ candidate: candidate(Provider) }]),
-			statePatch: hostStatePatch({ type: 'set-auto-start', node: provider, autoStart: true }),
+			graphPolicyPatch: hostGraphPolicyPatch({
+				type: 'set-auto-start',
+				node: provider,
+				autoStart: true,
+			}),
 			mode: 'cold-boot',
 		})
 		expect(coordinator.readCommittedIfIdle(() => 'available')).toBeUndefined()
 		await persistenceEntered.promise
 
-		const callback = vi.fn((view) => ({
+		const callback = vi.fn((view: HostPluginGraphCommittedView) => ({
 			catalogRevision: view.catalog.revision,
-			stateRevision: view.runtimeState.revision,
+			stateRevision: view.graphPolicy.revision,
 			applied: [...view.applied.nodes.keys()],
-			core: view.coreAdjacency.nodes.map(pluginNodeIndexKey),
-			running: view.runningNodes.map(pluginNodeIndexKey),
+			core: view.readCommittedDependencyAdjacency().nodes.map(pluginNodeIndexKey),
+			running: view.isRunning(provider),
 		}))
 		const read = coordinator.readCommitted(callback)
-		const stateCallback = vi.fn()
-		const readState = coordinator.readCommittedState(({ catalog, runtimeState }) => {
-			stateCallback()
-			return { catalogRevision: catalog.revision, stateRevision: runtimeState.revision }
-		})
 		const controller = new AbortController()
 		const reason = new Error('cancelled state read')
 		const cancelledCallback = vi.fn()
 		const cancelled = coordinator
-			.readCommittedState(cancelledCallback, { signal: controller.signal })
+			.readCommitted(cancelledCallback, { signal: controller.signal })
 			.catch((error: unknown) => error)
 		controller.abort(reason)
 		expect(callback).not.toHaveBeenCalled()
-		expect(stateCallback).not.toHaveBeenCalled()
 
 		releasePersistence.resolve()
 		await graphPublished.promise
 		expect(callback).not.toHaveBeenCalled()
-		expect(stateCallback).not.toHaveBeenCalled()
 		expect(coordinator.readCommittedIfIdle(() => 'available')).toBeUndefined()
 
 		releaseLifecycle.resolve()
 		await expect(update).resolves.toMatchObject({
 			catalogRevision: 1,
-			runtimeStateRevision: 1,
+			policyRevision: 1,
 		})
 		await expect(read).resolves.toEqual({
 			catalogRevision: 1,
 			stateRevision: 1,
 			applied: [pluginNodeIndexKey(provider)],
 			core: [pluginNodeIndexKey(provider)],
-			running: [pluginNodeIndexKey(provider)],
+			running: true,
 		})
 		expect(callback).toHaveBeenCalledTimes(1)
-		await expect(readState).resolves.toEqual({ catalogRevision: 1, stateRevision: 1 })
-		expect(stateCallback).toHaveBeenCalledTimes(1)
 		expect(await cancelled).toBe(reason)
 		expect(cancelledCallback).not.toHaveBeenCalled()
 		expect(coordinator.readCommittedIfIdle(() => 'available')).toBe('available')
@@ -119,9 +115,24 @@ describe('PluginHostCoordinator committed reads', () => {
 		await expect(
 			coordinator.readCommitted(async () => Promise.resolve('not synchronous')),
 		).rejects.toThrow(/must return synchronously/)
-		await expect(
-			coordinator.readCommittedState(() => Promise.reject(new Error('not synchronous'))),
-		).rejects.toThrow(/must return synchronously/)
+		const expired = callback.mock.calls[0]![0]
+		expect(() => expired.isRunning(provider)).toThrow('committed read has ended')
+		expect(() => expired.readCommittedDependencyAdjacency()).toThrow('committed read has ended')
+		const idle = coordinator.readCommittedIfIdle((view) => view.isRunning)
+		expect(() => idle!(provider)).toThrow('committed read has ended')
+		let leakedSession: Parameters<Parameters<typeof coordinator.runExclusive>[1]>[0] | undefined
+		await coordinator.runExclusive('capture-session', async (session) => {
+			leakedSession = session
+			expect(session.isRunning(provider)).toBe(true)
+			expect(session.state().catalog.revision).toBe(1)
+		})
+		expect(() => leakedSession!.state()).toThrow('exclusive session has ended')
+		expect(() => leakedSession!.isRunning(provider)).toThrow('exclusive session has ended')
+		expect(() => leakedSession!.report()).toThrow('exclusive session has ended')
+		expect(() => leakedSession!.validateGraphPolicyPatch(hostGraphPolicyPatch())).toThrow(
+			'exclusive session has ended',
+		)
+		expect(() => leakedSession!.update({})).toThrow('exclusive session has ended')
 		await coordinator.dispose()
 	})
 })

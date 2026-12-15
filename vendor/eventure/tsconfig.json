@@ -16,8 +16,9 @@
 		"noUncheckedIndexedAccess": true,
 		"noImplicitOverride": true,
 		"noEmit": true,
-		"customConditions": ["source"]
+		"customConditions": ["source"],
+		"allowImportingTsExtensions": true
 	},
-	"include": ["src", "tests", "vitest.config.ts"],
+	"include": ["src", "tests", "tinybench", "vite.config.ts", "oxlint.config.ts"],
 	"exclude": ["node_modules"]
 }

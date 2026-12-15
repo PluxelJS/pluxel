@@ -6,6 +6,7 @@
 	"exports": {
 		".": {
 			"@pluxel/hmr": "./src/index.ts",
+			"types": "./src/index.ts",
 			"default": "./dist/index.mjs"
 		},
 		"./package.json": "./package.json",
@@ -34,11 +35,11 @@
 	},
 	"dependencies": {
 		"@pluxel-example/host-targets-plugins": "workspace:*",
-		"@pluxel/agent-sdk": "workspace:*",
-		"@pluxel/core": "workspace:*"
+		"@pluxel/agent-sdk": "workspace:*"
 	},
 	"devDependencies": {
 		"@pluxel/cli": "workspace:*",
+		"@pluxel/core": "workspace:*",
 		"@pluxel/host": "workspace:*",
 		"@pluxel/rolldown": "workspace:*",
 		"@types/node": "catalog:types",
@@ -47,6 +48,7 @@
 		"vite-plus": "catalog:build"
 	},
 	"peerDependencies": {
+		"@pluxel/core": "workspace:^",
 		"@pluxel/host": "workspace:^"
 	},
 	"pluxel": {

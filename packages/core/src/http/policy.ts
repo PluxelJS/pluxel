@@ -20,11 +20,17 @@ export type OutboundHttpPolicy = Readonly<{
 	nodes: ReadonlyMap<string, NodeSettings>
 }>
 
-type ScopePolicy = Readonly<{
+export type OutboundHttpScopePolicy = Readonly<{
 	effective: OutboundHttpEffectiveSettings
 	defaultHeaders: readonly (readonly [string, string])[]
 	origins?: ReadonlySet<string>
 }>
+
+export type CompiledOutboundHttpPolicy = {
+	policy: OutboundHttpPolicy
+	host: OutboundHttpScopePolicy
+	nodes: Map<string, OutboundHttpScopePolicy>
+}
 
 export function parseOutboundHttpPolicy(text: string | undefined): OutboundHttpPolicy {
 	if (text === undefined) return { revision: 0, defaults: Object.freeze({}), nodes: new Map() }
@@ -67,8 +73,8 @@ export function serializeOutboundHttpPolicy(policy: OutboundHttpPolicy): string 
 export function compileOutboundHttpPolicy(
 	options: ResolvedManagedOutboundHttpOptions,
 	policy: OutboundHttpPolicy,
-) {
-	const scope = (settings?: OutboundHttpSettings): ScopePolicy => {
+): CompiledOutboundHttpPolicy {
+	const scope = (settings?: OutboundHttpSettings): OutboundHttpScopePolicy => {
 		const effective = effectiveOutboundHttpSettings(options, policy.defaults, settings)
 		return {
 			effective,

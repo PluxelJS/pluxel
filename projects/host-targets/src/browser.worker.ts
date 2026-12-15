@@ -1,4 +1,4 @@
-import { startHost } from '@pluxel/host/embedded'
+import { startEmbeddedHost } from '@pluxel/host/embedded'
 import { demoApplication, assertDemoUpdate, runDemo } from './demo'
 import * as plugins from '@pluxel-example/host-targets-plugins'
 import type { DemoResult, DemoUpdate } from './protocol'
@@ -12,7 +12,7 @@ export type BrowserReply =
 const worker = globalThis as unknown as DedicatedWorkerGlobalScope
 const source = new URL('/greeting.json', worker.location.href).href
 const env = { GREETING_SOURCE: source, GREETING_NAME: import.meta.env.VITE_GREETING_NAME }
-const ready = startHost(demoApplication(plugins), { env })
+const ready = startEmbeddedHost(demoApplication(plugins), { env })
 let consumerAddress = plugins.Consumer.nodeAddress()
 let settled = Promise.resolve()
 if (import.meta.hot) {

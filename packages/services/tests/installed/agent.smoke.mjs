@@ -7,9 +7,9 @@ import { networkInterfaces, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { findPackageJSON } from 'node:module'
 import { createInterface } from 'node:readline'
-import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { packLocalPackages } from '../../../../scripts/pack-local-packages.mjs'
 
 const execFile = promisify(execFileCallback)
 const workspace = fileURLToPath(new URL('../../../../', import.meta.url))
@@ -80,23 +80,27 @@ async function main() {
 	try {
 		await mkdir(author)
 		await mkdir(receiver)
-		const packages = {}
-		for (const name of [
-			'core',
-			'host',
-			'agent-sdk',
-			'commands',
-			'services',
-			'rolldown',
-			'cli',
-			'valibot-form',
-		]) {
-			const tarball = join(root, `${name}.tgz`)
-			await run('pnpm', ['pack', '--out', tarball], join(workspace, 'packages', name), {
-				PNPM_CONFIG_WORKSPACE_DIR: workspace,
-			})
-			packages[name === 'valibot-form' ? name : `@pluxel/${name}`] = `file:${tarball}`
-		}
+		const packed = await packLocalPackages(
+			[
+				'@pluxel/core',
+				'@pluxel/host',
+				'@pluxel/agent-sdk',
+				'@pluxel/commands',
+				'@pluxel/services',
+				'@pluxel/rolldown',
+				'@pluxel/cli',
+				'valibot-form',
+			],
+			{
+				outDir: root,
+				includeClosure: false,
+				concurrency: 4,
+				tarballName: (manifest) => `${manifest.name.replace(/^@pluxel\//, '')}.tgz`,
+			},
+		)
+		const packages = Object.fromEntries(
+			packed.map((entry) => [entry.name, `file:${entry.tarball}`]),
+		)
 		const elysiaEntry = pathToFileURL(
 			await realpath(new URL('../../node_modules/elysia/dist/index.mjs', import.meta.url)),
 		)
@@ -168,7 +172,7 @@ async function main() {
 		await writeFile(join(author, 'app.ts'), application)
 		await writeFile(
 			join(author, 'build.mjs'),
-			`import {build} from 'vite-plus/pack';import {pluxel} from '@pluxel/rolldown';await build({cwd:process.cwd(),entry:'app.ts',outDir:'dist',config:false,dts:false,minify:true,sourcemap:false,outputOptions:{codeSplitting:false},plugins:[pluxel({delivery:'standalone',variant:'headless',lint:false})]});`,
+			`import {build} from 'vite-plus/pack';import {pluxelApplication} from '@pluxel/rolldown';await build({cwd:process.cwd(),entry:'app.ts',outDir:'dist',config:false,dts:false,minify:true,sourcemap:false,outputOptions:{codeSplitting:false},plugins:[pluxelApplication({delivery:'standalone',variant:'headless'})]});`,
 		)
 		await run(process.execPath, ['build.mjs'], author)
 		await cp(join(author, 'dist'), receiver, { recursive: true })
@@ -199,7 +203,9 @@ async function main() {
 				'req',
 				'-x509',
 				'-newkey',
-				'rsa:2048',
+				'ec',
+				'-pkeyopt',
+				'ec_paramgen_curve:prime256v1',
 				'-nodes',
 				'-keyout',
 				'tls.key',
@@ -265,7 +271,7 @@ async function main() {
 			try {
 				result = await execFile(
 					process.execPath,
-					[cliBin, 'script', ...args, '--credentials-file', credentials],
+					[cliBin, 'agent', ...args, '--credentials-file', credentials],
 					{
 						cwd: author,
 						env: { ...environment, ...cliEnvironment },
@@ -282,7 +288,7 @@ async function main() {
 			const output = JSON.parse(result.stdout.trim())
 			assert.equal(typeof output.ok, 'boolean', JSON.stringify(output))
 			if (expectedCode === 0) assert.equal(output.ok, true, JSON.stringify(output))
-			if (args[0] === 'run' && output.ok) {
+			if (args[0] === 'run-script' && output.ok) {
 				const events = result.stderr
 					.trim()
 					.split('\n')
@@ -296,7 +302,13 @@ async function main() {
 			}
 			return output.ok ? output.value : output
 		}
-		const synchronized = await cli(['sync', '--endpoint', ready.endpoint, '--out', 'control'])
+		const synchronized = await cli([
+			'sync-control',
+			'--endpoint',
+			ready.endpoint,
+			'--out',
+			'control',
+		])
 		const counter = synchronized.definitions.filter(
 			(item) => item.definition.exportName === 'Counter',
 		)
@@ -323,11 +335,9 @@ async function main() {
 				`import type { TallyInstance } from ${JSON.stringify(tally.module)};`,
 				`import type { CounterActionsInstance } from ${JSON.stringify(actions.module)};`,
 			].join('\n') + '\n'
-		const synchronizedAgain = await cli(['sync', '--endpoint', ready.endpoint, '--out', 'control'])
-		assert.equal(synchronizedAgain.snapshot, synchronized.snapshot)
 		await writeFile(join(author, 'task.ts'), controlImport + task)
 		const first = await cli([
-			'run',
+			'run-script',
 			'task.ts',
 			'--endpoint',
 			ready.endpoint,
@@ -353,24 +363,12 @@ async function main() {
 			http: true,
 			vault: { same: true, exists: false, writable: false },
 		})
-		const second = await cli(['run', 'task.ts', '--endpoint', ready.endpoint])
-		assert.equal(second.run.state, 'succeeded')
-		assert.equal(second.run.value.moduleRuns, 1)
-		assert.equal(second.run.value.actual.config.count, 8)
-		assert.deepEqual(second.run.value.business, { calls: 3, count: 8 })
-		assert.deepEqual(second.run.value.service, {
-			count: 2,
-			same: true,
-			owner: { serial: 2, count: 1, same: true },
-			http: true,
-			vault: { same: true, exists: false, writable: false },
-		})
 		// A new authenticated connection queries the original receipt; no source re-delivery occurs.
-		const queried = await cli(['result', '--receipt-file', 'first.receipt'])
+		const queried = await cli(['get-script-result', '--receipt-file', 'first.receipt'])
 		assert.equal(queried.run.runId, first.run.runId)
 		assert.equal(queried.run.requestHash, first.run.requestHash)
 		await writeFile(join(author, 'failure.ts'), failure(counter[0].definition))
-		const failed = await cli(['run', 'failure.ts', '--endpoint', ready.endpoint], 1)
+		const failed = await cli(['run-script', 'failure.ts', '--endpoint', ready.endpoint], 1)
 		assert.equal(failed.run.state, 'failed')
 		assert.equal(failed.run.phase, 'execute')
 		assert.ok(
@@ -378,63 +376,48 @@ async function main() {
 			failed.run.error.stack,
 		)
 		await writeFile(join(author, 'query.ts'), query(counter[0].definition))
-		const afterFailure = await cli(['run', 'query.ts', '--endpoint', ready.endpoint])
+		const afterFailure = await cli(['run-script', 'query.ts', '--endpoint', ready.endpoint])
 		assert.equal(afterFailure.run.state, 'succeeded')
 		assert.equal(afterFailure.run.value.config.count, 11)
-		await writeFile(join(author, 'wait.ts'), wait)
-		const waiting = await cli([
-			'run',
-			'wait.ts',
-			'--endpoint',
-			ready.endpoint,
-			'--detach',
-			'--timeout',
-			'120000',
-			'--receipt-file',
-			'waiting.receipt',
-		])
-		assert.ok(!['failed', 'cancelled', 'succeeded'].includes(waiting.run.state))
-		await cli(['cancel', '--receipt-file', 'waiting.receipt'], null)
-		let cancelled
-		for (let attempt = 0; attempt < 20; attempt++) {
-			cancelled = await cli(['result', '--receipt-file', 'waiting.receipt'], null)
-			if (['succeeded', 'failed', 'cancelled'].includes(cancelled.run.state)) break
-			await delay(25)
-		}
-		assert.equal(cancelled.run.state, 'cancelled')
 		// Plain Node consumes the installed SDK; CLI is only another caller of these operations.
 		await writeFile(
 			join(author, 'client.mjs'),
 			`
 import assert from 'node:assert/strict'
 import {readFile, writeFile} from 'node:fs/promises'
-import {setTimeout as delay} from 'node:timers/promises'
 import {registerHooks} from 'node:module'
 registerHooks({resolve(specifier, context, next) {
  if(specifier === 'gunshi' || specifier.startsWith('gunshi/') || specifier === '@pluxel/cli' || specifier.startsWith('@pluxel/cli/')) throw new Error('SDK loaded terminal adapter')
  return next(specifier, context)
 }})
-const {syncPluginControl, runScript, getScriptResult, cancelScript} = await import('@pluxel/agent-sdk/client')
+const {syncControl, openControl, runScript, getScriptResult} = await import('@pluxel/agent-sdk')
 const credentials = JSON.parse(await readFile('credentials.json','utf8'))
 const target = {endpoint:process.argv[2],credentials}
-const materials = await syncPluginControl({target,out:'sdk-control'})
+const materials = await syncControl({target,out:'sdk-control'})
 assert.equal(materials.definitions.length, ${synchronized.definitions.length})
 assert.equal(materials.services.length, ${synchronized.services.length})
-const selected = await syncPluginControl({target,out:'sdk-selected',definition:${JSON.stringify(counter[0].definition)}})
+const materialsAgain = await syncControl({target,out:'sdk-control'})
+assert.equal(materialsAgain.snapshot, materials.snapshot)
+const selected = await syncControl({target,out:materials.out,definition:${JSON.stringify(counter[0].definition)}})
 assert.equal(selected.definitions.length,1)
 assert.equal(selected.definitions[0].exportName,'Counter')
+using originalCatalog = await openControl(materials.snapshotRoot)
+using selectedCatalog = await openControl(selected.snapshotRoot)
+assert.equal(originalCatalog.snapshot, materials.snapshot)
+assert.equal(originalCatalog.plugins.length, materials.definitions.length)
+assert.equal(selectedCatalog.snapshot, selected.snapshot)
+assert.equal(selectedCatalog.plugins.length, 1)
 const completed = await runScript({target,file:'query.ts',onPrepared:receipt=>writeFile('sdk-receipt',receipt,{flag:'wx',mode:0o600})})
 assert.equal(completed.receipt,await readFile('sdk-receipt','utf8'))
 assert.equal(completed.run.state,'succeeded')
 assert.equal(completed.run.value.config.count,11)
 assert.equal((await getScriptResult(completed.receipt,{credentials})).run.runId,completed.run.runId)
-const waiting = await runScript({target,file:'wait.ts',detach:true,timeoutMs:120000})
-let cancelled = await cancelScript(waiting.receipt,{credentials})
-for(let attempt=0;attempt<20 && cancelled.run.state==='cancelling';attempt++) {
- await delay(25)
- cancelled=await getScriptResult(waiting.receipt,{credentials})
-}
-assert.equal(cancelled.run.state,'cancelled')
+const second = await runScript({target,file:'task.ts'})
+assert.equal(second.run.state,'succeeded')
+assert.equal(second.run.value.moduleRuns,1)
+assert.equal(second.run.value.actual.config.count,22)
+assert.deepEqual(second.run.value.business,{calls:3,count:22})
+assert.deepEqual(second.run.value.service,{count:2,same:true,owner:{serial:2,count:1,same:true},http:true,vault:{same:true,exists:false,writable:false}})
 console.log('INSTALLED_AGENT_SDK_NODE_OK')
 `,
 		)
@@ -450,8 +433,8 @@ console.log('INSTALLED_AGENT_SDK_NODE_OK')
 				process.execPath,
 				[
 					cliBin,
-					'script',
-					'run',
+					'agent',
+					'run-script',
 					'query.ts',
 					'--endpoint',
 					ready.endpoint,
@@ -505,12 +488,12 @@ console.log('INSTALLED_AGENT_SDK_NODE_OK')
 const application = `
 import {readFile} from 'node:fs/promises'
 import { BasePlugin, Plugin } from '@pluxel/core'
-import {defineHostApplication,defineHostService,type HostApplication} from '@pluxel/host'
+import {defineHostApplication,defineHostService,plugin,type HostApplication} from '@pluxel/host'
 import {installRootService,installOwnerViewService} from '@pluxel/core/host'
 import {elysia,ElysiaApp} from '@pluxel/services/elysia'
 import {listenElysia} from '@pluxel/services/elysia/node'
 import {managementAccess} from '@pluxel/services/management/access'
-import {management} from '@pluxel/services/management/service'
+import {management} from '@pluxel/services/management'
 import {managementHttp} from '@pluxel/services/management/http'
 import {ScriptCliAuthentication,scriptTestAuthentication} from './auth'
 import * as v from 'valibot'
@@ -539,11 +522,10 @@ function applicationServices(){return defineHostService({name:'installed-agent-s
  }})
 ]})}
 export default defineHostApplication((startup):HostApplication=>({
- plugins:[{ plugin: ScriptCliAuthentication, autoStart: true }, { plugin: Counter, autoStart: true }],
+ plugins:[plugin(ScriptCliAuthentication, { autoStart: true }), plugin(Counter, { autoStart: true })],
  services:[applicationServices(),elysia(),managementAccess(),management(),managementHttp({scripts:true})],
  coreConfig:{vault:{backend:'bindings'},logtape:({createRuntimeLogSink})=>({sinks:{history:createRuntimeLogSink({windowLines:100})},loggers:[{category:['pluxel'],lowestLevel:'trace',sinks:['history']},{category:['logtape','meta'],lowestLevel:'fatal',sinks:[]}]})},
- config:{document:false},
- policy:{document:false},
+ document: false,
  prepare:({host})=>{host.ctx.effects.defer(()=>{process.stdout.write(JSON.stringify({stage:'closed',authentication:scriptTestAuthentication})+'\\n')},{tag:'AgentSmokeShutdown',phase:'shutdown'})},
  launch:async({host})=>{const listener=await listenElysia(host,{hostname:startup.env.AGENT_SMOKE_HOST,port:0,tls:{key:await readFile('tls.key','utf8'),cert:await readFile('tls.crt','utf8')}});process.stdout.write(JSON.stringify({stage:'ready',endpoint:'https://'+listener.address.host+':'+listener.address.port})+'\\n')},
 }))
@@ -601,6 +583,5 @@ export default(async sdk=>{
  const selected=sdk.plugin(node.address)
  return selected.config.get()
 }) satisfies Script`
-const wait = `import type {Script} from '@pluxel/agent-sdk/host';export default(async sdk=>{const marked=await sdk.logs.mark();return sdk.logs.wait(marked,{timeoutMs:120000,filter:{category:'not-emitted'}})}) satisfies Script`
 
 await main()

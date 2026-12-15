@@ -1,5 +1,11 @@
 import { expect, it } from 'vitest'
-import { BasePlugin, parsePluginNodeAddress, Plugin, PluginPart } from '@pluxel/core'
+import {
+	BasePlugin,
+	formatPluginNodeReference,
+	parsePluginNodeAddress,
+	Plugin,
+	PluginPart,
+} from '@pluxel/core'
 import { createCoreTestHost } from '@pluxel/core/internal/test'
 
 type Phase = 'construction' | 'init' | 'close'
@@ -64,9 +70,9 @@ it('starts nested Parts before their owner and releases them after the owner sto
 })
 
 it.each([
-	{ phase: 'construction', kind: 'resolve-failed' },
-	{ phase: 'init', kind: 'start-failed' },
-	{ phase: 'close', kind: 'drain-failed' },
+	{ phase: 'construction', kind: 'resolve_failed' },
+	{ phase: 'init', kind: 'start_failed' },
+	{ phase: 'close', kind: 'drain_failed' },
 ] as const)(
 	'reports an index $phase failure on the owning Plugin and releases the index',
 	async ({ phase, kind }) => {
@@ -113,8 +119,10 @@ export class Source extends BasePlugin {
 
 it('identifies the Part constructor responsible for a dependency cycle', async () => {
 	await using host = createCoreTestHost()
-	await expect(host.add([Importer.nodeAddress(), Source.nodeAddress()])).rejects.toThrow(
-		/Part index constructor \(required\)/,
+	const adding = host.add([Importer.nodeAddress(), Source.nodeAddress()])
+	await expect(adding).rejects.toThrow(
+		`${formatPluginNodeReference(Importer.nodeAddress())} -> ${formatPluginNodeReference(Source.nodeAddress())}`,
 	)
+	await expect(adding).rejects.toThrow(/Part index constructor \(required\)/)
 	expect(host.isRunning(Importer.nodeAddress())).toBe(false)
 })

@@ -2,13 +2,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { runtimeErrorMessage, useRuntimeManagementClient } from '../../runtime'
 import { managementQueryKeys, refetchManagementQuery } from '../managementQuery'
-import { buildPluginOverview, type PluginOverview } from './pluginOverviewModel'
-
-export { type PluginOverview, type PluginStatusEntry } from './pluginOverviewModel'
+import type { PluginCatalogSnapshot } from '@pluxel/services/management/client'
 
 export type PluginOverviewSnapshot = Readonly<{
 	hasSnapshot: boolean
-	overview: PluginOverview | null
+	overview: PluginCatalogSnapshot | null
 	isLoading: boolean
 	isStale: boolean
 	error?: string
@@ -20,7 +18,7 @@ export function usePluginOverview(): PluginOverviewSnapshot {
 	const queryClient = useQueryClient()
 	const query = useQuery({
 		queryKey: managementQueryKeys.pluginOverview(),
-		queryFn: async () => buildPluginOverview(await client.catalog.snapshot()),
+		queryFn: () => client.catalog.snapshot(),
 	})
 
 	return {

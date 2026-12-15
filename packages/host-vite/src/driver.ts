@@ -1,18 +1,18 @@
 export class HostViteClosedError extends Error {
+	override readonly name = 'HostViteClosedError'
 	readonly code = 'host_development_closed' as const
 	constructor() {
 		super('Host development session is closed')
-		this.name = 'HostViteClosedError'
 	}
 }
 
 export class HostVitePendingError extends Error {
+	override readonly name = 'HostVitePendingError'
 	readonly code = 'hmr_pending' as const
 	constructor() {
 		super(
-			'Source changes are pending. Use pluxel dev hmr apply and inspect the update result before running a script.',
+			'Source changes are pending. Use pluxel agent control-hmr apply and inspect the update result before running a script.',
 		)
-		this.name = 'HostVitePendingError'
 	}
 }
 
@@ -41,7 +41,15 @@ const BATCH_WINDOW_MS = 25
 export function createHostViteDriver(options: {
 	apply(batch: HostViteBatch): Promise<void>
 	onError(error: unknown): void
-}) {
+}): Readonly<{
+	enqueue<T>(operation: () => Promise<T>): Promise<T>
+	status(): HostViteUpdateStatus
+	changed(change: HostViteChange): void
+	settled(): Promise<void>
+	assertApplied(): void
+	control(action: 'pause' | 'apply' | 'resume', signal: AbortSignal): Promise<void>
+	close(): Promise<void>
+}> {
 	let tail: Promise<void> = Promise.resolve()
 	let closed = false
 	let mode: 'auto' | 'paused' = 'auto'

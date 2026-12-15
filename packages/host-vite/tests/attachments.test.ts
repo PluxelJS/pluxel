@@ -4,7 +4,15 @@ import {
 	attachHostVitePlugins,
 	type HostViteAttachment,
 	type HostViteCandidate,
+	type HostViteSemantics,
 } from '../src/attachments'
+
+const semantics: HostViteSemantics = {
+	builtDefinitionModules: () => new Map(),
+	workbenchCompilations: async () => [],
+	workbenchContentCompilations: async () => [],
+	invalidateWorkbench() {},
+}
 
 async function attach(attachments: HostViteAttachment[], cleanups: Array<() => unknown> = []) {
 	return attachHostVitePlugins(
@@ -19,7 +27,7 @@ async function attach(attachments: HostViteAttachment[], cleanups: Array<() => u
 				})),
 			},
 		} as never,
-		{} as never,
+		semantics,
 		{ plugins: [], modules: [], definitions: [] },
 		'development',
 		{ root: process.cwd(), mode: 'test', env: {}, bindings: {} },
@@ -209,7 +217,7 @@ it.each([undefined, null, 0, 1, 'true', {}])(
 it('rejects asynchronous tracks and preserves its rejection through Host cleanup', async () => {
 	const failure = new Error('ASYNCHRONOUS_TRACKS_FAILED')
 	const release = Promise.withResolvers<void>()
-	const host = await createHost({ plugins: [], policy: { document: false } })
+	const host = await createHost({ plugins: [], document: false })
 	try {
 		const controller = await attachHostVitePlugins(
 			host,
@@ -232,7 +240,7 @@ it('rejects asynchronous tracks and preserves its rejection through Host cleanup
 					],
 				},
 			} as never,
-			{} as never,
+			semantics,
 			{ plugins: [], modules: [], definitions: [] },
 			'development',
 			{ root: process.cwd(), mode: 'test', env: {}, bindings: {} },
@@ -371,3 +379,51 @@ it.each(['commit', 'rollback'] as const)(
 		expect(calls).toHaveLength(2)
 	},
 )
+
+it('runs afterStart once bound to its creating owner and rejects malformed or async afterStart', async () => {
+	const cleanups: Array<() => unknown> = []
+	const calls: string[] = []
+	const attachment = {
+		owner: 'original',
+		afterStart() {
+			calls.push(`${this.owner}:afterStart`)
+		},
+	}
+	const controller = await attach([attachment], cleanups)
+	attachment.afterStart = () => {
+		calls.push('changed:afterStart')
+	}
+	controller.afterStart()
+	controller.afterStart()
+	expect(calls).toEqual(['original:afterStart'])
+
+	await expect(attach([{ afterStart: 'invalid' } as never], cleanups)).rejects.toThrow(
+		'test:0: attachment afterStart must be a function',
+	)
+
+	const asyncFailure = new Error('ASYNC_AFTER_START_FAILED')
+	const asyncCleanups: Array<() => unknown> = []
+	const asyncController = await attach(
+		[
+			{
+				afterStart() {
+					return Promise.reject(asyncFailure) as never
+				},
+			},
+		],
+		asyncCleanups,
+	)
+	expect(() => asyncController.afterStart()).toThrow(
+		expect.objectContaining({
+			errors: [
+				expect.objectContaining({
+					message: expect.stringContaining(
+						'attachment afterStart must return undefined synchronously',
+					),
+				}),
+			],
+		}),
+	)
+	const results = await Promise.allSettled(asyncCleanups.map((cleanup) => cleanup()))
+	expect(results).toEqual([{ status: 'rejected', reason: asyncFailure }])
+})

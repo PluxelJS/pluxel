@@ -14,7 +14,7 @@
 | 服务端 read model        | `managementQuery.tsx` 与领域 hooks                                                       | 使用公开 Management client；缓存只持有 immutable DTO，不能持有 RPC resource      |
 | 通知与更新               | `notifications/`、`workbench/shell/`                                                     | 用户能区分 pending、失败和已应用；不能用成功 UI 掩盖失败回执                     |
 
-日志的流资源、行/列表/详情展示与预览/完整页组合入口见 [Frontend 日志分层](../../../../../engineering/FRONTEND.md#日志读取与展示)，不要把订阅协议或页面布局合并为带多种 variant 的通用组件。
+日志的流资源、行/列表/详情展示与底部抽屉和完整页组合入口见 [Frontend 日志分层](../../../../../engineering/FRONTEND.md#日志读取与展示)，不要把订阅协议或页面布局合并为带多种 variant 的通用组件。
 
 表中的 workbench 文件路径相对 `workbench/`。Content/MF activation 与 opened ownership 位于 Shell 的 `../workbench/runtime.tsx`，公开 renderer 资源实现位于包级 `src/workbench/`，不得在页面重建 owner/cache。
 

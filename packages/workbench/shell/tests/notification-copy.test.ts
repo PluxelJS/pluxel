@@ -1,10 +1,19 @@
-import { describe, expect, it, vi } from 'vitest'
+import { notifications } from '@mantine/notifications'
 import { createElement, type ReactElement, type ReactNode } from 'react'
-const mocks = vi.hoisted(() => ({ show: vi.fn<(...args: unknown[]) => string>(() => 'toast-1') }))
-vi.mock('@mantine/notifications', () => ({ notifications: { show: mocks.show } }))
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { notifyAndRecord, setNotificationCenterPush } from '../src/app/notifications/notifyBridge'
 
 describe('diagnostic notifications', () => {
+	let show: ReturnType<typeof vi.spyOn>
+
+	beforeEach(() => {
+		show = vi.spyOn(notifications, 'show').mockReturnValue('toast-1')
+	})
+
+	afterEach(() => {
+		vi.restoreAllMocks()
+	})
+
 	it('keeps failures open and copies the title, message and full diagnostic report', () => {
 		const history = vi.fn()
 		const cleanup = setNotificationCenterPush(history)
@@ -15,7 +24,7 @@ describe('diagnostic notifications', () => {
 				color: 'red',
 				diagnosticText: 'stack: database.ts:42',
 			})
-			const payload = mocks.show.mock.calls.at(-1)![0] as unknown as {
+			const payload = show.mock.calls.at(-1)![0] as unknown as {
 				autoClose: boolean
 				message: ReactElement<{ copyText: string }>
 			}
@@ -43,10 +52,34 @@ describe('diagnostic notifications', () => {
 
 		notifyAndRecord({ title: '已批量关闭自动启动', message, color: 'green', diagnosticText })
 
-		const payload = mocks.show.mock.calls.at(-1)![0] as {
+		const payload = show.mock.calls.at(-1)![0] as {
 			message: ReactElement<{ message: ReactNode; copyText: string }>
 		}
 		expect(payload.message.props.copyText).toBe(`已批量关闭自动启动\n\n${diagnosticText}`)
 		expect(payload.message.props.message).toBe(message)
+	})
+
+	it('forwards serializable navigation action to notification history without leaking it to toast props', () => {
+		const history = vi.fn()
+		const cleanup = setNotificationCenterPush(history)
+		try {
+			notifyAndRecord({
+				title: 'Plugin 已重启',
+				message: 'Accounts East',
+				color: 'teal',
+				action: { label: '查看插件', href: '/plugins/demo' },
+			})
+			const toastPayload = show.mock.calls.at(-1)![0] as Record<string, unknown>
+			expect(toastPayload).not.toHaveProperty('action')
+			expect(history).toHaveBeenCalledWith(
+				expect.objectContaining({
+					title: 'Plugin 已重启',
+					message: 'Accounts East',
+					action: { label: '查看插件', href: '/plugins/demo' },
+				}),
+			)
+		} finally {
+			cleanup()
+		}
 	})
 })

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BasePlugin, Plugin, parsePluginNodeAddress } from '@pluxel/core'
 import { getContextLoggerRootId } from '@pluxel/core/host'
-import { createHost } from '@pluxel/host'
+import { plugin, createHost } from '@pluxel/host'
 import { Passthrough } from '@pluxel/core/fs'
 import { expect, it } from 'vitest'
 import type { Config, LogRecord } from '@logtape/logtape'
@@ -110,14 +110,14 @@ it('binds the Core identity and retries durable fork policy cleanup through the 
 	let failWrite = false
 	const writes: PluginLogPolicySnapshot[] = []
 	const host = await createHost({
-		plugins: [{ plugin: LoggedOwner }],
+		plugins: [plugin(LoggedOwner)],
 		coreConfig: {
 			logtape: {
 				input: plan,
 				options: {
 					policyLoadFailure: 'fail',
 					policyStore(root) {
-						const documents = requireFs(root).documents('services/logging')
+						const documents = requireFs(root).open('services/logging')
 						return createPluginLogPolicyStore({
 							getText: (key) => documents.getText(key),
 							async put(key, value) {
@@ -149,6 +149,13 @@ it('binds the Core identity and retries durable fork policy cleanup through the 
 				.tailWindow(10)
 				.some((line) => line.msg.includes('owner started')),
 		).toBe(true)
+		host.ctx.logger.error('Plugin lifecycle operation failed', { plugin: fork })
+		manager.flushStores()
+		const store = manager.stores.getOrCreate('default')
+		const matched = store.range({ epoch: store.meta().epoch, limit: 20, filter: { plugin: fork } })
+		expect(
+			matched.ok && matched.lines.some((line) => line.msg === 'Plugin lifecycle operation failed'),
+		).toBe(true)
 		manager.policy.setPluginLevel(fork, 'debug')
 		await manager.policy.flush()
 		failWrite = true
@@ -164,7 +171,7 @@ it('binds the Core identity and retries durable fork policy cleanup through the 
 	expect(manager.state).toBe('disposed')
 })
 
-it('restores TinyBase policy documents, flushes before FS final closure and keeps profiles separate', async () => {
+it('restores logging policy documents, flushes before FS final closure and keeps profiles separate', async () => {
 	const directory = await nativeFs.promises.mkdtemp(join(tmpdir(), 'pluxel-logging-fs-'))
 	let factoryCalls = 0
 	const logger = (profile: string): LogTapeConfig => ({

@@ -1,14 +1,15 @@
-import packConfig from './tsdown.config'
 import { defineConfig } from 'vite-plus'
-import { buildTask, checkCache } from '../../scripts/vite-tasks'
+import { pluxelMemberTasks } from '@pluxel/rolldown/config'
 
 export default defineConfig({
-	pack: packConfig,
+	pack: {
+		entry: { index: 'src/index.ts' },
+		dts: false,
+		format: ['esm'],
+		sourcemap: false,
+		clean: true,
+	},
 	run: {
-		tasks: {
-			compile: buildTask('vp pack'),
-			'check-tests': { command: 'vp test run', dependsOn: ['compile'], cache: checkCache },
-			'check-types': { command: 'tsc --noEmit --pretty false', cache: checkCache },
-		},
+		tasks: pluxelMemberTasks(),
 	},
 })

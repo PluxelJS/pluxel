@@ -3,7 +3,7 @@ title: 关系型数据库与数据管理
 description: 使用 Drizzle ORM 定义插件专属数据表，支持托管数据库隔离与迁移演进。
 ---
 
-插件按 Drizzle 方言选择服务。PostgreSQL 插件使用 `Pg` 和 `pgTable()`，SQLite 插件使用 `Sqlite` 和 `sqliteTable()`。两种方言各自导出 `defineDatabase()`。应用在 Host 的 `services` 中选择驱动，每个插件和 fork 各自持有数据。[Host 装配示例](../host/configuration.md#数据库服务后端选择)
+插件按 Drizzle 方言选择服务。PostgreSQL 插件使用 `Pg` 和 `pgTable()`，SQLite 插件使用 `Sqlite` 和 `sqliteTable()`。从相应入口调用 `definePgDatabase()` 或 `defineSqliteDatabase()`。应用在 Host 的 `services` 中选择驱动，每个插件和 fork 各自持有数据。[Host 装配示例](../host/configuration.md#数据库服务后端选择)
 
 ## 两种数据管理模式
 
@@ -14,7 +14,7 @@ description: 使用 Drizzle ORM 定义插件专属数据表，支持托管数据
 
 ## 托管插件数据库（Managed Database）
 
-用 `defineDatabase()` 导出本插件的 Drizzle 表和关联。Drizzle Kit 可以直接加载这份声明。`Pg.use()` 和 `Sqlite.use()` 都要求插件制品包含对应方言的迁移历史。同一代插件并发打开相同定义时，调用共享一次初始化；初始化失败后可重试。需要在插件上保存句柄时，从所选方言入口导入 `PluginDatabaseHandle<typeof NotesDatabase>`。
+用 `definePgDatabase({ schema })` 或 `defineSqliteDatabase({ schema })` 声明本插件的 Drizzle 表和关联。Drizzle Kit 可以直接加载这份声明。`Pg.use()` 和 `Sqlite.use()` 都要求插件制品包含对应方言的迁移历史。同一代插件并发打开相同定义时，调用共享一次初始化；初始化失败后可重试。需要在插件上保存句柄时，使用 `Pg.Handle<typeof NotesDatabase>` 或 `Sqlite.Handle<typeof NotesDatabase>`。
 
 ### 1. 定义数据表与 Schema
 
@@ -23,7 +23,7 @@ description: 使用 Drizzle ORM 定义插件专属数据表，支持托管数据
 ```ts twoslash
 // @filename: database.ts
 import { index, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
-import { defineDatabase } from '@pluxel/services/pg'
+import { definePgDatabase } from '@pluxel/services/pg'
 
 export const notes = pgTable(
 	'notes',
@@ -35,18 +35,18 @@ export const notes = pgTable(
 	(table) => [index('notes_created_at_idx').on(table.createdAt)],
 )
 
-export const NotesDatabase = defineDatabase({
+export const NotesDatabase = definePgDatabase({
 	schema: { notes },
 })
 
 // @filename: NotesPlugin.ts
-import { Pg, type PluginDatabaseHandle } from '@pluxel/services/pg'
+import { Pg } from '@pluxel/services/pg'
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { notes, NotesDatabase } from './database.ts'
 
 @Plugin({ displayName: 'Notes' })
 export class NotesPlugin extends BasePlugin {
-	private database!: PluginDatabaseHandle<typeof NotesDatabase>
+	private database!: Pg.Handle<typeof NotesDatabase>
 
 	protected override async init() {
 		this.database = await this.ctx.service(Pg).use(NotesDatabase)
@@ -67,26 +67,26 @@ export class NotesPlugin extends BasePlugin {
 
 ### 2. 读写与事务规范
 
-- `database.read()` 在只读事务中运行回调。`db.select().from(notes)` 和 `db.query.notes.findMany()` 都使用当前插件的数据库。需要 `with` 关联查询时，把表和对应的 Drizzle `relations()` 一起放入 `defineDatabase({ schema })`。
+- `database.read()` 在只读事务中运行回调。`db.select().from(notes)` 和 `db.query.notes.findMany()` 都使用当前插件的数据库。需要 `with` 关联查询时，把表和对应的 Drizzle `relations()` 一起放入 `definePgDatabase({ schema })`。
 - `database.transaction()` 在回调成功时提交，抛错或 reject 时回滚。回调中的 `tx.query` 也绑定同一份 schema。
 - 插件停止或被热替换时，Host 等待已接纳的操作结算。旧句柄会拒绝新调用。
 
-需要 PostgreSQL 扩展时可声明 `defineDatabase({ schema, requirements: { extensions: ['citext'] } })`。Host 为各插件和 fork 复用数据库里已安装的扩展，缺失时使用 Host 连接安装，权限问题会在首次 `use()` 时报告。
+需要 PostgreSQL 扩展时可声明 `definePgDatabase({ schema, requirements: { extensions: ['citext'] } })`。Host 为各插件和 fork 复用数据库里已安装的扩展，缺失时使用 Host 连接安装，权限问题会在首次 `use()` 时报告。
 
 ### SQLite
 
-SQLite 的表和关联可以在本地 SQLite 与 D1 之间共用。把表导出给 Drizzle Kit，同时放入 `defineDatabase({ schema })`，这样 Drizzle 的 `db.query` 才能推导表和关联。
+SQLite 的表和关联可以在本地 SQLite 与 D1 之间共用。把表导出给 Drizzle Kit，同时放入 `defineSqliteDatabase({ schema })`，这样 Drizzle 的 `db.query` 才能推导表和关联。
 
 ```ts
 // database.ts
-import { defineDatabase } from '@pluxel/services/sqlite'
+import { defineSqliteDatabase } from '@pluxel/services/sqlite'
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 export const notes = sqliteTable('notes', {
 	id: integer().primaryKey(),
 	title: text().notNull(),
 })
-export const NotesDatabase = defineDatabase({ schema: { notes } })
+export const NotesDatabase = defineSqliteDatabase({ schema: { notes } })
 ```
 
 Host 从 `@pluxel/services/sqlite` 导入 `sqlite` 选择驱动，插件从同一入口导入 `Sqlite`。下面的插件函数在本地 SQLite 和 D1 上都使用原生 `db.batch()`。批次中任一写入失败时，两条写入会一起回滚。

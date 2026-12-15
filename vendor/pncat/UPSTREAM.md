@@ -7,7 +7,7 @@ Revision: `97609c549a2c00f961c24a6e2e86e717f1710341` (0.13.4), MIT; see LICENSE.
 This private workspace retains upstream `src/` and `test/`. Its package identity is `@pluxel-internal/pncat`, preventing source overlays from replacing consumers of the independent npm `pncat` package. The native executable and config import contract remain `pncat`. Local changes:
 
 - Source exports and relative internal imports support CLI bundling without a separate pncat build. The development `bin/pncat.mjs` uses tsx to run upstream's CLI; published Pluxel bundles `@pluxel-internal/pncat/sync` and does not need this executable or loader.
-- `src/sync.ts` provides noninteractive `planCatalogSync` / `applyCatalogSync`, reusing upstream WorkspaceManager, catalog handlers and YAML writer. Pluxel supplies version policy; pncat owns dependency parsing and writing.
+- `src/sync.ts` provides noninteractive `planCatalogSync` / `applyCatalogSync`, using the native pnpm membership rules, dependency parser and YAML writer. Planning retains the member list and original file contents used for analysis. Apply independently verifies them before writing. Pluxel supplies version policy; pncat owns dependency parsing and writing.
 - Bundled callers may supply `configModule` to resolve `pncat` config helper imports from the shipped implementation instead of a consumer installation.
 - Sync loads only the target root's config and follows declared pnpm members, including explicit vendor members. Workspace globbing never follows symbolic links. Unlisted nested projects are not members.
 - Development CLI delegates all arguments to the same native parser as the embedded CLI. Pluxel dependency-policy synchronization belongs to `pluxel workspace sync` and the shared plan/apply API.

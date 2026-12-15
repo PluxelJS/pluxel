@@ -1,6 +1,10 @@
 {
 	"extends": "./packages/rolldown/tsconfig.json",
 	"compilerOptions": {
+		"noEmit": false,
+		"declaration": true,
+		"emitDeclarationOnly": true,
+		"isolatedDeclarations": true,
 		"paths": {
 			"@pluxel/workbench/internal/transport": [
 				"./packages/workbench/src/workbench/shared-transport.ts"

@@ -4,8 +4,8 @@ import {
 	createConfigSchemaSourceResolver,
 	extractConfigDeclarationFacts,
 	type ConfigSchemaModule,
-} from '../rolldown/plugins/configSourcePlugin.ts'
-import { parseStandaloneWithLang } from '../rolldown/plugins/pluginUtils.ts'
+} from '../compiler/config-schema.ts'
+import { parseStandaloneWithLang } from '../compiler/ast.ts'
 
 type SourceFile = { readonly id: string; readonly code: string }
 type SourceRange = { readonly moduleId: string; readonly start: number; readonly end: number }

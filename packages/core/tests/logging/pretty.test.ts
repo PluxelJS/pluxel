@@ -1,5 +1,5 @@
 import type { LogRecord } from '@logtape/logtape'
-import { debugLogCategory, pluginLogCategory } from '@pluxel/core/logger'
+import { debugLogCategory, pluginLogCategory } from '@pluxel/core/logging/internal'
 import { describe, expect, it } from 'vitest'
 import { createRuntimePrettyConsoleSink } from '@pluxel/core/logging/pretty'
 import { createHost } from '@pluxel/host'

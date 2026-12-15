@@ -6,7 +6,7 @@ import { serve } from 'srvx/node'
 import type { ServerOptions } from 'srvx'
 import { dispatchElysiaRequest } from './dispatch'
 import type { PluginHost } from '@pluxel/host'
-import { enterOwnerInvocation, type OwnerInvocationLease } from '@pluxel/core/host'
+import { enterOwnerInvocation, type OwnerInvocationLease } from '@pluxel/core/invocation'
 import { ElysiaRuntime } from './runtime'
 import { NodeElysiaApplicationCarrier } from './node'
 
@@ -27,7 +27,12 @@ export type ListenElysiaOptions = Readonly<
 >
 
 /** Start srvx under the Host's effects. Host close(), listener close() and process signals share shutdown. */
-export async function listenElysia(host: PluginHost, options: ListenElysiaOptions = {}) {
+export async function listenElysia(
+	host: PluginHost,
+	options: ListenElysiaOptions = {},
+): Promise<
+	Readonly<{ address: Readonly<{ host: string; port: number }>; close: () => Promise<void> }>
+> {
 	if (!options || typeof options !== 'object' || Array.isArray(options))
 		throw new TypeError('[host] listener options must be an object')
 	for (const key of ['fetch', 'manual', 'gracefulShutdown'])

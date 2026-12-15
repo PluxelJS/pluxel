@@ -34,7 +34,7 @@ describe('NodeModuleService', () => {
 		expect(failure.lifecycleReport.issues).toContainEqual(
 			expect.objectContaining({
 				plugin: parsePluginNodeAddress(NodeModuleFailure.nodeAddress()),
-				kind: 'start-failed',
+				kind: 'start_failed',
 				message: expect.stringContaining('node build failed'),
 			}),
 		)
@@ -103,7 +103,7 @@ describe('NodeModuleService', () => {
 		await host.start(NodeModuleConsumer.nodeAddress())
 		expect(host.isRunning(NodeModuleConsumer.nodeAddress())).toBe(true)
 		await publish(new URL('file:///cache/task-b.mjs'))
-		await publish(new URL('file:///cache/bad.mjs'))
+		await expect(publish(new URL('file:///cache/bad.mjs'))).rejects.toThrow('bad setup')
 		expect(events).toEqual([
 			'setup:/cache/task-a.mjs',
 			'setup:/cache/task-b.mjs',
@@ -181,7 +181,7 @@ describe('NodeModuleService', () => {
 					lifecycleReport: expect.objectContaining({
 						issues: expect.arrayContaining([
 							expect.objectContaining({
-								kind: 'drain-failed',
+								kind: 'drain_failed',
 								message: expect.stringContaining('source disposal failed'),
 							}),
 						]),

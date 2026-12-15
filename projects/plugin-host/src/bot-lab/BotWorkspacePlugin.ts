@@ -1,6 +1,10 @@
-import type { Workbench } from '@pluxel/workbench'
+import {
+	type Workbench,
+	assertWorkbenchPortableValue,
+	createWorkbenchWatch,
+} from '@pluxel/workbench'
 import { BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'
-import { assertWorkbenchDto, createWorkbenchWatch } from '@pluxel/workbench/server'
+
 import { RpcTarget } from 'capnweb'
 import { BotWorkspaceWorkbench } from './BotWorkspace.workbench'
 import type {
@@ -227,7 +231,7 @@ class WorkspaceTarget extends RpcTarget implements BotWorkspaceApi {
 	}
 	snapshotDto(): BotWorkspaceSnapshot {
 		const snapshot = this.workspace.snapshot()
-		assertWorkbenchDto(snapshot)
+		assertWorkbenchPortableValue(snapshot)
 		return snapshot
 	}
 	watch(observer: BotObserver): RpcTarget {
@@ -249,7 +253,7 @@ class DetailTarget extends RpcTarget implements BotDetailApi {
 	}
 	snapshotDto(): BotDetail {
 		const detail = this.workspace.detail(this.identity)
-		assertWorkbenchDto(detail)
+		assertWorkbenchPortableValue(detail)
 		return detail
 	}
 	watch(observer: BotObserver): RpcTarget {
@@ -261,12 +265,12 @@ class DetailTarget extends RpcTarget implements BotDetailApi {
 	}
 	saveDto(input: { instructions: string; expectedRevision: number }): BotMutationResult {
 		const result = this.workspace.update(this.identity, input, 'save')
-		assertWorkbenchDto(result)
+		assertWorkbenchPortableValue(result)
 		return result
 	}
 	setRunningDto(input: { running: boolean; expectedRevision: number }): BotMutationResult {
 		const result = this.workspace.update(this.identity, input, 'running')
-		assertWorkbenchDto(result)
+		assertWorkbenchPortableValue(result)
 		return result
 	}
 }

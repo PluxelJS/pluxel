@@ -1,5 +1,4 @@
-import { type HostOperationOptions } from '@pluxel/host/internal'
-import { type HostDocumentStorage } from '@pluxel/host'
+import type { HostDocumentStorage, HostOperationOptions } from '@pluxel/host'
 import { requireHostDocuments } from '@pluxel/core/internal'
 import {
 	formatPluginDefinitionReference,
@@ -7,24 +6,14 @@ import {
 	parsePluginNodeAddress,
 	pluginNodeIndexKey,
 	type Context,
-	type PluginNodeAddress,
 } from '@pluxel/core'
 import {
 	automaticCatalogGroups,
 	catalogFamilies,
 	type CatalogFamily,
-	type CatalogGroup,
 	type PluginCatalogLayoutEntry,
 } from './catalog-groups'
-import { type PluginCatalogSectionBasis } from '../../web/protocol'
-
-export type { PluginCatalogLayoutEntry, PluginCatalogSectionBasis }
-export type PluginCatalogSectionLayout = Readonly<CatalogGroup>
-export type PluginCatalogSectionInput = Readonly<{
-	sectionId: string
-	name: string
-	nodes: readonly PluginNodeAddress[]
-}>
+import type { PluginCatalogLayoutInput, PluginCatalogSection } from '../../web/protocol'
 
 type GroupDocument = {
 	version: 1
@@ -36,18 +25,17 @@ const emptyDocument = (): GroupDocument => ({ version: 1, groups: [], ungrouped:
 const manualId = (id: string) => `manual:${encodeURIComponent(id)}`
 
 export class PluginCatalogLayoutError extends Error {
-	readonly code = 'INVALID_PLUGIN_CATALOG_LAYOUT'
-	constructor(message: string) {
-		super(message)
-		this.name = 'PluginCatalogLayoutError'
-	}
+	override readonly name = 'PluginCatalogLayoutError'
+	readonly code = 'invalid_plugin_catalog_layout'
 }
 
 /** Preserve Management's failed-commit receipt while filesystem errors retain their cause. */
 export class PluginCatalogLayoutPersistenceError extends Error {
+	override readonly name = 'PluginCatalogLayoutPersistenceError'
+	readonly code = 'persistence_failed'
+
 	constructor(cause: unknown) {
 		super('Failed to persist Plugin groups', { cause })
-		this.name = 'PluginCatalogLayoutPersistenceError'
 	}
 }
 
@@ -65,7 +53,7 @@ export class PluginCatalogLayoutService {
 	listSections(
 		input: readonly PluginCatalogLayoutEntry[],
 		options?: HostOperationOptions,
-	): Promise<readonly PluginCatalogSectionLayout[]> {
+	): Promise<readonly PluginCatalogSection[]> {
 		return this.serial(async () => {
 			options?.signal?.throwIfAborted()
 			await this.refresh()
@@ -74,10 +62,10 @@ export class PluginCatalogLayoutService {
 	}
 
 	updateSections(
-		sections: readonly PluginCatalogSectionInput[] | null,
+		sections: PluginCatalogLayoutInput['sections'],
 		input: readonly PluginCatalogLayoutEntry[],
 		options?: HostOperationOptions,
-	): Promise<readonly PluginCatalogSectionLayout[]> {
+	): Promise<readonly PluginCatalogSection[]> {
 		return this.serial(async () => {
 			options?.signal?.throwIfAborted()
 			const families = catalogFamilies(input)
@@ -174,10 +162,10 @@ export class PluginCatalogLayoutService {
 function resolveGroups(
 	document: GroupDocument,
 	families: Map<string, CatalogFamily>,
-): CatalogGroup[] {
+): readonly PluginCatalogSection[] {
 	const remaining = new Map(families)
 	for (const ref of document.ungrouped) remaining.delete(ref)
-	const groups: CatalogGroup[] = document.groups.map((group) => ({
+	const groups: PluginCatalogSection[] = document.groups.map((group) => ({
 		sectionId: manualId(group.id),
 		name: group.name,
 		basis: { kind: 'manual' },
@@ -186,7 +174,13 @@ function resolveGroups(
 			return families.get(ref)?.nodes ?? []
 		}),
 	}))
-	return [...groups, ...automaticCatalogGroups(remaining)]
+	groups.push(...automaticCatalogGroups(remaining))
+	for (const group of groups) {
+		Object.freeze(group.basis)
+		Object.freeze(group.nodes)
+		Object.freeze(group)
+	}
+	return Object.freeze(groups)
 }
 
 function parseDocument(input: unknown): GroupDocument {

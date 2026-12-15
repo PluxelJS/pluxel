@@ -11,7 +11,7 @@ import type {
 	WorkbenchSessionApi,
 	WorkbenchContentObserver,
 } from '@pluxel/workbench/client'
-import { WorkbenchViewHostHandle } from '@pluxel/workbench/federation'
+import { WorkbenchViewShellHandle } from '@pluxel/workbench/federation'
 import { createWorkbenchBridge } from '@pluxel/workbench/internal/react'
 import { Workbench } from '@worksplit/react'
 import { MantineProvider } from '@mantine/core'
@@ -44,12 +44,9 @@ const mf = vi.hoisted(() => ({
 vi.mock('@module-federation/runtime', () => ({ createInstance: mf.createInstance }))
 vi.mock('../../src/app/workbench/PluginNavigation', () => ({ PluginNavigation: () => null }))
 vi.mock('../../src/app/plugins/detail/usePluginDetail', () => ({
-	usePluginDetail: () => ({
-		detail: { address: node, label: 'Native plugin' },
-		ready: true,
-		listed: true,
+	usePluginDetail: (route: string) => ({
+		status: { route, address: node, label: { text: 'Native plugin' } },
 		hasStatusSnapshot: true,
-		statusEntry: {},
 		dependencyGraph: { detail: null, isLoading: false, isStale: false },
 		refetch: async () => undefined,
 	}),
@@ -448,10 +445,10 @@ it('reports a Bridge destroy error in the native close receipt while still drain
 		)!,
 	)
 	mf.loadRemote.mockResolvedValue({ default: provider })
-	const originalDispose = WorkbenchViewHostHandle.prototype[Symbol.dispose]
+	const originalDispose = WorkbenchViewShellHandle.prototype[Symbol.dispose]
 	const hostDispose = vi
-		.spyOn(WorkbenchViewHostHandle.prototype, Symbol.dispose)
-		.mockImplementation(function (this: WorkbenchViewHostHandle) {
+		.spyOn(WorkbenchViewShellHandle.prototype, Symbol.dispose)
+		.mockImplementation(function (this: WorkbenchViewShellHandle) {
 			order.push('host')
 			originalDispose.call(this)
 		})

@@ -6,23 +6,25 @@ import { attachErrorPartPath, EFFECTS_PART_PATH } from '../../internal/effects-p
 export type Cleanup = () => void | Promise<void>
 /** A resource handle whose async disposal settles only after its owned work has stopped. */
 export type DisposableLike = { dispose: () => void | Promise<void> }
-export type Phase = 'shutdown' | 'runtime' | 'final'
+export type EffectsPhase = 'shutdown' | 'runtime' | 'final'
 
 export type EffectsMeta = {
 	tag?: string
-	phase?: Phase
+	phase?: EffectsPhase
 	critical?: boolean
 }
 
 export class EffectsDisposedError extends Error {
-	name = 'EffectsDisposedError'
+	override readonly name = 'EffectsDisposedError'
+	readonly code = 'effects_disposed'
 	constructor(message = 'Effects service is disposed') {
 		super(message)
 	}
 }
 
 export class EffectsFrozenError extends Error {
-	name = 'EffectsFrozenError'
+	override readonly name = 'EffectsFrozenError'
+	readonly code = 'effects_frozen'
 	constructor(message = 'Effects service is frozen (transaction in progress)') {
 		super(message)
 	}
@@ -49,8 +51,8 @@ const EntryState = {
 } as const
 type EntryState = (typeof EntryState)[keyof typeof EntryState]
 
-const PHASES: readonly Phase[] = ['shutdown', 'runtime', 'final'] as const
-const DEFAULT_PHASE: Phase = 'runtime'
+const PHASES: readonly EffectsPhase[] = ['shutdown', 'runtime', 'final'] as const
+const DEFAULT_PHASE: EffectsPhase = 'runtime'
 // Stack stores a "handle" = token * HANDLE_STRIDE + id, so id reuse is safe.
 const HANDLE_ID_BITS = 20
 const HANDLE_STRIDE = 2 ** HANDLE_ID_BITS
@@ -64,11 +66,11 @@ function isPromiseLike(x: unknown): x is PromiseLike<unknown> {
 	)
 }
 
-function normalizePhase(phase: Phase | undefined): Phase {
+function normalizePhase(phase: EffectsPhase | undefined): EffectsPhase {
 	return phase ?? DEFAULT_PHASE
 }
 
-function phaseIndex(phase: Phase): number {
+function phaseIndex(phase: EffectsPhase): number {
 	// Small fixed set; keep it branchy and fast.
 	if (phase === 'shutdown') return 0
 	if (phase === 'runtime') return 1
@@ -81,7 +83,7 @@ function decodeHandle(handle: number): { id: number; token: number } {
 	return { id, token }
 }
 
-export interface EffectGuardHost {
+interface EffectGuardHost {
 	isActive(id: number, token: number): boolean
 	cancel(id: number, token: number): void
 	runMaybeAsync(id: number, token: number): void | Promise<void>
@@ -121,20 +123,28 @@ export class EffectGuard {
 
 	[Symbol.dispose](): void {
 		const ret = this.dispose()
-		if (isPromiseLike(ret)) {
-			throw new Error('EffectGuard is async; use `await using` or `await guard.dispose()`.')
+		if (ret) {
+			// Sync disposal cannot await the cleanup. Keep the original result on the error.
+			void ret.catch((): undefined => undefined)
+			throw new Error('EffectGuard is async; use `await using` or `await guard.dispose()`.', {
+				cause: ret,
+			})
 		}
 	}
 }
 
-export type AcquireFn<T> = () => T | Promise<T>
-export type ReleaseFn<T> = (value: T) => void | Promise<void>
+export type EffectAcquireFn<T> = () => T | Promise<T>
+export type EffectReleaseFn<T> = (value: T) => void | Promise<void>
 
 export interface Effects {
 	defer(cleanup: Cleanup, meta?: EffectsMeta): EffectGuard
 	/** Own a resource until this effects scope disposes or the returned guard releases it early. */
 	own(disposable: DisposableLike, meta?: EffectsMeta): EffectGuard
-	acquire<T>(acquire: AcquireFn<T>, release: ReleaseFn<T>, meta?: EffectsMeta): Promise<T>
+	acquire<T>(
+		acquire: EffectAcquireFn<T>,
+		release: EffectReleaseFn<T>,
+		meta?: EffectsMeta,
+	): Promise<T>
 	scope(meta?: EffectsMeta): EffectsScope
 	/** Own registrations until callback settlement; nested transactions use tx, siblings reject.
 	 * Await acquired work before returning. Closed tx views reject; tx.dispose() rolls back only its resources.
@@ -158,7 +168,11 @@ class EffectsTxView implements Effects {
 	own(disposable: DisposableLike, meta?: EffectsMeta): EffectGuard {
 		return this.impl.own(disposable, meta, { tx: this.tx })
 	}
-	acquire<T>(acquire: AcquireFn<T>, release: ReleaseFn<T>, meta?: EffectsMeta): Promise<T> {
+	acquire<T>(
+		acquire: EffectAcquireFn<T>,
+		release: EffectReleaseFn<T>,
+		meta?: EffectsMeta,
+	): Promise<T> {
 		return this.impl.acquire(acquire, release, meta, { tx: this.tx })
 	}
 	scope(meta?: EffectsMeta): EffectsScope {
@@ -200,9 +214,7 @@ class EffectsImpl implements Effects, EffectGuardHost {
 	private readonly stateById: EntryState[] = []
 	private readonly aById: unknown[] = []
 	private readonly bById: unknown[] = []
-	private readonly promiseById: (Promise<void> | null)[] = []
-	private readonly resolveById: (((value: void) => void) | null)[] = []
-	private readonly rejectById: (((reason?: unknown) => void) | null)[] = []
+	private readonly completionById: (PromiseWithResolvers<void> | undefined)[] = []
 	private readonly metaById: (EffectsMeta | null)[] = []
 
 	constructor(
@@ -242,7 +254,6 @@ class EffectsImpl implements Effects, EffectGuardHost {
 		this.stateById[id] = EntryState.ACTIVE
 		this.aById[id] = a
 		this.bById[id] = b
-		this.promiseById[id] = null
 		this.metaById[id] = meta ?? null
 
 		const handle = nextToken * HANDLE_STRIDE + id
@@ -267,8 +278,8 @@ class EffectsImpl implements Effects, EffectGuardHost {
 	}
 
 	async acquire<T>(
-		acquire: AcquireFn<T>,
-		release: ReleaseFn<T>,
+		acquire: EffectAcquireFn<T>,
+		release: EffectReleaseFn<T>,
 		meta?: EffectsMeta,
 		opts?: RegisterOpts,
 	): Promise<T> {
@@ -385,20 +396,7 @@ class EffectsImpl implements Effects, EffectGuardHost {
 		if (this.tokenById[id] !== token) return
 		const st = this.stateById[id]
 		if (st === EntryState.DONE) return
-		if (st === EntryState.RUNNING) {
-			const existing = this.promiseById[id]
-			if (existing) return existing
-			let resolve!: (value: void) => void
-			let reject!: (reason?: unknown) => void
-			const p = new Promise<void>((res, rej) => {
-				resolve = res
-				reject = rej
-			})
-			this.promiseById[id] = p
-			this.resolveById[id] = resolve
-			this.rejectById[id] = reject
-			return p
-		}
+		if (st === EntryState.RUNNING) return this.completion(id).promise
 
 		this.stateById[id] = EntryState.RUNNING
 		let ret: unknown
@@ -411,69 +409,37 @@ class EffectsImpl implements Effects, EffectGuardHost {
 			} else {
 				ret = (this.bById[id] as (v: unknown) => unknown)(this.aById[id])
 			}
-		} catch (error) {
-			const reject = this.rejectById[id]
-			if (reject) {
-				this.resolveById[id] = null
-				this.rejectById[id] = null
-				reject(error)
+			if (isPromiseLike(ret)) {
+				const completion = this.completion(id)
+				void (async () => {
+					try {
+						await ret
+						completion.resolve()
+					} catch (error) {
+						completion.reject(error)
+					} finally {
+						this.finish(id)
+					}
+				})()
+				return completion.promise
 			}
+			this.completionById[id]?.resolve()
+		} catch (error) {
+			this.completionById[id]?.reject(error)
 			this.finish(id)
 			throw error
 		}
+		this.finish(id)
+	}
 
-		if (!isPromiseLike(ret)) {
-			const resolve = this.resolveById[id]
-			if (resolve) {
-				this.resolveById[id] = null
-				this.rejectById[id] = null
-				resolve()
-			}
-			this.finish(id)
-			return
-		}
-
-		let p = this.promiseById[id]
-		if (!p) {
-			let resolve!: (value: void) => void
-			let reject!: (reason?: unknown) => void
-			p = new Promise<void>((res, rej) => {
-				resolve = res
-				reject = rej
-			})
-			this.promiseById[id] = p
-			this.resolveById[id] = resolve
-			this.rejectById[id] = reject
-		}
-
-		void (async () => {
-			try {
-				await Promise.resolve(ret)
-				const resolve = this.resolveById[id]
-				if (resolve) {
-					this.resolveById[id] = null
-					this.rejectById[id] = null
-					resolve()
-				}
-			} catch (error) {
-				const reject = this.rejectById[id]
-				if (reject) {
-					this.resolveById[id] = null
-					this.rejectById[id] = null
-					reject(error)
-				}
-			} finally {
-				this.finish(id)
-			}
-		})()
-
-		return p
+	// Only asynchronous or reentrant disposal needs a promise.
+	private completion(id: number) {
+		return (this.completionById[id] ??= Promise.withResolvers<void>())
 	}
 
 	runAsync(id: number, token: number): Promise<void> {
 		try {
-			const ret = this.runMaybeAsync(id, token)
-			return isPromiseLike(ret) ? (ret as Promise<void>) : this.resolved
+			return this.runMaybeAsync(id, token) || this.resolved
 		} catch (e) {
 			return Promise.reject(e)
 		}
@@ -484,9 +450,7 @@ class EffectsImpl implements Effects, EffectGuardHost {
 		this.kindById[id] = EntryKind.CLEANUP
 		this.aById[id] = null
 		this.bById[id] = null
-		this.promiseById[id] = null
-		this.resolveById[id] = null
-		this.rejectById[id] = null
+		this.completionById[id] = undefined
 		this.metaById[id] = null
 		this.freeIds.push(id)
 		const maxHandles = HANDLE_COMPACTION_SLACK + 2 * (this.nextId - this.freeIds.length)
@@ -527,12 +491,8 @@ class EffectsImpl implements Effects, EffectGuardHost {
 			parentRegistration?.cancel()
 			return this.resolved
 		}
-		let complete!: () => void
-		let fail!: (error: unknown) => void
-		this.disposePromise = new Promise<void>((resolve, reject) => {
-			complete = resolve
-			fail = reject
-		})
+		const completion = Promise.withResolvers<void>()
+		this.disposePromise = completion.promise
 		// Cleanup can synchronously ask a second owner to drain this same scope.
 		void (async () => {
 			const errors: unknown[] = []
@@ -572,10 +532,15 @@ class EffectsImpl implements Effects, EffectGuardHost {
 			if (errors.length > 0) throw new AggregateError(errors, 'Effects dispose errors')
 			// A rejected child stays owned so parent shutdown can report that failure as well.
 			parentRegistration?.cancel()
-		})().then(complete, fail)
+		})().then(completion.resolve, completion.reject)
 
 		return this.disposePromise
 	}
+}
+
+export interface EffectsService {
+	/** @internal Create a child scope whose diagnostics and nested registrations retain owner ctx. */
+	[EFFECTS_CHILD_SCOPE](ctx: PluxelContext, meta?: EffectsMeta): EffectsScope
 }
 
 export class EffectsService implements EffectsScope {
@@ -594,16 +559,25 @@ export class EffectsService implements EffectsScope {
 	own(disposable: DisposableLike, meta?: EffectsMeta): EffectGuard {
 		return this.impl.own(disposable, meta)
 	}
-	acquire<T>(acquire: AcquireFn<T>, release: ReleaseFn<T>, meta?: EffectsMeta): Promise<T> {
+	acquire<T>(
+		acquire: EffectAcquireFn<T>,
+		release: EffectReleaseFn<T>,
+		meta?: EffectsMeta,
+	): Promise<T> {
 		return this.impl.acquire(acquire, release, meta)
 	}
 	scope(meta?: EffectsMeta): EffectsScope {
 		return this.impl.scope(meta)
 	}
 
-	/** @internal Create a child scope whose diagnostics and nested registrations retain owner ctx. */
-	[EFFECTS_CHILD_SCOPE](ctx: PluxelContext, meta?: EffectsMeta): EffectsScope {
-		return this.impl.scope(meta, undefined, ctx)
+	static {
+		Object.defineProperty(EffectsService.prototype, EFFECTS_CHILD_SCOPE, {
+			value(this: EffectsService, ctx: PluxelContext, meta?: EffectsMeta): EffectsScope {
+				return this.impl.scope(meta, undefined, ctx)
+			},
+			configurable: true,
+			writable: true,
+		})
 	}
 	transaction<R>(fn: (tx: Effects) => R | Promise<R>): Promise<R> {
 		return this.impl.transaction(fn)

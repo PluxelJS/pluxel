@@ -41,12 +41,14 @@ describe('plugin dependency detail', () => {
 	})
 
 	it('renders compact current-plugin relations and keeps canonical identity out of visible labels', () => {
+		const east = { definition: provider.definition, variant: 'fork', forkId: 'east' } as const
 		const graph = Object.freeze({
 			nodes: Object.freeze([
 				Object.freeze({ status: status(dependent), effective: true }),
 				Object.freeze({ status: status(inactiveDependent, false), effective: false }),
 				Object.freeze({ status: status(owner), effective: true }),
 				Object.freeze({ status: status(provider), effective: true }),
+				Object.freeze({ status: status(east), effective: true }),
 			]),
 			edges: Object.freeze([
 				resolvedEdge(dependent, owner, 'required', true),
@@ -59,6 +61,8 @@ describe('plugin dependency detail', () => {
 					effective: false as const,
 				}),
 				resolvedEdge(owner, absent, 'optional', false),
+				resolvedEdge(owner, east, 'required', true, 'dependency-override'),
+				resolvedEdge(owner, provider, 'optional', true),
 				{
 					...resolvedEdge(owner, provider, 'required', true, 'dependency-override'),
 					requirement: definition('Cache'),
@@ -88,6 +92,7 @@ describe('plugin dependency detail', () => {
 		expect(markup).toContain('1 生效')
 		expect(markup).toContain('1 未生效')
 		expect(markup).toContain('Cache → Provider Plugin')
+		expect(markup).toContain('Provider Plugin / east')
 		expect(markup).toContain('Dependent Plugin')
 		expect(markup).toContain('Inactive Dependent')
 		expect(markup).not.toContain('Qualified Provider Plugin')
@@ -105,9 +110,9 @@ describe('plugin dependency detail', () => {
 		expect(markup).toContain(`href="/plugins/${status(provider).route}"`)
 		expect(markup).toContain(`href="/plugins/${status(dependent).route}"`)
 		expect(markup).not.toContain(`href="/plugins/${status(absent).route}"`)
-		expect(markup.match(/aria-label="在依赖图中定位/g)).toHaveLength(5)
-		expect(markup).toContain(`href="${buildPluginGraphEdgeHref(owner, definition('Cache'))}"`)
-		expect(markup).toContain(`href="${buildPluginGraphEdgeHref(dependent, owner.definition)}"`)
+		expect(markup.match(/aria-label="在依赖图中定位/g)).toHaveLength(graph.edges.length)
+		for (const edge of graph.edges)
+			expect(markup).toContain(`href="${buildPluginGraphEdgeHref(edge)}"`)
 	})
 })
 

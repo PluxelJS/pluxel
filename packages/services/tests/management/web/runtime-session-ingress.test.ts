@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import type {
-	AdminAccessService,
-	AdminAuthenticationSession,
-} from '../../../src/management/services/admin-access/AdminAccessService.ts'
+	ManagementAccessAuthorityService,
+	ManagementAuthenticationSession,
+} from '../../../src/management/services/management-access/ManagementAccessAuthorityService.ts'
 import {
 	RuntimeSessionWebSocket,
 	type ManagementSocket,
@@ -47,7 +47,7 @@ function createUpgradeRequest(
 	})
 }
 
-function createAuthentication(): AdminAuthenticationSession {
+function createAuthentication(): ManagementAuthenticationSession {
 	const controller = new AbortController()
 	return {
 		signal: controller.signal,
@@ -63,16 +63,16 @@ function createAuthentication(): AdminAuthenticationSession {
 	}
 }
 
-function createIngress(authentication: Promise<AdminAuthenticationSession>) {
+function createIngress(authentication: Promise<ManagementAuthenticationSession>) {
 	const onRelease = vi.fn()
 	const ingress = new RuntimeSessionIngress({
 		createManagement: () => {
 			throw new Error('unauthenticated test')
 		},
 		onError: vi.fn(),
-		adminAccess: {
+		managementAccess: {
 			openSession: vi.fn(() => authentication),
-		} as unknown as AdminAccessService,
+		} as unknown as ManagementAccessAuthorityService,
 		request: new Request('https://runtime.test/__pluxel/runtime/session'),
 		local: false,
 		secure: true,
@@ -93,7 +93,7 @@ function createSocket() {
 
 describe('RuntimeSessionIngress initialization', () => {
 	it('replays messages received before authentication setup completes', async () => {
-		const pending = Promise.withResolvers<AdminAuthenticationSession>()
+		const pending = Promise.withResolvers<ManagementAuthenticationSession>()
 		const authentication = createAuthentication()
 		const { ingress, onRelease } = createIngress(pending.promise)
 		const { socket } = createSocket()
@@ -128,7 +128,7 @@ describe('RuntimeSessionIngress initialization', () => {
 			},
 		},
 	])('closes initialization that exceeds the $name ceiling', async ({ send }) => {
-		const pending = Promise.withResolvers<AdminAuthenticationSession>()
+		const pending = Promise.withResolvers<ManagementAuthenticationSession>()
 		const authentication = createAuthentication()
 		const { ingress, onRelease } = createIngress(pending.promise)
 		const { close, socket } = createSocket()
@@ -147,7 +147,7 @@ describe('RuntimeSessionIngress initialization', () => {
 	})
 
 	it('aborts asynchronous authentication as soon as the physical transport closes', async () => {
-		const pending = Promise.withResolvers<AdminAuthenticationSession>()
+		const pending = Promise.withResolvers<ManagementAuthenticationSession>()
 		const authentication = createAuthentication()
 		const { ingress, onRelease } = createIngress(pending.promise)
 		const { socket } = createSocket()

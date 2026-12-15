@@ -107,12 +107,8 @@ export interface CoreInternalTestHost extends AsyncDisposable {
 	add(Plugins: readonly PluginConstructor[]): CoreInternalTestHost
 	remove(target: AnyTarget, options?: { cascadeDependents?: boolean }): CoreInternalTestHost
 	remove(targets: readonly AnyTarget[]): CoreInternalTestHost
-	restart(target: AnyTarget, options?: { cascadeDependents?: boolean }): CoreInternalTestHost
-	replace(
-		target: AnyTarget,
-		next: PluginConstructor,
-		options?: { cascadeDependents?: boolean },
-	): CoreInternalTestHost
+	restart(target: AnyTarget): CoreInternalTestHost
+	replace(target: AnyTarget, next: PluginConstructor): CoreInternalTestHost
 	fork<T extends PluginConstructor>(Plugin: T, forkId: string): PluginNodeHandle<T>
 	override(
 		consumer: AnyTarget,
@@ -159,18 +155,6 @@ function normalizeConfig(config: CoreHostConfig): CoreHostConfig {
 
 function targetAddress(target: AnyTarget): PluginNodeAddress {
 	return typeof target === 'function' ? target.nodeAddress() : parsePluginNodeAddress(target)
-}
-
-function assertCommitResult(
-	result: Awaited<ReturnType<ReturnType<PluginService['beginUpdate']>['commit']>>,
-	registry: PluginService,
-): CommitSummary {
-	if (result.ok === false) {
-		throw result.err instanceof Error ? result.err : new Error(String(result.err))
-	}
-	const summary = registry.lastCommit
-	if (!summary) throw new Error('Core Plugin update committed without a CommitSummary')
-	return summary
 }
 
 function nodeFor(summary: CommitSummary, target: AnyTarget): PluginNodeSlot | undefined {
@@ -221,27 +205,6 @@ export function findPluginLifecycleIssue(
 		if (typeof expected.message === 'string') return issue.message.includes(expected.message)
 		return true
 	})
-}
-
-export function pluginLifecycleIssuePlugins(
-	summary: CommitSummary,
-	expected: CoreHostLifecycleIssueExpectation = {},
-): PluginNodeSlot[] {
-	const blockedBy = expected.blockedBy ? nodeFor(summary, expected.blockedBy) : undefined
-	return [
-		...new Set(
-			summary.lifecycleReport.issues
-				.filter((issue) => {
-					if (expected.phase && issue.phase !== expected.phase) return false
-					if (expected.kind && issue.kind !== expected.kind) return false
-					if (blockedBy && issue.blockedBy !== blockedBy) return false
-					if (expected.message instanceof RegExp && !expected.message.test(issue.message))
-						return false
-					return typeof expected.message !== 'string' || issue.message.includes(expected.message)
-				})
-				.map((issue) => issue.plugin),
-		),
-	]
 }
 
 export function assertPluginLifecycleIssue(
@@ -302,7 +265,12 @@ export function createCoreInternalTestHost(
 		const current = update ?? registry.beginUpdate({ reason: 'core-test-retry' })
 		update = undefined
 		try {
-			const summary = assertCommitResult(await current.commit(commitOptions), registry)
+			const result = await current.commit(commitOptions)
+			if (result.ok === false)
+				throw result.err instanceof Error
+					? result.err
+					: new Error(String(result.err), { cause: result.err })
+			const summary = result.val
 			if (!allowFailure) assertCommitStarted(summary)
 			return summary
 		} catch (error) {
@@ -334,11 +302,8 @@ export function createCoreInternalTestHost(
 		configService,
 		add,
 		remove,
-		restart: (target, restartOptions) => (
-			currentUpdate().restartNode(targetAddress(target), restartOptions),
-			host
-		),
-		replace: (target, next, replaceOptions) => {
+		restart: (target) => (currentUpdate().restartNode(targetAddress(target)), host),
+		replace: (target, next) => {
 			const address = targetAddress(target).definition
 			const candidate = candidateFor(next)
 			if (!pluginDefinitionAddressEqual(candidate.declaration.address, address)) {
@@ -346,7 +311,7 @@ export function createCoreInternalTestHost(
 					'[pluxel/core/internal/test] replacement must be lowered with the target Plugin definition address',
 				)
 			}
-			currentUpdate().replaceDefinition(address, candidate, replaceOptions)
+			currentUpdate().replaceDefinition(address, candidate)
 			return host
 		},
 		fork: (Plugin, forkId) => {
@@ -468,16 +433,16 @@ export type {
 	CoreTestHostConfig,
 	CorePluginAddOptions,
 	CorePluginTestChange,
-	DependencyOverrideInput,
-	DependencyOverrideTarget,
-	ProviderDefaultInput,
+	PluginTestDependencyOverride,
+	PluginTestDependencyOverrideTarget,
+	PluginTestProviderDefault,
 	PluginInitialConfigOptions,
-	LifecycleFailureCommitSummary,
+	PluginTestFailureCommitSummary,
 	PluginInstanceFor,
 	PluginInstances,
 	PluginLifecycleAssertionOperation,
 	PluginTestCommitSummary,
 	PluginTestLifecycleIssue,
 	PluginTestTarget,
-	RawPluginConfig,
+	PluginTestRawConfig,
 } from './internal-test-host'

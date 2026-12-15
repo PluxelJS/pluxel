@@ -16,7 +16,7 @@ import {
 	type PluginInstanceNodeAddress,
 } from '../plugins/runtime/identity'
 
-export type RawPluginConfig = Readonly<Record<string, unknown>>
+export type PluginTestRawConfig = Readonly<Record<string, unknown>>
 
 /** Original source-class address; the exact value supplies its implementation to the test host. */
 export type PluginTestTarget = PluginInstanceNodeAddress<any>
@@ -46,7 +46,7 @@ export type PluginTestCommitSummary = Readonly<{
 	}>
 }>
 
-export type LifecycleFailureCommitSummary = PluginTestCommitSummary &
+export type PluginTestFailureCommitSummary = PluginTestCommitSummary &
 	Readonly<{
 		lifecycleReport: Readonly<{
 			ok: false
@@ -69,7 +69,8 @@ export type PluginLifecycleAssertionOperation =
  * Programming, graph-validation, persistence, capability, and teardown failures are not wrapped.
  */
 export class PluginLifecycleAssertionError extends Error {
-	readonly code = 'PLUGIN_TEST_LIFECYCLE_ASSERTION_FAILED' as const
+	override readonly name = 'PluginLifecycleAssertionError'
+	readonly code = 'plugin_test_lifecycle_assertion_failed' as const
 	readonly operation: PluginLifecycleAssertionOperation
 	readonly targets: readonly PluginTestTarget[]
 	readonly summary: PluginTestCommitSummary
@@ -84,7 +85,6 @@ export class PluginLifecycleAssertionError extends Error {
 		super(
 			`[pluxel/test] ${operation}(${labels}) did not satisfy the requested Plugin lifecycle postcondition${issues ? `: ${issues}` : ''}`,
 		)
-		this.name = 'PluginLifecycleAssertionError'
 		this.operation = operation
 		this.targets = Object.freeze([...targets])
 		this.summary = summary

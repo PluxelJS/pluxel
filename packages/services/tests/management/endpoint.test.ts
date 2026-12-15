@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { createManagementEndpoint } from '../../src/management/web/session/endpoint'
-import type { AdminAuthenticationSession } from '../../src/management/services/admin-access/AdminAccessService'
+import type { ManagementAuthenticationSession } from '../../src/management/services/management-access/ManagementAccessAuthorityService'
 
 const request = () =>
 	new Request('https://control.test/__pluxel/runtime/session', {
@@ -32,7 +32,7 @@ it('uses carrier facts and leaves unrelated requests unhandled', async () => {
 })
 
 it('closes pending authentication and handoffs without owning the Host', async () => {
-	const pending = Promise.withResolvers<AdminAuthenticationSession>()
+	const pending = Promise.withResolvers<ManagementAuthenticationSession>()
 	let handoffSignal: AbortSignal | undefined
 	const hostClose = vi.fn()
 	const createManagement = vi.fn()
@@ -54,7 +54,9 @@ it('closes pending authentication and handoffs without owning the Host', async (
 	const close = vi.fn()
 	const opening = prepared.connection.open({ readyState: 1, send: vi.fn(), close })
 	await endpoint.fetch(
-		new Request('https://control.test/__pluxel/admin-access/cookie/commit', { method: 'POST' }),
+		new Request('https://control.test/__pluxel/management-access/cookie/commit', {
+			method: 'POST',
+		}),
 		{ secure: true },
 	)
 	endpoint.close()

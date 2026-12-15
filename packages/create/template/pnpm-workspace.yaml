@@ -14,7 +14,6 @@ catalogs:
     exact-mirror: ^1.2.8
     elysia: 2.0.0-rc.5
     typebox: 1.4.4
-    tinybase: 10.1.0
   frontend:
     '@mantine/core': 9.7.4
     '@mantine/hooks': 9.7.4

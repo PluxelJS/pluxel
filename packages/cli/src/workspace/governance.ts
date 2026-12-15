@@ -2,7 +2,7 @@ import { diagnoseDevelopmentWorkspace } from './setup'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'pathe'
 import { intersects, validRange } from 'semver'
-import { sourcePnpmfileBootstrapContents } from '../source/execution'
+import { applicationSourceHook } from '../source/execution'
 
 export const SUPPORTED_PNPM_MAJOR = 11
 const SUPPORTED_PNPM_RANGE = '>=11 <12'
@@ -42,7 +42,7 @@ export function diagnoseWorkspaceGovernance(root: string): WorkspaceGovernanceDi
 		const pnpmfilePath = resolve(root, '.pnpmfile.cjs')
 		if (!existsSync(pnpmfilePath)) {
 			warnings.push('Source overlay is inactive; run `pluxel source install` before using it')
-		} else if (readFileSync(pnpmfilePath, 'utf8') !== sourcePnpmfileBootstrapContents()) {
+		} else if (!applicationSourceHook(root, process.env.PLUXEL_SOURCE_MODE === 'archive')) {
 			errors.push('Source workspace bootstrap is stale or custom; run `pluxel source install`')
 		}
 	}

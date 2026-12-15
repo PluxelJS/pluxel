@@ -7,7 +7,7 @@ import { openProjectControl } from './script-control.fixture.mjs'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
-import { host } from '../dist/index.mjs'
+import { hostVite } from '../dist/index.mjs'
 
 const workspace = fileURLToPath(new URL('../../../', import.meta.url))
 const require = createRequire(new URL('../package.json', import.meta.url))
@@ -43,17 +43,20 @@ try {
 	await writeFile(
 		join(root, 'app.ts'),
 		`import {defineHostApplication} from '@pluxel/host'
-export default defineHostApplication(() => ({plugins:[],sources:[{directory:'./entries',include:['*.entry.mjs']}],prepare(){globalThis[${JSON.stringify(key)}]=(globalThis[${JSON.stringify(key)}]??0)+1}}))`,
+export default defineHostApplication(() => ({plugins:[],sources:[{directory:'./entries',include:['*.entry.ts']}],prepare(){globalThis[${JSON.stringify(key)}]=(globalThis[${JSON.stringify(key)}]??0)+1}}))`,
 	)
 	await mkdir(join(root, 'entries'))
-	const source = join(root, 'entries/broken.entry.mjs')
-	const valid = `import { BasePlugin, Plugin } from '@pluxel/core'; import { __setPluginDefinition } from '@pluxel/core/toolchain'; export class Recovered extends BasePlugin {}; Plugin()(Recovered); __setPluginDefinition(Recovered, {abiVersion:3,kind:'plugin',definition:{entry:{kind:'source-entry',sourceSpace:'fixture',path:'recovered.mjs'},exportName:'Recovered'}});`
-	await writeFile(source, `import './missing.mjs'; ${valid}`)
+	await writeFile(
+		join(root, 'entries/broken.entry.ts'),
+		`import './missing.mjs'
+import { BasePlugin, Plugin } from '@pluxel/core'
+@Plugin() export class Recovered extends BasePlugin {}`,
+	)
 	server = await createServer({
 		root,
 		configFile: false,
 		server: { port: 0, host: '127.0.0.1' },
-		plugins: host({ entry: 'app.ts', scripts: true }),
+		plugins: hostVite({ entry: 'app.ts', scripts: true }),
 		customLogger: {
 			hasWarned: false,
 			info() {},
@@ -70,7 +73,7 @@ export default defineHostApplication(() => ({plugins:[],sources:[{directory:'./e
 	})
 	await server.listen()
 	assert.equal(globalThis[key], undefined)
-	assert.ok(errors.length > 0)
+	assert.match(errors.join('\n'), /missing\.mjs/)
 	const failed = await inspectApplication(root)
 	assert.equal(failed.state, 'unavailable')
 	assert.equal(failed.latestUpdate.outcome, 'failed')

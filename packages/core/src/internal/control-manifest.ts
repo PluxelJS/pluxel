@@ -5,6 +5,8 @@ import {
 	type PluginDefinitionAddress,
 } from '../plugins/runtime/identity'
 
+export const PLUGIN_CONTROL_MANIFEST_FORMAT = 4 as const
+
 export type PluginControlDescriptorData = Readonly<{
 	format: 2
 	definition: PluginDefinitionAddress
@@ -12,7 +14,7 @@ export type PluginControlDescriptorData = Readonly<{
 }>
 
 export type PluginControlManifest = Readonly<{
-	format: 3
+	format: typeof PLUGIN_CONTROL_MANIFEST_FORMAT
 	compiler: string
 	snapshot: string
 	definitions: readonly Readonly<{
@@ -104,7 +106,7 @@ type ControlCatalogSummary = Readonly<{
 	reference: string
 	exportName: string
 	documentation?: string
-	/** Absent when the original material predates member indexes for this kind. */
+	/** Absent when the material provides no index. An empty array means no public members. */
 	members?: readonly string[]
 }>
 
@@ -131,7 +133,7 @@ export function renderControlCatalog(entries: readonly ControlCatalogEntry[]): s
 	return `[\n${lines.join(',\n')}\n]\n`
 }
 
-/** Bind indexed metadata to the manifest. Older materials supply identity/access without member names. */
+/** An explicit catalog must describe every manifest entry exactly once. */
 export function parseControlCatalog(
 	text: string | undefined,
 	manifest: Pick<PluginControlManifest, 'definitions' | 'services'>,
@@ -156,18 +158,14 @@ export function parseControlCatalog(
 	if (text === undefined) return Object.freeze(entries)
 	const rows: unknown = JSON.parse(text)
 	if (!Array.isArray(rows)) throw new TypeError('Invalid control catalog')
-	const legacy = rows.every(
-		(row: unknown) => row && typeof row === 'object' && !Object.hasOwn(row, 'kind'),
-	)
-	if (rows.length !== (legacy ? plugins.length : entries.length))
+	if (rows.length !== entries.length)
 		throw new TypeError('Control catalog does not cover the manifest definitions')
 	const expected = new Map(entries.map((entry) => [`${entry.kind}:${entry.reference}`, entry]))
 	const result = rows.map((value: unknown) => {
 		if (!value || typeof value !== 'object') throw new TypeError('Invalid control catalog entry')
-		const kind = legacy ? 'plugin' : 'kind' in value ? value.kind : undefined
+		const kind = 'kind' in value ? value.kind : undefined
 		if (kind !== 'plugin' && kind !== 'service') throw new TypeError('Invalid control catalog kind')
-		const keys = ['reference', 'exportName', kind === 'plugin' ? 'hasConfig' : 'access']
-		if (!legacy) keys.push('kind')
+		const keys = ['kind', 'reference', 'exportName', kind === 'plugin' ? 'hasConfig' : 'access']
 		for (const key of ['documentation', 'members']) if (Object.hasOwn(value, key)) keys.push(key)
 		const row = record(value, keys, 'Control catalog entry')
 		const { reference, documentation, members } = row
@@ -196,7 +194,7 @@ export function parseControlCatalog(
 			...(Array.isArray(members) && { members: Object.freeze(members as string[]) }),
 		})
 	})
-	return Object.freeze(legacy ? [...result, ...services] : result)
+	return Object.freeze(result)
 }
 
 export type ServiceControlDescriptorData = Readonly<{
@@ -248,7 +246,7 @@ export function renderPluginDescriptors(
 	let serviceFactory = '__pluxel_service_reference'
 	while (names.has(serviceFactory) || serviceFactory === factory) serviceFactory += '$'
 	return (
-		`import { ${[descriptors.length > 0 ? `createPluginControlReference as ${factory}` : undefined, services.length > 0 ? `createServiceControlReference as ${serviceFactory}` : undefined].filter(Boolean).join(', ')} } from '@pluxel/host/internal/control-reference';\n` +
+		`import { ${[descriptors.length > 0 ? `createPluginControlReference as ${factory}` : undefined, services.length > 0 ? `createServiceControlReference as ${serviceFactory}` : undefined].filter(Boolean).join(', ')} } from '@pluxel/core/internal/control-reference';\n` +
 		descriptors
 			.map(({ exportName, descriptor }) => {
 				if (!isControlExportName(exportName)) throw new TypeError('Invalid control export name')
@@ -346,14 +344,17 @@ export const isControlFilePath = (value: unknown): value is string =>
 	value.split('/').every((part) => part !== '' && part !== '.' && part !== '..')
 
 /** Parse untrusted material metadata before any path is opened or JavaScript is admitted. */
-export function parsePluginControlManifest(value: unknown): PluginControlManifest {
+export function parsePluginControlManifest(value: unknown, source?: string): PluginControlManifest {
 	const item = record(
 		value,
 		['format', 'compiler', 'snapshot', 'definitions', 'services', 'files'],
 		'Control manifest',
 	)
+	if (item.format !== PLUGIN_CONTROL_MANIFEST_FORMAT)
+		throw new TypeError(
+			`Unsupported control manifest format ${String(item.format)}${source ? ` in ${source}` : ''}. Expected ${PLUGIN_CONTROL_MANIFEST_FORMAT}. Please rebuild the control material with the current toolchain.`,
+		)
 	if (
-		item.format !== 3 ||
 		typeof item.compiler !== 'string' ||
 		item.compiler.length > 256 ||
 		!isContract(item.snapshot) ||
@@ -461,7 +462,13 @@ export function parsePluginControlManifest(value: unknown): PluginControlManifes
 		)
 	)
 		throw new TypeError('Control material is incomplete or exceeds its budget')
-	const unsigned = { format: 3 as const, compiler: item.compiler, definitions, services, files }
+	const unsigned = {
+		format: PLUGIN_CONTROL_MANIFEST_FORMAT,
+		compiler: item.compiler,
+		definitions,
+		services,
+		files,
+	}
 	return Object.freeze({ ...unsigned, snapshot: item.snapshot as string })
 }
 

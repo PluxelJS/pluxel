@@ -7,7 +7,7 @@ beforeEach(() => fakeBrowser.reset())
 it('only one page can replace the same document revision', async () => {
 	const first = createConfigStorage()
 	const second = createConfigStorage()
-	const file = 'config.json'
+	const file = 'pluxel.yaml'
 	await Promise.all([first.getText(file), second.getText(file)])
 	const writes = await Promise.allSettled([first.put(file, 'first'), second.put(file, 'second')])
 	expect(writes.filter((write) => write.status === 'fulfilled')).toHaveLength(1)

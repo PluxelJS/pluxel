@@ -30,8 +30,8 @@ export function createMemoryStorage(root: RootContext): CoreStorage {
 	}
 	return {
 		documents: {
-			documentRetention: () => 'session',
-			documents(directory, maxBytes = MAX_DOCUMENT_BYTES) {
+			retention: () => 'session',
+			open(directory, maxBytes = MAX_DOCUMENT_BYTES) {
 				assertOpen()
 				assertDocumentKey(directory)
 				if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0)

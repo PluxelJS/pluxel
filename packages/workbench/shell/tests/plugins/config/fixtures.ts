@@ -13,6 +13,7 @@ export function configSnapshot(
 		config: input ?? {},
 		sources: [],
 		shadowedPaths: [],
+		secrets: [],
 		managedRevision: 'config:initial',
 		desiredRevision: 1,
 		appliedRevision: 1,

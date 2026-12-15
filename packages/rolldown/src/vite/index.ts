@@ -1,6 +1,2 @@
-export * from './environment.ts'
-export * from './database-source.ts'
-export * from './paraglide.ts'
-export * from './plugin-source.ts'
-export * from './workbench-ui.ts'
-export * from './source-graph.ts'
+export { pluxelVite, type PluxelViteOptions } from './pluxel.ts'
+export type { PluxelLintGroups } from '../lint/rule-set.ts'

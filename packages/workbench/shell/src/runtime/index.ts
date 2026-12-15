@@ -5,6 +5,7 @@ export {
 } from '@pluxel/services/management/client'
 export {
 	RuntimeManagementClientProvider,
+	useOptionalRuntimeManagementClient,
 	useRuntimeManagementClient,
 } from '@pluxel/services/management/react'
 import {

@@ -11,14 +11,25 @@ async function failureCode(operation: Promise<unknown>) {
 }
 
 @Plugin()
-export class ExtraProvider extends BasePlugin {}
+export class ExtraProvider extends BasePlugin {
+	private readonly fetcher = this.ctx.fetch
+
+	protected override init() {
+		this.ctx.logger.info('Worker provider ready')
+	}
+
+	async read() {
+		const response = await this.fetcher('https://module.test/value')
+		return response.text()
+	}
+}
 
 @Plugin()
 export class RequestProvider extends BasePlugin {
 	private readonly generation = crypto.randomUUID()
 
 	protected override async init() {
-		await this.ctx.tinybase.open()
+		await this.ctx.state.open({ ordinal: 0 })
 	}
 
 	async deploymentProbe() {
@@ -28,8 +39,8 @@ export class RequestProvider extends BasePlugin {
 
 	async storageLimits() {
 		return {
-			file: await failureCode(this.ctx.fs()),
-			durableStore: await failureCode(this.ctx.tinybase.open({ durable: true })),
+			file: await failureCode(this.ctx.fs({ durable: true, writable: true })),
+			durableStore: await failureCode(this.ctx.state.open({ ordinal: 0 }, { durable: true })),
 			vaultWrite: await failureCode(this.ctx.vault.kv().set('probe', 'replacement')),
 		}
 	}
@@ -39,10 +50,10 @@ export class RequestProvider extends BasePlugin {
 			signal,
 		})
 		const value = await response.text()
-		const store = await this.ctx.tinybase.open()
-		const ordinal = Number(store.getValue('ordinal') ?? 0) + 1
-		store.setValue('ordinal', ordinal)
-		await this.ctx.tinybase.flush()
+		const store = await this.ctx.state.open({ ordinal: 0 })
+		const ordinal = store.state.ordinal + 1
+		store.setState(() => ({ ordinal }))
+		await this.ctx.state.flush()
 		return { value, ordinal, generation: this.generation }
 	}
 }

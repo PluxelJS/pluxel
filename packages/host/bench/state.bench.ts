@@ -1,9 +1,14 @@
-import type { PluginDefinitionAddress, PluginNodeAddress } from '@pluxel/core'
+import type {
+	PluginDefinitionAddress,
+	PluginForkNodeAddress,
+	PluginNodeAddress,
+} from '@pluxel/core'
 import type { ConcretePluginDefinitionCandidate } from '@pluxel/core/internal'
 import { test } from 'vitest'
 import { createPluginCatalogSnapshot, reconcilePluginGraph } from '../src/internal'
-import { applyHostStatePatch, hostStatePatch } from '../src/state'
-import type { HostStateSnapshot } from '../src/policy'
+import { applyHostPolicyMutation, validateHostPolicyChange } from '../src/mutation'
+import { freezeTrustedHostGraphPolicy, hostGraphPolicyPatch } from '../src/state'
+import type { HostGraphPolicySnapshot } from '../src/policy'
 
 const definition = (name: string): PluginDefinitionAddress => ({
 	entry: { kind: 'package-root', packageName: `@bench/${name}` },
@@ -35,26 +40,26 @@ const forkProjectionCatalog = createPluginCatalogSnapshot(1, [
 const forkProjectionSizes = [1, 10, 100, 1_000] as const
 const consumerCount = 5_000
 const removalCount = 1_000
-const consumers: PluginNodeAddress[] = Array.from({ length: consumerCount }, (_, index) => ({
+const consumers: PluginForkNodeAddress[] = Array.from({ length: consumerCount }, (_, index) => ({
 	definition: Consumer,
 	variant: 'fork',
 	forkId: `consumer-${index}`,
 }))
-const state: HostStateSnapshot = Object.freeze({
+const state: HostGraphPolicySnapshot = Object.freeze({
 	autoStart: Object.freeze([...consumers]),
 	forks: Object.freeze([]),
 	providerDefaults: Object.freeze([]),
 	dependencyOverrides: Object.freeze(
-		consumers.map((consumerAddress) =>
+		consumers.map((consumer) =>
 			Object.freeze({
-				consumerAddress,
-				requirementAddress: Requirement,
-				providerAddress: provider,
+				consumer,
+				requirement: Requirement,
+				provider: provider,
 			}),
 		),
 	),
 })
-const removal = hostStatePatch(
+const removal = hostGraphPolicyPatch(
 	...consumers.slice(0, removalCount).map((node) => ({
 		type: 'remove-node-policy' as const,
 		node,
@@ -62,19 +67,31 @@ const removal = hostStatePatch(
 )
 
 // oxlint-disable-next-line vitest/expect-expect -- A Vitest 5 benchmark test measures the registered work rather than asserting a result.
-test('HostState indexed mutation', async ({ bench }) => {
-	await bench('remove 1,000 consumers from 5,000 overrides', () => {
-		const next = applyHostStatePatch(state, removal)
+test('Host graph policy indexed mutation', async ({ bench }) => {
+	const snapshot = freezeTrustedHostGraphPolicy({ ...state, forks: consumers })
+	const reread = freezeTrustedHostGraphPolicy(structuredClone(snapshot))
+	const catalog = createPluginCatalogSnapshot(1, [])
+	const removeConsumers = (input: HostGraphPolicySnapshot) => {
+		const next = applyHostPolicyMutation(catalog, input, removal)
 		if (next.dependencyOverrides.length !== consumerCount - removalCount) {
-			throw new Error('HostState benchmark produced an invalid result')
+			throw new Error('Host graph policy benchmark produced an invalid result')
 		}
+	}
+	await bench('remove 1,000 consumers from 5,000 overrides', () => removeConsumers(state)).run({
+		iterations: 5,
+		warmupIterations: 1,
+	})
+	await bench('remove 1,000 consumers from a published snapshot', () =>
+		removeConsumers(snapshot)).run({ iterations: 5, warmupIterations: 1 })
+	await bench('validate a reread of 5,000 unchanged overrides', () => {
+		validateHostPolicyChange(catalog, snapshot, reread)
 	}).run({ iterations: 5, warmupIterations: 1 })
 })
 
 // oxlint-disable-next-line vitest/expect-expect -- A Vitest 5 benchmark test measures the registered work rather than asserting a result.
 test('stopped durable fork projection', async ({ bench }) => {
 	const projections = forkProjectionSizes.map((size) => {
-		const runtimeState: HostStateSnapshot = Object.freeze({
+		const graphPolicy: HostGraphPolicySnapshot = Object.freeze({
 			autoStart: Object.freeze([]),
 			forks: Object.freeze(
 				Array.from({ length: size }, (_, index) =>
@@ -92,8 +109,8 @@ test('stopped durable fork projection', async ({ bench }) => {
 		return bench(`project ${size} stopped durable fork${size === 1 ? '' : 's'} without Core operations`, () => {
 			const plan = reconcilePluginGraph({
 				catalog: forkProjectionCatalog,
-				runtimeState,
-				runtimeStateRevision: 1,
+				graphPolicy,
+				policyRevision: 1,
 			})
 			if (
 				plan.coreOperations.length > 0 ||

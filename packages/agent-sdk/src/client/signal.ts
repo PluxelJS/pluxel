@@ -1,4 +1,4 @@
-import { ScriptExecutionError } from '@pluxel/host/internal/agent/runtime'
+import { ScriptExecutionError } from '@pluxel/host/internal/agent/protocol'
 
 export function checkAbort(signal?: AbortSignal): void {
 	if (signal?.aborted)

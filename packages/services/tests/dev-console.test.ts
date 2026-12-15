@@ -1,10 +1,10 @@
 import { BasePlugin, Plugin } from '@pluxel/core'
-import { createHost } from '@pluxel/host'
+import { plugin, createHost } from '@pluxel/host'
 import { createScriptScope, type Script } from '@pluxel/agent-sdk/host'
 import { elysia, ElysiaApp } from '@pluxel/services/elysia'
 import { ElysiaRuntime } from '@pluxel/services/internal'
-import { Commands, commands } from '@pluxel/services/commands'
-import { Result } from '@pluxel/commands'
+import { Commands, commands } from '@pluxel/commands/pluxel'
+import { Result } from '@pluxel/core/better-result'
 import { expect, it, vi } from 'vitest'
 
 @Plugin()
@@ -15,7 +15,7 @@ class Health extends BasePlugin {
 }
 
 it('uses installed service declarations through the portable SDK', async () => {
-	const host = await createHost({ plugins: [{ plugin: Health }], services: [elysia(), commands()] })
+	const host = await createHost({ plugins: [plugin(Health)], services: [elysia(), commands()] })
 	const controller = new AbortController()
 	await host.start()
 	const scope = createScriptScope({ ctx: host.ctx, signal: controller.signal })
@@ -29,7 +29,7 @@ it('uses installed service declarations through the portable SDK', async () => {
 			return {
 				status: response.status,
 				body: await response.json(),
-				commands: sdk.ctx.service(Commands).list(),
+				commands: sdk.ctx.service(Commands).snapshot().descriptors,
 			}
 		}
 		expect(
@@ -37,7 +37,7 @@ it('uses installed service declarations through the portable SDK', async () => {
 		).toEqual({ status: 200, body: { ok: true }, commands: [] })
 		// @ts-expect-error Root Context cannot access owner-only HTTP routes.
 		expect(() => scope.sdk.ctx.service(ElysiaApp)).toThrow(
-			expect.objectContaining({ code: 'CONTEXT_SERVICE_ACCESS_DENIED' }),
+			expect.objectContaining({ code: 'context_service_access_denied' }),
 		)
 	} finally {
 		await scope.dispose()
@@ -61,7 +61,9 @@ it('passes run cancellation explicitly to a borrowed service', async () => {
 	)
 	try {
 		const script: Script = (sdk, run) =>
-			sdk.ctx.service(Commands).execute('pending', {}, { signal: run.signal })
+			sdk.ctx
+				.service(Commands)
+				.execute({ definition: Health.address(), name: 'pending' }, {}, { signal: run.signal })
 		const pending = script(scope.sdk, { id: 'test', input: undefined, signal: controller.signal })
 		expect(await entered.promise).toBe(controller.signal)
 		controller.abort()
