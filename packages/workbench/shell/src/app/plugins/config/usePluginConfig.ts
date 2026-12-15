@@ -3,12 +3,14 @@ import { keepPreviousData, useQuery, useQueryClient, type QueryClient } from '@t
 import { type PluginNodeAddress } from '@pluxel/core'
 import type {
 	ConfigPresentationPlan,
+	ConfigResult,
 	ConfigResultOk,
 	ConfigResultErr,
 } from '@pluxel/services/management/client'
 import { useRuntimeManagementClient, type RuntimeManagementClient } from '../../../runtime'
 import { useOptionalAppLocale } from '../../frames/AppLocaleProvider'
 import { managementQueryKeys, refetchManagementQuery } from '../../managementQuery'
+import { refreshPluginReadModels } from '../pluginReadModels'
 
 export type PluginConfigSection = ConfigPresentationPlan['sections'][number]
 export type PluginConfigSnapshot =
@@ -49,14 +51,43 @@ async function readConfig(
 	}
 	return result
 }
-export function commitPluginConfig(
+/** Both editors publish a confirmed write immediately. Only ambiguous outcomes and conflicts need a reread. */
+export async function writePluginConfig(
 	queryClient: QueryClient,
 	owner: PluginNodeAddress,
-	snapshot: ConfigResultOk,
-): void {
-	queryClient.setQueryData(managementQueryKeys.pluginSavedConfig(owner), snapshot)
-	void queryClient.invalidateQueries({ queryKey: managementQueryKeys.configState(), exact: true })
+	request: () => Promise<ConfigResult>,
+): Promise<ConfigResult> {
+	let result: ConfigResult
+	try {
+		result = await request()
+	} catch (cause) {
+		await refreshAfterUncertainWrite(queryClient, owner)
+		throw cause
+	}
+	if (result.ok) {
+		const queryKey = managementQueryKeys.pluginSavedConfig(owner)
+		// A read started before the write must not replace its receipt when it completes.
+		void queryClient.cancelQueries({ queryKey, exact: true })
+		queryClient.setQueryData(queryKey, result)
+		// Follow-up reads never change the outcome of an acknowledged mutation.
+		void Promise.allSettled([
+			queryClient.invalidateQueries({ queryKey: managementQueryKeys.configState(), exact: true }),
+			refreshPluginReadModels(queryClient),
+		])
+	} else if (result.state === 'unknown' || result.code === 'revision_conflict') {
+		await refreshAfterUncertainWrite(queryClient, owner)
+	}
+	return result
 }
+
+async function refreshAfterUncertainWrite(queryClient: QueryClient, owner: PluginNodeAddress) {
+	await Promise.allSettled([
+		refreshPluginConfig(queryClient, owner),
+		refreshPluginReadModels(queryClient),
+		queryClient.invalidateQueries({ queryKey: managementQueryKeys.configState(), exact: true }),
+	])
+}
+
 export async function refreshPluginConfig(
 	queryClient: QueryClient,
 	owner: PluginNodeAddress,

@@ -75,7 +75,9 @@ afterEach(async () => {
 })
 
 function surface(config: Partial<RuntimeManagementClient['config']>) {
-	const client = { config } as RuntimeManagementClient
+	const client = {
+		config: { validate: async () => configSnapshot({}), ...config },
+	} as RuntimeManagementClient
 	const container = document.body.appendChild(document.createElement('div'))
 	const root = createRoot(container)
 	cleanups.push(() => root.unmount())
