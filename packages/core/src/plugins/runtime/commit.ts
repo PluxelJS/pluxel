@@ -5,6 +5,10 @@ function schedule<T>(
 	nodes: ReadonlySet<T>,
 	before: (id: T) => Iterable<T>,
 	blocked?: ReadonlySet<T>,
+	external?: {
+		onEdge: (id: T, prerequisite: T) => void
+		blocked: ReadonlyMap<T, T>
+	},
 ) {
 	const pending = new Map<T, Step<T>>()
 	for (const id of nodes) pending.set(id, { waiting: 0, dependents: [] })
@@ -12,18 +16,22 @@ function schedule<T>(
 	for (const [id, step] of pending) {
 		for (const prerequisite of before(id)) {
 			const parent = pending.get(prerequisite)
-			if (!parent) continue
-			parent.dependents.push(id)
-			step.waiting++
+			if (parent) {
+				parent.dependents.push(id)
+				step.waiting++
+			} else if (external) {
+				external.onEdge(id, prerequisite)
+			}
 		}
-		if (step.waiting === 0 && !blocked?.has(id)) ready.push(id)
+		if (step.waiting === 0 && !blocked?.has(id) && !external?.blocked.has(id)) ready.push(id)
 	}
 	function release(id: T) {
 		const step = pending.get(id)!
 		pending.delete(id)
 		for (const child of step.dependents) {
 			const next = pending.get(child)
-			if (next && --next.waiting === 0 && !blocked?.has(child)) ready.push(child)
+			if (next && --next.waiting === 0 && !blocked?.has(child) && !external?.blocked.has(child))
+				ready.push(child)
 		}
 	}
 	return { pending, ready, release }
@@ -123,6 +131,39 @@ export async function startPluginsTopo<T>(
 ): Promise<Set<T>> {
 	const failed = new Set(opts.previousFailures)
 	const { blocks = () => true, onDependencyBlocked } = opts
+	let externalBlocker: Map<T, T> | undefined
+	let hasSeedFailure = false
+	if (failed.size > 0) {
+		externalBlocker = new Map<T, T>()
+		for (const id of nodes) {
+			if (failed.has(id)) {
+				hasSeedFailure = true
+				break
+			}
+		}
+	}
+	const { pending, ready, release } = schedule(
+		nodes,
+		getDependencies,
+		failed,
+		externalBlocker
+			? {
+					blocked: externalBlocker,
+					onEdge: (id, prerequisite) => {
+						if (
+							!failed.has(id) &&
+							!externalBlocker.has(id) &&
+							failed.has(prerequisite) &&
+							blocks(id, prerequisite)
+						) {
+							externalBlocker.set(id, prerequisite)
+							hasSeedFailure = true
+						}
+					},
+				}
+			: undefined,
+	)
+
 	const blocked: T[] = []
 	function block(id: T, dependency: T) {
 		onDependencyBlocked?.(id, dependency)
@@ -130,23 +171,6 @@ export async function startPluginsTopo<T>(
 		failed.add(id)
 		blocked.push(id)
 	}
-
-	// Failures from a previous wave are observed in dependency order before any new start.
-	if (failed.size > 0) {
-		for (const id of dependencyOrder(nodes, getDependencies)) {
-			if (failed.has(id)) {
-				blocked.push(id)
-				continue
-			}
-			for (const dep of getDependencies(id)) {
-				if (!nodes.has(dep) && failed.has(dep) && blocks(id, dep)) {
-					block(id, dep)
-					break
-				}
-			}
-		}
-	}
-	const { pending, ready, release } = schedule(nodes, getDependencies, failed)
 
 	// Propagate required failures immediately. An optional observer only waits for settlement.
 	function propagateFailures() {
@@ -158,7 +182,34 @@ export async function startPluginsTopo<T>(
 		}
 		blocked.length = 0
 	}
-	propagateFailures()
+
+	// Observe failures from an earlier wave in dependency order without re-scanning edges
+	// or rejecting cycles (cyclic nodes remain in pending for onUnscheduled).
+	if (hasSeedFailure) {
+		const remaining = new Map<T, number>()
+		const acyclic: T[] = []
+		for (const [id, step] of pending) {
+			if (step.waiting === 0) acyclic.push(id)
+			else remaining.set(id, step.waiting)
+		}
+		for (let i = 0; i < acyclic.length; i++) {
+			for (const child of pending.get(acyclic[i]!)!.dependents) {
+				const left = remaining.get(child)! - 1
+				if (left === 0) {
+					remaining.delete(child)
+					acyclic.push(child)
+				} else remaining.set(child, left)
+			}
+		}
+		for (const id of acyclic) {
+			if (failed.has(id)) {
+				blocked.push(id)
+				continue
+			}
+			if (externalBlocker?.has(id)) block(id, externalBlocker.get(id)!)
+		}
+		propagateFailures()
+	}
 
 	await drainReady(
 		ready,

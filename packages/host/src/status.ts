@@ -433,5 +433,8 @@ export function hostPluginCatalogEntriesFromView(
 	for (const { address } of view.applied.nodes.values()) add(address)
 	for (const address of stateIndex.bindingNodes.values()) add(address)
 
-	return [...entries.keys()].sort((a, b) => a.localeCompare(b)).map((key) => entries.get(key)!)
+	// Keys are fixed-width lowercase hex index keys, so code-point order matches comparePluginNodeAddress.
+	return [...entries.keys()]
+		.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
+		.map((key) => entries.get(key)!)
 }

@@ -4,6 +4,7 @@ import {
 	formatPluginDefinitionReference,
 	formatPluginNodeReference,
 	pluginDefinitionIndexKey,
+	pluginNodeAddressEqual,
 	pluginNodeIndexKey,
 	type PluginDefinitionAddress,
 	type PluginNodeAddress,
@@ -317,6 +318,38 @@ export function describePluginGraphNode(
 		priority: presentation.blocking ? 0 : state === 'running' ? 3 : 2,
 		hasBlockingIssue: presentation.blocking,
 	})
+}
+
+export type PluginGraphFocusTarget =
+	| Readonly<{ kind: 'node'; effective: boolean }>
+	| Readonly<{ kind: 'edge'; effective: boolean; mode: PluginDependencyGraphEdge['mode'] }>
+
+/** Locate a deep-link target directly in the snapshot without indexing the full declaration graph. */
+export function findPluginGraphFocusTarget(
+	graph: PluginDependencyGraphProjection,
+	focus: PluginGraphFocus | null,
+): PluginGraphFocusTarget | null {
+	if (!focus) return null
+	if (focus.kind === 'node') {
+		const node = graph.snapshot.nodes.find((candidate) =>
+			pluginNodeAddressEqual(candidate.status.address, focus.address),
+		)
+		return node ? Object.freeze({ kind: 'node', effective: node.effective }) : null
+	}
+	const consumerKey = pluginNodeIndexKey(focus.consumer)
+	if (
+		!graph.snapshot.nodes.some((node) => pluginNodeIndexKey(node.status.address) === consumerKey)
+	) {
+		return null
+	}
+	const requirementKey = pluginDefinitionIndexKey(focus.requirement)
+	const edge = graph.snapshot.edges.find(
+		(candidate) =>
+			candidate.mode === focus.mode &&
+			pluginNodeIndexKey(candidate.consumer) === consumerKey &&
+			pluginDefinitionIndexKey(candidate.requirement) === requirementKey,
+	)
+	return edge ? Object.freeze({ kind: 'edge', effective: edge.effective, mode: edge.mode }) : null
 }
 
 export function resolvePluginGraphFocus(

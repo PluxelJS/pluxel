@@ -337,6 +337,36 @@ describe('plugin config queries', () => {
 			)
 		},
 	)
+
+	it('clears retained presentation sections after switching to another owner so returning does not resurrect stale sections', async () => {
+		const presentation = vi
+			.fn<RuntimeManagementClient['config']['presentation']>()
+			.mockResolvedValueOnce({ ok: true, plan: { version: 3, sections: [] } })
+			.mockRejectedValueOnce(new Error('Second presentation failed'))
+			.mockRejectedValueOnce(new Error('First presentation failed after return'))
+		const get = vi
+			.fn<RuntimeManagementClient['config']['get']>()
+			.mockResolvedValue(configSnapshot({ owner: 'active' }))
+		const view = configReaders({ presentation, get })
+		await view.show(firstOwner)
+		await vi.waitFor(() => expect(view.states[0]?.data?.sections).toEqual([]))
+
+		await view.show(secondOwner)
+		await vi.waitFor(() =>
+			expect(view.states[0]?.error?.message).toBe('Second presentation failed'),
+		)
+		expect(view.states[0]?.data).toBeUndefined()
+
+		// Clear firstOwner's cached presentation query to simulate HMR/eviction before returning.
+		view.cache.removeQueries({
+			queryKey: managementQueryKeys.pluginConfigPresentations(),
+		})
+		await view.show(firstOwner)
+		await vi.waitFor(() =>
+			expect(view.states[0]?.error?.message).toBe('First presentation failed after return'),
+		)
+		expect(view.states[0]?.data).toBeUndefined()
+	})
 })
 
 describe('Plugin config multi-section, horizontal TOC, and YAML diagnostics UX', () => {

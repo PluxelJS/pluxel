@@ -98,9 +98,46 @@ type GraphTables<M> = {
 	optional: Edges
 }
 
+/** Deduplicated ordering view for positional required inputs that repeat one provider slot. */
+const distinctRequiredInputs = new WeakMap<readonly Slot[], readonly Slot[]>()
+
+function hasDuplicateSlots(slots: readonly Slot[]): boolean {
+	const len = slots.length
+	if (len <= 1) return false
+	if (len === 2) return slots[0] === slots[1]
+	if (len <= 8) {
+		for (let i = 1; i < len; i++) {
+			const candidate = slots[i]!
+			for (let j = 0; j < i; j++) {
+				if (slots[j] === candidate) return true
+			}
+		}
+		return false
+	}
+	return new Set(slots).size !== len
+}
+
+function freezeRequiredInputs(resolved: Slot[]): readonly Slot[] {
+	const frozen = Object.freeze(resolved)
+	if (hasDuplicateSlots(frozen)) {
+		distinctRequiredInputs.set(frozen, Object.freeze([...new Set(frozen)]))
+	}
+	return frozen
+}
+
+function appendUnique<K>(index: Map<K, Slot[]>, key: K, slot: Slot): void {
+	const list = index.get(key)
+	if (!list) index.set(key, [slot])
+	else if (list[list.length - 1] !== slot) list.push(slot)
+}
+
+// Both inputs are already deduplicated.
 function mergeSlots(first: readonly Slot[], second: readonly Slot[]): readonly Slot[] {
 	if (first.length === 0) return second
-	if (second.length === 0 && first.length === 1) return first
+	if (second.length === 0) return first
+	if (second.length === 1) {
+		return first.includes(second[0]!) ? first : [...first, second[0]!]
+	}
 	const ordered = new Set(first)
 	for (const slot of second) ordered.add(slot)
 	return [...ordered]
@@ -195,7 +232,11 @@ export class GraphSnapshot<M = unknown> {
 	}
 
 	orderDepSlotsOf(slot: Slot): readonly Slot[] {
-		return mergeSlots(this.depSlotsOf(slot), this.optionalDepSlotsOf(slot))
+		const required = this.depSlotsOf(slot)
+		const distinct =
+			required.length < 2 ? required : (distinctRequiredInputs.get(required) ?? required)
+		const optional = this.optionalDepSlotsOf(slot)
+		return optional.length === 0 ? distinct : mergeSlots(distinct, optional)
 	}
 
 	orderDependentSlotsOf(slot: Slot): readonly Slot[] {
@@ -231,6 +272,7 @@ function updateOwners<M>(
 	issues: GraphBuildIssue[],
 ): TokenIndex<Slot> {
 	const { tables, graph } = previous
+	const baseOwners: TokenIndex<Slot> = graph.activeCount() === 0 ? new Map() : tables.owners
 	const touched = new Set<Token>()
 	let owners: MutableTokenIndex<Slot> | undefined
 	for (const [slot, after] of edits) {
@@ -239,17 +281,17 @@ function updateOwners<M>(
 		if (before) {
 			for (const token of before.tokens) touched.add(token)
 			for (let i = 1; i < before.tokens.length; i++) {
-				owners ??= new MutableTokenIndex(tables.owners)
+				owners ??= new MutableTokenIndex(baseOwners)
 				owners.delete(before.tokens[i]!)
 			}
 		}
 		if (after) for (const token of after.tokens) touched.add(token)
 	}
-	if (touched.size === 0) return tables.owners
+	if (touched.size === 0) return baseOwners
 	for (const [slot, after] of edits) {
 		if (!after || !touched.has(after.node.key)) continue
 		for (const token of after.tokens) {
-			const owner = (owners ?? tables.owners).get(token) ?? slotOf(slots, declarations, token)
+			const owner = (owners ?? baseOwners).get(token) ?? slotOf(slots, declarations, token)
 			if (owner !== undefined && owner !== slot) {
 				issues.push({
 					kind: 'token_conflict',
@@ -257,12 +299,12 @@ function updateOwners<M>(
 					owners: [declarations.get(owner)!.node.key, after.node.key],
 				})
 			} else if (token !== after.node.key) {
-				owners ??= new MutableTokenIndex(tables.owners)
+				owners ??= new MutableTokenIndex(baseOwners)
 				owners.set(token, slot)
 			}
 		}
 	}
-	const result = owners?.finish() ?? tables.owners
+	const result = owners?.finish() ?? baseOwners
 	if (graph.activeCount() > 0) {
 		for (const token of touched) {
 			if (graph.resolveSlot(token) === (result.get(token) ?? slotOf(slots, declarations, token)))
@@ -325,6 +367,35 @@ function updateEdges<M>(
 	issues: GraphBuildIssue[],
 ): Edges {
 	const required = kind === 'deps'
+	if (previous.count === 0) {
+		const inputs = new SlotTable<readonly Slot[]>().mutate()
+		const dependents = new SlotTable<readonly Slot[]>().mutate()
+		const byProvider = new Map<Slot, Slot[]>()
+		const byToken = new Map<Token, Slot[]>()
+		for (const slot of affected) {
+			const after = declarations.get(slot)
+			const tokens = after?.[kind] ?? empty
+			if (tokens.length === 0) continue
+			const resolved: Slot[] = []
+			for (const token of tokens) {
+				// Each slot is visited once, so comparing against the last entry deduplicates in O(1).
+				appendUnique(byToken, token, slot)
+				const provider = resolve(token)
+				if (provider === undefined) {
+					if (required) issues.push({ kind: 'missing_dependency', nodeKey: after!.node.key, token })
+				} else resolved.push(provider)
+			}
+			if (resolved.length === 0) continue
+			const next = required
+				? freezeRequiredInputs(resolved)
+				: Object.freeze(hasDuplicateSlots(resolved) ? [...new Set(resolved)] : resolved)
+			inputs.set(slot, next)
+			for (const provider of next) appendUnique(byProvider, provider, slot)
+		}
+		for (const [provider, list] of byProvider) dependents.set(provider, Object.freeze(list))
+		for (const list of byToken.values()) Object.freeze(list)
+		return { inputs: inputs.finish(), dependents: dependents.finish(), consumers: byToken }
+	}
 	const base = required ? previous.required : previous.optional
 	const inputs = base.inputs.mutate()
 	const dependents = base.dependents.mutate()
@@ -349,12 +420,15 @@ function updateEdges<M>(
 				if (required) issues.push({ kind: 'missing_dependency', nodeKey: after!.node.key, token })
 			} else resolved.push(provider)
 		}
-		const next = required || resolved.length < 2 ? resolved : [...new Set(resolved)]
+		const next = required || !hasDuplicateSlots(resolved) ? resolved : [...new Set(resolved)]
 		const old = base.inputs.get(slot) ?? empty
 		if (sameInputs(old, next)) continue
 		for (const provider of old) byProvider.set(provider, slot, false)
 		for (const provider of next) byProvider.set(provider, slot, true)
-		inputs.set(slot, next.length > 0 ? Object.freeze(next) : undefined)
+		inputs.set(
+			slot,
+			next.length > 0 ? (required ? freezeRequiredInputs(next) : Object.freeze(next)) : undefined,
+		)
 	}
 	byProvider.apply(dependents)
 	let consumers = base.consumers
@@ -371,16 +445,59 @@ function checkCycles<M>(
 	affected: ReadonlySet<Slot>,
 	issues: GraphBuildIssue[],
 ): void {
-	// A new cycle must include an edited input. A position is the active path index, -1 means done.
+	// A new cycle must include an edited input with at least one outgoing dependency.
+	// undefined = unvisited, -1 = done, >= 0 = active path index.
+	const slotCount = graph.slotCount()
+	if (slotCount > 2048 && affected.size * 4 < slotCount) {
+		// High slot count after churn with a small edit: avoid sparse V8 array dictionary mode.
+		const positions = new Map<Slot, number>()
+		const path: { slot: Slot; deps: readonly Slot[]; next: number }[] = []
+		for (const root of affected) {
+			if (!graph.declarationAtSlot(root) || positions.has(root)) continue
+			const rootDeps = graph.orderDepSlotsOf(root)
+			if (rootDeps.length === 0) {
+				positions.set(root, -1)
+				continue
+			}
+			positions.set(root, 0)
+			path.push({ slot: root, deps: rootDeps, next: 0 })
+			while (path.length > 0) {
+				const frame = path[path.length - 1]!
+				const dep = frame.deps[frame.next++]
+				if (dep === undefined) {
+					positions.set(frame.slot, -1)
+					path.pop()
+					continue
+				}
+				const position = positions.get(dep)
+				if (position === undefined) {
+					const deps = graph.orderDepSlotsOf(dep)
+					if (deps.length === 0) positions.set(dep, -1)
+					else {
+						positions.set(dep, path.length)
+						path.push({ slot: dep, deps, next: 0 })
+					}
+				} else if (position >= 0) {
+					const chain = path.slice(position).map(({ slot }) => graph.keyOf(slot)!)
+					chain.push(graph.keyOf(dep)!)
+					issues.push({ kind: 'circular_dependency', chain })
+				}
+			}
+		}
+		return
+	}
+
 	const positions: number[] = []
 	const path: { slot: Slot; deps: readonly Slot[]; next: number }[] = []
-	const enter = (slot: Slot) => {
-		positions[slot] = path.length
-		path.push({ slot, deps: graph.orderDepSlotsOf(slot), next: 0 })
-	}
 	for (const root of affected) {
-		if (positions[root] !== undefined || !graph.declarationAtSlot(root)) continue
-		enter(root)
+		if (!graph.declarationAtSlot(root) || positions[root] !== undefined) continue
+		const rootDeps = graph.orderDepSlotsOf(root)
+		if (rootDeps.length === 0) {
+			positions[root] = -1
+			continue
+		}
+		positions[root] = 0
+		path.push({ slot: root, deps: rootDeps, next: 0 })
 		while (path.length > 0) {
 			const frame = path[path.length - 1]!
 			const dep = frame.deps[frame.next++]
@@ -390,8 +507,14 @@ function checkCycles<M>(
 				continue
 			}
 			const position = positions[dep]
-			if (position === undefined) enter(dep)
-			else if (position >= 0) {
+			if (position === undefined) {
+				const deps = graph.orderDepSlotsOf(dep)
+				if (deps.length === 0) positions[dep] = -1
+				else {
+					positions[dep] = path.length
+					path.push({ slot: dep, deps, next: 0 })
+				}
+			} else if (position >= 0) {
 				const chain = path.slice(position).map(({ slot }) => graph.keyOf(slot)!)
 				chain.push(graph.keyOf(dep)!)
 				issues.push({ kind: 'circular_dependency', chain })
@@ -462,6 +585,7 @@ export class DraftGraph<M = unknown> {
 	/** An explicit undefined withdraws the committed declaration at this slot. */
 	private readonly edits = new Map<Slot, Declaration<M> | undefined>()
 	private prepared?: Result<GraphBuild<M>, GraphBuildError>
+	private stagedConsumers?: Map<Token, Slot[]>
 
 	get graph(): GraphSnapshot<M> {
 		return this.committed.graph
@@ -494,11 +618,13 @@ export class DraftGraph<M = unknown> {
 			this.edits.set(slot, next)
 		}
 		this.prepared = undefined
+		this.stagedConsumers = undefined
 	}
 
 	reset(): void {
 		this.edits.clear()
 		this.prepared = undefined
+		this.stagedConsumers = undefined
 	}
 
 	/** Follow required edges in the draft, including bindings changed since the last publication. */
@@ -514,14 +640,18 @@ export class DraftGraph<M = unknown> {
 			}
 			return affected
 		}
-		const staged = new Map<Token, Slot[]>()
-		for (const [slot, declaration] of this.edits) {
-			if (!declaration) continue
-			for (const token of declaration.deps) {
-				const consumers = staged.get(token)
-				if (consumers) consumers.push(slot)
-				else staged.set(token, [slot])
+		let staged = this.stagedConsumers
+		if (!staged) {
+			staged = new Map<Token, Slot[]>()
+			for (const [slot, declaration] of this.edits) {
+				if (!declaration) continue
+				for (const token of declaration.deps) {
+					const consumers = staged.get(token)
+					if (consumers) consumers.push(slot)
+					else staged.set(token, [slot])
+				}
 			}
+			this.stagedConsumers = staged
 		}
 		for (const slot of slots) {
 			const declaration = this.current(slot)!
@@ -538,21 +668,26 @@ export class DraftGraph<M = unknown> {
 
 	build(): Result<GraphBuild<M>, GraphBuildError> {
 		if (this.prepared) return this.prepared
+		const base = this.committed
 		if (this.edits.size === 0) {
 			return createOk({
-				graph: this.graph,
+				graph: base.graph,
 				delta: { added: empty, removed: empty, replaced: empty, affected: empty },
-				commit: () => this.graph,
+				commit: () => {
+					if (this.committed !== base) throw new Error('Cannot commit a stale GraphSnapshot build')
+					return base.graph
+				},
 			})
 		}
 
-		const result = buildSnapshot(this.committed, this.slots, this.edits)
+		const result = buildSnapshot(base, this.slots, this.edits)
 		if (!result.ok) return (this.prepared = createErr(result.err))
 		const { next, delta } = result.val
 		const build: GraphBuild<M> = {
 			graph: next.graph,
 			delta,
 			commit: () => {
+				if (this.committed !== base) throw new Error('Cannot commit a stale GraphSnapshot build')
 				if (this.prepared?.ok && this.prepared.val === build) this.edits.clear()
 				else {
 					// Later edits describe the desired draft relative to the old publication.
@@ -567,6 +702,7 @@ export class DraftGraph<M = unknown> {
 				}
 				this.committed = next
 				this.prepared = undefined
+				this.stagedConsumers = undefined
 				return next.graph
 			},
 		}

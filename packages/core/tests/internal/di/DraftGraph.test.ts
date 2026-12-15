@@ -236,3 +236,47 @@ it('drops cancelled edits without publishing a different graph', () => {
 	expect(draft.hasPendingChanges()).toBe(false)
 	expect(build(draft).commit()).toBe(committed)
 })
+
+it('rejects committing a stale build after a newer snapshot has already been published', () => {
+	const draft = new DraftGraph()
+	draft.put({ key: 'a', create })
+	const first = build(draft)
+	draft.put({ key: 'b', create })
+	const second = build(draft)
+	const published = second.commit()
+	expect(() => first.commit()).toThrow(/stale/i)
+	expect(() => second.commit()).toThrow(/stale/i)
+	expect(draft.graph).toBe(published)
+	expect(draft.graph.has('a')).toBe(true)
+	expect(draft.graph.has('b')).toBe(true)
+})
+
+it('reuses required input arrays without allocation when no optional or duplicate edges exist', () => {
+	const draft = new DraftGraph()
+	draft.put({ key: 'a', create })
+	draft.put({ key: 'b', create })
+	draft.put({ key: 'consumer', deps: ['a', 'b'], create })
+	draft.put({ key: 'repeating', deps: ['a', 'b', 'a'], create })
+	const graph = build(draft).commit()
+	const consumer = graph.slotOf('consumer')!
+	const repeating = graph.slotOf('repeating')!
+	expect(graph.orderDepSlotsOf(consumer)).toBe(graph.depSlotsOf(consumer))
+	expect(graph.depSlotsOf(repeating)).toEqual([
+		graph.slotOf('a'),
+		graph.slotOf('b'),
+		graph.slotOf('a'),
+	])
+	expect(graph.orderDepSlotsOf(repeating)).toEqual([graph.slotOf('a'), graph.slotOf('b')])
+	expect(graph.orderDepSlotsOf(repeating)).toBe(graph.orderDepSlotsOf(repeating))
+
+	// Emptying and rebuilding cleanly starts from fresh non-overlay indexes.
+	for (const key of ['consumer', 'repeating', 'a', 'b']) draft.remove(key)
+	build(draft).commit()
+	expect(draft.graph.activeCount()).toBe(0)
+	draft.put({ key: 'fresh', tokens: ['alias'], create })
+	draft.put({ key: 'reader', deps: ['alias'], optionalDeps: ['missing'], create })
+	const rebuilt = build(draft).commit()
+	expect(rebuilt.resolve('alias')).toBe('fresh')
+	expect(rebuilt.hasRequiredDependency('reader', 'fresh')).toBe(true)
+	expect(rebuilt.optionalTokenConsumerSlotsOf('missing')).toEqual([rebuilt.slotOf('reader')])
+})

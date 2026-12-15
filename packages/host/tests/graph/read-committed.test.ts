@@ -120,6 +120,19 @@ describe('PluginHostCoordinator committed reads', () => {
 		expect(() => expired.readCommittedDependencyAdjacency()).toThrow('committed read has ended')
 		const idle = coordinator.readCommittedIfIdle((view) => view.isRunning)
 		expect(() => idle!(provider)).toThrow('committed read has ended')
+		let leakedSession: Parameters<Parameters<typeof coordinator.runExclusive>[1]>[0] | undefined
+		await coordinator.runExclusive('capture-session', async (session) => {
+			leakedSession = session
+			expect(session.isRunning(provider)).toBe(true)
+			expect(session.state().catalog.revision).toBe(1)
+		})
+		expect(() => leakedSession!.state()).toThrow('exclusive session has ended')
+		expect(() => leakedSession!.isRunning(provider)).toThrow('exclusive session has ended')
+		expect(() => leakedSession!.report()).toThrow('exclusive session has ended')
+		expect(() => leakedSession!.validateGraphPolicyPatch(hostGraphPolicyPatch())).toThrow(
+			'exclusive session has ended',
+		)
+		expect(() => leakedSession!.update({})).toThrow('exclusive session has ended')
 		await coordinator.dispose()
 	})
 })

@@ -448,21 +448,41 @@ export class PluginHostCoordinator<TSummary = unknown> {
 		return this.enqueueMutation(async () => {
 			await this.policyStore.ready
 			signal?.throwIfAborted()
+			let active = true
+			const assertActive = () => {
+				if (!active) throw new Error('[host:reconciliation] exclusive session has ended')
+			}
 			const session: HostPluginGraphExclusiveSession<TSummary> = Object.freeze({
-				state: () => this.currentState(),
-				isRunning: (address: PluginNodeAddress) => this.core.isRunning(address),
+				state: () => {
+					assertActive()
+					return this.currentState()
+				},
+				isRunning: (address: PluginNodeAddress) => {
+					assertActive()
+					return this.core.isRunning(address)
+				},
 				validateGraphPolicyPatch: (
 					patch: HostGraphPolicyPatch,
 					expectedManagedRevision?: string,
 				) => {
+					assertActive()
 					this.policyStore.assertManagedRevision(expectedManagedRevision)
 					this.policyStore.prepareAction(this.catalog, patch)
 				},
-				report: () => this.currentReport(),
-				update: (update: HostPluginGraphUpdate) =>
-					this.applyUpdate(captureGraphUpdate(update, reason)),
+				report: () => {
+					assertActive()
+					return this.currentReport()
+				},
+				update: (update: HostPluginGraphUpdate) => {
+					assertActive()
+					return this.applyUpdate(captureGraphUpdate(update, reason))
+				},
 			})
-			return run(session)
+			try {
+				return await run(session)
+			} finally {
+				active = false
+			}
 		})
 	}
 

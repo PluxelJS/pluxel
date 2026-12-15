@@ -143,6 +143,8 @@ export class MutableTokenIndex<V> {
 
 	finish(): TokenIndex<V> {
 		if (this.changes.size === 0) return this.base
+		// Tombstones are only inserted when base owns a key, so an empty base leaves changes clean.
+		if (this.base.size === 0) return this.changes as ReadonlyMap<Token, V>
 		const compactAt = Math.max(indexCompactionMinChanges, Math.ceil(this.base.size / 4))
 		if (this.changes.size <= compactAt) return new TokenIndexDelta(this.base, this.changes)
 		const compacted = new Map<Token, V>()

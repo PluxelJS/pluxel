@@ -1,4 +1,5 @@
 import {
+	comparePluginNodeAddress,
 	formatPluginDefinitionReference,
 	parsePluginDefinitionAddress,
 	parsePluginNodeAddress,
@@ -66,8 +67,7 @@ export function catalogFamilies(
 			})
 		}
 	}
-	for (const family of families.values())
-		family.nodes.sort((a, b) => pluginNodeIndexKey(a).localeCompare(pluginNodeIndexKey(b)))
+	for (const family of families.values()) family.nodes.sort(comparePluginNodeAddress)
 	return families
 }
 

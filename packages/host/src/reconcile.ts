@@ -573,10 +573,7 @@ function resolveProviderDefaults(input: {
 		if (explicit.has(key)) continue
 		const provider = parsePluginNodeAddress({ definition: declaration.address, variant: 'default' })
 		const previous = effective.get(key)
-		if (
-			!previous ||
-			pluginNodeIndexKey(provider).localeCompare(pluginNodeIndexKey(previous.provider)) < 0
-		) {
+		if (!previous || pluginNodeIndexKey(provider) < pluginNodeIndexKey(previous.provider)) {
 			effective.set(key, { token, provider })
 		}
 	}
@@ -794,7 +791,9 @@ export function pluginReconciliationIssueKey(issue: PluginReconciliationIssue): 
 }
 
 function sortIssues(issues: PluginReconciliationIssue[]): PluginReconciliationIssue[] {
-	return issues.sort((left, right) =>
-		pluginReconciliationIssueKey(left).localeCompare(pluginReconciliationIssueKey(right)),
-	)
+	return issues.sort((left, right) => {
+		const leftKey = pluginReconciliationIssueKey(left)
+		const rightKey = pluginReconciliationIssueKey(right)
+		return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0
+	})
 }

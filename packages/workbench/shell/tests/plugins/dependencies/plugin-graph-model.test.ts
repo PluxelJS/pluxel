@@ -9,6 +9,7 @@ import { buildPluginDependencyGraphProjection } from '../../../src/app/plugins/p
 import {
 	buildPluginGraphVisualModel,
 	describePluginGraphNode,
+	findPluginGraphFocusTarget,
 	pluginGraphSelectionKey,
 	pluginGraphPluginNodeId,
 	rebasePluginGraphSelection,
@@ -155,7 +156,17 @@ describe('plugin graph visual model', () => {
 			expect(
 				resolvePluginGraphFocus(buildPluginGraphVisualModel(graph, 'effective', other), focus),
 			).toBeNull()
+			expect(findPluginGraphFocusTarget(graph, focus)).toEqual({
+				kind: 'edge',
+				effective: edge.effective,
+				mode: edge.mode,
+			})
 		}
+		expect(findPluginGraphFocusTarget(graph, { kind: 'node', address: fork })).toEqual({
+			kind: 'node',
+			effective: true,
+		})
+		expect(findPluginGraphFocusTarget(graph, { kind: 'node', address: isolated })).toBeNull()
 	})
 
 	it('keeps auto-start policy independent from observed lifecycle state', () => {

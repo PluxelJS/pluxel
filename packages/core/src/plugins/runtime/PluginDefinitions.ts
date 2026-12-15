@@ -489,13 +489,17 @@ export class PluginDefinitions {
 		const deps = record.requires.map(
 			(requirement) => bindings.get(requirement)?.provider ?? requirement,
 		)
-		// optional() observes only the concrete default. A required override can move that
-		// same request to another fork, so deduplicate only after resolving the override.
+		// optional() observes only the concrete default. Only a required dependency on that
+		// same definition still targeting its default supersedes the optional edge.
+		const requiredTargetsDefault = (definition: PluginDefinitionSlot): boolean => {
+			if (!record.requires.includes(definition)) return false
+			const override = bindings.get(definition)?.provider
+			return !override || override === this.slots.defaultNode(definition)
+		}
 		const optionalDeps = new Set<PluginNodeSlot>()
 		for (const request of record.dependencyRequests) {
-			if (request.mode !== 'optional' || deps.includes(request.definition)) continue
-			const target = this.slots.defaultNode(request.definition)
-			if (!deps.includes(target)) optionalDeps.add(target)
+			if (request.mode !== 'optional' || requiredTargetsDefault(request.definition)) continue
+			optionalDeps.add(this.slots.defaultNode(request.definition))
 		}
 		const tokens: PluginDefinitionSlot[] = []
 		if (node.slot.variant === 'default') {

@@ -35,6 +35,7 @@ import { usePluginDependencyGraph } from '../plugins/pluginDependencyGraph'
 import {
 	buildPluginGraphVisualModel,
 	describePluginGraphNode,
+	findPluginGraphFocusTarget,
 	pluginGraphSelectionKey,
 	rebasePluginGraphSelection,
 	resolvePluginGraphFocus,
@@ -113,12 +114,10 @@ export function PluginGraphScreen({ pathname }: { pathname: string }) {
 
 	const revealRouteFocus = useEffectEvent(() => {
 		if (!graphState.graph || !routeFocus || routeSelection) return
-		const declarationModel = buildPluginGraphVisualModel(graphState.graph, 'declaration', 'all')
-		const target = resolvePluginGraphFocus(declarationModel, routeFocus)
+		const target = findPluginGraphFocusTarget(graphState.graph, routeFocus)
 		if (!target) return
-		const effective = target.kind === 'edge' ? target.edge.effective : target.node.effective
-		if (!effective) setView('declaration')
-		if (target.kind === 'edge' && mode !== target.edge.mode) setMode('all')
+		if (!target.effective) setView('declaration')
+		if (target.kind === 'edge' && mode !== 'all' && mode !== target.mode) setMode('all')
 		setOnlyProblems(false)
 	})
 

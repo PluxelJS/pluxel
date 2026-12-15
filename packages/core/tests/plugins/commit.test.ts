@@ -173,3 +173,37 @@ it('reports earlier failures in dependency order even if the consumer was select
 	)
 	expect(blocked).toEqual([2, 3])
 })
+
+it('reports cyclic nodes via onUnscheduled even when previousFailures is non-empty and reads dependencies once per node', async () => {
+	const deps = new Map([
+		['a', ['b']],
+		['b', ['a']],
+		['blocked', ['previous']],
+		['healthy', []],
+	])
+	let dependencyReads = 0
+	const started: string[] = []
+	const blocked: Array<[string, string]> = []
+	const unscheduled: string[] = []
+	const failed = await startPluginsTopo(
+		(id) => {
+			dependencyReads++
+			return deps.get(id)!
+		},
+		new Set(deps.keys()),
+		async (id) => {
+			started.push(id)
+			return true
+		},
+		{
+			previousFailures: ['previous'],
+			onDependencyBlocked: (id, dep) => blocked.push([id, dep]),
+			onUnscheduled: (id) => unscheduled.push(id),
+		},
+	)
+	expect(dependencyReads).toBe(deps.size)
+	expect(started).toEqual(['healthy'])
+	expect(blocked).toEqual([['blocked', 'previous']])
+	expect(unscheduled).toEqual(['a', 'b'])
+	expect(failed).toEqual(new Set(['previous', 'blocked', 'a', 'b']))
+})

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { pluginNodeIndexKey, type PluginNodeAddress } from '@pluxel/core'
 import type { ConfigRevisionNotice } from '@pluxel/host'
@@ -151,9 +151,9 @@ export function usePluginConfig(owner: PluginNodeAddress | undefined): PluginCon
 		staleTime: Number.POSITIVE_INFINITY,
 	})
 	// A new locale has no query data after its first failed read. Keep the displayed
-	// sections for this document only, without populating the requested locale's cache.
+	// sections for this owner and client only, clearing them immediately on any switch.
 	const ownerKey = owner && pluginNodeIndexKey(owner)
-	const displayed = useRef<
+	const [displayed, setDisplayed] = useState<
 		| {
 				client: RuntimeManagementClient
 				ownerKey: string
@@ -161,14 +161,25 @@ export function usePluginConfig(owner: PluginNodeAddress | undefined): PluginCon
 		  }
 		| undefined
 	>(undefined)
-	useLayoutEffect(() => {
-		if (ownerKey && presentation.data)
-			displayed.current = { client, ownerKey, sections: presentation.data }
-	}, [client, ownerKey, presentation.data])
-	const previous = displayed.current
+	if (ownerKey && presentation.data) {
+		if (
+			displayed?.client !== client ||
+			displayed.ownerKey !== ownerKey ||
+			displayed.sections !== presentation.data
+		) {
+			setDisplayed({ client, ownerKey, sections: presentation.data })
+		}
+	} else if (
+		displayed !== undefined &&
+		(displayed.client !== client || displayed.ownerKey !== ownerKey)
+	) {
+		setDisplayed(undefined)
+	}
 	const sections =
 		presentation.data ??
-		(previous?.client === client && previous.ownerKey === ownerKey ? previous.sections : undefined)
+		(displayed?.client === client && displayed.ownerKey === ownerKey
+			? displayed.sections
+			: undefined)
 	const saved = useQuery({
 		queryKey: owner
 			? managementQueryKeys.pluginSavedConfig(owner)
