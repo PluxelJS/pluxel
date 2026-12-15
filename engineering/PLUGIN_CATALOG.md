@@ -4,7 +4,9 @@ Management 将 committed Plugin declarations 投影为目录分组。插件管�
 
 ## Ownership and projection
 
-同一份已提交视图提供 plugins、summary 和 declarations。[状态投影](../packages/services/src/management/api/usecases/plugins.ts)为目录、单节点和依赖图补充地址引用、路由和标签。缓存仅保存同一 Host 下目录成员和名称决定的展示字段，运行状态和诊断每次从 Host 读取。Native/Vite 共用 Management service；disabled 时不创建 service 或读写文档。
+[`catalog.snapshot()`](../packages/services/src/management/api/features/pluginCatalog/service.ts) 在同一次 Host 读取中取得节点、状态汇总、策略和声明。[状态投影](../packages/services/src/management/api/usecases/plugins.ts)为目录、单节点和依赖图补充引用、路由和标签。[Host 统一判定目录成员与缓存有效性](HOST.md#目录与状态读取)。
+
+保存分组只读取已提交的目录成员和声明。展示扩展失败会使快照查询失败，不影响分组写入。`PluginCatalogLayoutService` 统一生成读取结果和写入回执中的分组。Native 和 Vite 共用该服务，禁用管理面时不创建服务或读写文档。
 
 Management 客户端先校验每个节点的 `reference` 和 `route` 与 `address` 一致。Shell 直接缓存 `catalog.snapshot()`，按 `route` 查找节点，展示 `label.text`。同一批节点共用路由索引。分组编辑器在读取目录和接收保存回执时都用 Core 的 `formatPluginNodeRoute` 将成员地址转换为行标识。
 
@@ -32,11 +34,11 @@ Service 在同一 Host 内串行读取和修改，文本未变时复用解析结
 
 ## Management protocol
 
-Wire 版本由 [`RUNTIME_MANAGEMENT_PROTOCOL_MAJOR`](../packages/services/src/management/web/protocol.ts) 定义。分组接口为：
+协议版本由 [`RUNTIME_MANAGEMENT_PROTOCOL_MAJOR`](../packages/services/src/management/web/protocol.ts) 定义。
 
-- `catalog.snapshot()`：返回同一次 pinned catalog 的 plugins/summary 和当前 sections。
-- `catalog.updateLayout({ sections })`：提交完整人工布局，每项包含 `sectionId/name/nodes`。
-- `catalog.updateLayout({ sections: null })`：清除人工布局，恢复自动分组。
+- `catalog.snapshot()` 返回目录快照和当前分组。
+- `catalog.updateLayout({ sections })` 提交完整人工布局，每项包含 `sectionId`、`name` 和 `nodes`。
+- `catalog.updateLayout({ sections: null })` 清除人工布局，恢复自动分组。
 
 完整保存固定当前显示组，未提交的当前 node 成为显式 ungrouped，未来出现的 definition 继续自动分类。存活人工组保留 orphan，删除组删除其休眠 membership。自动组首次保存后取得人工身份，客户端使用 mutation 返回的 sections。
 

@@ -3,6 +3,9 @@ import { resolveContextService } from '@pluxel/core/internal'
 import { CatalogLayout } from '../../../token'
 import { pluginDefinitionIndexKey, type Context } from '@pluxel/core'
 import {
+	hostPluginCatalogEntriesFromView,
+	type HostPluginCatalogEntry,
+	type PluginCatalogSnapshot as HostPluginCatalogSnapshot,
 	type HostOperationOptions,
 	requirePluginHostCoordinator,
 	requireHostPolicyStore,
@@ -12,10 +15,7 @@ import type {
 	PluginCatalogSection,
 	PluginCatalogSnapshot,
 } from '../../../web/protocol'
-import type {
-	PluginCatalogLayoutEntry,
-	PluginCatalogSectionLayout,
-} from '../../../services/management/PluginCatalogLayoutService'
+import type { PluginCatalogLayoutEntry } from '../../../services/management/catalog-groups'
 import { projectCommittedPluginCatalog } from '../../usecases/plugins'
 
 export async function readPluginCatalog(
@@ -23,48 +23,12 @@ export async function readPluginCatalog(
 	options?: HostOperationOptions,
 ): Promise<PluginCatalogSnapshot> {
 	const layout = requirePluginCatalogLayout(ctx)
-	const pinned = await readPinnedCatalog(ctx, options)
-	const sections = await layout.listSections(pinned.layoutEntries, options)
-	return toSnapshot(pinned, sections)
-}
-
-export async function writePluginCatalogLayout(
-	ctx: Context,
-	input: PluginCatalogLayoutInput,
-	options?: HostOperationOptions,
-): Promise<readonly PluginCatalogSection[]> {
-	const layout = requirePluginCatalogLayout(ctx)
-	const pinned = await readPinnedCatalog(ctx, options)
-	const sections = await layout.updateSections(input.sections, pinned.layoutEntries, options)
-	return sections.map(toSection)
-}
-
-function requirePluginCatalogLayout(ctx: Context) {
-	const service = resolveContextService(ctx.root, CatalogLayout)
-	if (!service) {
-		throw new Error('[pluxel/runtime] Plugin catalog layout requires the management plane')
-	}
-	return service
-}
-
-async function readPinnedCatalog(ctx: Context, options?: HostOperationOptions) {
-	return await requirePluginHostCoordinator(ctx).readCommitted((view) => {
+	const pinned = await requirePluginHostCoordinator(ctx).readCommitted((view) => {
 		const projection = projectCommittedPluginCatalog(ctx, view)
-		const layoutEntries: PluginCatalogLayoutEntry[] = projection.plugins.map((entry) => {
-			const declaration = view.catalog.byDefinition.get(
-				pluginDefinitionIndexKey(entry.address.definition),
-			)?.candidate.declaration
-			return Object.freeze({
-				address: entry.address,
-				displayName: entry.displayName,
-				requires: declaration?.requires ?? [],
-				...(declaration?.provides === undefined ? {} : { provides: declaration.provides }),
-			})
-		})
 		const policy = requireHostPolicyStore(ctx).configurationSnapshot()
-		return Object.freeze({
+		return {
 			projection,
-			layoutEntries: Object.freeze(layoutEntries),
+			entries: layoutEntries(view.catalog, projection.plugins),
 			policy: Object.freeze({
 				readonly: policy.readonly,
 				managedRevision: policy.managedRevision,
@@ -79,26 +43,44 @@ async function readPinnedCatalog(ctx: Context, options?: HostOperationOptions) {
 				nodeModes: policy.nodeModes,
 				selections: policy.selections,
 			}),
-		})
+		}
 	}, options)
+	const sections = await layout.listSections(pinned.entries, options)
+	return Object.freeze({ ...pinned.projection, policy: pinned.policy, sections })
 }
 
-function toSnapshot(
-	pinned: Awaited<ReturnType<typeof readPinnedCatalog>>,
-	sections: readonly PluginCatalogSectionLayout[],
-): PluginCatalogSnapshot {
-	return Object.freeze({
-		...pinned.projection,
-		policy: pinned.policy,
-		sections: Object.freeze(sections.map(toSection)),
-	})
+export async function writePluginCatalogLayout(
+	ctx: Context,
+	input: PluginCatalogLayoutInput,
+	options?: HostOperationOptions,
+): Promise<readonly PluginCatalogSection[]> {
+	const layout = requirePluginCatalogLayout(ctx)
+	const entries = await requirePluginHostCoordinator(ctx).readCommittedState(
+		(view) => layoutEntries(view.catalog, hostPluginCatalogEntriesFromView(view)),
+		options,
+	)
+	return layout.updateSections(input.sections, entries, options)
 }
 
-function toSection(section: PluginCatalogSectionLayout): PluginCatalogSection {
-	return Object.freeze({
-		sectionId: section.sectionId,
-		name: section.name,
-		basis: section.basis,
-		nodes: Object.freeze([...section.nodes]),
+function requirePluginCatalogLayout(ctx: Context) {
+	const service = resolveContextService(ctx.root, CatalogLayout)
+	if (!service) {
+		throw new Error('[pluxel/runtime] Plugin catalog layout requires the management plane')
+	}
+	return service
+}
+
+function layoutEntries(
+	catalog: HostPluginCatalogSnapshot,
+	entries: readonly HostPluginCatalogEntry[],
+): PluginCatalogLayoutEntry[] {
+	return entries.map(({ address, displayName }) => {
+		const declaration = catalog.declarations.get(pluginDefinitionIndexKey(address.definition))
+		return {
+			address,
+			displayName,
+			requires: declaration?.requires ?? [],
+			...(declaration?.provides === undefined ? {} : { provides: declaration.provides }),
+		}
 	})
 }

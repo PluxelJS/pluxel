@@ -6,7 +6,7 @@ import {
 	type PluginDefinitionAddress,
 	type PluginNodeAddress,
 } from '@pluxel/core'
-import type { PluginCatalogSectionBasis } from '../../web/protocol'
+import type { PluginCatalogSection } from '../../web/protocol'
 
 export type PluginCatalogLayoutEntry = Readonly<{
 	address: PluginNodeAddress
@@ -22,13 +22,6 @@ export type CatalogFamily = {
 	provides?: string
 	requires: string[]
 	nodes: PluginNodeAddress[]
-}
-
-export type CatalogGroup = {
-	sectionId: string
-	name: string
-	basis: PluginCatalogSectionBasis
-	nodes: readonly PluginNodeAddress[]
 }
 
 export function catalogFamilies(
@@ -81,7 +74,7 @@ export function catalogFamilies(
 /** Pure, iterative SCC condensation followed by capped root ownership propagation: O(V + E). */
 export function automaticCatalogGroups(
 	families: ReadonlyMap<string, CatalogFamily>,
-): CatalogGroup[] {
+): PluginCatalogSection[] {
 	const refs = [...families.keys()].sort()
 	const providers = new Map<string, string[]>()
 	for (const family of families.values()) {
@@ -178,7 +171,7 @@ export function automaticCatalogGroups(
 		group.push(...members[i]!)
 		groups.set(owner, group)
 	}
-	const result: CatalogGroup[] = []
+	const result: PluginCatalogSection[] = []
 	for (const [owner, group] of groups) {
 		// A fork family counts once. Isolated/singleton families stay in the flat list.
 		if (group.length < 2) continue
