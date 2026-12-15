@@ -4,7 +4,7 @@ The React client calls `/api/example/todos`. `HttpPlugin` requires `TodoPlugin`,
 
 ## Start the application
 
-Install Node.js 24+, the global Vite+ CLI and Pitchfork. For an npm-based checkout, run these commands from the workspace root. [Tool setup](https://github.com/PluxelJS/pluxel/blob/main/docs/development/workspace-toolchain.md)
+Install Node.js 26+, the global Vite+ CLI and Pitchfork. For an npm-based checkout, run these commands from the workspace root. [Tool setup](https://github.com/PluxelJS/pluxel/blob/main/docs/development/workspace-toolchain.md)
 
 ```sh
 vp install

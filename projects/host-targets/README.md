@@ -26,4 +26,4 @@ vp pm pack --out ../host-targets-plugins.tgz
 
 Electron、LLRT 和 Expo 的移植示例使用这个包的 `/probe` 入口验证网络、Vault、会话存储、事件与清理，并通过各自的服务访问原生能力。[共享断言](plugins/src/probe.ts) · [宿主项目](../README.md#cross-platform-host-examples)
 
-workerd 默认不提供插件文件，状态使用根的会话文档。Host 包还验证接入持久文档后的请求排空与重开恢复。[Worker 持久文档](../../docs/host/runtime-portability.md#cloudflare-持久文档)[workerd 存储回归](../../packages/host/tests/cloudflare/runtime.test.ts)
+workerd 默认不提供插件文件，状态使用根的会话文档。Host 包还验证接入持久文档后的请求排空与重开恢复。[Worker 持久文档](../../docs/host/runtime-portability.md#cloudflare-持久文档)[workerd 存储回归](../../packages/host/tests/cloudflare/runtime-and-state.test.ts)

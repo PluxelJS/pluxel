@@ -21,7 +21,7 @@ export default defineHostApplication(() => ({
 
 ## Develop
 
-Install Node.js 24+ and the global Vite+ CLI. For an npm-based checkout, run the following in the package directory. [Tool setup](https://github.com/PluxelJS/pluxel/blob/main/docs/development/workspace-toolchain.md)
+Install Node.js 26+ and the global Vite+ CLI. For an npm-based checkout, run the following in the package directory. [Tool setup](https://github.com/PluxelJS/pluxel/blob/main/docs/development/workspace-toolchain.md)
 
 ```sh
 vp install
