@@ -19,6 +19,7 @@ vp create @pluxel my-workspace --no-install
 cd my-workspace
 vp install
 vp run setup
+vp run check
 vp run dev
 ```
 

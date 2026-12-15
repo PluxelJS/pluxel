@@ -63,10 +63,11 @@ try {
 	await runVp(['install', '--no-frozen-lockfile'], generatedRoot)
 	await runVp(['exec', 'pluxel', 'workspace', 'setup'], generatedRoot)
 	await verifyPackedToolchain(generatedRoot)
+	// Verify the installed starter before the repair fixture can rewrite its manifests.
+	await runVp(['run', 'verify'], generatedRoot, { CI: '1' })
 	await verifyCatalogExample(generatedRoot)
 	await verifyWorkspaceRepairs(generatedRoot)
 	await verifySourceInspection(generatedRoot)
-	await runVp(['run', 'verify'], generatedRoot, { CI: '1' })
 	await verifyDocumentedPaths(generatedRoot)
 	await verifyModulesApplicationDistribution(generatedRoot)
 	await verifyProductionViteApplication(generatedRoot)

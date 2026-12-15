@@ -12,7 +12,9 @@ CLI 是静态目录和交互 adapter。可选领域工具从启动 cwd 的依赖
 
 Git launcher 加载 dist 前核对 src/bin/scripts/manifest/构建配置内容指纹，构建成功才写 fingerprint；mtime、缓存恢复和 checkout 搬移不改变判定。已绑定应用的 `source commit` 可在加载 CLI 前持来源锁恢复或编译自己的 CLI。其他入口在缺失或过期时提示重建。npm launcher 无源码指纹。仓库 pluxel/dev scripts 直接运行 launcher，显式 compile，避免在线操作恢复制品触发 HMR。
 
-create 独立交付固定 starter，不加载 CLI/远程模板/registry。目标为空，staging 后原子落盘；tsdown exports.bin 产出带 shebang 的 Node ESM，copy 交付模板。CLI 的 docs/skill 只从权威正文打包，构建输入包含 docs 和 pluxel-development skill，setup 再建立忽略提交的资源入口。
+`@pluxel/create` 将固定模板写入临时目录，再原子移到空目标目录。发布包包含 Node ESM 命令和模板文件。模板直接声明示例插件的必需和可选依赖角色。安装测试先验收刚生成的项目，再分别验证 catalog 编辑和显式清单修复。
+
+CLI 构建从 `docs/` 和 `pluxel-development` skill 打包开发资源，`setup` 在应用内建立忽略提交的资源入口。
 
 new 流程为 source→acquire→validate→answers→byte plan→materialize→可选 install。bare name 仅 bundled plugin，local source 必须显式路径；`pluxel-template.jsonc` 只含 identity/包管理器/prompts，只有 .tpl 支持固定插值，其他按 bytes 复制。拒绝任意执行、循环和 symlink。
 

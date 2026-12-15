@@ -68,7 +68,7 @@ CLI 通过 `/internal/client` 复用项目/profile/实例选择及错误上下�
 
 ## 代码交付和加载
 
-上传格式为 `pluxel-js-factory/5`。`compileScript({ file, exportName, signal })` 固定普通 TS/JS 输入，用 native TypeScript 检查、Rolldown 打包，产出函数体、导出名、摘要和 v3 source map。选中导出的可调用性复用同一次 checker；编译不求值应用工厂。TypeScript 失败以 `ScriptDiagnostic[]` 保留 code/message 与可选文件及 1-based 行列，跨 target、客户端与 CLI 传递。
+`@pluxel/rolldown` 直接依赖 `rolldown`，脚本和命令 SDK 编译器共用该包。应用无需另装打包器。上传格式为 `pluxel-js-factory/5`。`compileScript({ file, exportName, signal })` 固定普通 TS/JS 输入，用 native TypeScript 检查、Rolldown 打包，产出函数体、导出名、摘要和 v3 source map。选中导出的可调用性复用同一次 checker；编译不求值应用工厂。TypeScript 失败以 `ScriptDiagnostic[]` 保留 code/message 与可选文件及 1-based 行列，跨 target、客户端与 CLI 传递。
 
 工厂依次接收 Better Result、control-reference、Host 公共 API 三个共享命名空间。允许的共享绑定为 `@pluxel/core/better-result`、已验证 Plugin/Service 控制模块使用的 `@pluxel/core/internal/control-reference`、作者的 `@pluxel/agent-sdk/host`；加载器传入当前 realm 的真实值，保留 Result、地址证据和 `ScriptError` 身份。`defineServiceRef<FooInstance>()` 只从已验证服务控制声明lowering为接收端reference工厂，不打包服务实现。其他框架运行时、独立 Better Result、Node builtin、远程协议、native 扩展和 dynamic import 拒绝打包；旧制品格式在输入校验时拒绝。
 

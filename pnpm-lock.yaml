@@ -1709,6 +1709,9 @@ importers:
       picomatch:
         specifier: catalog:prod
         version: 4.0.7
+      rolldown:
+        specifier: catalog:build
+        version: 1.2.16
       semver:
         specifier: catalog:prod
         version: 7.8.6
@@ -1779,9 +1782,6 @@ importers:
       pathe:
         specifier: catalog:node
         version: 2.0.3
-      rolldown:
-        specifier: catalog:build
-        version: 1.2.16
       tsx:
         specifier: catalog:dev
         version: 4.23.15
