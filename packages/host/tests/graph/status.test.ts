@@ -5,12 +5,13 @@ import {
 } from '@pluxel/core'
 import type { ConcretePluginDefinitionCandidate } from '@pluxel/core/internal'
 import { describe, expect, it, vi } from 'vitest'
+import { emptyAppliedPluginGraphSnapshot } from '../../src/reconcile'
 import { createPluginCatalogSnapshot, type PluginCatalogSnapshot } from '../../src/catalog'
 import type { PluginRecentUpdateSnapshot } from '../../src/execution'
 import {
 	hostPluginStatusFromView,
 	hostPluginStatusOverviewFromView,
-	hostPluginControlFromView,
+	readHostPluginControl,
 	type HostPluginStatusProjectionView,
 } from '../../src/status'
 
@@ -38,21 +39,24 @@ const candidate = {
 function fixture(forkCount = 3): HostPluginStatusProjectionView {
 	return {
 		catalog: createPluginCatalogSnapshot(1, [{ candidate }]),
-		state: {
-			autoStart: [node('orphan')],
-			forks: Array.from({ length: forkCount }, (_, index) => ({
-				definition,
-				variant: 'fork',
-				forkId: `fork-${index}`,
-			})),
-			providerDefaults: [],
-			dependencyOverrides: [],
+		graphPolicy: {
+			revision: 1,
+			snapshot: {
+				autoStart: [node('orphan')],
+				forks: Array.from({ length: forkCount }, (_, index) => ({
+					definition,
+					variant: 'fork',
+					forkId: `fork-${index}`,
+				})),
+				providerDefaults: [],
+				dependencyOverrides: [],
+			},
 		},
 		reconciliation: [],
 		lifecycleIssues: [],
 		sessionIntents: new Map(),
 		desiredControl: new Map(),
-		coreNodes: [],
+		applied: emptyAppliedPluginGraphSnapshot(),
 		runningNodeKeys: new Set(),
 		recentUpdate: undefined,
 	}
@@ -69,17 +73,9 @@ describe('Host exact node status', () => {
 			desiredControl: new Map([[key, { address, activationReason: 'session' }]]),
 			runningNodeKeys: new Set([key]),
 		}
-		for (const status of hostPluginStatusOverviewFromView(view).statuses) {
-			expect(hostPluginControlFromView(view, status.address)).toEqual({
-				autoStart: status.autoStart,
-				sessionIntent: status.sessionIntent,
-				desiredState: status.desiredState,
-				activationReason: status.activationReason,
-				lifecycleState: status.lifecycleState,
-			})
-		}
 		const guarded = {
 			...view,
+			definitionRoles: new Map(),
 			get reconciliation(): never {
 				throw new Error('Receipt read reconciliation diagnostics')
 			},
@@ -90,11 +86,25 @@ describe('Host exact node status', () => {
 				throw new Error('Receipt read recent updates')
 			},
 		}
-		expect(hostPluginControlFromView(guarded, address)).toMatchObject({
+		const session = {
+			state: () => guarded,
+			isRunning: (target: PluginNodeAddress) =>
+				view.runningNodeKeys.has(pluginNodeIndexKey(target)),
+		}
+		for (const status of hostPluginStatusOverviewFromView(view).statuses) {
+			expect(readHostPluginControl(session, status.address)).toEqual({
+				autoStart: status.autoStart,
+				sessionIntent: status.sessionIntent,
+				desiredState: status.desiredState,
+				activationReason: status.activationReason,
+				lifecycleState: status.lifecycleState,
+			})
+		}
+		expect(readHostPluginControl(session, address)).toMatchObject({
 			sessionIntent: 'run',
 			lifecycleState: 'running',
 		})
-		expect(hostPluginControlFromView(guarded, node('unknown'))).toBeNull()
+		expect(readHostPluginControl(session, node('unknown'))).toBeNull()
 	})
 
 	it('matches overview for stopped, running and unavailable policy-referenced nodes', () => {
@@ -153,7 +163,7 @@ describe('Host exact node status', () => {
 		})
 		const removed: HostPluginStatusProjectionView = {
 			...initial,
-			state: { ...initial.state, forks: [] },
+			graphPolicy: { revision: 2, snapshot: { ...initial.graphPolicy.snapshot, forks: [] } },
 		}
 		expect(hostPluginStatusFromView(removed, address)).toBeNull()
 		const withdrawn: HostPluginStatusProjectionView = {

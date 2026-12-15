@@ -8,6 +8,7 @@ import {
 	type PluginNodeAddress,
 } from '@pluxel/core'
 import {
+	captureHostPluginCatalogIdentity,
 	committedHostPluginStatusView,
 	hostPluginCatalogEntriesFromView,
 	hostPluginStatusFromView,
@@ -22,11 +23,8 @@ import { readManagementHostOptions } from '../../host-options'
 import type { PluginCatalogSnapshot, PluginStatusSnapshot } from '../../web/protocol'
 
 type StatusView = ReturnType<typeof committedHostPluginStatusView>
-type CatalogPresentation = Pick<
-	StatusView,
-	'catalog' | 'state' | 'declaredNodes' | 'sessionIntents' | 'desiredControl'
-> & {
-	readonly appliedNodes: StatusView['applied']['nodes']
+type CatalogPresentation = {
+	readonly matches: ReturnType<typeof captureHostPluginCatalogIdentity>
 	readonly byAddress: ReadonlyMap<
 		string,
 		Pick<PluginStatusSnapshot, 'address' | 'reference' | 'route' | 'label'>
@@ -85,17 +83,7 @@ function catalogPresentation(
 	statuses?: readonly HostPluginCatalogEntry[],
 ): CatalogPresentation {
 	const cached = presentationByRoot.get(root)
-	if (
-		cached &&
-		cached.catalog === view.catalog &&
-		cached.state === view.state &&
-		cached.declaredNodes === view.declaredNodes &&
-		cached.sessionIntents === view.sessionIntents &&
-		cached.desiredControl === view.desiredControl &&
-		cached.appliedNodes === view.applied.nodes
-	) {
-		return cached
-	}
+	if (cached?.matches(view)) return cached
 
 	const inventory = statuses ?? hostPluginCatalogEntriesFromView(view)
 	const labels = buildPluginNodeLabels(
@@ -116,12 +104,7 @@ function catalogPresentation(
 		}),
 	)
 	const projection = Object.freeze({
-		catalog: view.catalog,
-		state: view.state,
-		declaredNodes: view.declaredNodes,
-		sessionIntents: view.sessionIntents,
-		desiredControl: view.desiredControl,
-		appliedNodes: view.applied.nodes,
+		matches: captureHostPluginCatalogIdentity(view),
 		byAddress,
 	})
 	presentationByRoot.set(root, projection)

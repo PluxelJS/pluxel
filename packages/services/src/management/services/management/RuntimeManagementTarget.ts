@@ -821,7 +821,7 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 				'outbound-http-save',
 				async (session) => {
 					if (owner !== null) {
-						session.readCommitted((view) => requireAvailablePluginNode(view, owner))
+						requireAvailablePluginNode(session.state(), owner)
 					}
 					return requireOutboundHttp(this.ctx.root).save(owner, expectedRevision, settings)
 				},

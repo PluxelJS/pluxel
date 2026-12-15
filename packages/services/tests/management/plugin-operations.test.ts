@@ -228,6 +228,25 @@ it('uses a batch receipt to undo saved auto-start choices and detects another op
 	})
 })
 
+it('reads lifecycle and policy receipts without enumerating the whole runtime graph', async () => {
+	await using host = await application()
+	await host.start()
+	using remote = new RpcStub(createHostManagementTarget(host.ctx))
+	const client = createRuntimeManagementClient(remote)
+	using adjacency = vi.spyOn(requirePluginService(host.ctx), 'readCommittedDependencyAdjacency')
+	expect(await client.plugins.applyLifecycleCommands([startDispatcher])).toMatchObject({
+		ok: true,
+		results: [{ control: { lifecycleState: 'running', sessionIntent: 'run' } }],
+	})
+	expect(
+		await client.plugins.setAutoStart([{ address: dispatcher, autoStart: true }]),
+	).toMatchObject({
+		ok: true,
+		results: [{ control: { lifecycleState: 'running', autoStart: true } }],
+	})
+	expect(adjacency).not.toHaveBeenCalled()
+})
+
 it('switches a running consumer to one named fork and requires clearing its reference before removal', async () => {
 	await using host = await application()
 	await host.start()

@@ -88,15 +88,7 @@ function projectImpact(
 	packages: ReadonlySet<string>,
 	files: ReadonlyMap<string, string>,
 ): PluginSourceImpact {
-	const entries = hostPluginCatalogEntriesFromView({
-		catalog: view.catalog,
-		declaredNodes: view.declaredNodes,
-		state: view.graphPolicy.snapshot,
-		sessionIntents: view.sessionIntents,
-		desiredControl: view.desiredControl,
-		coreNodes: view.coreAdjacency.nodes,
-		runningNodeKeys: view.runningNodeKeys,
-	})
+	const entries = hostPluginCatalogEntriesFromView(view)
 	const byDefinition = Map.groupBy(entries, ({ address }) =>
 		pluginDefinitionIndexKey(address.definition),
 	)

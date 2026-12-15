@@ -8,15 +8,15 @@ import {
 } from '@pluxel/core'
 import type { ConcretePluginDefinitionCandidate } from '@pluxel/core/internal'
 import { expect, it, vi } from 'vitest'
+import { emptyAppliedPluginGraphSnapshot } from '../../src/reconcile'
 import { createPluginCatalogSnapshot } from '../../src/catalog'
 import { plugin, createHost } from '../../src/index'
 import { createScriptScope } from '../../src/agent-runtime'
+import { captureScriptPluginListOptions, scriptPluginList } from '../../src/agent/discovery'
 import {
-	captureScriptPluginListOptions,
-	scriptPluginList,
-	type ScriptPluginDiscoveryView,
-} from '../../src/agent/discovery'
-import { hostPluginStatusOverviewFromView } from '../../src/status'
+	hostPluginStatusOverviewFromView,
+	type HostPluginStatusProjectionView,
+} from '../../src/status'
 
 const rootDefinition: PluginDefinitionAddress = {
 	entry: { kind: 'package-root', packageName: '@fixture/discovery' },
@@ -41,7 +41,7 @@ const node = (definition: PluginDefinitionAddress, forkId?: string): PluginNodeA
 
 function fixture(forkCount = 3) {
 	const definitions = [rootDefinition, subpathDefinition, sourceDefinition]
-	const view: ScriptPluginDiscoveryView = {
+	const view: HostPluginStatusProjectionView = {
 		catalog: createPluginCatalogSnapshot(
 			1,
 			definitions.map((address) => ({
@@ -59,23 +59,24 @@ function fixture(forkCount = 3) {
 				} as unknown as ConcretePluginDefinitionCandidate,
 			})),
 		),
-		policyRevision: 1,
-		appliedNodes: new Map(),
-		state: {
-			autoStart: [node(rootDefinition, 'orphan')],
-			forks: Array.from({ length: forkCount }, (_, index) => ({
-				definition: rootDefinition,
-				variant: 'fork',
-				forkId: `fork-${index}`,
-			})),
-			providerDefaults: [],
-			dependencyOverrides: [],
+		graphPolicy: {
+			revision: 1,
+			snapshot: {
+				autoStart: [node(rootDefinition, 'orphan')],
+				forks: Array.from({ length: forkCount }, (_, index) => ({
+					definition: rootDefinition,
+					variant: 'fork',
+					forkId: `fork-${index}`,
+				})),
+				providerDefaults: [],
+				dependencyOverrides: [],
+			},
 		},
 		reconciliation: [],
 		lifecycleIssues: [],
 		sessionIntents: new Map(),
 		desiredControl: new Map(),
-		coreNodes: [],
+		applied: emptyAppliedPluginGraphSnapshot(),
 		runningNodeKeys: new Set(),
 		recentUpdate: undefined,
 	}
@@ -169,7 +170,7 @@ it('continues detached cursors without caching status, and rejects changed owner
 	expect(current.nodes[0]).toMatchObject({ address: selected, lifecycleState: 'running' })
 	for (const [nextOwner, view, options] of [
 		[{}, initial, {}],
-		[owner, { ...initial, policyRevision: 2 }, {}],
+		[owner, { ...initial, graphPolicy: { ...initial.graphPolicy, revision: 2 } }, {}],
 		[owner, { ...initial, catalog: { ...initial.catalog, revision: 2 } }, {}],
 		[owner, initial, { definition: rootDefinition }],
 		[owner, initial, { packageName: '@fixture/discovery' }],
@@ -237,7 +238,7 @@ it('reuses identity enumeration across pages while reading current lifecycle and
 	expect(readEntries).toHaveBeenCalledOnce()
 })
 
-it.each(['policy', 'session', 'desired', 'core'] as const)(
+it.each(['policy', 'declared', 'session', 'desired', 'applied'] as const)(
 	'invalidates a paginated inventory when %s adds a node without a catalog change',
 	(source) => {
 		const owner = {}
@@ -245,17 +246,27 @@ it.each(['policy', 'session', 'desired', 'core'] as const)(
 		const first = scriptPluginList(owner, initial, captureScriptPluginListOptions({ limit: 2 }))
 		const address = { definition: rootDefinition, variant: 'fork', forkId: 'new-member' } as const
 		const key = pluginNodeIndexKey(address)
-		const view: ScriptPluginDiscoveryView =
-			source === 'policy'
-				? { ...initial, state: { ...initial.state, forks: [...initial.state.forks, address] } }
-				: source === 'session'
-					? { ...initial, sessionIntents: new Map([[key, { address, intent: 'run' }]]) }
-					: source === 'desired'
-						? {
-								...initial,
-								desiredControl: new Map([[key, { address, activationReason: 'session' }]]),
-							}
-						: { ...initial, coreNodes: [address], appliedNodes: new Map() }
+		const changes: Record<typeof source, Partial<HostPluginStatusProjectionView>> = {
+			policy: {
+				graphPolicy: {
+					revision: 1,
+					snapshot: {
+						...initial.graphPolicy.snapshot,
+						forks: [...initial.graphPolicy.snapshot.forks, address],
+					},
+				},
+			},
+			declared: { declaredNodes: new Map([[key, address]]) },
+			session: { sessionIntents: new Map([[key, { address, intent: 'run' }]]) },
+			desired: { desiredControl: new Map([[key, { address, activationReason: 'session' }]]) },
+			applied: {
+				applied: {
+					...initial.applied,
+					nodes: new Map([[key, { address, candidate: initial.catalog.entries[0]!.candidate }]]),
+				},
+			},
+		}
+		const view = { ...initial, ...changes[source] }
 		expect(() =>
 			scriptPluginList(owner, view, captureScriptPluginListOptions({ cursor: first.nextCursor! })),
 		).toThrow(

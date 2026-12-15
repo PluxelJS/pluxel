@@ -7,13 +7,13 @@ import {
 } from '@pluxel/core'
 import { hash } from 'ohash'
 import {
+	captureHostPluginCatalogIdentity,
 	hostPluginCatalogEntriesFromView,
 	hostPluginStatusesFromView,
 	type HostPluginStatusProjectionView,
 	type HostPluginStatusSnapshot,
 	type HostPluginCatalogEntry,
 } from '../status'
-import type { HostPluginGraphCommittedView } from '../coordinator'
 import { ScriptError, type ScriptOperationError } from './sdk-outcomes'
 
 /** Query input is captured at list() invocation. Both identity filters may be combined. */
@@ -39,19 +39,8 @@ export type ScriptPluginListError =
 	| ScriptOperationError
 	| Readonly<{ code: 'cursor_stale'; message: string }>
 
-/** @internal Applied membership is stable; Core adjacency arrays are rebuilt on every read. */
-export type ScriptPluginDiscoveryView = HostPluginStatusProjectionView &
-	Readonly<{
-		policyRevision: number
-		appliedNodes: HostPluginGraphCommittedView['applied']['nodes']
-	}>
-
 type Inventory = Readonly<{
-	catalog: ScriptPluginDiscoveryView['catalog']
-	state: ScriptPluginDiscoveryView['state']
-	sessionIntents: ScriptPluginDiscoveryView['sessionIntents']
-	desiredControl: ScriptPluginDiscoveryView['desiredControl']
-	appliedNodes: ScriptPluginDiscoveryView['appliedNodes']
+	matches: ReturnType<typeof captureHostPluginCatalogIdentity>
 	policyRevision: number
 	queryKey: string
 	entries: readonly HostPluginCatalogEntry[]
@@ -65,7 +54,7 @@ const owners = new WeakMap<object, { id: string; inventory?: Inventory }>()
 /** @internal Called under the original coordinator's committed-read boundary. */
 export function scriptPluginList(
 	owner: object,
-	view: ScriptPluginDiscoveryView,
+	view: HostPluginStatusProjectionView,
 	query: ReturnType<typeof captureScriptPluginListOptions> = captureScriptPluginListOptions(),
 ): ScriptPluginSnapshot {
 	const cursor = query.cursor === undefined ? undefined : parseCursor(query.cursor)
@@ -81,31 +70,21 @@ export function scriptPluginList(
 	let inventory = state.inventory
 	if (
 		!inventory ||
-		inventory.catalog !== view.catalog ||
-		inventory.state !== view.state ||
-		inventory.sessionIntents !== view.sessionIntents ||
-		inventory.desiredControl !== view.desiredControl ||
-		inventory.appliedNodes !== view.appliedNodes ||
-		inventory.policyRevision !== view.policyRevision ||
+		!inventory.matches(view) ||
+		inventory.policyRevision !== view.graphPolicy.revision ||
 		inventory.queryKey !== queryKey
 	) {
-		const entries = hostPluginCatalogEntriesFromView(view, query).sort((left, right) =>
-			pluginNodeIndexKey(left.address).localeCompare(pluginNodeIndexKey(right.address)),
-		)
+		const entries = hostPluginCatalogEntriesFromView(view, query)
 		inventory = {
-			catalog: view.catalog,
-			state: view.state,
-			sessionIntents: view.sessionIntents,
-			desiredControl: view.desiredControl,
-			appliedNodes: view.appliedNodes,
-			policyRevision: view.policyRevision,
+			matches: captureHostPluginCatalogIdentity(view),
+			policyRevision: view.graphPolicy.revision,
 			queryKey,
 			entries,
 			signature: hash([
 				state.id,
 				queryKey,
 				view.catalog.revision,
-				view.policyRevision,
+				view.graphPolicy.revision,
 				entries.map((entry) => pluginNodeIndexKey(entry.address)),
 			]),
 		}
@@ -126,7 +105,7 @@ export function scriptPluginList(
 	return Object.freeze({
 		nodes: Object.freeze(hostPluginStatusesFromView(view, entries.slice(offset, end))),
 		catalogRevision: view.catalog.revision,
-		policyRevision: view.policyRevision,
+		policyRevision: view.graphPolicy.revision,
 		nextCursor: end < entries.length ? JSON.stringify([1, signature, end]) : null,
 	})
 }

@@ -189,20 +189,15 @@ export type HostPluginGraphUpdate = Readonly<{
 }>
 
 export interface HostPluginGraphExclusiveSession<TSummary = unknown> {
-	graphPolicySnapshot(): HostGraphPolicySnapshot
-	readCommitted<T>(read: (view: HostPluginGraphCommittedView) => T): T
+	state(): HostPluginGraphCommittedState
+	isRunning(address: PluginNodeAddress): boolean
 	validateGraphPolicyPatch(patch: HostGraphPolicyPatch, expectedManagedRevision?: string): void
 	report(): PluginApplyReport<TSummary>
 	update(update: HostPluginGraphUpdate): Promise<PluginApplyReport<TSummary>>
 }
 
-export type HostPluginGraphCommittedState = Pick<
-	HostPluginGraphCommittedView,
-	'catalog' | 'graphPolicy' | 'applied'
->
-
-/** Fixed process-local facts captured after all earlier graph transactions have settled. */
-export type HostPluginGraphCommittedView = Readonly<{
+/** Immutable Host facts. Reading them never walks the running Core graph. */
+export type HostPluginGraphCommittedState = Readonly<{
 	catalog: PluginCatalogSnapshot
 	definitionRoles: PluginDefinitionRoleHistory
 	declaredNodes?: ReadonlyMap<string, PluginNodeAddress>
@@ -211,11 +206,34 @@ export type HostPluginGraphCommittedView = Readonly<{
 	sessionIntents: ReadonlyMap<string, HostPluginSessionEntry>
 	desiredControl: ReadonlyMap<string, HostPluginDesiredControl>
 	applied: AppliedPluginGraphSnapshot
-	coreAdjacency: CorePluginDependencyAdjacency
-	runningNodeKeys: ReadonlySet<string>
 }>
 
+/** Full graph queries also pin Core adjacency and runtime availability at the same barrier. */
+export type HostPluginGraphCommittedView = HostPluginGraphCommittedState &
+	Readonly<{
+		coreAdjacency: CorePluginDependencyAdjacency
+		runningNodeKeys: ReadonlySet<string>
+	}>
+
 type QueuedRuntimePluginGraphUpdate = HostPluginGraphUpdate & Readonly<{ reason: string }>
+
+function captureGraphUpdate(
+	update: HostPluginGraphUpdate,
+	reason: string,
+): QueuedRuntimePluginGraphUpdate {
+	return Object.freeze({
+		...update,
+		reason: update.reason ?? reason,
+		...(update.sessionPatch ? { sessionPatch: Object.freeze([...update.sessionPatch]) } : {}),
+		...(update.lifecycleCommands
+			? { lifecycleCommands: Object.freeze([...update.lifecycleCommands]) }
+			: {}),
+		...(update.retryStartNodes
+			? { retryStartNodes: Object.freeze([...update.retryStartNodes]) }
+			: {}),
+		...(update.restartNodes ? { restartNodes: Object.freeze([...update.restartNodes]) } : {}),
+	})
+}
 
 /** @internal One lifecycle command shape, shared by direct and guarded Host operations. */
 export function pluginLifecycleUpdate(
@@ -266,30 +284,6 @@ export class PluginHostCoordinator<TSummary = unknown> {
 		return this.catalog
 	}
 
-	reconciliationIssues(): readonly PluginReconciliationIssue[] {
-		return this.reconciliation
-	}
-
-	sessionIntentsSnapshot(): ReadonlyMap<string, HostPluginSessionEntry> {
-		return this.sessionIntents
-	}
-
-	desiredControlSnapshot(): ReadonlyMap<string, HostPluginDesiredControl> {
-		return this.desiredControl
-	}
-
-	coreDependencyAdjacencySnapshot(): CorePluginDependencyAdjacency {
-		return this.core.readCommittedDependencyAdjacency()
-	}
-
-	runningNodesSnapshot(): readonly PluginNodeAddress[] {
-		return Object.freeze(
-			this.core
-				.readCommittedDependencyAdjacency()
-				.nodes.filter((address) => this.core.isRunning(address)),
-		)
-	}
-
 	/**
 	 * Atomically reconcile one host-owned desired-state change. This is the composition boundary
 	 * used when a caller must publish a catalog revision, a graph policy patch, and explicit
@@ -300,19 +294,12 @@ export class PluginHostCoordinator<TSummary = unknown> {
 		options?: HostOperationOptions,
 	): Promise<PluginApplyReport<TSummary>> {
 		return this.enqueue(
-			Object.freeze({
-				...update,
-				expectedManagedRevision: options?.expectedManagedRevision ?? update.expectedManagedRevision,
-				reason: update.reason ?? 'runtime-graph-update',
-				...(update.sessionPatch ? { sessionPatch: Object.freeze([...update.sessionPatch]) } : {}),
-				...(update.lifecycleCommands
-					? { lifecycleCommands: Object.freeze([...update.lifecycleCommands]) }
-					: {}),
-				...(update.retryStartNodes
-					? { retryStartNodes: Object.freeze([...update.retryStartNodes]) }
-					: {}),
-				...(update.restartNodes ? { restartNodes: Object.freeze([...update.restartNodes]) } : {}),
-			}),
+			captureGraphUpdate(
+				options?.expectedManagedRevision === undefined
+					? update
+					: { ...update, expectedManagedRevision: options.expectedManagedRevision },
+				'runtime-graph-update',
+			),
 			options,
 		)
 	}
@@ -397,17 +384,7 @@ export class PluginHostCoordinator<TSummary = unknown> {
 		read: (view: HostPluginGraphCommittedState) => T,
 		options?: HostOperationOptions,
 	): Promise<T> {
-		return this.enqueueRead(
-			() =>
-				read(
-					Object.freeze({
-						catalog: this.catalog,
-						graphPolicy: this.policyStore.versionedSnapshot(),
-						applied: this.applied,
-					}),
-				),
-			options,
-		)
+		return this.enqueueRead(() => read(this.currentState()), options)
 	}
 
 	/** A borrowed generation must never wait behind a mutation which may be draining it. */
@@ -438,12 +415,7 @@ export class PluginHostCoordinator<TSummary = unknown> {
 		return execute
 	}
 
-	private currentView(): HostPluginGraphCommittedView {
-		const coreAdjacency = this.core.readCommittedDependencyAdjacency()
-		const runningNodeKeys = new Set<string>()
-		for (const address of coreAdjacency.nodes) {
-			if (this.core.isRunning(address)) runningNodeKeys.add(pluginNodeIndexKey(address))
-		}
+	private currentState(): HostPluginGraphCommittedState {
 		return Object.freeze({
 			catalog: this.catalog,
 			definitionRoles: this.definitionRoles,
@@ -453,6 +425,17 @@ export class PluginHostCoordinator<TSummary = unknown> {
 			sessionIntents: this.sessionIntents,
 			desiredControl: this.desiredControl,
 			applied: this.applied,
+		})
+	}
+
+	private currentView(): HostPluginGraphCommittedView {
+		const coreAdjacency = this.core.readCommittedDependencyAdjacency()
+		const runningNodeKeys = new Set<string>()
+		for (const address of coreAdjacency.nodes) {
+			if (this.core.isRunning(address)) runningNodeKeys.add(pluginNodeIndexKey(address))
+		}
+		return Object.freeze({
+			...this.currentState(),
 			coreAdjacency,
 			runningNodeKeys,
 		})
@@ -472,9 +455,8 @@ export class PluginHostCoordinator<TSummary = unknown> {
 			await this.policyStore.ready
 			signal?.throwIfAborted()
 			const session: HostPluginGraphExclusiveSession<TSummary> = Object.freeze({
-				graphPolicySnapshot: () => this.policyStore.versionedSnapshot().snapshot,
-				readCommitted: <TRead>(read: (view: HostPluginGraphCommittedView) => TRead) =>
-					requireSynchronousRead(read(this.currentView())),
+				state: () => this.currentState(),
+				isRunning: (address: PluginNodeAddress) => this.core.isRunning(address),
 				validateGraphPolicyPatch: (
 					patch: HostGraphPolicyPatch,
 					expectedManagedRevision?: string,
@@ -484,24 +466,7 @@ export class PluginHostCoordinator<TSummary = unknown> {
 				},
 				report: () => this.currentReport(),
 				update: (update: HostPluginGraphUpdate) =>
-					this.applyUpdate(
-						Object.freeze({
-							...update,
-							reason: update.reason ?? reason,
-							...(update.sessionPatch
-								? { sessionPatch: Object.freeze([...update.sessionPatch]) }
-								: {}),
-							...(update.lifecycleCommands
-								? { lifecycleCommands: Object.freeze([...update.lifecycleCommands]) }
-								: {}),
-							...(update.retryStartNodes
-								? { retryStartNodes: Object.freeze([...update.retryStartNodes]) }
-								: {}),
-							...(update.restartNodes
-								? { restartNodes: Object.freeze([...update.restartNodes]) }
-								: {}),
-						}),
-					),
+					this.applyUpdate(captureGraphUpdate(update, reason)),
 			})
 			return run(session)
 		})

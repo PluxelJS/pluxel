@@ -504,7 +504,7 @@ export function createScriptScope(
 					? await coordinator.runExclusive(
 							reason,
 							async (session) => {
-								session.readCommitted(({ catalog }) => requireEntry(catalog))
+								requireEntry(session.state().catalog)
 								return session.update(pluginLifecycleUpdate(action, node, reason))
 							},
 							admission,
@@ -711,15 +711,7 @@ export function createScriptScope(
 						const captured = query
 						return coordinator.readCommitted(
 							(view) =>
-								scriptPluginList(
-									coordinator,
-									{
-										...committedHostPluginStatusView(ctx, view),
-										policyRevision: view.graphPolicy.revision,
-										appliedNodes: view.applied.nodes,
-									},
-									captured,
-								),
+								scriptPluginList(coordinator, committedHostPluginStatusView(ctx, view), captured),
 							admission,
 						)
 					}, runError)

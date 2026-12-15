@@ -188,8 +188,9 @@ export async function ensureFork(
 				let report: PluginApplyReport
 				if (options.config === undefined) report = await update()
 				else {
-					const authority = pluginCatalogEntry(coordinator.catalogSnapshot(), node.definition)
-						?.candidate.declaration.config
+					const { catalog, graphPolicy } = session.state()
+					const authority = pluginCatalogEntry(catalog, node.definition)?.candidate.declaration
+						.config
 					if (!authority)
 						return {
 							ok: false,
@@ -208,7 +209,7 @@ export async function ensureFork(
 							message: error instanceof Error ? error.message : String(error),
 						}
 					}
-					const existing = indexHostGraphPolicy(session.graphPolicySnapshot()).forkNodeKeys.has(
+					const existing = indexHostGraphPolicy(graphPolicy.snapshot).forkNodeKeys.has(
 						pluginNodeIndexKey(node),
 					)
 					const candidate = await store.prepareConfigEdit(node, authority, { managed })
@@ -303,7 +304,7 @@ export async function removeFork(
 					options?.expectedConfigManagedRevision,
 				)
 				if (conflict) return conflict
-				const state = session.graphPolicySnapshot()
+				const state = session.state().graphPolicy.snapshot
 				if (!indexHostGraphPolicy(state).forkNodeKeys.has(pluginNodeIndexKey(node))) {
 					await store.removeForkSecrets(node, async (): Promise<void> => undefined)
 					return { ok: true, status: 'already-absent', node }

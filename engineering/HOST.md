@@ -92,9 +92,9 @@ Management 拥有认证、状态投影和 RPC session；Workbench 拥有 publica
 
 `pluginApplyReportOutcome()` 统一归约 Host 操作报告，保留持久化未知、生命周期/协调失败或完成结论及原报告。Script SDK 直接返回成功值，失败抛出携带领域信息的 `ScriptError`；Management 映射 DTO。生命周期失败仍返回操作后的 control 和 report，UI 据此刷新与展示诊断。配置、policy、fork 删除分别保留保存、采用和排空结果。Services `web/control-batch.ts` 共用于执行和 wire 校验；任一项 persistence unknown 使批量摘要为 unknown，逐项结果完整保留。
 
-`status.ts` 分开枚举节点和投影单节点。列表包括已接纳 default、配置 forks，以及仍被 policy/运行状态引用的节点；精确查询和控制回执共用存在性/control 投影。运行状态、诊断和 recent update 每次读取当前 committed view。
+### 依赖选择与协调
 
-实例和 Context 借用、脚本修订号与控制材料、配置可用性、策略读取与预检、依赖候选查询通过 `readCommittedState()` 读取 catalog、策略和已提交的图绑定。它与 `readCommitted()` 共用协调器队列和同步回调约束。启动校验、配置和管理操作通过 `availablePluginCatalogEntry()` 判断节点可用性，fork 必须已登记且定义允许 fork。
+构造 Host 时接纳初始 catalog 声明，启动时在同一份声明上捕获准备阶段提交的 provenance。Core 按已提交图的身份复用节点地址，依赖边在首次读取时投影。
 
 消费者详情的 `inheritedProvider` 与依赖图按同一顺序读取直接依赖、显式全局默认和已提交的推定绑定。提供方策略编辑器只显示显式选择，推定结果不会写入策略。
 
@@ -104,11 +104,15 @@ Host 按最终节点集合向 Core 逐项提交增删，改绑只提交最终提
 
 策略补丁按字段复用已校验的冻结选择，外部输入仍逐项校验。文件观察、预览和提交按规范顺序比较保存值，区分缺省、显式 `false`、清除覆盖的 `null` 与清空默认提供方的 `[]`。协调器用同一份字段差异决定是否持久化并填充回执的 `writtenFields`。[策略比较](../packages/host/src/policy-equality.ts) · [管理回归](../packages/host/tests/policy/management.test.ts)
 
-构造 Host 时接纳初始 catalog 声明，启动时在同一份声明上捕获准备阶段提交的 provenance。Core 按已提交图的身份复用节点地址，依赖边在首次读取时投影。`readCommitted()` 在每次读取时采集运行节点键。Host、脚本和 Management 的状态与依赖图共用 `committedHostPluginStatusView()`，保留同一组生命周期诊断。
+### 目录与状态读取
 
-生命周期操作的存在性检查、`session.update(pluginLifecycleUpdate(...))` 与回执投影位于同一次 `runExclusive`，避免后排操作污染回执。批量逐项排队，取消阻止下一项，已接纳项继续结算；auto-start 批量保留整批 CAS 边界。
+[`status.ts`](../packages/host/src/status.ts) 统一判定目录成员和单节点是否存在。目录包括已接纳的默认节点、配置的 fork，以及仍被声明、策略、会话或已应用图引用的节点。节点可以留在目录中并标记为不可用。操作通过 `availablePluginCatalogEntry()` 判断可用性，fork 必须已登记且定义允许 fork。
 
-Services label 缓存属于 root，按 catalog、state、sessionIntents、desiredControl、applied.nodes identity 失效。命中时按 address 查表。applied.nodes 与 Core membership 的同集关系由依赖图回归保护。fork 增删、改名 replacement、session 引用、有效图变化会失效。普通读取、配置保存和仅 restart 可复用 label。
+协调器按同一队列执行同步读取。只需声明、策略、会话意图和已应用绑定时用 `readCommittedState()`。状态总览和依赖图用 `readCommitted()` 同时采集 Core 邻接关系和运行节点键。Host、脚本和 Management 通过 `committedHostPluginStatusView()` 读取同一组生命周期诊断。
+
+生命周期操作在一次 `runExclusive` 内检查存在性、提交变更并读取回执。`session.state()` 读取操作前或提交后的 Host 状态，`session.isRunning(address)` 只检查目标节点。控制回执无需遍历 Core 图或调用展示扩展。批量命令逐项排队，取消阻止下一项，已接纳项继续结算。自动启动批量操作保留整批修订号检查。
+
+脚本分页和 Management 标签缓存共用 `captureHostPluginCatalogIdentity()`。它比较目录、声明节点、策略快照、会话意图、目标状态和已应用节点表的对象身份。脚本另外核对查询条件和策略修订号。缓存只复用成员与标签，运行状态、诊断和最近更新均按次读取。
 
 ### 状态投影测量
 
