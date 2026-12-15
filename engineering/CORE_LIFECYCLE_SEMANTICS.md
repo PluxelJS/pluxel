@@ -31,7 +31,7 @@ draft records/graph -> verify -> prepare stop/start plan -> stop old generations
 - verify/prepare 失败会丢弃全部 pending definition、node、binding 和 restart overlay，不替换 committed graph，也不停止当前 generations；
 - lifecycle transition 开始即越过 point of no return；之后的 config/start/drain failure 进入 report，不把已关闭 admission 的旧 generation
   伪装成可恢复 snapshot；
-- 启停共用[就绪队列](../packages/core/src/plugins/runtime/commit.ts)。每个并发槽位只等待正在处理的节点，完成后可立即处理刚解锁的分支。
+- 启停和发布基于同一套[依赖计数](../packages/core/src/plugins/runtime/commit.ts)。启动和停止按就绪顺序并发执行，槽位释放后立即处理刚解锁的分支。此前批次的失败按依赖顺序报告。
 - stop 按 required 和 optional 顺序先停止消费者。清理失败仍释放提供方。若异常图含环，正常队列排空后按同一并发上限清理剩余节点，每个节点只处理一次。
 - start 先启动提供方。失败沿 required 依赖传播，optional 边只等待提供方得到结果。
 - 按提交前后解析出的具体依赖比较。默认提供方切换仅影响实际改绑的消费者，固定 override 和提供方本身保留。监听默认 token 仍会收到新实例。

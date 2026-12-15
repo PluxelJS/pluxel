@@ -13,7 +13,7 @@ import {
 } from '../composition/BasePlugin'
 import { createCallerGenerationView } from '../composition/caller-view'
 import type { PluginToken } from '../types'
-import { computeInitPlan, type InitPlan, startPluginsTopo, stopPluginsTopo } from './commit'
+import { dependencyOrder, startPluginsTopo, stopPluginsTopo } from './commit'
 import { pluginDefinitionAddressOf, type PluginRef } from './definition'
 import {
 	comparePluginNodeAddress,
@@ -99,6 +99,15 @@ const RUNTIME_UPDATE_ALREADY_ACTIVE_MESSAGE =
 const RUNTIME_UPDATE_PENDING_DRAFT_MESSAGE =
 	'Cannot begin a Core Plugin update while a registry draft is pending'
 const STALE_PREPARED_UPDATE_MESSAGE = 'Prepared Core Plugin update is stale'
+
+function collectExistingSlots(graph: PluginGraph, ids: Iterable<PluginNodeSlot>): Set<number> {
+	const slots = new Set<number>()
+	for (const id of ids) {
+		const slot = graph.slotOf(id)
+		if (slot !== undefined) slots.add(slot)
+	}
+	return slots
+}
 
 function ensureError(error: unknown): Error {
 	return error instanceof Error ? error : new Error(String(error), { cause: error })
@@ -523,57 +532,15 @@ export class PluginService {
 		}
 	}
 
-	private stableNodeOrder(graph: PluginGraph, nodes: Iterable<PluginNodeSlot>): PluginNodeSlot[] {
-		const unique = new Set<PluginNodeSlot>()
-		for (const node of nodes) {
-			if (graph.has(node)) unique.add(node)
-		}
-		return [...unique].sort((left, right) =>
-			comparePluginNodeAddress(this.nodeAddressOf(left), this.nodeAddressOf(right)),
-		)
-	}
-
 	private stableStartOrder(graph: PluginGraph, nodes: Iterable<PluginNodeSlot>): PluginNodeSlot[] {
-		const orderedNodes = this.stableNodeOrder(graph, nodes)
-		if (orderedNodes.length <= 1) return orderedNodes
-		const included = new Set(orderedNodes)
-		const remaining = new Map<PluginNodeSlot, number>()
-		const dependents = new Map<PluginNodeSlot, PluginNodeSlot[]>()
-		for (const node of orderedNodes) {
-			remaining.set(node, 0)
-			dependents.set(node, [])
-		}
-		for (const node of orderedNodes) {
-			const slot = graph.slotOf(node)
-			if (slot === undefined) continue
-			for (const dependencySlot of graph.orderDepSlotsOf(slot)) {
-				const dependency = graph.keyOf(dependencySlot)
-				if (!isPluginNodeSlot(dependency) || !included.has(dependency)) continue
-				remaining.set(node, remaining.get(node)! + 1)
-				dependents.get(dependency)!.push(node)
-			}
-		}
-
-		const compare = (left: PluginNodeSlot, right: PluginNodeSlot) =>
-			comparePluginNodeAddress(this.nodeAddressOf(left), this.nodeAddressOf(right))
-		let frontier = orderedNodes.filter((node) => remaining.get(node) === 0)
-		const out: PluginNodeSlot[] = []
-		while (frontier.length > 0) {
-			const next: PluginNodeSlot[] = []
-			for (const node of frontier) {
-				out.push(node)
-				for (const dependent of dependents.get(node)!) {
-					const count = remaining.get(dependent)! - 1
-					remaining.set(dependent, count)
-					if (count === 0) next.push(dependent)
-				}
-			}
-			frontier = next.sort(compare)
-		}
-		if (out.length < orderedNodes.length) {
-			for (const node of orderedNodes) if (remaining.get(node)! > 0) out.push(node)
-		}
-		return out
+		const slots = collectExistingSlots(graph, nodes)
+		const node = (slot: number) => graph.keyOf(slot) as PluginNodeSlot
+		return dependencyOrder(
+			slots,
+			(slot) => graph.orderDepSlotsOf(slot),
+			(left, right) =>
+				comparePluginNodeAddress(this.nodeAddressOf(node(left)), this.nodeAddressOf(node(right))),
+		).map(node)
 	}
 
 	private collectStartedGenerationContexts(
@@ -606,24 +573,16 @@ export class PluginService {
 		nodes: Set<PluginNodeSlot>
 		blockedBy: Map<PluginNodeSlot, PluginNodeSlot>
 	}> {
-		const nodes = new Set<PluginNodeSlot>()
+		const nodes = new Set(roots)
 		const blockedBy = new Map<PluginNodeSlot, PluginNodeSlot>()
-		const queue: Array<Readonly<{ node: PluginNodeSlot; root: PluginNodeSlot }>> = []
-		for (const root of roots) {
-			if (nodes.has(root)) continue
-			nodes.add(root)
-			queue.push({ node: root, root })
-		}
-		for (let cursor = 0; cursor < queue.length; cursor++) {
-			const current = queue[cursor]!
-			const slot = graph.slotOf(current.node)
+		for (const node of nodes) {
+			const slot = graph.slotOf(node)
 			if (slot === undefined) continue
 			for (const dependentSlot of graph.dependentSlotsOf(slot)) {
 				const dependent = graph.keyOf(dependentSlot)
 				if (!isPluginNodeSlot(dependent) || nodes.has(dependent)) continue
 				nodes.add(dependent)
-				blockedBy.set(dependent, current.root)
-				queue.push({ node: dependent, root: current.root })
+				blockedBy.set(dependent, blockedBy.get(node) ?? node)
 			}
 		}
 		return { nodes, blockedBy }
@@ -723,8 +682,8 @@ export class PluginService {
 					message: `Plugin ${this.label(node)} was withdrawn because dependency ${this.label(blockedBy)} failed host settlement.`,
 				})
 			}
-			for (const node of requiredClosure) failed.add(node)
 			for (const node of requiredClosure) {
+				failed.add(node)
 				plan.toStop.add(node)
 				plan.toStart.add(node)
 			}
@@ -841,11 +800,10 @@ export class PluginService {
 	}
 
 	private async applyTeardown(
-		graph: PluginGraph | undefined,
+		graph: PluginGraph,
 		toStop: Set<number>,
 		report: MutableLifecycleReport,
 	): Promise<void> {
-		if (!graph || toStop.size === 0) return
 		await stopPluginsTopo(
 			(slot) => graph.orderDependentSlotsOf(slot),
 			toStop,
@@ -1016,26 +974,18 @@ export class PluginService {
 		return false
 	}
 
-	private startPlugins(
+	private async startSlotSet(
 		runtime: PluginRuntime,
 		graph: PluginGraph,
-		plan: InitPlan<number>,
+		slots: ReadonlySet<number>,
 		report: MutableLifecycleReport,
 		operation: CorePluginLifecycleOperation,
-		previousFailures: ReadonlySet<PluginNodeSlot>,
-	): Promise<Set<number>> {
-		for (const slot of plan.leftovers) {
-			const node = graph.keyOf(slot)
-			if (!isPluginNodeSlot(node)) continue
-			recordLifecycleIssue(report, {
-				plugin: node,
-				phase: 'dependency',
-				kind: PLUGIN_LIFECYCLE_ISSUE_KIND.DependencyBlocked,
-				message: `Plugin ${this.label(node)} could not be scheduled because its dependency graph is cyclic.`,
-			})
-		}
-		return startPluginsTopo(
-			plan,
+		failed: Set<PluginNodeSlot>,
+	): Promise<void> {
+		if (slots.size === 0) return
+		const failures = await startPluginsTopo(
+			(slot) => graph.orderDepSlotsOf(slot),
+			slots,
 			(slot) => {
 				const node = graph.keyOf(slot)
 				return isPluginNodeSlot(node)
@@ -1045,10 +995,18 @@ export class PluginService {
 			{
 				concurrency: this.execution.startConcurrency,
 				previousFailures:
-					previousFailures.size > 0
-						? Array.from(previousFailures, (node) => graph.slotOf(node)!)
-						: undefined,
+					failed.size > 0 ? Array.from(failed, (node) => graph.slotOf(node)!) : undefined,
 				blocks: (slot, dependency) => graph.depSlotsOf(slot).includes(dependency),
+				onUnscheduled: (slot) => {
+					const node = graph.keyOf(slot)
+					if (!isPluginNodeSlot(node)) return
+					recordLifecycleIssue(report, {
+						plugin: node,
+						phase: 'dependency',
+						kind: PLUGIN_LIFECYCLE_ISSUE_KIND.DependencyBlocked,
+						message: `Plugin ${this.label(node)} could not be scheduled because its dependency graph is cyclic.`,
+					})
+				},
 				onDependencyBlocked: (slot, dependency) => {
 					const node = graph.keyOf(slot)
 					const blockedBy = graph.keyOf(dependency)
@@ -1063,23 +1021,10 @@ export class PluginService {
 				},
 			},
 		)
-	}
-
-	private async startSlotSet(
-		runtime: PluginRuntime,
-		graph: PluginGraph,
-		slots: Set<number>,
-		report: MutableLifecycleReport,
-		operation: CorePluginLifecycleOperation,
-		failed = new Set<PluginNodeSlot>(),
-	): Promise<Set<PluginNodeSlot>> {
-		if (slots.size === 0) return failed
-		const plan = computeInitPlan(slots, (slot) => graph.orderDepSlotsOf(slot))
-		for (const slot of await this.startPlugins(runtime, graph, plan, report, operation, failed)) {
+		for (const slot of failures) {
 			const node = graph.keyOf(slot)
 			if (isPluginNodeSlot(node)) failed.add(node)
 		}
-		return failed
 	}
 
 	/** Walk the live binding chain only. An unavailable intermediate has no consumers to detach. */
@@ -1125,7 +1070,7 @@ export class PluginService {
 		stopped: Set<PluginContext>,
 	): Promise<Set<PluginNodeSlot>> {
 		const failed = new Set<PluginNodeSlot>()
-		let pending = plan.toStartSlots
+		let pending = collectExistingSlots(graph, plan.toStart)
 		while (pending.size > 0) {
 			// Only a retained optional consumer can still be live below a pending provider.
 			// Hold its downstream starts until we know whether that consumer will be replaced.
@@ -1193,16 +1138,13 @@ export class PluginService {
 				pendingStart: this._pendingStart,
 			})
 			this._pendingRestart.clear()
-			this.includeRunningDependents(oldGraph, plan.toStopSlots)
-			for (const slot of plan.toStopSlots) {
+			const stopSlots = collectExistingSlots(oldGraph, plan.toStop)
+			this.includeRunningDependents(oldGraph, stopSlots)
+			for (const slot of stopSlots) {
 				const node = oldGraph.keyOf(slot) as PluginNodeSlot
 				if (plan.toStop.has(node)) continue
 				plan.toStop.add(node)
-				const nextSlot = graph.slotOf(node)
-				if (nextSlot !== undefined) {
-					plan.toStart.add(node)
-					plan.toStartSlots.add(nextSlot)
-				}
+				if (graph.has(node)) plan.toStart.add(node)
 			}
 			if (plan.toStop.size === 0 && plan.toStart.size === 0) {
 				onPointOfNoReturn()
@@ -1231,7 +1173,7 @@ export class PluginService {
 			const stopped = new Set<PluginContext>()
 			this.captureRunningGenerationContexts(oldRuntime, plan.toStop, stopped)
 			onPointOfNoReturn()
-			await this.applyTeardown(oldGraph, plan.toStopSlots, report)
+			await this.applyTeardown(oldGraph, stopSlots, report)
 			// Point of no return: every structural check completed in prepare().
 			confirmGraph()
 			runtime.deleteMany(plan.toStop)

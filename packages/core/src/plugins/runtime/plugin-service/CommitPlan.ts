@@ -34,8 +34,6 @@ export type CommitExecutionPlan = {
 	readonly removed: readonly PluginNodeSlot[]
 	readonly toStop: Set<PluginNodeSlot>
 	readonly toStart: Set<PluginNodeSlot>
-	readonly toStopSlots: Set<number>
-	readonly toStartSlots: Set<number>
 }
 
 export const EMPTY_PLUGIN_COMMIT_CHANGES: PluginCommitChanges = Object.freeze({
@@ -85,15 +83,7 @@ export function createCommitExecutionPlan(args: {
 		if (!toStop.has(node) && graph.has(node)) toStart.add(node)
 	}
 
-	return {
-		added,
-		replaced,
-		removed,
-		toStop,
-		toStart,
-		toStopSlots: collectExistingSlots(oldGraph, toStop),
-		toStartSlots: collectExistingSlots(graph, toStart),
-	}
+	return { added, replaced, removed, toStop, toStart }
 }
 
 export function createPluginCommitChanges(
@@ -109,15 +99,6 @@ export function createPluginCommitChanges(
 		restarted: Object.freeze(collectRestartedSummary(plan, failed)),
 		availabilityChanged: Object.freeze([...availabilityChanged]),
 	})
-}
-
-function collectExistingSlots(graph: PluginGraph, ids: Iterable<PluginNodeSlot>): Set<number> {
-	const slots = new Set<number>()
-	for (const id of ids) {
-		const slot = graph.slotOf(id)
-		if (slot !== undefined) slots.add(slot)
-	}
-	return slots
 }
 
 function collectRestartedSummary(

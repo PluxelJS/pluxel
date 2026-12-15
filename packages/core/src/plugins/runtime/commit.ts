@@ -1,72 +1,52 @@
-/* ─────────────────────────── Init Plan ─────────────────────────── */
+type Step<T> = { waiting: number; dependents: T[] }
 
-export type InitPlan<T> = {
-	/** All planned nodes (excludes leftovers/cycles). */
-	nodes: T[]
-	leftovers: Set<T>
-	/** Resolved dependency list for each node (may include deps outside `nodes`). */
-	dependencies: Map<T, readonly T[]>
-	/** Adjacency within `nodes`: dep -> dependents. */
-	graph: Map<T, T[]>
-	/** Initial in-degree within `nodes`. */
-	inDegree: Map<T, number>
+/** Limit ordering to the selected nodes. Teardown supplies the reverse relation. */
+function schedule<T>(
+	nodes: ReadonlySet<T>,
+	before: (id: T) => Iterable<T>,
+	blocked?: ReadonlySet<T>,
+) {
+	const pending = new Map<T, Step<T>>()
+	for (const id of nodes) pending.set(id, { waiting: 0, dependents: [] })
+	const ready: T[] = []
+	for (const [id, step] of pending) {
+		for (const prerequisite of before(id)) {
+			const parent = pending.get(prerequisite)
+			if (!parent) continue
+			parent.dependents.push(id)
+			step.waiting++
+		}
+		if (step.waiting === 0 && !blocked?.has(id)) ready.push(id)
+	}
+	function release(id: T) {
+		const step = pending.get(id)!
+		pending.delete(id)
+		for (const child of step.dependents) {
+			const next = pending.get(child)
+			if (next && --next.waiting === 0 && !blocked?.has(child)) ready.push(child)
+		}
+	}
+	return { pending, ready, release }
 }
 
-export function computeInitPlan<T>(
-	plugins: Iterable<T>,
-	getDependencies: (id: T) => readonly T[],
-): InitPlan<T> {
-	const inDegree = new Map<T, number>()
-	const graph = new Map<T, T[]>()
-	const dependencies = new Map<T, readonly T[]>()
-
-	for (const id of plugins) {
-		inDegree.set(id, 0)
-		graph.set(id, [])
-	}
-
-	for (const id of inDegree.keys()) {
-		const deps = getDependencies(id)
-		dependencies.set(id, deps)
-		for (const dep of deps) {
-			if (!inDegree.has(dep)) continue
-			inDegree.set(id, inDegree.get(id)! + 1)
-			graph.get(dep)!.push(id)
+/** Keep dependency layers independent of task completion order. Only publication sorts ties. */
+export function dependencyOrder<T>(
+	nodes: ReadonlySet<T>,
+	before: (id: T) => Iterable<T>,
+	compare?: (left: T, right: T) => number,
+): T[] {
+	const { ready, release, pending } = schedule(nodes, before)
+	const order: T[] = []
+	while (ready.length > 0) {
+		const layer = ready.splice(0)
+		if (compare) layer.sort(compare)
+		for (const id of layer) {
+			order.push(id)
+			release(id)
 		}
 	}
-
-	// Copy because topological planning mutates degrees while the scheduler needs the originals.
-	const remaining = new Map(inDegree)
-
-	const nodes: T[] = []
-	for (const [id, degree] of remaining) {
-		if (degree === 0) nodes.push(id)
-	}
-	// The planned order is also the FIFO frontier as new nodes become ready.
-	for (const id of nodes) {
-		for (const dependent of graph.get(id)!) {
-			const degree = remaining.get(dependent)! - 1
-			remaining.set(dependent, degree)
-			if (degree === 0) nodes.push(dependent)
-		}
-	}
-
-	const leftovers = new Set<T>()
-	for (const [id, degree] of remaining) {
-		if (degree === 0) continue
-		leftovers.add(id)
-		inDegree.delete(id)
-		graph.delete(id)
-	}
-	if (leftovers.size > 0) {
-		for (const [id, children] of graph) {
-			graph.set(
-				id,
-				children.filter((child) => !leftovers.has(child)),
-			)
-		}
-	}
-	return { nodes, leftovers, dependencies, graph, inDegree }
+	if (pending.size > 0) throw new Error('Cannot publish a cyclic Plugin graph')
+	return order
 }
 
 /**
@@ -125,27 +105,25 @@ function drainReady<T, R>(
 
 /* ─────────────────────────── Startup Scheduler ─────────────────────────── */
 
-export type StartOptions<T> = {
+type StartOptions<T> = {
 	previousFailures?: readonly T[]
 	concurrency?: number
 	/** Whether a failed dependency blocks the consumer. Optional ordering edges return false. */
 	blocks?: (id: T, dependency: T) => boolean
 	/** Called when a node is skipped because one of its dependencies failed. */
 	onDependencyBlocked?: (id: T, dependency: T) => void
+	onUnscheduled?: (id: T) => void
 }
 
 export async function startPluginsTopo<T>(
-	plan: InitPlan<T>,
+	getDependencies: (id: T) => readonly T[],
+	nodes: ReadonlySet<T>,
 	instantiateAndStart: (id: T) => Promise<boolean>,
 	opts: StartOptions<T> = {},
 ): Promise<Set<T>> {
-	const failed = new Set<T>(plan.leftovers)
-	if (opts.previousFailures) for (const id of opts.previousFailures) failed.add(id)
+	const failed = new Set(opts.previousFailures)
 	const { blocks = () => true, onDependencyBlocked } = opts
-	const remaining = new Map(plan.inDegree)
-	const ready: T[] = []
 	const blocked: T[] = []
-
 	function block(id: T, dependency: T) {
 		onDependencyBlocked?.(id, dependency)
 		if (failed.has(id)) return
@@ -153,36 +131,32 @@ export async function startPluginsTopo<T>(
 		blocked.push(id)
 	}
 
-	function complete(id: T, ok: boolean) {
-		for (const child of plan.graph.get(id)!) {
-			if (!ok && blocks(child, id)) block(child, id)
-			const count = remaining.get(child)! - 1
-			remaining.set(child, count)
-			if (count === 0 && !failed.has(child)) ready.push(child)
-		}
-	}
-
-	// A blocked node settles immediately. Its required dependents fail, but
-	// ordering-only edges still need to be released, even in a long chain.
-	function propagateFailures() {
-		for (const id of blocked) complete(id, false)
-		blocked.length = 0
-	}
-
-	for (const id of plan.nodes) {
-		if (failed.has(id)) {
-			blocked.push(id)
-			continue
-		}
-		if (failed.size > 0) {
-			for (const dep of plan.dependencies.get(id)!) {
-				if (!remaining.has(dep) && failed.has(dep) && blocks(id, dep)) {
+	// Failures from a previous wave are observed in dependency order before any new start.
+	if (failed.size > 0) {
+		for (const id of dependencyOrder(nodes, getDependencies)) {
+			if (failed.has(id)) {
+				blocked.push(id)
+				continue
+			}
+			for (const dep of getDependencies(id)) {
+				if (!nodes.has(dep) && failed.has(dep) && blocks(id, dep)) {
 					block(id, dep)
 					break
 				}
 			}
 		}
-		if (remaining.get(id) === 0 && !failed.has(id)) ready.push(id)
+	}
+	const { pending, ready, release } = schedule(nodes, getDependencies, failed)
+
+	// Propagate required failures immediately. An optional observer only waits for settlement.
+	function propagateFailures() {
+		for (const id of blocked) {
+			for (const child of pending.get(id)!.dependents) {
+				if (blocks(child, id)) block(child, id)
+			}
+			release(id)
+		}
+		blocked.length = 0
 	}
 	propagateFailures()
 
@@ -191,17 +165,24 @@ export async function startPluginsTopo<T>(
 		normalizeConcurrency(opts.concurrency, 8),
 		instantiateAndStart,
 		(id, ok) => {
-			if (!ok) failed.add(id)
-			complete(id, !!ok)
-			if (!ok) propagateFailures()
+			if (ok) release(id)
+			else {
+				failed.add(id)
+				blocked.push(id)
+				propagateFailures()
+			}
 		},
 	)
+	for (const id of pending.keys()) {
+		failed.add(id)
+		opts.onUnscheduled?.(id)
+	}
 	return failed
 }
 
 /* ─────────────────────────── Teardown Strategy ─────────────────────────── */
 
-export type TeardownStrategyOptions = {
+type TeardownStrategyOptions = {
 	/**
 	 * Bounded concurrency for stopping independent subtrees.
 	 * Default is 1 for deterministic sequential teardown.
@@ -210,54 +191,17 @@ export type TeardownStrategyOptions = {
 }
 
 export async function stopPluginsTopo<T>(
-	getDependents: ((id: T) => Iterable<T>) | undefined,
-	affected: Set<T>,
+	getDependents: (id: T) => Iterable<T>,
+	affected: ReadonlySet<T>,
 	stop: (id: T) => Promise<void>,
 	opts: TeardownStrategyOptions = {},
 ): Promise<void> {
-	if (!getDependents || affected.size === 0) return
-	if (affected.size === 1) return drainReady([...affected], 1, stop)
-
+	if (affected.size <= 1) return drainReady([...affected], 1, stop)
 	const concurrency = normalizeConcurrency(opts.concurrency, 1)
-
-	// Reverse-topo scheduler:
-	// - a node becomes "ready to stop" once all of its affected dependents are stopped.
-	// - default concurrency=1 preserves deterministic sequential teardown.
-	const remainingChildren = new Map<T, number>()
-	const parents = new Map<T, T[]>()
-
-	for (const id of affected) {
-		remainingChildren.set(id, 0)
-		parents.set(id, [])
-	}
-
-	for (const id of affected) {
-		const children = getDependents(id)
-		for (const child of children) {
-			if (!affected.has(child)) continue
-			remainingChildren.set(id, (remainingChildren.get(id) ?? 0) + 1)
-			parents.get(child)!.push(id)
-		}
-	}
-
-	const ready: T[] = []
-	for (const [id, count] of remainingChildren) {
-		if (count === 0) ready.push(id)
-	}
-
-	await drainReady(ready, concurrency, stop, (id) => {
-		remainingChildren.delete(id)
-		for (const parent of parents.get(id)!) {
-			const count = remainingChildren.get(parent)! - 1
-			remainingChildren.set(parent, count)
-			if (count === 0) ready.push(parent)
-		}
-	})
-	// Only a cycle can exhaust the frontier with nodes left. Preserve insertion
-	// order for sequential cleanup and the same concurrency cap for parallel cleanup.
-	if (remainingChildren.size > 0) {
-		await drainReady([...remainingChildren.keys()], concurrency, stop)
-	}
+	const { ready, release, pending } = schedule(affected, getDependents)
+	await drainReady(ready, concurrency, stop, (id) => release(id))
+	// Even an invalid cycle must not leak resources at shutdown.
+	if (pending.size > 0) await drainReady([...pending.keys()], concurrency, stop)
 }
 
 function normalizeConcurrency(value: number | undefined, fallback: number): number {
