@@ -52,7 +52,7 @@ vi.mock('../../src/workbench/runtime', () => ({
 	useResolvedWorkbenchRoute: () => ({ route: undefined, snapshot: {} }),
 }))
 vi.mock('../../src/app/plugins/pluginOverview', () => ({
-	usePluginOverview: () => ({ overview: { status: { statuses: [] } } }),
+	usePluginOverview: () => ({ overview: { plugins: [] } }),
 }))
 vi.mock('../../src/app/router/workbench/WorkbenchRouteRenderer', () => ({
 	WorkbenchRouteRenderer: ({ displayPath }: { displayPath: string }) => <p>{displayPath}</p>,

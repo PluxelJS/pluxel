@@ -32,7 +32,7 @@ import {
 	type PluginDependencyEndpoint,
 	type PluginDependent,
 } from '../../pluginDependencyGraphSelectors'
-import { usePluginDependencyDetail } from '../context'
+import { usePluginScope } from '../context'
 import { RouterLinkAdapter } from '../../../router/RouterLinkAdapter'
 import { RefreshAction } from '../../../workbench/RefreshAction'
 import { buildPluginGraphEdgeHref } from '../../../plugin-graph/pluginGraphRoute'
@@ -40,6 +40,7 @@ import {
 	buildConsumerOverrideSelection,
 	isConsumerOverrideConfigurable,
 	providerAddressDisplayName,
+	providerOptionDisplayName,
 	usePluginDependencyControls,
 } from '../usePluginDependencyControls'
 import { runtimeErrorMessage } from '../../../../runtime'
@@ -48,7 +49,7 @@ import { type Locale } from '#i18n'
 import { m } from '#i18n/messages'
 import { useOptionalAppLocale } from '../../../frames/AppLocaleProvider'
 import { PluginProvidedCapability, usePluginProviderPolicy } from './PluginProvidedCapability'
-import { describePluginPolicyTarget } from '../../pluginOverviewModel'
+import { describePluginPolicyTarget, describePluginStatus } from '../../pluginOverviewModel'
 
 type DetailLinkComponent = ElementType<{
 	to: string
@@ -65,22 +66,15 @@ type RelationBadge = Readonly<{
 }>
 
 function nodeIssue(node: PluginDependencyGraphNode, locale: Locale): RelationBadge | null {
-	const opts = { locale }
-	const status = node.status
-	if (status.availability !== 'available')
-		return { label: m['plugin.status.unavailable']({}, opts), color: 'red' }
-	if (status.lifecycleState === 'stopped' && status.desiredState === 'running') {
-		return { label: m['plugin.deps.waitingRun']({}, opts), color: 'yellow' }
-	}
-	if (status.lifecycleState === 'stopped') {
-		return { label: m['plugin.status.stopped']({}, opts), color: 'gray', variant: 'outline' }
-	}
-	return null
+	const { status, label } = describePluginStatus(node.status, locale)
+	if (status === 'running') return null
+	if (status === 'stopped') return { label, color: 'gray', variant: 'outline' }
+	return { label, color: status === 'pending' ? 'yellow' : 'red' }
 }
 
 function endpointDisplayName(endpoint: PluginDependencyEndpoint): string {
 	return endpoint.state === 'status'
-		? endpoint.node.status.displayName
+		? providerOptionDisplayName(endpoint.node.status)
 		: endpoint.address.definition.exportName
 }
 
@@ -142,7 +136,7 @@ function RelationGraphLink({
 			openDelay={300}
 		>
 			<LinkComponent
-				to={buildPluginGraphEdgeHref(edge.consumer, edge.requirement)}
+				to={buildPluginGraphEdgeHref(edge)}
 				className="plx-pluginDependencyDetail__graphLink"
 				aria-label={m['plugin.locateInDependencyGraph']({ label }, { locale })}
 			>
@@ -439,7 +433,7 @@ export function PluginDependencyDetailContent({
 
 export function PluginDependencyDetailCard() {
 	const locale = useOptionalAppLocale()
-	const graph = usePluginDependencyDetail()
+	const { dependencyGraph: graph } = usePluginScope()
 	const controls = usePluginDependencyControls()
 	const providerPolicy = usePluginProviderPolicy(controls.refresh)
 	const renderRequiredControl = (dependency: PluginDependencyDetail['required'][number]) => {

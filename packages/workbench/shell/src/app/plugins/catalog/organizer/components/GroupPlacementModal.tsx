@@ -1,42 +1,40 @@
 import { m } from '#i18n/messages'
 import { Button, Group, Modal, Select, Stack, Text } from '@mantine/core'
-import { useEffect, useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useOptionalAppLocale } from '../../../../frames/AppLocaleProvider'
-
-type GroupPlacementOption = {
-	value: string
-	label: string
-}
+import type { GroupConfig } from '../types'
 
 type GroupPlacementModalProps = {
-	opened: boolean
 	count: number
-	options: GroupPlacementOption[]
-	initialValue?: string
+	groups: GroupConfig[]
+	disabled: boolean
+	notice: ReactNode
 	onClose: () => void
 	onSubmit: (targetGroupId: string) => void
 }
 
 export function GroupPlacementModal({
-	opened,
 	count,
-	options,
-	initialValue,
+	groups,
+	disabled,
+	notice,
 	onClose,
 	onSubmit,
 }: GroupPlacementModalProps) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
-	const [value, setValue] = useState<string | null>(initialValue ?? options[0]?.value ?? null)
-
-	useEffect(() => {
-		if (!opened) return
-		setValue(initialValue ?? options[0]?.value ?? null)
-	}, [initialValue, opened, options])
+	const [value, setValue] = useState<string | null>('ROOT_UNGROUPED')
+	const options = [
+		{ value: 'ROOT_UNGROUPED', label: m['catalog.ungrouped']({}, opts) },
+		...groups.map((group) => ({
+			value: group.groupId,
+			label: group.name || m['catalog.unnamedGroup']({}, opts),
+		})),
+	]
 
 	return (
 		<Modal
-			opened={opened}
+			opened
 			onClose={onClose}
 			title={m['catalog.groupPlacementTitle']({}, opts)}
 			centered
@@ -45,11 +43,12 @@ export function GroupPlacementModal({
 			<form
 				onSubmit={(event) => {
 					event.preventDefault()
-					if (!value) return
+					if (disabled || !value) return
 					onSubmit(value)
 				}}
 			>
 				<Stack gap="sm">
+					{notice}
 					<Text size="sm" c="dimmed">
 						{m['catalog.moveSelectedPluginsToThe']({ count }, { locale })}
 					</Text>
@@ -65,7 +64,7 @@ export function GroupPlacementModal({
 						<Button variant="default" onClick={onClose}>
 							{m['actions.cancel']({}, opts)}
 						</Button>
-						<Button type="submit" disabled={!value}>
+						<Button type="submit" disabled={disabled || !value}>
 							{m['catalog.move']({}, { locale })}
 						</Button>
 					</Group>

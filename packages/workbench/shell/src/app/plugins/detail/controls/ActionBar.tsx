@@ -9,7 +9,7 @@ import { formatPluginDefinitionReference, formatPluginNodeReference } from '@plu
 import { useOptionalAppLocale } from '../../../frames/AppLocaleProvider'
 import { notifyAndRecord } from '../../../notifications/notifyBridge'
 import { runtimeErrorMessage, useRuntimeManagementClient } from '../../../../runtime'
-import { setPluginAutoStart, type PluginLifecycleCommand } from '../../pluginStatusActions'
+import { setPluginAutoStarts, type PluginLifecycleCommand } from '../../pluginStatusActions'
 import { executePluginLifecycleCommand } from '../../usePluginLifecycle'
 import { usePluginScope } from '../context'
 import { usePluginOverview } from '../../pluginOverview'
@@ -24,7 +24,11 @@ export function ActionBar({ active = true }: { active?: boolean }) {
 	const management = useRuntimeManagementClient()
 	const deploymentPolicy = usePluginOverview().overview?.policy
 	const queryClient = useQueryClient()
-	const { owner, pluginLabel, dependencyGraph, status, refetch } = usePluginScope()
+	const { dependencyGraph, status } = usePluginScope()
+	const {
+		address: owner,
+		label: { text: pluginLabel },
+	} = status
 	const autoStartPolicy = readPluginPolicyTarget(deploymentPolicy, {
 		field: 'autoStart',
 		node: owner,
@@ -41,11 +45,10 @@ export function ActionBar({ active = true }: { active?: boolean }) {
 		autoStartPendingRef.current = true
 		setAutoStartPending(true)
 		try {
-			const batch = await setPluginAutoStart(
+			const batch = await setPluginAutoStarts(
 				management,
 				queryClient,
-				owner,
-				autoStart,
+				[{ address: owner, autoStart }],
 				deploymentPolicy.managedRevision,
 			)
 			if (batch.ok === false) {
@@ -70,7 +73,6 @@ export function ActionBar({ active = true }: { active?: boolean }) {
 				message: runtimeErrorMessage(error, m['common.operationFailed']({}, opts)),
 				color: 'red',
 			})
-			await refetch()
 		} finally {
 			autoStartPendingRef.current = false
 			setAutoStartPending(false)
@@ -89,7 +91,6 @@ export function ActionBar({ active = true }: { active?: boolean }) {
 				label: pluginLabel,
 				command,
 				locale,
-				onErrorRefetch: refetch,
 			})
 		} finally {
 			lifecyclePendingRef.current = false

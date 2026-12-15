@@ -26,7 +26,6 @@ import { PLUGIN_DETAIL_HOTKEY_LABELS } from '../../../workbench/shortcuts'
 
 type ActiveState = {
 	dirty: boolean
-	canSubmit: boolean
 	submitting: boolean
 }
 
@@ -95,6 +94,9 @@ export function ConfigActionDock({
 	const saving = savingScope !== undefined
 	const dirtyCount = dirtySections.length
 	const isCleanSingleSection = !hasMultipleSections && dirtyCount === 0
+	const saveTitle = hasMultipleSections
+		? `${m['config.saveAll']({}, opts)} (${PLUGIN_DETAIL_HOTKEY_LABELS.saveAllConfig})`
+		: `${m['config.save']({}, opts)} (${PLUGIN_DETAIL_HOTKEY_LABELS.saveCurrentConfig})`
 
 	return (
 		<div
@@ -187,13 +189,8 @@ export function ConfigActionDock({
 					leftSection={<IconDeviceFloppy size={13} />}
 					onClick={hasMultipleSections ? onSubmitAll : onSubmitCurrent}
 					loading={savingScope === 'all' || activeState.submitting}
-					disabled={
-						saving ||
-						(hasMultipleSections
-							? dirtyCount === 0 || !canSaveAll
-							: !activeState.dirty || !activeState.canSubmit)
-					}
-					title={`${m['config.save']({}, opts)} (${PLUGIN_DETAIL_HOTKEY_LABELS.saveCurrentConfig})`}
+					disabled={saving || dirtyCount === 0 || !canSaveAll}
+					title={saveTitle}
 				>
 					{hasMultipleSections && dirtyCount > 1
 						? `${m['config.save']({}, opts)} (${dirtyCount})`

@@ -1,11 +1,13 @@
 import type { PluginNodeAddress } from '@pluxel/core'
+import type { PluginStatusPresentation } from '../../pluginOverviewModel'
 import type { PluginPresentationTone } from '../../pluginExecutionPresentation'
 
 export type PluginStatuses = { [name: string]: PluginStatus }
 
+type CatalogBadge = Readonly<{ label: string; tone: PluginPresentationTone; description: string }>
+
 export interface PluginStatus {
-	failureLabel?: string
-	failureDescription?: string
+	presentation: PluginStatusPresentation
 	id: string
 	address: PluginNodeAddress
 	reference: string
@@ -15,14 +17,10 @@ export interface PluginStatus {
 	sourceSpace?: string
 	sourcePath?: string
 	exportName: string
-	executionLabel: string
-	executionTone: PluginPresentationTone
-	executionDescription: string
+	executionBadge?: CatalogBadge
 	executionSearchTerms: readonly string[]
 	recentUpdateSearchTerms: readonly string[]
-	recentUpdateWarningLabel?: string
-	recentUpdateWarningTone?: PluginPresentationTone
-	recentUpdateWarningDescription?: string
+	recentUpdateWarning?: CatalogBadge
 	availability: 'available' | 'unavailable'
 	autoStart: boolean
 	desiredState: 'running' | 'stopped'

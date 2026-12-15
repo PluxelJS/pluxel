@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { controlCatalog, controlStatus } from '../fixtures/plugin-controls'
 import { MantineProvider } from '@mantine/core'
 import { formatPluginNodeRoute, type PluginNodeAddress } from '@pluxel/core'
 import type { PluginCatalogSection } from '@pluxel/services/management/client'
@@ -53,7 +54,6 @@ vi.mock('../../src/workbench/runtime', async (importOriginal) => ({
 vi.mock('../../src/app/plugins/pluginOverview', () => ({
 	usePluginOverview: () => ({ overview: source.overview, isLoading: false }),
 }))
-vi.mock('../../src/app/log_viewer/LogPreview', () => ({ LogPreview: () => null }))
 vi.mock('../../src/app/log_viewer/LogsPage', () => ({
 	LogsPage: () => <div>Sidebar preference document</div>,
 }))
@@ -147,38 +147,23 @@ describe('workspace entry discovery', () => {
 
 	function setOverview(sections: readonly PluginCatalogSection[] = []) {
 		source.overview = {
+			...controlCatalog([
+				{
+					...controlStatus(owner),
+					label: { title: 'Accounts East config', text: 'Accounts East config' },
+				},
+				{
+					...controlStatus({ ...owner, variant: 'fork', forkId: 'west' }),
+					label: { title: 'Accounts West config', text: 'Accounts West config' },
+					lifecycleState: 'stopped',
+					desiredState: 'stopped',
+				},
+				{
+					...controlStatus({ ...owner, variant: 'fork', forkId: 'north' }),
+					label: { title: 'Accounts North config', text: 'Accounts North config' },
+				},
+			]),
 			sections,
-			status: {
-				statuses: [
-					{
-						address: owner,
-						route: formatPluginNodeRoute(owner),
-						label: 'Accounts East config',
-						lifecycleState: 'running',
-						desiredState: 'running',
-						availability: 'available',
-						issues: [],
-					},
-					{
-						address: { ...owner, variant: 'fork', forkId: 'west' },
-						route: formatPluginNodeRoute({ ...owner, variant: 'fork', forkId: 'west' }),
-						label: 'Accounts West config',
-						lifecycleState: 'stopped',
-						desiredState: 'stopped',
-						availability: 'available',
-						issues: [],
-					},
-					{
-						address: { ...owner, variant: 'fork', forkId: 'north' },
-						route: formatPluginNodeRoute({ ...owner, variant: 'fork', forkId: 'north' }),
-						label: 'Accounts North config',
-						lifecycleState: 'running',
-						desiredState: 'running',
-						availability: 'available',
-						issues: [],
-					},
-				],
-			},
 		}
 	}
 

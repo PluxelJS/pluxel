@@ -169,8 +169,14 @@ describe('independent log stream reader', () => {
 		api.logs.range
 			.mockResolvedValueOnce(page([line(7), line(8)], '2000'))
 			.mockResolvedValueOnce(page([], '4000'))
-			.mockResolvedValueOnce(page(Array.from({ length: 8 }, (_, i) => line(4000 + i))))
-		const view = await mountStream(api.client, { capacity: 20, historyLimit: 10 })
+			.mockResolvedValueOnce(
+				page(
+					Array.from({ length: 8 }, (_, i) => line(4000 + i)),
+					'6000',
+				),
+			)
+			.mockResolvedValueOnce(page([]))
+		const view = await mountStream(api.client)
 		await frames.flush()
 		expect(api.logs.follow.mock.invocationCallOrder[0]).toBeLessThan(
 			api.logs.meta.mock.invocationCallOrder[0]!,
@@ -192,7 +198,28 @@ describe('independent log stream reader', () => {
 				.store.toArray()
 				.map((row) => row.seq),
 		).toEqual(['7', '8', ...Array.from({ length: 8 }, (_, i) => String(4000 + i))])
+		expect(api.logs.range.mock.calls.map(([, query]) => query.fromSeq)).toEqual([
+			undefined,
+			'2000',
+			'4000',
+			'6000',
+		])
 		expect(view.state().status).toBe('live')
+		await act(async () =>
+			api.observers[0]!(append(Array.from({ length: 20 }, (_, i) => line(9001 + i)))),
+		)
+		await frames.flush()
+		expect(
+			view
+				.state()
+				.store.toArray()
+				.map((row) => row.seq),
+		).toEqual(Array.from({ length: 10 }, (_, i) => String(9011 + i)))
+		await act(async () => view.root.unmount())
+		roots.pop()
+		expect(api.releases[0]).toHaveBeenCalledOnce()
+		await act(async () => api.observers[0]!(append([line(9021)])))
+		expect(frames.pending).toBe(0)
 	})
 
 	it('merges late gap history in order, deduplicates and bounds RAF pending rows', async () => {

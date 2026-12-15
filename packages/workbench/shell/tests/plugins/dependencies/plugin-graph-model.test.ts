@@ -12,7 +12,12 @@ import {
 	pluginGraphSelectionKey,
 	pluginGraphPluginNodeId,
 	rebasePluginGraphSelection,
+	resolvePluginGraphFocus,
 } from '../../../src/app/plugin-graph/pluginGraphModel'
+import {
+	buildPluginGraphEdgeHref,
+	parsePluginGraphFocus,
+} from '../../../src/app/plugin-graph/pluginGraphRoute'
 import {
 	clearPluginGraphLayoutCacheForTests,
 	layoutPluginGraph,
@@ -84,6 +89,39 @@ describe('plugin graph visual model', () => {
 		expect(optional.nodes.filter((item) => item.kind === 'plugin')).toHaveLength(5)
 		expect(required.edges.every((item) => item.mode === 'required')).toBe(true)
 		expect(optional.edges.every((item) => item.mode === 'optional')).toBe(true)
+	})
+
+	it('keeps links and layout distinct for a required fork and its optional default', () => {
+		const fork = { definition: provider.definition, variant: 'fork', forkId: 'east' } as const
+		const graph = buildPluginDependencyGraphProjection({
+			nodes: [consumer, provider, fork].map((address) => ({
+				status: status(address),
+				effective: true,
+			})),
+			edges: [
+				{
+					consumer,
+					requirement: provider.definition,
+					mode: 'required',
+					effective: true,
+					resolution: { state: 'resolved', provider: fork, via: 'dependency-override' },
+				},
+				resolvedEdge(consumer, provider, 'optional', true),
+			],
+		})
+		const model = buildPluginGraphVisualModel(graph, 'effective', 'all')
+		expect(model.edgeById.size).toBe(2)
+		expect(layoutPluginGraph(model).edges.size).toBe(2)
+		for (const edge of model.edges) {
+			const focus = parsePluginGraphFocus(buildPluginGraphEdgeHref(edge.edge))
+			expect(resolvePluginGraphFocus(model, focus)).toEqual({ kind: 'edge', edge })
+			const filtered = buildPluginGraphVisualModel(graph, 'effective', edge.mode)
+			expect(resolvePluginGraphFocus(filtered, focus)).toEqual({ kind: 'edge', edge })
+			const other = edge.mode === 'required' ? 'optional' : 'required'
+			expect(
+				resolvePluginGraphFocus(buildPluginGraphVisualModel(graph, 'effective', other), focus),
+			).toBeNull()
+		}
 	})
 
 	it('keeps auto-start policy independent from observed lifecycle state', () => {

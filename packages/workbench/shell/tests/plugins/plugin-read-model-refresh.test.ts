@@ -6,9 +6,7 @@ import type {
 import { describe, expect, it, vi } from 'vitest'
 
 import {
-	applyPluginLifecycleCommand,
 	applyPluginLifecycleCommands,
-	setPluginAutoStart,
 	setPluginAutoStarts,
 } from '../../src/app/plugins/pluginStatusActions'
 import {
@@ -116,8 +114,12 @@ describe('plugin read model refresh', () => {
 		const client = clientDouble(batch)
 		const queryClient = queryClientDouble()
 
-		expect(await setPluginAutoStart(client, queryClient, address, false, '')).toBe(batch)
-		expect(await applyPluginLifecycleCommand(client, queryClient, address, 'stop')).toBe(batch)
+		expect(
+			await setPluginAutoStarts(client, queryClient, [{ address, autoStart: false }], ''),
+		).toBe(batch)
+		expect(
+			await applyPluginLifecycleCommands(client, queryClient, [{ address, command: 'stop' }]),
+		).toBe(batch)
 		expect(queryClient.invalidateQueries).not.toHaveBeenCalled()
 	})
 
@@ -132,10 +134,15 @@ describe('plugin read model refresh', () => {
 			const lifecycleQueries = queryClientDouble()
 
 			await expect(
-				setPluginAutoStart(client, autoStartQueries, address, true, 'policy:test:0'),
+				setPluginAutoStarts(
+					client,
+					autoStartQueries,
+					[{ address, autoStart: true }],
+					'policy:test:0',
+				),
 			).rejects.toThrow('运行时返回的自动启动策略结果数量与请求不一致')
 			await expect(
-				applyPluginLifecycleCommand(client, lifecycleQueries, address, 'start'),
+				applyPluginLifecycleCommands(client, lifecycleQueries, [{ address, command: 'start' }]),
 			).rejects.toThrow('运行时返回的生命周期命令结果数量与请求不一致')
 			expect(client.plugins.setAutoStart).toHaveBeenCalledOnce()
 			expect(client.plugins.applyLifecycleCommands).toHaveBeenCalledOnce()
@@ -143,6 +150,17 @@ describe('plugin read model refresh', () => {
 			expect(lifecycleQueries.invalidateQueries).toHaveBeenCalledTimes(2)
 		},
 	)
+
+	it('retains the command receipt when a subsequent refresh fails', async () => {
+		const batch = { ok: true, status: 'applied', results: [appliedControl()] } as const
+		const client = clientDouble(batch)
+		const queries = queryClientDouble()
+		vi.mocked(queries.invalidateQueries).mockRejectedValue(new Error('refresh failed'))
+		await expect(
+			applyPluginLifecycleCommands(client, queries, [{ address, command: 'start' }]),
+		).resolves.toBe(batch)
+		expect(client.plugins.applyLifecycleCommands).toHaveBeenCalledOnce()
+	})
 
 	it('realigns read models after transport failure without resubmitting commands', async () => {
 		const error = new Error('socket closed')
@@ -154,12 +172,20 @@ describe('plugin read model refresh', () => {
 		} as unknown as RuntimeManagementClient
 		const autoStartQueries = queryClientDouble()
 		const lifecycleQueries = queryClientDouble()
+		vi.mocked(lifecycleQueries.invalidateQueries).mockRejectedValue(
+			new Error('refresh also failed'),
+		)
 
 		await expect(
-			setPluginAutoStart(client, autoStartQueries, address, true, 'policy:test:0'),
+			setPluginAutoStarts(
+				client,
+				autoStartQueries,
+				[{ address, autoStart: true }],
+				'policy:test:0',
+			),
 		).rejects.toBe(error)
 		await expect(
-			applyPluginLifecycleCommand(client, lifecycleQueries, address, 'start'),
+			applyPluginLifecycleCommands(client, lifecycleQueries, [{ address, command: 'start' }]),
 		).rejects.toBe(error)
 		expect(client.plugins.setAutoStart).toHaveBeenCalledOnce()
 		expect(client.plugins.applyLifecycleCommands).toHaveBeenCalledOnce()

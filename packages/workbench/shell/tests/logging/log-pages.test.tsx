@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { controlCatalog, controlStatus } from '../fixtures/plugin-controls'
 import { MantineProvider } from '@mantine/core'
 import {
 	formatPluginNodeReference,
@@ -22,9 +23,7 @@ import { prepareNativeWorkbenchDom } from '../fixtures/native-workbench'
 
 const state = vi.hoisted(() => ({
 	client: undefined as Record<string, never> | undefined,
-	overview: undefined as
-		| { status: { statuses: Array<{ address: PluginNodeAddress; label: string }> } }
-		| undefined,
+	overview: undefined as ReturnType<typeof controlCatalog> | undefined,
 	stream: undefined as unknown as LogStreamState,
 	useLogStreamSpy: vi.fn(),
 }))
@@ -98,14 +97,10 @@ describe('ConsoleLogsTool', () => {
 	beforeEach(() => {
 		const activeStore = createLogStreamStore(200)
 		state.client = {}
-		state.overview = {
-			status: {
-				statuses: [
-					{ address: alpha, label: 'Alpha Plugin' },
-					{ address: beta, label: 'Beta Plugin' },
-				],
-			},
-		}
+		state.overview = controlCatalog([
+			{ ...controlStatus(alpha), label: { title: 'Alpha Plugin', text: 'Alpha Plugin' } },
+			{ ...controlStatus(beta), label: { title: 'Beta Plugin', text: 'Beta Plugin' } },
+		])
 		state.stream = {
 			store: activeStore,
 			status: 'live',

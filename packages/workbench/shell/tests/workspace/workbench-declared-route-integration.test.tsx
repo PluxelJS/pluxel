@@ -26,7 +26,6 @@ import { prepareNativeWorkbenchDom, WorkspaceProviders } from '../fixtures/nativ
 // Authentication is supplied at the transport boundary; the real directory,
 // content routes and per-document memory Router decide which page is shown.
 const observed = vi.hoisted(() => ({ routers: [] as AnyRouter[] }))
-vi.mock('../../src/app/log_viewer/LogPreview', () => ({ LogPreview: () => null }))
 vi.mock('../../src/app/router/workbench/WorkbenchDeclaredRouteScreen', async (importOriginal) => {
 	const actual =
 		await importOriginal<

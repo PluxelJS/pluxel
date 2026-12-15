@@ -1,7 +1,7 @@
 import { m } from '#i18n/messages'
 import { Skeleton, Stack } from '@mantine/core'
 import { IconPuzzle } from '@tabler/icons-react'
-import { memo, useCallback, useMemo, useLayoutEffect } from 'react'
+import { memo, useMemo, useLayoutEffect } from 'react'
 import { EmptyState, ErrorState } from '../../../components'
 import { useOptionalAppLocale } from '../../frames/AppLocaleProvider'
 import { usePluginConfig } from '../config/usePluginConfig'
@@ -42,60 +42,16 @@ export const PluginScreen = memo(function PluginScreen({ pluginRoute }: PluginSc
 	const restPath = parsedDetail?.path ?? ''
 	const isConfig = !restPath || restPath === '/config' || restPath === PLUGIN_OUTBOUND_HTTP_PATH
 	useDocumentWorkspace(!isConfig ? 'apps' : 'plugins')
-	const {
-		detail,
-		ready,
-		listed,
-		hasStatusSnapshot,
-		statusEntry,
-		dependencyGraph,
-		error,
-		loading,
-		refetch,
-	} = usePluginDetail(pluginRoute)
-	const pluginLabel = detail?.label ?? pluginRoute
-	const description = detail?.desc ?? ''
+	const { status, hasStatusSnapshot, dependencyGraph, error, loading, refetch } =
+		usePluginDetail(pluginRoute)
 	const document = useOptionalWorkbenchDocument()
 	const session = useOptionalWorkspaceSession()
-	const titleSync =
-		document && session && detail && isConfig ? (
-			<PluginDocumentTitle session={session} pluginRoute={pluginRoute} pluginLabel={pluginLabel} />
-		) : null
-
-	const owner = detail?.address
-	const stableOwner = owner ?? parsedDetail?.target
-	useDocumentPlugin(stableOwner, isConfig ? search.entry : undefined)
+	useDocumentPlugin(status?.address ?? parsedDetail?.target, isConfig ? search.entry : undefined)
 	const configState = usePluginConfig(
-		ready && !search.entry && isConfig && restPath !== PLUGIN_OUTBOUND_HTTP_PATH
-			? owner
+		!search.entry && isConfig && restPath !== PLUGIN_OUTBOUND_HTTP_PATH
+			? status?.address
 			: undefined,
 	)
-
-	const handleRefetch = useCallback(async () => {
-		await refetch()
-	}, [refetch])
-
-	const contextValue = useMemo(() => {
-		if (!detail || !owner || !statusEntry) return null
-		return {
-			owner,
-			pluginRoute,
-			pluginLabel,
-			description,
-			dependencyGraph,
-			status: statusEntry,
-			refetch: handleRefetch,
-		}
-	}, [
-		dependencyGraph,
-		description,
-		pluginLabel,
-		owner,
-		pluginRoute,
-		handleRefetch,
-		statusEntry,
-		detail,
-	])
 
 	if (!pluginRoute) {
 		return (
@@ -108,7 +64,7 @@ export const PluginScreen = memo(function PluginScreen({ pluginRoute }: PluginSc
 		)
 	}
 
-	if (pluginRoute && hasStatusSnapshot && !listed && !loading) {
+	if (hasStatusSnapshot && !status && !loading) {
 		return (
 			<EmptyState
 				icon={<IconPuzzle size={28} stroke={1.5} />}
@@ -119,7 +75,7 @@ export const PluginScreen = memo(function PluginScreen({ pluginRoute }: PluginSc
 		)
 	}
 
-	if (error && !ready) {
+	if (error && !status) {
 		return (
 			<ErrorState
 				title={m['plugin.loadErrorTitle']({}, opts)}
@@ -130,18 +86,17 @@ export const PluginScreen = memo(function PluginScreen({ pluginRoute }: PluginSc
 		)
 	}
 
-	if (!ready)
-		return (
-			<>
-				{titleSync}
-				<PluginSkeleton />
-			</>
-		)
-	if (!contextValue) return titleSync
+	if (!status) return <PluginSkeleton />
 
 	return (
-		<PluginScopeProvider value={contextValue}>
-			{titleSync}
+		<PluginScopeProvider value={{ status, dependencyGraph, refetch }}>
+			{document && session && isConfig ? (
+				<PluginDocumentTitle
+					session={session}
+					pluginRoute={pluginRoute}
+					pluginLabel={status.label.text}
+				/>
+			) : null}
 			<div className="plx-pluginDocument">
 				<RightPane config={configState} />
 			</div>

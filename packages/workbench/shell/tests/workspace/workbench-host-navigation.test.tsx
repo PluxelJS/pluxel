@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 
+import { controlCatalog, controlStatus } from '../fixtures/plugin-controls'
 import { MantineProvider } from '@mantine/core'
-import { formatPluginNodeRoute, pluginNodeIndexKey, type PluginNodeAddress } from '@pluxel/core'
+import { pluginNodeIndexKey, type PluginNodeAddress } from '@pluxel/core'
 import type {
 	WorkbenchLayout,
 	WorkbenchLayoutEntry,
@@ -60,16 +61,7 @@ vi.mock('../../src/runtime', async (importOriginal) => ({
 vi.mock('../../src/app/plugins/pluginOverview', () => ({
 	usePluginOverview: () => ({
 		hasSnapshot: true,
-		overview: {
-			status: {
-				statuses: fixture.nodes.map((address) => ({
-					address,
-					route: formatPluginNodeRoute(address),
-					label: address.definition.exportName,
-					lifecycleState: 'running',
-				})),
-			},
-		},
+		overview: controlCatalog(fixture.nodes.map(controlStatus)),
 	}),
 }))
 vi.mock('../../src/app/log_viewer/useLogStream', async () => {
@@ -87,7 +79,6 @@ vi.mock('../../src/app/log_viewer/useLogStream', async () => {
 	}
 })
 vi.mock('../../src/app/log_viewer/LogList', () => ({ LogList: () => <div>日志内容</div> }))
-vi.mock('../../src/app/log_viewer/LogPreview', () => ({ LogPreview: () => null }))
 vi.mock('../../src/app/log_viewer/LogPolicyPopover', () => ({ LogPolicyPopover: () => null }))
 vi.mock('../../src/app/workbench/WorkspaceNavigation', () => ({
 	WorkspaceNavigation: () => null,
@@ -156,7 +147,6 @@ beforeEach(() => {
 			presentation: vi.fn(async () => ({ ok: false, code: 'presentation_not_found' })),
 			get: vi.fn(async () => ({ ok: false, code: 'config_not_found' })),
 			patch: vi.fn(),
-			patchField: vi.fn(),
 			apply: vi.fn(),
 			follow: vi.fn(async () => ({ [Symbol.dispose]: vi.fn() })),
 			validate: vi.fn(),

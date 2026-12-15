@@ -31,7 +31,7 @@ it('uses canonical readable Plugin node routes for detail pages', () => {
 	)
 })
 
-it('uses the entire canonical node in outbound HTTP links and preserves explicit deny and direct settings', () => {
+it('uses the entire canonical node in outbound HTTP links and distinguishes an empty allowlist from inherited settings', () => {
 	const owner: PluginNodeAddress = {
 		definition: {
 			entry: { kind: 'package-root', packageName: '@example/reports' },

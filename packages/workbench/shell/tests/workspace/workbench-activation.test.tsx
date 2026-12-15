@@ -44,12 +44,9 @@ const mf = vi.hoisted(() => ({
 vi.mock('@module-federation/runtime', () => ({ createInstance: mf.createInstance }))
 vi.mock('../../src/app/workbench/PluginNavigation', () => ({ PluginNavigation: () => null }))
 vi.mock('../../src/app/plugins/detail/usePluginDetail', () => ({
-	usePluginDetail: () => ({
-		detail: { address: node, label: 'Native plugin' },
-		ready: true,
-		listed: true,
+	usePluginDetail: (route: string) => ({
+		status: { route, address: node, label: { text: 'Native plugin' } },
 		hasStatusSnapshot: true,
-		statusEntry: {},
 		dependencyGraph: { detail: null, isLoading: false, isStale: false },
 		refetch: async () => undefined,
 	}),

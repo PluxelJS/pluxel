@@ -1,3 +1,4 @@
+import type { PluginStatus } from './organizer/types'
 import type { SearchTokens } from './searchTokens'
 
 export type StatusFilterState = {
@@ -12,22 +13,6 @@ export const DEFAULT_STATUS_FILTER: StatusFilterState = {
 	stopped: true,
 	unavailable: true,
 	attentionOnly: false,
-}
-
-type SearchablePluginStatus = {
-	name?: string
-	packageName?: string
-	sourceSpace?: string
-	sourcePath?: string
-	exportName?: string
-	reference?: string
-	executionSearchTerms?: readonly string[]
-	recentUpdateSearchTerms?: readonly string[]
-	availability?: 'available' | 'unavailable'
-	lifecycleState?: 'running' | 'stopped'
-	desiredState?: 'running' | 'stopped'
-	failureLabel?: string
-	recentUpdateWarningLabel?: string
 }
 
 export function hasActiveSearchTokens(tokens: SearchTokens): boolean {
@@ -47,19 +32,8 @@ export function matchesGroupSearch(name: string, tokens: SearchTokens): boolean 
 	return tokens.plain.length > 0 && tokens.plain.every((term) => name.toLowerCase().includes(term))
 }
 
-export function pluginNeedsAttention(status: SearchablePluginStatus | undefined): boolean {
-	if (!status) return false
-	return Boolean(
-		status.failureLabel ||
-		status.recentUpdateWarningLabel ||
-		status.availability === 'unavailable' ||
-		(status.desiredState === 'running' && status.lifecycleState !== 'running'),
-	)
-}
-
 export function matchesPluginSearch(
-	_pluginId: string,
-	status: SearchablePluginStatus | undefined,
+	status: Partial<PluginStatus> | undefined,
 	tokens: SearchTokens,
 	filter: StatusFilterState,
 ): boolean {
@@ -74,7 +48,7 @@ export function matchesPluginSearch(
 		...(status?.recentUpdateSearchTerms ?? []),
 	].map((field) => field.toLowerCase())
 
-	if (filter.attentionOnly && !pluginNeedsAttention(status)) return false
+	if (filter.attentionOnly && !status?.presentation?.blocking) return false
 
 	const available = status?.availability !== 'unavailable'
 	const running = available && status?.lifecycleState === 'running'

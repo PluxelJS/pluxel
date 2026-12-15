@@ -23,7 +23,7 @@ import { useWorkbenchState } from '@worksplit/react'
 import { useWorkbenchTargetSnapshot } from '../../workbench/runtime'
 import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
 import { usePluginOverview } from '../plugins/pluginOverview'
-import { pluginAttention } from '../plugins/pluginOverviewModel'
+import { findPluginByRoute, pluginAttention } from '../plugins/pluginOverviewModel'
 import { useWorkbenchNavigation } from './context'
 import { PluginConfigurationButton } from './PluginConfigurationButton'
 import { SidebarPinButton } from './SidebarPinButton'
@@ -45,21 +45,20 @@ export function PinnedApplications() {
 	const shortcuts = useWorkbenchState(session.workbench, () => session.sidebarShortcuts())
 	const snapshot = useWorkbenchTargetSnapshot(null)
 	const { overview } = usePluginOverview()
-	const statusByRoute = new Map(overview?.status.statuses.map((entry) => [entry.route, entry]))
 	const sensors = useSensors(
 		useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
 		useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
 	)
 	const rows = shortcuts.map((shortcut) => {
 		const route = formatPluginNodeRoute(shortcut.target)
-		const status = statusByRoute.get(route)
+		const status = findPluginByRoute(overview, route)
 		const attention = status ? pluginAttention(status, locale) : null
 		const resolved = resolveWorkbenchEntryLink(shortcut, snapshot)
 		return {
 			id: sidebarShortcutId(shortcut),
 			shortcut,
 			resolved,
-			pluginLabel: status?.label,
+			pluginLabel: status?.label.text,
 			statusTone: resolved.unavailable ? 'error' : (attention?.tone ?? status?.lifecycleState),
 		}
 	})

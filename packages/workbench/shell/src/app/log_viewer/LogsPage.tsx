@@ -14,7 +14,7 @@ import {
 	TextInput,
 	Tooltip,
 } from '@mantine/core'
-import { parsePluginNodeReference, pluginNodeAddressEqual } from '@pluxel/core'
+import { parsePluginNodeReference, formatPluginNodeRoute } from '@pluxel/core'
 import { OUTBOUND_HTTP_LOG_STREAM_ID } from '@pluxel/core/logging'
 import {
 	IconAlertCircle,
@@ -34,6 +34,7 @@ import type { RuntimeLogLine } from '../../runtime'
 import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
 import { buildOutboundHttpActivityHref, buildOutboundHttpNodeHref } from '../outbound-http/paths'
 import { usePluginOverview } from '../plugins/pluginOverview'
+import { findPluginByRoute } from '../plugins/pluginOverviewModel'
 import { buildLogsHref, type LogsSearch } from '../router/logsSearch'
 import { RouterLinkAdapter } from '../router/RouterLinkAdapter'
 import { useWorkbenchNavigation } from '../workbench/context'
@@ -79,8 +80,7 @@ function LogDocument({ search }: { search: LogsSearch }) {
 	const outboundHttp = search.stream === OUTBOUND_HTTP_LOG_STREAM_ID
 	const showStreamFilter = search.stream !== undefined && (!outboundHttp || owner !== undefined)
 	const label = owner
-		? (overview?.status.statuses.find((entry) => pluginNodeAddressEqual(entry.address, owner))
-				?.label ?? search.plugin)
+		? (findPluginByRoute(overview, formatPluginNodeRoute(owner))?.label.text ?? search.plugin)
 		: outboundHttp
 			? m['logs.outboundLogs']({}, opts)
 			: m['logs.allLogs']({}, opts)

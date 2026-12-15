@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import type { PluginStatusSnapshot } from '@pluxel/services/management/client'
 import { MantineProvider } from '@mantine/core'
 import type { RuntimeUpdateSnapshot } from '@pluxel/host'
 import { act, forwardRef, useRef, type ReactNode } from 'react'
@@ -9,13 +10,10 @@ import { AppLocaleProvider } from '../../src/app/frames/AppLocaleProvider'
 import { FormToc } from '../../src/app/plugins/config/components/FormToc'
 import { ContentOutline } from '../../src/app/plugins/detail/workbench/ContentOutline'
 import { OutlineNavigator } from '../../src/app/plugins/detail/workbench/OutlineNavigator'
-import type {
-	PluginOverviewSnapshot,
-	PluginStatusEntry,
-} from '../../src/app/plugins/pluginOverview'
+import type { PluginOverviewSnapshot } from '../../src/app/plugins/pluginOverview'
 import { WorkbenchNavigationProvider } from '../../src/app/workbench/context'
 import { prepareNativeWorkbenchDom } from '../fixtures/native-workbench'
-import { controlCatalog } from '../fixtures/plugin-controls'
+import { controlCatalog, controlNode, controlStatus } from '../fixtures/plugin-controls'
 import { prepareReactDom } from '../fixtures/react-dom'
 
 const state = vi.hoisted(() => ({
@@ -63,40 +61,20 @@ afterEach(async () => {
 })
 
 describe('home attention panel', () => {
-	type Entry = Pick<
-		PluginStatusEntry,
-		'route' | 'label' | 'issues' | 'availability' | 'desiredState' | 'lifecycleState' | 'autoStart'
-	>
-
-	function plugin(route: string, override: Partial<Entry> = {}): Entry {
-		return {
-			route,
-			label: route,
-			issues: [],
-			availability: 'available',
-			desiredState: 'running',
-			lifecycleState: 'running',
-			autoStart: true,
-			...override,
-		}
+	function plugin(
+		name: string,
+		override: Partial<PluginStatusSnapshot> = {},
+	): PluginStatusSnapshot {
+		return { ...controlStatus(controlNode(name)), ...override }
 	}
 
-	function snapshot(plugins: Entry[] | null, extra: Partial<PluginOverviewSnapshot> = {}) {
+	function snapshot(
+		plugins: PluginStatusSnapshot[] | null,
+		extra: Partial<PluginOverviewSnapshot> = {},
+	) {
 		state.overview = {
 			hasSnapshot: plugins !== null,
-			overview: plugins && {
-				policy: controlCatalog([], 'test').policy,
-				status: {
-					statuses: plugins as unknown as PluginStatusEntry[],
-					summary: {
-						total: plugins.length,
-						running: plugins.filter((p) => p.lifecycleState === 'running').length,
-						stopped: plugins.filter((p) => p.lifecycleState === 'stopped').length,
-						autoStart: plugins.filter((p) => p.autoStart).length,
-					} as never,
-				},
-				sections: [],
-			},
+			overview: plugins && controlCatalog(plugins),
 			isLoading: false,
 			isStale: false,
 			refetch: vi.fn(async () => {}),
@@ -170,8 +148,8 @@ describe('home attention panel', () => {
 		const { container, section } = await renderHome()
 		const rows = [...section.querySelectorAll<HTMLAnchorElement>('.plx-home__attentionRow')]
 		expect(rows.map((row) => row.getAttribute('href'))).toEqual([
-			'/plugins/broken',
-			'/plugins/waiting',
+			'/plugins/v1/package/broken/@fixture/plugin-control',
+			'/plugins/v1/package/waiting/@fixture/plugin-control',
 		])
 		expect(rows[0]!.textContent).toContain('port in use')
 		expect(rows[1]!.textContent).toContain('等待启动')

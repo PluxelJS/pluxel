@@ -24,7 +24,7 @@ import {
 export const FOLLOW_DEFAULT_VALUE = 'follow-default'
 const PROVIDER_VALUE_PREFIX = 'provider:'
 
-function providerOptionDisplayName(
+export function providerOptionDisplayName(
 	option: PluginConsumerRequirementState['options'][number],
 ): string {
 	return option.address.variant === 'fork'
@@ -98,7 +98,10 @@ export function buildConsumerOverrideSelection(row: PluginConsumerRequirementSta
 }
 
 export function usePluginDependencyControls() {
-	const { owner, refetch } = usePluginScope()
+	const {
+		status: { address: owner },
+		refetch,
+	} = usePluginScope()
 	const deploymentPolicy = usePluginOverview().overview?.policy
 	const overridePolicy = useCallback(
 		(requirement: PluginDefinitionAddress) =>

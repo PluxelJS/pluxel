@@ -2,15 +2,14 @@ import { baseLocale, type Locale } from '#i18n'
 import { m } from '#i18n/messages'
 import { pluginNodeAddressEqual } from '@pluxel/core'
 import type {
+	PluginStatusSnapshot,
 	PluginControlMutationSuccess,
 	PluginControlMutationFailure,
 } from '@pluxel/services/management/client'
-import type { PluginStatusEntry } from '../../pluginOverview'
+import { describePluginStatus } from '../../pluginOverviewModel'
 import type { PluginLifecycleCommand } from '../../pluginStatusActions'
 
 export type PluginControlPending = 'auto-start' | PluginLifecycleCommand | null
-
-export type PluginStatusTone = 'green' | 'yellow' | 'gray' | 'red' | 'blue'
 
 export type PluginLifecycleOutcomePresentation = Readonly<{
 	title: string
@@ -20,7 +19,7 @@ export type PluginLifecycleOutcomePresentation = Readonly<{
 }>
 
 function activationReasonLabel(
-	reason: Exclude<PluginStatusEntry['activationReason'], null>,
+	reason: Exclude<PluginStatusSnapshot['activationReason'], null>,
 	locale: Locale,
 ): string {
 	const opts = { locale }
@@ -34,7 +33,7 @@ function activationReasonLabel(
 	}
 }
 
-function sessionIntentLabel(intent: PluginStatusEntry['sessionIntent'], locale: Locale): string {
+function sessionIntentLabel(intent: PluginStatusSnapshot['sessionIntent'], locale: Locale): string {
 	const opts = { locale }
 	switch (intent) {
 		case 'inherit':
@@ -47,7 +46,7 @@ function sessionIntentLabel(intent: PluginStatusEntry['sessionIntent'], locale: 
 }
 
 export function describePluginControl(
-	status: PluginStatusEntry,
+	status: PluginStatusSnapshot,
 	pending: PluginControlPending = null,
 	locale: Locale = baseLocale,
 ) {
@@ -55,37 +54,14 @@ export function describePluginControl(
 	const available = status.availability === 'available'
 	const running = status.lifecycleState === 'running'
 	const wantsRunning = status.desiredState === 'running'
-	const failure = (status.issues ?? []).find((issue) =>
-		[
-			'resolve_failed',
-			'config_failed',
-			'start_failed',
-			'dependency_blocked',
-			'drain_failed',
-		].includes(issue.code),
-	)
-	const statusLabel = failure
-		? failure.code === 'dependency_blocked'
-			? m['plugin.status.dependencyBlocked']({}, opts)
-			: failure.code === 'drain_failed'
-				? m['plugin.status.drainFailed']({}, opts)
-				: m['plugin.status.startFailed']({}, opts)
-		: !available
-			? m['plugin.status.unavailable']({}, opts)
-			: running
-				? m['plugin.status.running']({}, opts)
-				: wantsRunning
-					? m['plugin.status.waitingStart']({}, opts)
-					: m['plugin.status.stopped']({}, opts)
-	const statusTone: PluginStatusTone = failure
-		? 'red'
-		: !available
-			? 'red'
-			: running
-				? 'green'
-				: wantsRunning
-					? 'yellow'
-					: 'gray'
+	const presentation = describePluginStatus(status, locale)
+	const statusTone = {
+		error: 'red',
+		unavailable: 'red',
+		running: 'green',
+		pending: 'yellow',
+		stopped: 'gray',
+	}[presentation.status]
 	const primaryCommand: PluginLifecycleCommand = running ? 'restart' : 'start'
 	const primaryLabel = running
 		? m['plugin.restartAction']({}, opts)
@@ -98,26 +74,27 @@ export function describePluginControl(
 		available,
 		running,
 		wantsRunning,
-		statusLabel,
+		statusLabel: presentation.label,
 		statusTone,
-		statusDescription: failure
-			? failure.message
-			: !available
-				? wantsRunning
-					? m['plugin.activation.unavailableWantsRun']({}, opts)
-					: m['plugin.activation.unavailableStopped']({}, opts)
-				: running
-					? m['plugin.activation.activatedBy'](
-							{
-								reason: status.activationReason
-									? activationReasonLabel(status.activationReason, locale)
-									: m['plugin.activation.runtime']({}, opts),
-							},
-							opts,
-						)
-					: wantsRunning
-						? m['plugin.activation.wantsRunHint']({}, opts)
-						: m['plugin.activation.stoppedHint']({}, opts),
+		statusDescription:
+			presentation.attention?.tone === 'error' && presentation.attention.message
+				? presentation.attention.message
+				: !available
+					? wantsRunning
+						? m['plugin.activation.unavailableWantsRun']({}, opts)
+						: m['plugin.activation.unavailableStopped']({}, opts)
+					: running
+						? m['plugin.activation.activatedBy'](
+								{
+									reason: status.activationReason
+										? activationReasonLabel(status.activationReason, locale)
+										: m['plugin.activation.runtime']({}, opts),
+								},
+								opts,
+							)
+						: wantsRunning
+							? m['plugin.activation.wantsRunHint']({}, opts)
+							: m['plugin.activation.stoppedHint']({}, opts),
 		primaryCommand,
 		primaryLabel,
 		primaryTone,

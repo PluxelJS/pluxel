@@ -3,89 +3,44 @@ import { CatalogTooltip } from '../../components/CatalogTooltip'
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { ActionIcon, Box, Collapse, Flex, Group, Stack, Text } from '@mantine/core'
 import { IconChevronDown, IconChevronRight, IconGripVertical } from '@tabler/icons-react'
-import type { UniqueIdentifier } from '@dnd-kit/core'
-import {
-	memo,
-	useMemo,
-	type ComponentPropsWithoutRef,
-	type ComponentType,
-	type MouseEvent,
-	type ReactNode,
-} from 'react'
+import { useMemo, type ReactNode } from 'react'
 import { useOptionalAppLocale } from '../../../../frames/AppLocaleProvider'
-import type { GroupConfig } from '../types'
-import type { RowDensity } from '../constants'
+import { cid, gid, iid } from '../controllerModel'
+import type { GroupConfig, PluginStatuses } from '../types'
 import { DroppableContainer } from './DroppableContainer'
-import { SortableRow, type PluginQuickAction, type RowMeta } from './SortableRow'
 
 type Props = {
-	g: GroupConfig
-	visibleIds: string[]
-	runningSet: Set<string>
-	availableSet: Set<string>
-	desiredRunningSet: Set<string>
-	selectedSet: Set<string>
-	activeSet: Set<string>
-	focusedId: string | null
-	onSelect: (e: MouseEvent, id: string, mode?: 'click' | 'context' | 'toggle') => void
-	onQuickAction?: (pid: string, action: PluginQuickAction) => void
-	busyIds?: ReadonlySet<string>
-	LinkComp?: ComponentType<
-		{
-			to: string
-			children: ReactNode
-		} & Omit<ComponentPropsWithoutRef<'a'>, 'href'>
-	>
-	sortableId: UniqueIdentifier
-	droppableId: UniqueIdentifier
-	isFiltering: boolean
+	group: GroupConfig
+	statuses: PluginStatuses
+	renderRow: (id: string) => ReactNode
 	isCollapsed: boolean
 	toggleCollapse: () => void
-	getName: (id: string) => string
-	getMeta: (id: string) => RowMeta
-	getItemSortableId: (id: string) => UniqueIdentifier
-	dh: RowDensity
+	rowHeight: number
 	locked: boolean
 }
 
-export const GroupCard = memo(function GroupCard(props: Props) {
-	const {
-		g,
-		visibleIds,
-		runningSet,
-		availableSet,
-		desiredRunningSet,
-		selectedSet,
-		activeSet,
-		focusedId,
-		onSelect,
-		onQuickAction,
-		busyIds,
-		LinkComp,
-		sortableId,
-		droppableId,
-		isFiltering,
-		isCollapsed,
-		toggleCollapse,
-		getName,
-		getMeta,
-		getItemSortableId,
-		dh,
-		locked,
-	} = props
-
+export function GroupCard({
+	group,
+	statuses,
+	renderRow,
+	isCollapsed,
+	toggleCollapse,
+	rowHeight,
+	locked,
+}: Props) {
+	const { pluginIds } = group
 	const { attributes, listeners, setNodeRef, transform, transition } = useSortable({
-		id: sortableId,
-		disabled: isFiltering || locked,
+		id: gid(group.groupId),
+		disabled: locked,
 		animateLayoutChanges: () => false,
 	})
 
 	const stat = useMemo(
 		() => ({
-			total: visibleIds.length,
-			running: visibleIds.filter((id) => runningSet.has(id)).length,
+			total: pluginIds.length,
+			running: pluginIds.filter((id) => statuses[id]?.lifecycleState === 'running').length,
 		}),
-		[visibleIds, runningSet],
+		[pluginIds, statuses],
 	)
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
@@ -110,7 +65,7 @@ export const GroupCard = memo(function GroupCard(props: Props) {
 			}}
 			role="group"
 			aria-label={m['catalog.groupAriaLabel'](
-				{ name: g.name || m['catalog.unnamed']({}, opts) },
+				{ name: group.name || m['catalog.unnamed']({}, opts) },
 				opts,
 			)}
 		>
@@ -124,7 +79,7 @@ export const GroupCard = memo(function GroupCard(props: Props) {
 					type="button"
 					onClick={toggleCollapse}
 					aria-expanded={!isCollapsed}
-					aria-label={`${collapseLabel} ${g.name || unnamedGroup}`}
+					aria-label={`${collapseLabel} ${group.name || unnamedGroup}`}
 					style={{
 						display: 'flex',
 						alignItems: 'center',
@@ -151,7 +106,7 @@ export const GroupCard = memo(function GroupCard(props: Props) {
 						{isCollapsed ? <IconChevronRight size={13} /> : <IconChevronDown size={13} />}
 					</span>
 					<Box style={{ minWidth: 0, flex: 1 }}>
-						<CatalogTooltip label={g.name || unnamedGroup} withinPortal withArrow>
+						<CatalogTooltip label={group.name || unnamedGroup} withinPortal withArrow>
 							<Text
 								fw={600}
 								size="xs"
@@ -162,7 +117,7 @@ export const GroupCard = memo(function GroupCard(props: Props) {
 									color: 'var(--mantine-color-text)',
 								}}
 							>
-								{g.name || unnamedGroup}
+								{group.name || unnamedGroup}
 							</Text>
 						</CatalogTooltip>
 					</Box>
@@ -210,15 +165,12 @@ export const GroupCard = memo(function GroupCard(props: Props) {
 			</Flex>
 
 			<DroppableContainer
-				id={droppableId}
-				disabled={isFiltering || locked}
-				minDropHeight={isCollapsed ? 10 : dh.rowH}
+				id={cid(group.groupId)}
+				disabled={locked}
+				minDropHeight={isCollapsed ? 10 : rowHeight}
 			>
 				<Collapse expanded={!isCollapsed}>
-					<SortableContext
-						items={visibleIds.map((id) => getItemSortableId(id))}
-						strategy={verticalListSortingStrategy}
-					>
+					<SortableContext items={pluginIds.map(iid)} strategy={verticalListSortingStrategy}>
 						<Stack
 							gap={0}
 							mt={6}
@@ -226,31 +178,11 @@ export const GroupCard = memo(function GroupCard(props: Props) {
 							role="list"
 							aria-label={m['catalog.pluginList']({}, { locale })}
 						>
-							{visibleIds.map((id) => (
-								<SortableRow
-									key={id}
-									pid={id}
-									name={getName(id)}
-									running={runningSet.has(id)}
-									available={availableSet.has(id)}
-									desiredRunning={desiredRunningSet.has(id)}
-									selected={selectedSet.has(id)}
-									active={activeSet.has(id)}
-									onQuickAction={onQuickAction}
-									quickBusy={busyIds?.has(id)}
-									focused={focusedId === id}
-									onSelect={onSelect}
-									LinkComp={LinkComp}
-									dragDisabled={isFiltering || locked}
-									meta={getMeta(id)}
-									dh={dh}
-									sortableId={getItemSortableId(id)}
-								/>
-							))}
+							{pluginIds.map(renderRow)}
 						</Stack>
 					</SortableContext>
 				</Collapse>
 			</DroppableContainer>
 		</Box>
 	)
-})
+}

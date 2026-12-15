@@ -43,12 +43,10 @@ describe('plugin catalog search', () => {
 		expect(hasActiveSearchTokens(tokens)).toBe(true)
 		expect(hasActiveStatusFilter(DEFAULT_STATUS_FILTER)).toBe(false)
 		expect(hasActiveStatusFilter(stoppedOnly)).toBe(true)
-		expect(matchesPluginSearch('opaque-route', status, tokens, DEFAULT_STATUS_FILTER)).toBe(true)
-		expect(matchesPluginSearch('opaque-route', status, tokens, stoppedOnly)).toBe(false)
+		expect(matchesPluginSearch(status, tokens, DEFAULT_STATUS_FILTER)).toBe(true)
+		expect(matchesPluginSearch(status, tokens, stoppedOnly)).toBe(false)
 		const wrongExecution = parseSearchTokens('renderplugin plugins/render exec:host-reload')
-		expect(matchesPluginSearch('opaque-route', status, wrongExecution, DEFAULT_STATUS_FILTER)).toBe(
-			false,
-		)
+		expect(matchesPluginSearch(status, wrongExecution, DEFAULT_STATUS_FILTER)).toBe(false)
 	})
 
 	it('matches group names only against plain search tokens', () => {
@@ -80,7 +78,6 @@ describe('plugin catalog search', () => {
 
 		expect(
 			matchesPluginSearch(
-				'opaque-route',
 				status,
 				parseSearchTokens('exec:restored-previous 补偿'),
 				DEFAULT_STATUS_FILTER,
@@ -88,7 +85,6 @@ describe('plugin catalog search', () => {
 		).toBe(true)
 		expect(
 			matchesPluginSearch(
-				'opaque-route',
 				status,
 				parseSearchTokens('exec:retained-previous'),
 				DEFAULT_STATUS_FILTER,

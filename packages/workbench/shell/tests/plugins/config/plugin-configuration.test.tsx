@@ -16,10 +16,11 @@ import { managementQueryKeys, ManagementQueryProvider } from '../../../src/app/m
 import * as notifyBridge from '../../../src/app/notifications/notifyBridge'
 import { ConfigYamlEditor } from '../../../src/app/plugins/config/ConfigYamlEditor'
 import { ConfigForm } from '../../../src/app/plugins/config/ConfigForm'
-import { RetryConfigApply } from '../../../src/app/plugins/detail/RightPane'
 import type { PluginConfigSnapshot } from '../../../src/app/plugins/config/usePluginConfig'
 import { WorkspaceSession } from '../../../src/app/workbench/session'
 import type { RuntimeManagementClient } from '../../../src/runtime'
+import { buildPluginDetailHref } from '../../../src/workbench/paths'
+import { controlCatalog, controlStatus } from '../../fixtures/plugin-controls'
 import { configSnapshot, savedConfig } from './fixtures'
 import {
 	openDocument,
@@ -27,7 +28,10 @@ import {
 	WorkspaceProviders,
 } from '../../fixtures/native-workbench'
 
-vi.mock('../../../src/app/log_viewer/LogsPage', () => ({ LogsPage: Editor }))
+vi.mock('../../../src/workbench/runtime', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../../src/workbench/runtime')>()),
+	useWorkbenchTabs: () => ({ entries: [], snapshot: {} }),
+}))
 
 const owner: PluginNodeAddress = {
 	definition: {
@@ -51,17 +55,6 @@ const snapshot = configSnapshot(initial, {
 	effectiveInput: { ...initial, destination: 'deployment-default' },
 })
 
-function Editor() {
-	return (
-		<ConfigForm
-			owner={owner}
-			displayName="Alerts"
-			sections={sections.slice(0, 1)}
-			snapshot={snapshot}
-		/>
-	)
-}
-
 const cleanups: Array<() => void | Promise<void>> = []
 beforeEach(prepareNativeWorkbenchDom)
 afterEach(async () => {
@@ -75,7 +68,13 @@ afterEach(async () => {
 })
 
 function surface(config: Partial<RuntimeManagementClient['config']>) {
-	const client = { config } as RuntimeManagementClient
+	const status = controlStatus(owner)
+	const client = {
+		config: { validate: async () => configSnapshot({}), ...config },
+		catalog: { snapshot: async () => controlCatalog([status]) },
+		dependencies: { graph: async () => ({ nodes: [{ status, effective: true }], edges: [] }) },
+		security: { vault: { scopes: async () => [] } },
+	} as unknown as RuntimeManagementClient
 	const container = document.body.appendChild(document.createElement('div'))
 	const root = createRoot(container)
 	cleanups.push(() => root.unmount())
@@ -254,6 +253,53 @@ it('keeps a dirty section until its own native submit can use the preceding writ
 		},
 		{ expectedManagedRevision: 'config:saved' },
 	)
+})
+
+it('saves just the active section with Mod+S and all modified sections with Mod+Shift+S', async () => {
+	const first = { ...initial, destination: 'dispatch' }
+	const patch = vi
+		.fn<RuntimeManagementClient['config']['patch']>()
+		.mockResolvedValueOnce(savedConfig(first))
+		.mockResolvedValueOnce(savedConfig({ destination: 'backup', delivery: { urgent: true } }))
+	const { container, render } = surface({ patch })
+	await render(showConfig(snapshot, true))
+	const destination = input(container)
+	const urgent = managedRadio(container, 'urgent', 'on')
+	const shortcut = (shiftKey: boolean) =>
+		act(async () => {
+			destination.focus()
+			destination.dispatchEvent(
+				new KeyboardEvent('keydown', {
+					key: shiftKey ? 'S' : 's',
+					ctrlKey: true,
+					shiftKey,
+					bubbles: true,
+					cancelable: true,
+				}),
+			)
+		})
+	await edit(destination, 'dispatch')
+	await act(async () => urgent.click())
+	expect(saveButton(container).title).toContain('全部保存')
+	await shortcut(false)
+	expect(patch).toHaveBeenCalledExactlyOnceWith(
+		owner,
+		{ set: { destination: 'dispatch' } },
+		{ expectedManagedRevision: 'config:initial' },
+	)
+	expect(urgent.checked).toBe(true)
+	expect(container.textContent).toContain('待保存 1')
+	await shortcut(false)
+	expect(patch).toHaveBeenCalledOnce()
+	await edit(destination, 'backup')
+	await shortcut(true)
+	expect(patch).toHaveBeenNthCalledWith(
+		2,
+		owner,
+		{ set: { destination: 'backup', delivery: { urgent: true } } },
+		{ expectedManagedRevision: 'config:saved' },
+	)
+	expect(saveButton(container).disabled).toBe(true)
 })
 
 it('does not apply validation errors from a submitted value after the operator has already corrected it', async () => {
@@ -643,19 +689,32 @@ it('attaches a Part issue to its own occurrence and summarizes a literal path on
 	)
 })
 
-async function workspaceEditor(patch: RuntimeManagementClient['config']['patch']) {
+async function workspaceEditor(config: Partial<RuntimeManagementClient['config']>, mode = 'form') {
 	const session = new WorkspaceSession({ basepath: '/' })
-	const { container, render } = surface({ patch })
+	const { container, render } = surface({
+		get: async () => snapshot,
+		follow: async () => ({ [Symbol.dispose]() {} }),
+		presentation: async () => ({
+			ok: true,
+			plan: { version: 3, sections: mode === 'form' ? sections.slice(0, 1) : [] },
+		}),
+		...config,
+	})
 	cleanups.push(() => session.dispose())
 	await render(
 		<WorkspaceProviders session={session}>
 			<Workbench instance={session.workbench} />
 		</WorkspaceProviders>,
 	)
-	const id = await openDocument(session, '/logs')
+	const id = await openDocument(session, buildPluginDetailHref(owner))
 	const control = (documentId: string) =>
 		input(container.querySelector(`[data-worksplit-content="${documentId}"]`)!)
-	return { session, id, control }
+	const panel = container.querySelector<HTMLElement>(`[data-worksplit-content="${id}"]`)!
+	const view = mode === 'YAML' ? await waitYamlEditor(panel) : undefined
+	await vi.waitFor(() =>
+		expect(view?.state.doc.toString() ?? control(id).value).toContain('on-call'),
+	)
+	return { session, id, control, panel, view }
 }
 
 async function confirmClose() {
@@ -665,7 +724,7 @@ async function confirmClose() {
 
 it('closes a reverted document directly without issuing a save', async () => {
 	const patch = vi.fn<RuntimeManagementClient['config']['patch']>()
-	const { session, id, control } = await workspaceEditor(patch)
+	const { session, id, control } = await workspaceEditor({ patch })
 	await edit(control(id), 'temporary')
 	await edit(control(id), initial.destination)
 	expect(session.documents.get(id)?.isDirty()).toBe(false)
@@ -680,8 +739,8 @@ it('closes a changed copy only after its write is acknowledged and leaves the ot
 		.fn<RuntimeManagementClient['config']['patch']>()
 		.mockRejectedValueOnce(new Error('connection interrupted'))
 		.mockResolvedValueOnce(savedConfig({ ...initial, destination: 'dispatch' }))
-	const { session, id, control } = await workspaceEditor(patch)
-	const copy = await openDocument(session, '/logs', true)
+	const { session, id, control } = await workspaceEditor({ patch })
+	const copy = await openDocument(session, buildPluginDetailHref(owner), true)
 	await edit(control(id), 'operator notes')
 	await edit(control(copy), 'dispatch')
 	expect(control(id).id).not.toBe(control(copy).id)
@@ -707,7 +766,7 @@ it('closes a changed copy only after its write is acknowledged and leaves the ot
 it('blocks close when a user edits again before the earlier save settles', async () => {
 	const pending = Promise.withResolvers<ConfigResult>()
 	const patch = vi.fn(() => pending.promise)
-	const { session, id, control } = await workspaceEditor(patch)
+	const { session, id, control } = await workspaceEditor({ patch })
 	await edit(control(id), 'initial correction')
 	let closing!: ReturnType<typeof session.workbench.close>
 	await act(async () => {
@@ -741,6 +800,51 @@ async function editYaml(view: EditorView, value: string) {
 		})
 	})
 }
+
+it.each(['form', 'YAML'])(
+	'keeps the %s draft and close guard when an uncertain save and its reread both fail',
+	async (mode) => {
+		const external = configSnapshot({ destination: 'external' }, { managedRevision: 'external' })
+		const get = vi
+			.fn<RuntimeManagementClient['config']['get']>()
+			.mockResolvedValueOnce(snapshot)
+			.mockRejectedValueOnce(new Error('Cannot read configuration'))
+			.mockResolvedValue(external)
+		const patch = vi
+			.fn<RuntimeManagementClient['config']['patch']>()
+			.mockRejectedValueOnce(new Error('Lost acknowledgement'))
+			.mockResolvedValue(savedConfig({ destination: 'dispatch' }))
+		const { session, id, panel, view } = await workspaceEditor({ get, patch }, mode)
+		const editor = view?.dom ?? input(panel)
+		const draft = view ? 'destination: dispatch' : 'dispatch'
+		if (view) await editYaml(view, draft)
+		else await edit(input(panel), draft)
+		const save = () => (view ? button(panel, '保存 YAML') : saveButton(panel))
+		await act(async () => save().click())
+		await vi.waitFor(() => expect(panel.textContent).toContain('Cannot read configuration'))
+		expect(session.documents.get(id)?.isDirty()).toBe(true)
+		expect(save().matches(':disabled')).toBe(true)
+		let closing!: ReturnType<typeof session.workbench.close>
+		await act(async () => {
+			closing = session.workbench.close(id)
+		})
+		await confirmClose()
+		await act(async () => expect(await closing).toMatchObject({ status: 'denied' }))
+		expect(patch).toHaveBeenCalledOnce()
+		await click(panel, '重试')
+		await vi.waitFor(() => expect(panel.textContent).toContain('保存层修订冲突'))
+		expect(editor.isConnected).toBe(true)
+		expect(view?.state.doc.toString() ?? input(panel).value).toBe(draft)
+		expect(patch).toHaveBeenCalledOnce()
+		await click(panel, '基于最新修订重新提交')
+		expect(patch).toHaveBeenLastCalledWith(
+			owner,
+			expect.objectContaining({ set: { destination: 'dispatch' } }),
+			{ expectedManagedRevision: 'external' },
+		)
+		await vi.waitFor(() => expect(session.documents.get(id)?.isDirty()).toBe(false))
+	},
+)
 
 it('edits rich YAML using the revision and keys of its original saved layer', async () => {
 	const savedInput = { threshold: 12n, oldField: true }
@@ -831,21 +935,30 @@ it('reloads the latest YAML baseline on discard, then restores inheritance expli
 	await vi.waitFor(() => expect(view.state.doc.toString().trim()).toBe('{}'))
 })
 
-it('shows a failed adoption reported in a successful retry response', async () => {
-	const apply = vi.fn<RuntimeManagementClient['config']['apply']>().mockResolvedValue(
-		savedConfig(initial, {
-			application: 'saved-not-applied',
-			applyFailure: { code: 'listener_failed', message: 'Token is still missing' },
-		}),
-	)
-	const { container, render } = surface({ apply })
-	const refetch = vi.fn(async () => {})
-	await render(
-		<MantineProvider env="test">
-			<RetryConfigApply owner={owner} revision={2} refetch={refetch} />
-		</MantineProvider>,
-	)
-	await click(container, '重试采用')
-	expect(container.querySelector('[role="alert"]')?.textContent).toContain('Token is still missing')
-	expect(refetch).toHaveBeenCalledOnce()
+it('uses each adoption receipt without replacing it with a stale or failed read', async () => {
+	const pending = configSnapshot(initial, {
+		desiredRevision: 2,
+		application: 'saved-not-applied',
+		applyFailure: { code: 'listener_failed', message: 'Token missing' },
+	})
+	const get = vi
+		.fn<RuntimeManagementClient['config']['get']>()
+		.mockResolvedValueOnce(pending)
+		.mockRejectedValue(new Error('Read unavailable'))
+	const apply = vi
+		.fn<RuntimeManagementClient['config']['apply']>()
+		.mockResolvedValueOnce({
+			...pending,
+			applyFailure: { code: 'listener_failed', message: 'Token expired' },
+		})
+		.mockResolvedValueOnce(configSnapshot(initial, { desiredRevision: 2, appliedRevision: 2 }))
+	const { panel } = await workspaceEditor({ get, apply })
+	await click(panel, '重试采用')
+	await vi.waitFor(() => expect(panel.textContent).toContain('Token expired'))
+	expect(apply).toHaveBeenCalledExactlyOnceWith(owner, 2)
+	await click(panel, '重试采用')
+	await vi.waitFor(() => expect(panel.textContent).not.toContain('重试采用'))
+	expect(panel.textContent).not.toContain('Token expired')
+	expect(panel.textContent).not.toContain('Read unavailable')
+	expect(get).toHaveBeenCalledOnce()
 })

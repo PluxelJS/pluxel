@@ -1,3 +1,4 @@
+import type { PluginStatusSnapshot } from '@pluxel/services/management/client'
 import { type Locale } from '#i18n'
 import { m } from '#i18n/messages'
 import {
@@ -54,7 +55,7 @@ import {
 	describePluginDefinition,
 	describePluginExecution,
 } from '../../plugins/pluginExecutionPresentation'
-import { usePluginOverview, type PluginStatusEntry } from '../../plugins/pluginOverview'
+import { usePluginOverview } from '../../plugins/pluginOverview'
 import {
 	describePluginStatus,
 	readPluginPolicyTarget,
@@ -462,10 +463,7 @@ export function PluginsOperationsView({
 		return () => window.removeEventListener('keydown', onKeyDown)
 	}, [clearColumnFilters, hasActiveColumnFilters, openFilterPopover, search, selectedRoutes.size])
 
-	const statuses = useMemo(
-		() => overview.overview?.status.statuses ?? [],
-		[overview.overview?.status.statuses],
-	)
+	const statuses = useMemo(() => overview.overview?.plugins ?? [], [overview.overview?.plugins])
 	const deploymentPolicy = overview.overview?.policy
 
 	const rows = useMemo(
@@ -480,7 +478,7 @@ export function PluginsOperationsView({
 				})
 				const autoStartPolicySource: PolicySourceValue = autoStartPolicy?.source ?? 'default'
 				const haystack = [
-					plugin.label,
+					plugin.label.text,
 					plugin.route,
 					plugin.reference,
 					definition.compactLabel,
@@ -563,7 +561,7 @@ export function PluginsOperationsView({
 		const direction = sortDir === 'asc' ? 1 : -1
 		return [...matched].sort((a, b) => {
 			const compareName = () =>
-				a.plugin.label.localeCompare(b.plugin.label, locale, { sensitivity: 'base' }) ||
+				a.plugin.label.text.localeCompare(b.plugin.label.text, locale, { sensitivity: 'base' }) ||
 				a.plugin.route.localeCompare(b.plugin.route)
 			switch (sortKey) {
 				case 'default': {
@@ -690,7 +688,7 @@ export function PluginsOperationsView({
 				})
 			} else {
 				const labelByKey = new Map(
-					autoStartStopped.map((p) => [pluginNodeIndexKey(p.address), p.label]),
+					autoStartStopped.map((p) => [pluginNodeIndexKey(p.address), p.label.text]),
 				)
 				notifyAndRecord(
 					describePluginControlBatchFailure(
@@ -739,7 +737,7 @@ export function PluginsOperationsView({
 				setSelectedRoutes(new Set())
 			} else {
 				const labelByKey = new Map(
-					targets.map((plugin) => [pluginNodeIndexKey(plugin.address), plugin.label]),
+					targets.map((plugin) => [pluginNodeIndexKey(plugin.address), plugin.label.text]),
 				)
 				notifyAndRecord(
 					describePluginControlBatchFailure(
@@ -794,7 +792,7 @@ export function PluginsOperationsView({
 				setSelectedRoutes(new Set())
 			} else {
 				const labelByKey = new Map(
-					targets.map((plugin) => [pluginNodeIndexKey(plugin.address), plugin.label]),
+					targets.map((plugin) => [pluginNodeIndexKey(plugin.address), plugin.label.text]),
 				)
 				notifyAndRecord(
 					describePluginControlBatchFailure(
@@ -817,7 +815,7 @@ export function PluginsOperationsView({
 		}
 	}
 
-	const toggleAutoStart = async (plugin: PluginStatusEntry, nextChecked: boolean) => {
+	const toggleAutoStart = async (plugin: PluginStatusSnapshot, nextChecked: boolean) => {
 		if (!management || !queryClient || !deploymentPolicy) return
 		const policy = readPluginPolicyTarget(deploymentPolicy, {
 			field: 'autoStart',
@@ -834,7 +832,7 @@ export function PluginsOperationsView({
 			)
 			if (result.ok === false) {
 				notifyAndRecord(
-					describePluginControlBatchFailure('auto-start', result, () => plugin.label, locale),
+					describePluginControlBatchFailure('auto-start', result, () => plugin.label.text, locale),
 				)
 				return
 			}
@@ -843,8 +841,8 @@ export function PluginsOperationsView({
 					? m['plugin.autoStartEnabled']({}, opts)
 					: m['plugin.autoStartDisabled']({}, opts),
 				message: nextChecked
-					? m['plugin.autoStartEnabledMsg']({ label: plugin.label }, opts)
-					: m['plugin.autoStartDisabledMsg']({ label: plugin.label }, opts),
+					? m['plugin.autoStartEnabledMsg']({ label: plugin.label.text }, opts)
+					: m['plugin.autoStartDisabledMsg']({ label: plugin.label.text }, opts),
 				color: 'teal',
 				diagnosticText: JSON.stringify(result, null, 2),
 			})
@@ -859,7 +857,7 @@ export function PluginsOperationsView({
 		}
 	}
 
-	const runOne = async (plugin: PluginStatusEntry, command: PluginLifecycleCommand) => {
+	const runOne = async (plugin: PluginStatusSnapshot, command: PluginLifecycleCommand) => {
 		if (!management || !queryClient) return
 		setBusyRoute(plugin.route)
 		try {
@@ -867,7 +865,7 @@ export function PluginsOperationsView({
 				management,
 				queryClient,
 				owner: plugin.address,
-				label: plugin.label,
+				label: plugin.label.text,
 				command,
 				locale,
 			})
@@ -1350,7 +1348,7 @@ export function PluginsOperationsView({
 										const sourceHint = autoStartSourceLabel(autoStartPolicy?.source, locale)
 										const logsHref = buildPluginLogsHref(plugin.address)
 										const subtext =
-											definition.compactLabel && definition.compactLabel !== plugin.label
+											definition.compactLabel && definition.compactLabel !== plugin.label.text
 												? definition.compactLabel
 												: plugin.route
 
@@ -1364,7 +1362,7 @@ export function PluginsOperationsView({
 													<Checkbox
 														size="xs"
 														checked={isSelected}
-														aria-label={plugin.label}
+														aria-label={plugin.label.text}
 														onChange={() => toggleRow(plugin.route)}
 													/>
 												</Table.Td>
@@ -1380,7 +1378,7 @@ export function PluginsOperationsView({
 																to={`/plugins/${plugin.route}`}
 																className={classes.pluginLink}
 															>
-																{plugin.label}
+																{plugin.label.text}
 															</RouterLinkAdapter>
 															<span className={classes.pluginSubtext} title={plugin.route}>
 																{subtext}
@@ -1423,7 +1421,7 @@ export function PluginsOperationsView({
 																	checked={plugin.autoStart}
 																	disabled={!canWriteAutoStart || isAutoStartBusy || batchBusy}
 																	aria-label={m['plugin.opsAutoStartToggleAria'](
-																		{ label: plugin.label },
+																		{ label: plugin.label.text },
 																		opts,
 																	)}
 																	aria-busy={isAutoStartBusy || undefined}
@@ -1473,7 +1471,7 @@ export function PluginsOperationsView({
 																color={isRunning ? 'blue' : 'teal'}
 																disabled={!canControl || batchBusy}
 																loading={busyRoute === plugin.route}
-																aria-label={`${plugin.label}: ${isRunning ? m['plugin.restartAction']({}, opts) : m['plugin.startAction']({}, opts)}`}
+																aria-label={`${plugin.label.text}: ${isRunning ? m['plugin.restartAction']({}, opts) : m['plugin.startAction']({}, opts)}`}
 																onClick={() => void runOne(plugin, isRunning ? 'restart' : 'start')}
 															>
 																{isRunning ? (
@@ -1490,7 +1488,7 @@ export function PluginsOperationsView({
 																	variant="subtle"
 																	color="red"
 																	disabled={!canControl || batchBusy}
-																	aria-label={`${plugin.label}: ${m['plugin.stopAction']({}, opts)}`}
+																	aria-label={`${plugin.label.text}: ${m['plugin.stopAction']({}, opts)}`}
 																	onClick={() => void runOne(plugin, 'stop')}
 																>
 																	<IconPlayerStop size={14} />
@@ -1503,11 +1501,11 @@ export function PluginsOperationsView({
 																	size="sm"
 																	variant="subtle"
 																	color="gray"
-																	aria-label={`${plugin.label}: ${m['plugin.openLogs']({}, opts)}`}
+																	aria-label={`${plugin.label.text}: ${m['plugin.openLogs']({}, opts)}`}
 																	onClick={() =>
 																		openLogsTab(navigation, {
 																			plugin: plugin.address,
-																			pluginLabel: plugin.label,
+																			pluginLabel: plugin.label.text,
 																			locale,
 																		})
 																	}
@@ -1521,7 +1519,7 @@ export function PluginsOperationsView({
 																	size="sm"
 																	variant="subtle"
 																	color="gray"
-																	aria-label={`${plugin.label}: ${m['plugin.openLogs']({}, opts)}`}
+																	aria-label={`${plugin.label.text}: ${m['plugin.openLogs']({}, opts)}`}
 																>
 																	<IconTerminal2 size={14} />
 																</ActionIcon>

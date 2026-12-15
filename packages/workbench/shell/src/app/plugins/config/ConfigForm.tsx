@@ -51,6 +51,7 @@ type ConfigFormProps = {
 	owner: PluginNodeAddress
 	displayName: string
 	snapshot: PluginConfigSnapshot
+	readFailed?: boolean
 	active?: boolean
 	onDirtyChange?: (dirty: boolean) => void
 	sections: readonly PluginConfigSection[]
@@ -77,6 +78,7 @@ function ConfigFormInstance({
 	owner,
 	displayName,
 	snapshot,
+	readFailed = false,
 	active = true,
 	onDirtyChange,
 	sections,
@@ -86,6 +88,7 @@ function ConfigFormInstance({
 	const opts = { locale }
 	const management = useRuntimeManagementClient()
 	const readOnly = snapshot.readonly
+	const canWrite = !readOnly && !readFailed
 	const hasSecrets = sections.some(({ fields }) =>
 		fields.some((field) => fieldContains(field, (node) => node.kind === 'secret')),
 	)
@@ -237,14 +240,17 @@ function ConfigFormInstance({
 	const activeState = formStates[resolvedActiveKey] ?? EMPTY_FORM_STATE
 	const activeBaseline = forms.get()[resolvedActiveKey]?.baseline
 	const canRestoreInheritance = Boolean(
+		canWrite &&
 		activeSection &&
 		activeBaseline &&
 		editableConfigPaths(activeSection.fields, activeBaseline).length > 0,
 	)
-	const canSaveAll = dirtySections.every((section) => {
-		const state = formStates[section.key]
-		return Boolean(state?.canSubmit && !state.submitting)
-	})
+	const canSaveAll =
+		canWrite &&
+		dirtySections.every((section) => {
+			const state = formStates[section.key]
+			return Boolean(state?.canSubmit && !state.submitting)
+		})
 
 	const sectionNavItems = useMemo<ConfigSectionNavItem[]>(
 		() =>
@@ -291,7 +297,7 @@ function ConfigFormInstance({
 
 	const submitCurrent = useCallback(() => {
 		if (
-			readOnly ||
+			!canWrite ||
 			!activeState.dirty ||
 			!activeState.canSubmit ||
 			activeState.submitting ||
@@ -299,7 +305,7 @@ function ConfigFormInstance({
 		)
 			return
 		void forms.get()[resolvedActiveKey]?.form.handleSubmit()
-	}, [activeState, forms, readOnly, resolvedActiveKey, saving])
+	}, [activeState, canWrite, forms, resolvedActiveKey, saving])
 
 	const resetSection = useCallback(
 		(key: string) => {
@@ -319,7 +325,7 @@ function ConfigFormInstance({
 	}, [resetSection, resolvedActiveKey])
 
 	const restoreInheritance = useCallback(async () => {
-		if (readOnly || savingRef.current || activeState.submitting || !activeSection) return
+		if (!canWrite || savingRef.current || activeState.submitting || !activeSection) return
 		const bridge = forms.get()[resolvedActiveKey]
 		if (!bridge) return
 		const submitted = bridge.form.state.values
@@ -364,13 +370,13 @@ function ConfigFormInstance({
 	}, [
 		activeSection,
 		activeState.submitting,
+		canWrite,
 		clearValidation,
 		editingRevision,
 		forms,
 		management.config,
 		onConflict,
 		owner,
-		readOnly,
 		resolvedActiveKey,
 		saveConfig,
 		showValidation,
@@ -380,7 +386,7 @@ function ConfigFormInstance({
 	const save = useCallback(
 		async (key?: string, revision = editingRevision) => {
 			if (
-				readOnly ||
+				!canWrite ||
 				savingRef.current ||
 				Object.values(forms.get()).some(({ form }) => hasInvalidSecretDraft(form.state.values))
 			)
@@ -443,13 +449,13 @@ function ConfigFormInstance({
 			}
 		},
 		[
+			canWrite,
 			clearValidation,
 			editingRevision,
 			forms,
 			management,
 			onConflict,
 			owner,
-			readOnly,
 			saveConfig,
 			sectionItems,
 			showValidation,
@@ -500,20 +506,8 @@ function ConfigFormInstance({
 	useHotkeys(
 		active
 			? [
-					[
-						PLUGIN_DETAIL_HOTKEYS.saveCurrentConfig,
-						(event: KeyboardEvent) => {
-							event.preventDefault()
-							void saveAll()
-						},
-					],
-					[
-						PLUGIN_DETAIL_HOTKEYS.saveAllConfig,
-						(event: KeyboardEvent) => {
-							event.preventDefault()
-							void saveAll()
-						},
-					],
+					[PLUGIN_DETAIL_HOTKEYS.saveCurrentConfig, submitCurrent],
+					[PLUGIN_DETAIL_HOTKEYS.saveAllConfig, () => void saveAll()],
 				]
 			: [],
 		[],
@@ -572,7 +566,7 @@ function ConfigFormInstance({
 						<Button
 							size="xs"
 							variant="default"
-							disabled={!newerRevision || saving}
+							disabled={readFailed || !newerRevision || saving}
 							onClick={() => {
 								clearValidation()
 								for (const bridge of Object.values(forms.get())) bridge.reset()
