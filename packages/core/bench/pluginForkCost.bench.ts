@@ -137,7 +137,7 @@ type DefinitionInternals = {
 	pendingDefinitions: Map<unknown, unknown>
 	pendingNodes: Map<unknown, unknown>
 	draft: {
-		preview(): {
+		build(): {
 			ok: boolean
 			val?: { graph: { slotCount(): number; activeCount(): number } }
 		}
@@ -173,7 +173,7 @@ async function prepareAndCommitForks(
 		for (const address of addresses) update.materializeNode(address, candidateV1)
 		update.prepare()
 	})
-	const preview = internals.draft.preview()
+	const preview = internals.draft.build()
 	if (!preview.ok || !preview.val) throw new Error('Prepared fork graph preview is unavailable')
 	const preparedDefinitions = internals.pendingDefinitions.size
 	const preparedNodes = internals.pendingNodes.size

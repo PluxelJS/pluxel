@@ -157,3 +157,48 @@ it('validates deep graphs and reports a cycle without exhausting the JavaScript 
 	const issue = cycle.err.issues.find((candidate) => candidate.kind === 'circular_dependency')
 	expect(issue?.chain).toHaveLength(keys.length + 1)
 })
+
+it('moves a shared token without duplicating reverse edges or rewriting retained snapshots', () => {
+	const draft = new DraftGraph()
+	const consumers = Array.from({ length: 130 }, () => Symbol())
+	draft.put({ key: 'left', tokens: ['a', 'b'], create })
+	draft.put({ key: 'right', create })
+	for (const key of consumers)
+		draft.put({ key, deps: ['a', 'b'], optionalDeps: ['a', 'b'], create })
+	const before = build(draft).commit()
+	const left = before.slotOf('left')!
+	const right = before.slotOf('right')!
+	const slots = consumers.map((key) => before.slotOf(key)!)
+
+	draft.put({ key: 'right', tokens: ['b'], create })
+	expect(draft.build().ok).toBe(false)
+	draft.put({ key: 'left', tokens: ['a'], create })
+	const after = build(draft).commit()
+	expect(before.depSlotsOf(slots[0]!)).toEqual([left, left])
+	expect(before.optionalDepSlotsOf(slots[0]!)).toEqual([left])
+	expect(after.depSlotsOf(slots[0]!)).toEqual([left, right])
+	expect(after.optionalDepSlotsOf(slots[0]!)).toEqual([left, right])
+	expect(before.dependentSlotsOf(left)).toEqual(slots)
+	expect(before.dependentSlotsOf(right)).toEqual([])
+	expect(before.optionalDependentSlotsOf(right)).toEqual([])
+	expect(after.dependentSlotsOf(left)).toEqual(slots)
+	expect(after.dependentSlotsOf(right)).toEqual(slots)
+	expect(after.optionalDependentSlotsOf(right)).toEqual(slots)
+})
+
+it('preserves a reverted binding when an older prepared edit is published', () => {
+	const draft = new DraftGraph()
+	draft.put({ key: 'a', create })
+	draft.put({ key: 'b', create })
+	const original = { key: 'consumer', deps: ['a'], create }
+	draft.put(original)
+	build(draft).commit()
+	draft.put({ ...original, deps: ['b'] })
+	const prepared = build(draft)
+	draft.put(original)
+	expect(prepared.commit().hasRequiredDependency('consumer', 'b')).toBe(true)
+	const next = build(draft)
+	expect(next.delta.replaced).toEqual(['consumer'])
+	expect(next.commit().hasRequiredDependency('consumer', 'a')).toBe(true)
+	expect(draft.hasPendingChanges()).toBe(false)
+})

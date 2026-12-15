@@ -1,8 +1,9 @@
-import type { GraphSnapshot, NodeKey } from './graph'
+import type { GraphSnapshot } from './graph'
+import type { NodeKey, Slot } from './indexes'
 
 /** Instances belong to the live generations. A new graph can keep their identities. */
 export class Runtime<M = unknown> {
-	private readonly resolving = new Set<number>()
+	private readonly resolving = new Set<Slot>()
 
 	constructor(
 		readonly graph: GraphSnapshot<M>,
@@ -49,7 +50,7 @@ export class Runtime<M = unknown> {
 		}
 	}
 
-	private begin(slot: number) {
+	private begin(slot: Slot) {
 		if (this.resolving.has(slot)) throw new Error('Unexpected runtime cycle')
 		this.resolving.add(slot)
 		return {

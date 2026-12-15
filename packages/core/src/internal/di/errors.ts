@@ -1,4 +1,4 @@
-import type { NodeKey, Token } from './graph'
+import type { NodeKey, Token } from './indexes'
 
 const showHandle = (value: unknown): string => {
 	if (typeof value === 'string') return value
