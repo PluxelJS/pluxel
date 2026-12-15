@@ -75,7 +75,7 @@ function readStaticImports(
 
 	// Re-exports may refer back to an earlier import or share a single source clause.
 	// Preserve one edge per clause and keep it at runtime if any binding needs it.
-	const requests = new Map<number, CollectedImportSpecifier>()
+	const requests = new Map<number, CollectedImportSpecifier & Pick<ValueSpan, 'start' | 'end'>>()
 	const record = ({ value, start, end }: ValueSpan, typeOnly: boolean) => {
 		if (!value) return
 		const previous = requests.get(start)

@@ -114,13 +114,7 @@ it('preserves searchable row order, distinguishes old member indexes, and binds 
 	const text = renderControlCatalog([service, second, first])
 	expect(text.trimEnd().split('\n')).toHaveLength(5)
 	expect(parseControlCatalog(text, manifest)).toEqual([service, second, first])
-	const { kind: _first, ...legacyFirst } = first
-	const { kind: _second, ...legacySecond } = second
-	expect(parseControlCatalog(JSON.stringify([legacySecond, legacyFirst]), manifest)).toEqual([
-		second,
-		first,
-		service,
-	])
+	const { kind: _kind, ...withoutKind } = second
 	expect(parseControlCatalog(undefined, manifest)).toEqual([
 		first,
 		{
@@ -131,7 +125,14 @@ it('preserves searchable row order, distinguishes old member indexes, and binds 
 		},
 		service,
 	])
-	expect(parseControlCatalog('[]', { ...manifest, definitions: [] })).toEqual([service])
+	expect(() => parseControlCatalog('[]', { ...manifest, definitions: [] })).toThrow(/cover/i)
+	expect(parseControlCatalog('[]', { definitions: [], services: [] })).toEqual([])
+	expect(() =>
+		parseControlCatalog(JSON.stringify([withoutKind]), {
+			definitions: [definitions[1]!],
+			services: [],
+		}),
+	).toThrow(/kind/i)
 	for (const rows of [
 		[first, second],
 		[first, first, service],
@@ -142,8 +143,7 @@ it('preserves searchable row order, distinguishes old member indexes, and binds 
 		[first, { ...second, members: [1] }, service],
 		[first, second, { ...service, access: 'all' }],
 		[first, second, { ...service, hasConfig: false }],
-		[first, legacySecond, service],
-		[legacyFirst],
+		[first, withoutKind, service],
 	])
 		expect(() => parseControlCatalog(JSON.stringify(rows), manifest)).toThrow(/control catalog/i)
 })
