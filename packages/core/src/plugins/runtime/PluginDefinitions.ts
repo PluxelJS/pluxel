@@ -19,6 +19,8 @@ import { pinContextValue } from '../composition/context-projection'
 import type { PluginConstructor } from '../types'
 import type { ConcretePluginDefinitionCandidate, PluginConfigDefinition } from './definition'
 import {
+	formatPluginDefinitionReference,
+	formatPluginNodeReference,
 	isPluginNodeSlot,
 	parsePluginDefinitionAddress,
 	parsePluginNodeAddress,
@@ -253,6 +255,9 @@ export class PluginDefinitions {
 	): PluginNodeSlot {
 		const parsedAddress = parsePluginNodeAddress(inputAddress)
 		this.assertCandidateAddress(candidate, parsedAddress.definition)
+		if (parsedAddress.variant === 'fork' && !candidate.declaration.forkable) {
+			throw new TypeError('[pluxel/core] Plugin definition does not allow fork nodes')
+		}
 		const node = this.slots.internNode(parsedAddress)
 		const definition = node.definition
 		const address = this.slots.nodeAddress(node)
@@ -266,9 +271,6 @@ export class PluginDefinitions {
 		} else {
 			record = this.createDefinitionRecord(definition, candidate)
 			this.setDefinitionRecord(definition, record)
-		}
-		if (address.variant === 'fork' && !record.forkable) {
-			throw new TypeError('[pluxel/core] Plugin definition does not allow fork nodes')
 		}
 		const current = this.nodeRecord(node)
 		if (current) {
@@ -640,12 +642,15 @@ export class PluginDefinitions {
 						this.requestTargetsProvider(consumer, request.definition, provider)
 							? 'required'
 							: 'optional'
-					return `${source} (${request.mode}${request.mode === effective ? '' : `; effective ${effective}`})`
+					const requirement = formatPluginDefinitionReference(
+						this.slots.definitionAddress(request.definition),
+					)
+					return `${source} (${request.mode}${request.mode === effective ? '' : `; effective ${effective}`}) via ${requirement}`
 				})
 				diagnostics.push({
 					kind: 'invalid_declaration',
 					nodeKey: consumer,
-					message: `Plugin dependency cycle edge to ${providerRecord.definition.address.exportName} was requested by ${sources.join(', ')}`,
+					message: `Plugin dependency cycle edge to ${formatPluginNodeReference(providerRecord.address)} was requested by ${sources.join(', ')}`,
 				})
 			}
 		}

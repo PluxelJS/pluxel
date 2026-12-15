@@ -43,19 +43,20 @@ export class GraphBuildError extends Error {
 		Object.setPrototypeOf(this, GraphBuildError.prototype)
 	}
 
-	public format(): string {
+	public format(describe?: (key: NodeKey) => string | undefined): string {
 		if (this.issues.length === 0) return 'No build issues.'
+		const label = (key: NodeKey) => describe?.(key) ?? showHandle(key)
 		return this.issues
 			.map((issue) => {
 				switch (issue.kind) {
 					case 'invalid_declaration':
-						return `[invalid_declaration] ${showHandle(issue.nodeKey)} | ${issue.message}`
+						return `[invalid_declaration] ${label(issue.nodeKey)} | ${issue.message}`
 					case 'token_conflict':
-						return `[token_conflict] ${showHandle(issue.token)} | owners: ${issue.owners.map(showHandle).join(', ')}`
+						return `[token_conflict] ${label(issue.token)} | owners: ${issue.owners.map(label).join(', ')}`
 					case 'missing_dependency':
-						return `[missing_dependency] ${showHandle(issue.nodeKey)} -> ${showHandle(issue.token)}`
+						return `[missing_dependency] ${label(issue.nodeKey)} -> ${label(issue.token)}`
 					case 'circular_dependency':
-						return `[circular_dependency] ${issue.chain.map(showHandle).join(' -> ')}`
+						return `[circular_dependency] ${issue.chain.map(label).join(' -> ')}`
 				}
 			})
 			.join('\n')

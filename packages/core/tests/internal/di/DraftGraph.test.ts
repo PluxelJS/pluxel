@@ -96,7 +96,12 @@ it('rejects an incremental token collision and keeps the committed resolution', 
 	build(draft).commit()
 
 	draft.put({ key: 'service', create })
-	expect(draft.build()).toMatchObject({ ok: false, err: { issues: [{ kind: 'token_conflict' }] } })
+	const conflict = draft.build()
+	if (conflict.ok) throw new Error('Expected a token conflict')
+	expect(conflict.err.issues).toMatchObject([{ kind: 'token_conflict' }])
+	expect(conflict.err.format((key) => `@${String(key)}`)).toBe(
+		'[token_conflict] @service | owners: @provider, @service',
+	)
 	expect(draft.graph.resolve('service')).toBe('provider')
 })
 
@@ -201,4 +206,33 @@ it('preserves a reverted binding when an older prepared edit is published', () =
 	expect(next.delta.replaced).toEqual(['consumer'])
 	expect(next.commit().hasRequiredDependency('consumer', 'a')).toBe(true)
 	expect(draft.hasPendingChanges()).toBe(false)
+})
+
+it('keeps both constructor positions but visits one provider when checking cycles', () => {
+	const draft = new DraftGraph()
+	draft.put({ key: 'consumer', deps: ['api', 'provider'], create })
+	draft.put({ key: 'provider', tokens: ['api'], create })
+	const graph = build(draft).commit()
+	const provider = graph.slotOf('provider')!
+	const consumer = graph.slotOf('consumer')!
+	expect(graph.depSlotsOf(consumer)).toEqual([provider, provider])
+	expect(graph.orderDepSlotsOf(consumer)).toEqual([provider])
+
+	draft.put({ key: 'provider', tokens: ['api'], deps: ['consumer'], create })
+	const result = draft.build()
+	if (result.ok) throw new Error('Expected a dependency cycle')
+	expect(result.err.issues.map((issue) => issue.kind)).toEqual(['circular_dependency'])
+})
+
+it('drops cancelled edits without publishing a different graph', () => {
+	const draft = new DraftGraph()
+	const provider = { key: 'provider', create }
+	draft.put(provider)
+	const committed = build(draft).commit()
+	draft.remove(provider.key)
+	draft.put(provider)
+	draft.put({ key: 'temporary', create })
+	draft.remove('temporary')
+	expect(draft.hasPendingChanges()).toBe(false)
+	expect(build(draft).commit()).toBe(committed)
 })

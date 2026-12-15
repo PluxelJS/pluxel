@@ -49,13 +49,9 @@ type GraphBuild<M> = {
 const empty = Object.freeze([] as const)
 
 function normalize<M>(decl: ProviderDecl<M>): Declaration<M> {
-	const tokens = [decl.key]
-	for (const token of decl.tokens ?? empty) {
-		if (!tokens.includes(token)) tokens.push(token)
-	}
 	return {
 		node: Object.freeze({ key: decl.key, meta: decl.meta }),
-		tokens,
+		tokens: decl.tokens?.length ? [...new Set([decl.key, ...decl.tokens])] : [decl.key],
 		deps: decl.deps?.length ? [...decl.deps] : empty,
 		optionalDeps: decl.optionalDeps?.length ? [...decl.optionalDeps] : empty,
 		create: decl.create,
@@ -104,10 +100,10 @@ type GraphTables<M> = {
 
 function mergeSlots(first: readonly Slot[], second: readonly Slot[]): readonly Slot[] {
 	if (first.length === 0) return second
-	if (second.length === 0) return first
-	const out = [...first]
-	for (const slot of second) if (!out.includes(slot)) out.push(slot)
-	return out
+	if (second.length === 0 && first.length === 1) return first
+	const ordered = new Set(first)
+	for (const slot of second) ordered.add(slot)
+	return [...ordered]
 }
 
 function slotOf<M>(
@@ -122,7 +118,6 @@ function slotOf<M>(
 /** Read-only view of a single publication. The shared key registry can grow, membership cannot. */
 export class GraphSnapshot<M = unknown> {
 	constructor(
-		readonly revision: number,
 		private readonly slots: NodeKeySlotRegistry,
 		private readonly tables: GraphTables<M>,
 	) {}
@@ -204,7 +199,9 @@ export class GraphSnapshot<M = unknown> {
 	}
 
 	orderDependentSlotsOf(slot: Slot): readonly Slot[] {
-		return mergeSlots(this.dependentSlotsOf(slot), this.optionalDependentSlotsOf(slot))
+		const required = this.dependentSlotsOf(slot)
+		const optional = this.optionalDependentSlotsOf(slot)
+		return optional.length === 0 ? required : mergeSlots(required, optional)
 	}
 
 	tokenConsumerSlotsOf(token: Token): readonly Slot[] {
@@ -218,12 +215,8 @@ export class GraphSnapshot<M = unknown> {
 
 type Snapshot<M> = { graph: GraphSnapshot<M>; tables: GraphTables<M> }
 
-function snapshot<M>(
-	revision: number,
-	slots: NodeKeySlotRegistry,
-	tables: GraphTables<M>,
-): Snapshot<M> {
-	return { graph: new GraphSnapshot(revision, slots, tables), tables }
+function snapshot<M>(slots: NodeKeySlotRegistry, tables: GraphTables<M>): Snapshot<M> {
+	return { graph: new GraphSnapshot(slots, tables), tables }
 }
 
 type Edits<M> = ReadonlyMap<Slot, Declaration<M> | undefined>
@@ -281,25 +274,43 @@ function updateOwners<M>(
 	return result
 }
 
-// Clone a reverse list only on its first edit. Sets preserve insertion order and avoid
-// scanning a shared provider's entire fan-out for every consumer that moves.
+// Record only changed memberships. Repeated arguments share one reverse edge.
 class ConsumerEdits<K> {
-	private readonly changes = new Map<K, Set<Slot>>()
+	private readonly changes = new Map<K, Map<Slot, boolean>>()
 
-	constructor(private readonly base: { get(key: K): readonly Slot[] | undefined }) {}
-
-	edit(key: K): Set<Slot> {
-		let consumers = this.changes.get(key)
-		if (!consumers) {
-			consumers = new Set(this.base.get(key))
-			this.changes.set(key, consumers)
+	set(key: K, consumer: Slot, present: boolean): void {
+		let edits = this.changes.get(key)
+		if (!edits) {
+			edits = new Map()
+			this.changes.set(key, edits)
 		}
-		return consumers
+		edits.set(consumer, present)
 	}
 
-	apply(index: { set(key: K, consumers: readonly Slot[] | undefined): void }): void {
-		for (const [key, consumers] of this.changes) {
-			index.set(key, consumers.size === 0 ? undefined : Object.freeze([...consumers]))
+	apply(index: {
+		get(key: K): readonly Slot[] | undefined
+		set(key: K, consumers: readonly Slot[] | undefined): void
+	}): void {
+		for (const [key, edits] of this.changes) {
+			const current = index.get(key) ?? empty
+			let next: Slot[]
+			if (edits.size === 1) {
+				// A single leaf edit should not materialize a Set of all existing siblings.
+				const [slot, present] = edits.entries().next().value!
+				const position = current.indexOf(slot)
+				if (present === (position !== -1)) continue
+				next = [...current]
+				if (present) next.push(slot)
+				else next.splice(position, 1)
+			} else {
+				next = []
+				for (const slot of current) {
+					if (edits.get(slot) !== false) next.push(slot)
+					edits.delete(slot)
+				}
+				for (const [slot, present] of edits) if (present) next.push(slot)
+			}
+			index.set(key, next.length === 0 ? undefined : Object.freeze(next))
 		}
 	}
 }
@@ -317,7 +328,7 @@ function updateEdges<M>(
 	const base = required ? previous.required : previous.optional
 	const inputs = base.inputs.mutate()
 	const dependents = base.dependents.mutate()
-	const byProvider = new ConsumerEdits<Slot>(base.dependents)
+	const byProvider = new ConsumerEdits<Slot>()
 	let byToken: ConsumerEdits<Token> | undefined
 	for (const slot of affected) {
 		const before = previous.declarations.get(slot)?.[kind] ?? empty
@@ -327,22 +338,23 @@ function updateEdges<M>(
 
 		// Keep the token index even for an unresolved optional input. It can acquire an owner later.
 		if (!sameInputs(before, tokens)) {
-			byToken ??= new ConsumerEdits<Token>(base.consumers)
-			for (const token of before) byToken.edit(token).delete(slot)
-			for (const token of tokens) byToken.edit(token).add(slot)
+			byToken ??= new ConsumerEdits<Token>()
+			for (const token of before) byToken.set(token, slot, false)
+			for (const token of tokens) byToken.set(token, slot, true)
 		}
 		const resolved: Slot[] = []
 		for (const token of tokens) {
 			const provider = resolve(token)
 			if (provider === undefined) {
 				if (required) issues.push({ kind: 'missing_dependency', nodeKey: after!.node.key, token })
-			} else if (required || !resolved.includes(provider)) resolved.push(provider)
+			} else resolved.push(provider)
 		}
+		const next = required || resolved.length < 2 ? resolved : [...new Set(resolved)]
 		const old = base.inputs.get(slot) ?? empty
-		if (sameInputs(old, resolved)) continue
-		for (const provider of old) byProvider.edit(provider).delete(slot)
-		for (const provider of resolved) byProvider.edit(provider).add(slot)
-		inputs.set(slot, resolved.length > 0 ? Object.freeze(resolved) : undefined)
+		if (sameInputs(old, next)) continue
+		for (const provider of old) byProvider.set(provider, slot, false)
+		for (const provider of next) byProvider.set(provider, slot, true)
+		inputs.set(slot, next.length > 0 ? Object.freeze(next) : undefined)
 	}
 	byProvider.apply(dependents)
 	let consumers = base.consumers
@@ -401,7 +413,7 @@ function buildSnapshot<M>(
 		const before = previous.tables.declarations.get(slot)
 		if (before && !after) removed.push(before.node.key)
 		else if (!before && after) added.push(after.node.key)
-		else if (before && after && !sameDeclaration(before, after)) replaced.push(after.node.key)
+		else if (before && after) replaced.push(after.node.key)
 		nodes.set(slot, after)
 	}
 
@@ -421,7 +433,7 @@ function buildSnapshot<M>(
 	)
 	if (issues.length > 0) return createErr(new GraphBuildError(issues))
 
-	const next = snapshot(previous.graph.revision + 1, slots, {
+	const next = snapshot(slots, {
 		declarations,
 		owners,
 		required,
@@ -440,7 +452,7 @@ function buildSnapshot<M>(
 
 export class DraftGraph<M = unknown> {
 	private readonly slots = new NodeKeySlotRegistry()
-	private committed = snapshot<M>(0, this.slots, {
+	private committed = snapshot<M>(this.slots, {
 		declarations: new SlotTable(),
 		count: 0,
 		owners: new Map(),
@@ -466,17 +478,21 @@ export class DraftGraph<M = unknown> {
 	}
 
 	put(decl: ProviderDecl<M>): void {
-		const slot = this.slots.intern(decl.key)
-		const normalized = normalize(decl)
-		if (sameDeclaration(this.current(slot), normalized)) return
-		this.edits.set(slot, normalized)
-		this.prepared = undefined
+		this.stage(this.slots.intern(decl.key), normalize(decl))
 	}
 
 	remove(key: NodeKey): void {
 		const slot = this.slots.lookup(key)
-		if (slot === undefined || !this.current(slot)) return
-		this.edits.set(slot, undefined)
+		if (slot !== undefined) this.stage(slot, undefined)
+	}
+
+	private stage(slot: Slot, next: Declaration<M> | undefined): void {
+		if (sameDeclaration(this.committed.tables.declarations.get(slot), next)) {
+			if (!this.edits.delete(slot)) return
+		} else {
+			if (this.edits.has(slot) && sameDeclaration(this.edits.get(slot), next)) return
+			this.edits.set(slot, next)
+		}
 		this.prepared = undefined
 	}
 

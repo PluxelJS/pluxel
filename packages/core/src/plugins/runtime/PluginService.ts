@@ -21,12 +21,15 @@ import {
 } from './definition'
 import {
 	comparePluginNodeAddress,
+	formatPluginDefinitionReference,
 	formatPluginNodeReference,
+	isPluginDefinitionSlot,
 	isPluginNodeSlot,
 	type PluginDefinitionAddress,
 	type PluginDefinitionSlot,
 	type PluginNodeAddress,
 	type PluginNodeSlot,
+	type PluginSlotRegistry,
 } from './identity'
 import {
 	PluginDefinitions,
@@ -133,8 +136,14 @@ export class CorePluginGraphVerificationError extends Error {
 	override readonly cause: GraphBuildError
 	readonly issues: GraphBuildError['issues']
 
-	constructor(cause: GraphBuildError) {
-		super(`Core Plugin graph verification failed:\n${cause.format()}`, { cause })
+	constructor(cause: GraphBuildError, slots?: PluginSlotRegistry) {
+		const detail = cause.format((key) => {
+			if (slots && isPluginNodeSlot(key)) return formatPluginNodeReference(slots.nodeAddress(key))
+			if (slots && isPluginDefinitionSlot(key))
+				return formatPluginDefinitionReference(slots.definitionAddress(key))
+			return undefined
+		})
+		super(`Core Plugin graph verification failed:\n${detail}`, { cause })
 		this.cause = cause
 		this.issues = cause.issues
 		Object.setPrototypeOf(this, CorePluginGraphVerificationError.prototype)
@@ -281,14 +290,14 @@ export class PluginService {
 		}
 		const projectEdges = (kind: 'required' | 'optional') => {
 			const edges: CommittedPluginDependencyEdge[] = []
-			for (const [slot, consumer] of addresses) {
-				const dependencies =
-					kind === 'required' ? graph.depSlotsOf(slot) : graph.optionalDepSlotsOf(slot)
-				for (const dependency of dependencies) {
-					const provider = addresses.get(dependency)
-					if (!provider)
+			for (const [slot, provider] of addresses) {
+				const dependents =
+					kind === 'required' ? graph.dependentSlotsOf(slot) : graph.optionalDependentSlotsOf(slot)
+				for (const dependent of dependents) {
+					const consumer = addresses.get(dependent)
+					if (!consumer)
 						throw new Error(
-							`[pluxel/core] Committed ${kind} Plugin dependency has no provider node`,
+							`[pluxel/core] Committed ${kind} Plugin dependency has no consumer node`,
 						)
 					edges.push(Object.freeze({ consumer, provider }))
 				}
@@ -455,9 +464,7 @@ export class PluginService {
 	): PreparedRuntimeUpdate<RuntimeUpdateCommitResult> {
 		if (this.activeRuntimeUpdate !== tx) throw new Error(STALE_PREPARED_UPDATE_MESSAGE)
 		const action = this.definitions.build()
-		if (!action.ok) {
-			throw new CorePluginGraphVerificationError(action.err)
-		}
+		if (!action.ok) throw new CorePluginGraphVerificationError(action.err, this.definitions.slots)
 		const expectedRevision = this.commitRevision
 		let state: 'prepared' | 'committing' | 'closed' = 'prepared'
 		return {
