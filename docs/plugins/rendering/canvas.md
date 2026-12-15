@@ -82,7 +82,9 @@ surface.getContext('2d').drawImage(image, 0, 0)
 ```
 
 - `decodeImage()` 会在解码前检查文件大小，解码后检查图片宽高与总像素上限。
-- 默认为借用模式（`borrowed`），数据会在安全隔离区解码；若传入 `dataOwnership: 'owned'`，可直接移交底层内存以避免二次拷贝。
+- 默认按 `borrowed` 借用字节，Canvas 在提交给原生解码器前复制输入。请在 Promise 结束前保持输入不变。
+- 传入 `dataOwnership: 'owned'` 时，调用方永久移交底层存储。即使取消或解码失败，也不要再使用这段内存。
+- Worker 适配器的 `decodeImageInto()` 独占传入的图片占位符。原生解码开始后，即使取消也要等原生任务结束，Promise 才会结算。此后才能复用占位符。
 
 ## 高性能文本排版与 Pretext
 
