@@ -1,4 +1,4 @@
-import { createServer, request as requestHttp, type Server } from 'node:http'
+import { createServer, type Server } from 'node:http'
 import { once } from 'node:events'
 import * as fs from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -36,8 +36,7 @@ it('uses one owner-bound transport for native Wretch and Fetch on an otherwise e
 	expect(plugin.client().wretch).toBe(client.wretch)
 	expect(plugin.client().fetch).toBe(client.fetch)
 	const manager = requireOutboundHttp(client.root)
-	const updated = await manager.save(node, 0, { headers: { 'Accept-Language': 'zh-HK' } })
-	await updated.cleanup
+	await manager.save(node, 0, { headers: { 'Accept-Language': 'zh-HK' } })
 	const response = await client.wretch
 		.headers({ 'USER-AGENT': 'plugin', Authorization: 'Bearer managed-by-plugin' })
 		.get('https://example.test/private?token=hidden')
@@ -83,10 +82,9 @@ it('evaluates the effective origin and redirect mode before handing off to Fetch
 	const plugin = await host.start(OutboundClient)
 	const { fetch, root } = plugin.client()
 	const manager = requireOutboundHttp(root)
-	const restricted = await manager.save(node, 0, {
+	await manager.save(node, 0, {
 		allowedOrigins: ['https://allowed.test', 'https://outside.test'],
 	})
-	await restricted.cleanup
 	await expect(fetch('https://outside.test')).rejects.toMatchObject({ code: 'origin_denied' })
 	await expect(fetch(new Request('https://allowed.test'))).rejects.toMatchObject({
 		code: 'redirect_denied',
@@ -103,8 +101,7 @@ it('evaluates the effective origin and redirect mode before handing off to Fetch
 		fetch(new Request('https://allowed.test'), { redirect: 'manual' }),
 	).resolves.toHaveProperty('status', 302)
 	expect(requests.map(({ redirect }) => redirect)).toEqual(['manual', 'manual', 'manual'])
-	const blocked = await manager.save(node, 1, { allowedOrigins: [] })
-	await blocked.cleanup
+	await manager.save(node, 1, { allowedOrigins: [] })
 	await expect(fetch('https://allowed.test')).rejects.toMatchObject({ code: 'origin_denied' })
 	expect(requests).toHaveLength(3)
 })
@@ -292,10 +289,9 @@ it('revalidates queued requests when a new policy is applied and bounds queue ad
 	await sent.promise
 	const queued = fetch('https://second.test').catch((error: unknown) => error)
 	await expect(fetch('https://third.test')).rejects.toMatchObject({ code: 'queue_full' })
-	const restricted = await requireOutboundHttp(root).save(node, 0, {
+	await requireOutboundHttp(root).save(node, 0, {
 		allowedOrigins: ['https://first.test'],
 	})
-	await restricted.cleanup
 	release.resolve(new Response(null, { status: 204 }))
 	await first
 	await expect(queued).resolves.toMatchObject({ code: 'origin_denied' })
@@ -466,10 +462,8 @@ it('restores scoped policy from Host documents and isolates another Host', async
 			const plugin = await host.start(OutboundClient)
 			const { root } = plugin.client()
 			const policy = requireOutboundHttp(root)
-			const defaults = await policy.save(null, 0, { headers: { 'User-Agent': 'saved host' } })
-			await defaults.cleanup
-			const blocked = await policy.save(node, 1, { allowedOrigins: [] })
-			await blocked.cleanup
+			await policy.save(null, 0, { headers: { 'User-Agent': 'saved host' } })
+			await policy.save(node, 1, { allowedOrigins: [] })
 		}
 		await using host = createCoreInternalTestHost({ zenfs, http: { fetch } })
 		await using neighbor = createCoreInternalTestHost({ http: { fetch } })
@@ -501,8 +495,7 @@ it('keeps the applied policy when a settings write is unconfirmed', async () => 
 	const plugin = await host.start(OutboundClient)
 	const { fetch, root } = plugin.client()
 	const policy = requireOutboundHttp(root)
-	const restricted = await policy.save(null, 0, { allowedOrigins: ['https://old.test'] })
-	await restricted.cleanup
+	await policy.save(null, 0, { allowedOrigins: ['https://old.test'] })
 	const storage = requireHostDocuments(root, 'outbound-http')
 	const put = vi.spyOn(storage, 'put').mockRejectedValueOnce(new Error('unconfirmed write'))
 	try {
@@ -526,72 +519,3 @@ async function listen(server: Server): Promise<number> {
 	if (!address || typeof address === 'string') throw new Error('Expected a TCP listener')
 	return address.port
 }
-
-it('switches a native Node proxy while an admitted request waits to dispatch and read its body', async () => {
-	const waitForDispatch = Promise.withResolvers<void>()
-	const handoff = Promise.withResolvers<void>()
-	const endStream = Promise.withResolvers<void>()
-	await using upstream = createServer((request, response) => {
-		if (request.url !== '/stream') {
-			response.end('new response')
-			return
-		}
-		response.write('old ')
-		void endStream.promise.then(() => response.end('response'))
-	})
-	const destination = await listen(upstream)
-	const origin = 'http://127.0.0.1:' + destination
-	let forwardedRequests = 0
-	await using proxy = createServer((request, response) => {
-		const target = new URL(request.url!, origin)
-		if (target.origin !== origin) {
-			response.writeHead(403).end()
-			return
-		}
-		forwardedRequests++
-		const forwardingRequest = requestHttp(target, (reply) => {
-			response.writeHead(reply.statusCode!)
-			reply.pipe(response)
-		})
-		response.on('close', () => forwardingRequest.destroy())
-		forwardingRequest.on('error', () => response.destroy())
-		forwardingRequest.end()
-	})
-	const proxyUrl = 'http://127.0.0.1:' + (await listen(proxy))
-	await using host = createCoreInternalTestHost({
-		http: {
-			fetch: async (input, init) => {
-				const request = input as Request
-				if (new URL(request.url).pathname === '/stream') {
-					waitForDispatch.resolve()
-					await handoff.promise
-				}
-				return globalThis.fetch(request, init)
-			},
-		},
-	})
-	const plugin = await host.start(OutboundClient)
-	const { fetch, root } = plugin.client()
-	const manager = requireOutboundHttp(root)
-	const configured = await manager.save(null, 0, { proxyUrl })
-	await configured.cleanup
-	try {
-		const active = fetch(origin + '/stream')
-		void active.catch((): void => undefined)
-		await waitForDispatch.promise
-		const retiring = await manager.save(null, 1, { proxyUrl: null })
-		expect(retiring.snapshot.effective.proxyUrl).toBeNull()
-		const direct = await fetch(origin)
-		await expect(direct.text()).resolves.toBe('new response')
-		expect(forwardedRequests).toBe(0)
-		handoff.resolve()
-		const previous = await active
-		expect(forwardedRequests).toBe(1)
-		endStream.resolve()
-		await expect(previous.text()).resolves.toBe('old response')
-		await expect(retiring.cleanup).resolves.toBeUndefined()
-	} finally {
-		handoff.resolve()
-		endStream.resolve()
-	}
-})

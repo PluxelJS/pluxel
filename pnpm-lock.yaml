@@ -432,24 +432,15 @@ catalogs:
     '@cloudflare/workers-types':
       specifier: 5.20261117.1
       version: 5.20261117.1
-    '@fumapress/tegami':
-      specifier: ^1.1.4
-      version: 1.1.4
     '@inlang/plugin-m-function-matcher':
       specifier: 2.4.3
       version: 2.4.3
     '@inlang/plugin-message-format':
       specifier: 4.6.3
       version: 4.6.3
-    '@logtape/logtape':
-      specifier: ^2.4.2
-      version: 2.4.2
     '@logtape/otel':
       specifier: ^2.4.2
       version: 2.4.2
-    '@opentelemetry/api':
-      specifier: ^1.10.0
-      version: 1.10.0
     '@platformatic/vfs':
       specifier: ^0.5.0
       version: 0.5.0
@@ -474,9 +465,6 @@ catalogs:
     electron:
       specifier: 44.7.1
       version: 44.7.1
-    elysia:
-      specifier: 2.0.0-rc.5
-      version: 2.0.0-rc.5
     eventemitter2:
       specifier: ^6.4.9
       version: 6.4.9
@@ -531,12 +519,6 @@ catalogs:
     wrangler:
       specifier: 4.164.0
       version: 4.164.0
-    wretch:
-      specifier: ^3.0.9
-      version: 3.0.9
-    yaml:
-      specifier: ^2.9.1
-      version: 2.9.1
   docs:
     fumadocs-core:
       specifier: ^16.17.10
@@ -1069,15 +1051,9 @@ catalogs:
     tinyglobby:
       specifier: ^0.2.17
       version: 0.2.17
-    typescript:
-      specifier: ^7.0.2
-      version: 7.0.2
     unconfig:
       specifier: ^7.5.0
       version: 7.5.0
-    undici:
-      specifier: ^8.13.1
-      version: 8.13.1
     validate-npm-package-name:
       specifier: ^8.0.0
       version: 8.0.0
@@ -1209,7 +1185,7 @@ importers:
   .:
     devDependencies:
       '@fumapress/tegami':
-        specifier: catalog:dev
+        specifier: catalog:prod
         version: 1.1.4(@fumadocs/base-ui@16.17.10(@types/mdx@2.0.14)(@types/react@19.3.0)(fumadocs-core@16.17.10(410d85dc8986d0d74fabd6ad0a901cd4))(next@16.3.1(@babel/core@7.29.7(supports-color@10.2.2))(@opentelemetry/api@1.10.0)(@types/node@26.6.6)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sass@1.107.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tailwindcss@4.3.4)(takumi-js@2.19.0(csstype@3.2.3)(react@19.3.1)))(@types/react@19.3.0)(fumadocs-core@16.17.10(410d85dc8986d0d74fabd6ad0a901cd4))(fumapress@1.6.2(b055fcf66fed98de465b63af8b9ff186))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tegami@1.5.0)
       '@types/node':
         specifier: catalog:types
@@ -1233,7 +1209,7 @@ importers:
         specifier: catalog:test
         version: 5.0.5(@opentelemetry/api@1.10.0)(@types/node@26.6.6)(@vitest/browser-preview@5.0.5)(@vitest/ui@5.0.5)(@voidzero-dev/vite-plus-core@1.4.0(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(sass-embedded@1.107.1)(sass@1.107.1)(sugarss@5.0.2(postcss@8.5.32))(terser@5.50.0)(tsx@4.23.15)(typescript@7.0.2)(unrun@0.3.1)(yaml@2.9.1))(jsdom@30.1.3(@noble/hashes@2.4.0))
       yaml:
-        specifier: catalog:dev
+        specifier: catalog:prod
         version: 2.9.1
 
   packages/agent-sdk:
@@ -1374,7 +1350,7 @@ importers:
         specifier: catalog:types
         version: 26.6.6
       capnweb:
-        specifier: catalog:dev
+        specifier: catalog:prod
         version: 0.13.1
       typescript:
         specifier: catalog:dev
@@ -1421,12 +1397,6 @@ importers:
       pathe:
         specifier: catalog:node
         version: 2.0.3
-      std-env:
-        specifier: catalog:prod
-        version: 4.3.0
-      undici:
-        specifier: catalog:prod
-        version: 8.13.1
       wretch:
         specifier: catalog:prod
         version: 3.0.9
@@ -1603,16 +1573,10 @@ importers:
       chokidar:
         specifier: catalog:node
         version: 6.0.0
-      pathe:
-        specifier: catalog:node
-        version: 2.0.3
       vite:
         specifier: catalog:build
         version: '@voidzero-dev/vite-plus-core@1.4.0(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(sass-embedded@1.107.1)(sass@1.107.1)(sugarss@5.0.2(postcss@8.5.32))(terser@5.50.0)(tsx@4.23.15)(typescript@7.0.2)(unrun@0.3.1)(yaml@2.9.1)'
     devDependencies:
-      '@logtape/logtape':
-        specifier: catalog:dev
-        version: 2.4.2
       '@pluxel/agent-sdk':
         specifier: workspace:*
         version: link:../agent-sdk
@@ -1746,7 +1710,7 @@ importers:
         specifier: catalog:prod
         version: 7.8.6
       typescript:
-        specifier: catalog:prod
+        specifier: catalog:dev
         version: 7.0.2
       unplugin-macros:
         specifier: catalog:build
@@ -2455,7 +2419,7 @@ importers:
         version: link:../../packages/valibot-form
     devDependencies:
       '@opentelemetry/api':
-        specifier: catalog:dev
+        specifier: catalog:prod
         version: 1.10.0
       '@pluxel/cli':
         specifier: workspace:*
@@ -2517,9 +2481,6 @@ importers:
       shiki:
         specifier: catalog:frontend
         version: 4.6.0
-      undici:
-        specifier: catalog:prod
-        version: 8.13.1
       valibot:
         specifier: catalog:validation
         version: 1.5.0(typescript@7.0.2)
@@ -3340,7 +3301,7 @@ importers:
         specifier: catalog:prod
         version: 0.7.0
       '@opentelemetry/api':
-        specifier: catalog:dev
+        specifier: catalog:prod
         version: 1.10.0
       '@pluxel/commands':
         specifier: workspace:*
@@ -3421,7 +3382,7 @@ importers:
         specifier: catalog:types
         version: 2.3.0
       capnweb:
-        specifier: catalog:dev
+        specifier: catalog:prod
         version: 0.13.1
       cross-env:
         specifier: catalog:dev
@@ -3433,7 +3394,7 @@ importers:
         specifier: catalog:dev
         version: 9.5.1
       elysia:
-        specifier: catalog:dev
+        specifier: catalog:prod
         version: 2.0.0-rc.5(@types/bun@1.4.5)(exact-mirror@1.2.8(typebox@1.4.4))(openapi-types@12.1.3)(typebox@1.4.4)(typescript@7.0.2)
       fumadocs-mdx:
         specifier: catalog:docs
@@ -3844,7 +3805,7 @@ importers:
         specifier: catalog:test
         version: 5.0.5(@opentelemetry/api@1.10.0)(@types/node@26.6.6)(@vitest/browser-preview@5.0.5)(@vitest/ui@5.0.5)(@voidzero-dev/vite-plus-core@1.4.0(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(sass-embedded@1.107.1)(sass@1.107.1)(sugarss@5.0.2(postcss@8.5.32))(terser@5.50.0)(tsx@4.23.15)(typescript@7.0.2)(unrun@0.3.1)(yaml@2.9.1))(jsdom@30.1.3(@noble/hashes@2.4.0))
       wretch:
-        specifier: catalog:dev
+        specifier: catalog:prod
         version: 3.0.9
 
   projects/plugin-market:

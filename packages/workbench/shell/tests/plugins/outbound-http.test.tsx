@@ -72,14 +72,12 @@ function snapshot(revision: number, settings: OutboundHttpSettings): ManagedOutb
 		settings,
 		effective: {
 			timeoutMs: settings.timeoutMs ?? 30_000,
-			proxyUrl: settings.proxyUrl ?? null,
 			headers: settings.headers ?? {},
 		},
 		limits: {
 			timeoutMs: 30_000,
 			maxConcurrentRequests: 64,
 			maxQueuedRequests: 256,
-			allowProxyChanges: true,
 		},
 		activity: [
 			{
@@ -145,11 +143,10 @@ it('reconciles activity with the log stream and opens the exact node settings', 
 				current = snapshot(2, { timeoutMs: 4_500, headers: newerHeaders })
 				throw new OutboundHttpRevisionConflictError('Policy changed')
 			})
-			.mockImplementationOnce(async () => ({
-				snapshot: (current = snapshot(3, { timeoutMs: 4_000, headers: newerHeaders })),
-				cleanupError: 'Old dispatcher failed to close',
-			}))
-			.mockImplementationOnce(async () => ({ snapshot: (current = snapshot(4, {})) }))
+			.mockImplementationOnce(
+				async () => (current = snapshot(3, { timeoutMs: 4_000, headers: newerHeaders })),
+			)
+			.mockImplementationOnce(async () => (current = snapshot(4, {})))
 		const streamId = OUTBOUND_HTTP_LOG_STREAM_ID
 		const lines: RuntimeLogLine[] = []
 		let epoch = 1
@@ -275,7 +272,6 @@ it('reconciles activity with the log stream and opens the exact node settings', 
 			`${basepath}${buildOutboundHttpActivityHref(owner)}`,
 		)
 		expect(description('目标策略')).toContain('当前生效 · 允许所有 HTTP(S) origin')
-		expect(description('代理')).toContain('当前生效 · 无受管代理')
 		expect(description(timeoutLabel)).toContain(`当前生效 · ${(5_000).toLocaleString()} ms`)
 		await act(async () => {
 			const input = timeoutInput()
@@ -295,7 +291,7 @@ it('reconciles activity with the log stream and opens the exact node settings', 
 		expect(timeoutInput().value).toBe('4000')
 
 		await act(async () => submit().click())
-		await waitFor(() => expect(container.textContent).toContain('设置已应用，旧代理清理失败'))
+		await waitFor(() => expect(container.textContent).toContain('设置已应用'))
 		expect(description(timeoutLabel)).toContain(`当前生效 · ${(4_000).toLocaleString()} ms`)
 		expect(save).toHaveBeenNthCalledWith(2, owner, 2, {
 			timeoutMs: 4_000,

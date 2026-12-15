@@ -14,7 +14,7 @@ description: 从零构建一个包含业务方法、Valibot 配置校验、结�
 ```sh
 vp dlx @pluxel/cli@1 new --template plugin --name @acme/pluxel-plugin-status --root .
 cd status
-vp add -D @types/node@24 --save-catalog
+vp add -D @types/node@26 --save-catalog
 vp run verify
 ```
 

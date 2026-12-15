@@ -157,7 +157,7 @@
 		"oxc-resolver": "catalog:prod",
 		"picomatch": "catalog:prod",
 		"semver": "catalog:prod",
-		"typescript": "catalog:prod",
+		"typescript": "catalog:dev",
 		"unplugin-macros": "catalog:build",
 		"unplugin-preprocessor-directives": "catalog:build",
 		"valibot": "catalog:validation",
@@ -201,9 +201,6 @@
 		"@pluxel/workbench": {
 			"optional": true
 		}
-	},
-	"engines": {
-		"node": ">=24"
 	},
 	"inlinedDependencies": {
 		"fdir": "6.5.0",

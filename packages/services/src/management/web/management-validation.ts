@@ -43,9 +43,9 @@ import {
 	type PolicyResult,
 	type ConfigValidationErrors,
 	type EnsureForkResult,
+	type ManagedOutboundHttpSnapshot,
 	type OutboundHttpActivity,
 	type OutboundHttpEffectiveSettings,
-	type OutboundHttpSaveResult,
 	type OutboundHttpSettings,
 	type OutboundHttpSnapshot,
 	type PluginApplyReport,
@@ -891,7 +891,7 @@ export function parseOutboundHttpSnapshot(input: unknown): OutboundHttpSnapshot 
 	return outboundHttpSnapshot(rootRecord(input, 'outbound HTTP snapshot'))
 }
 
-export function parseOutboundHttpSaveResult(input: unknown): OutboundHttpSaveResult {
+export function parseOutboundHttpSaveResult(input: unknown): ManagedOutboundHttpSnapshot {
 	const label = 'outbound HTTP save result'
 	const envelope = rootRecord(input, label)
 	if (envelope.ok === false) {
@@ -907,16 +907,9 @@ export function parseOutboundHttpSaveResult(input: unknown): OutboundHttpSaveRes
 	}
 	shape(envelope, ['ok', 'value'], [], label)
 	if (envelope.ok !== true) fail(`${label}.ok must be true`)
-	const value = object(envelope.value, `${label}.value`)
-	shape(value, ['snapshot'], ['cleanupError'], `${label}.value`)
-	const snapshot = outboundHttpSnapshot(object(value.snapshot, `${label}.snapshot`))
-	if (!snapshot.managed) fail(`${label}.snapshot must be managed`)
-	return Object.freeze({
-		snapshot,
-		...(value.cleanupError === undefined
-			? {}
-			: { cleanupError: text(value.cleanupError, `${label}.cleanupError`) }),
-	})
+	const snapshot = outboundHttpSnapshot(object(envelope.value, `${label}.value`))
+	if (!snapshot.managed) fail(`${label}.value must be managed`)
+	return snapshot
 }
 
 function outboundHttpSnapshot(value: Record<string, unknown>): OutboundHttpSnapshot {
@@ -936,7 +929,7 @@ function outboundHttpSnapshot(value: Record<string, unknown>): OutboundHttpSnaps
 	const limits = object(value.limits, `${label}.limits`)
 	shape(
 		limits,
-		['timeoutMs', 'maxConcurrentRequests', 'maxQueuedRequests', 'allowProxyChanges'],
+		['timeoutMs', 'maxConcurrentRequests', 'maxQueuedRequests'],
 		['allowedOrigins'],
 		`${label}.limits`,
 	)
@@ -958,7 +951,6 @@ function outboundHttpSnapshot(value: Record<string, unknown>): OutboundHttpSnaps
 				limits.maxQueuedRequests,
 				`${label}.limits.maxQueuedRequests`,
 			),
-			allowProxyChanges: boolean(limits.allowProxyChanges, `${label}.limits.allowProxyChanges`),
 		}),
 		activity: Object.freeze(
 			array(value.activity, `${label}.activity`).map((entry, index) =>
@@ -993,7 +985,7 @@ function outboundHttpHeaders(input: unknown, label: string): Readonly<Record<str
 
 function outboundHttpSettings(input: unknown, label: string): OutboundHttpSettings {
 	const value = object(input, label)
-	shape(value, [], ['allowedOrigins', 'timeoutMs', 'headers', 'proxyUrl'], label)
+	shape(value, [], ['allowedOrigins', 'timeoutMs', 'headers'], label)
 	return Object.freeze({
 		...outboundHttpOrigins(value.allowedOrigins, `${label}.allowedOrigins`),
 		...(value.timeoutMs === undefined
@@ -1002,9 +994,6 @@ function outboundHttpSettings(input: unknown, label: string): OutboundHttpSettin
 		...(value.headers === undefined
 			? {}
 			: { headers: outboundHttpHeaders(value.headers, `${label}.headers`) }),
-		...(value.proxyUrl === undefined
-			? {}
-			: { proxyUrl: value.proxyUrl === null ? null : text(value.proxyUrl, `${label}.proxyUrl`) }),
 	})
 }
 
@@ -1013,12 +1002,11 @@ function outboundHttpEffectiveSettings(
 	label: string,
 ): OutboundHttpEffectiveSettings {
 	const value = object(input, label)
-	shape(value, ['timeoutMs', 'headers', 'proxyUrl'], ['allowedOrigins'], label)
+	shape(value, ['timeoutMs', 'headers'], ['allowedOrigins'], label)
 	return Object.freeze({
 		...outboundHttpOrigins(value.allowedOrigins, `${label}.allowedOrigins`),
 		timeoutMs: nonNegativeInteger(value.timeoutMs, `${label}.timeoutMs`),
 		headers: outboundHttpHeaders(value.headers, `${label}.headers`),
-		proxyUrl: value.proxyUrl === null ? null : text(value.proxyUrl, `${label}.proxyUrl`),
 	})
 }
 

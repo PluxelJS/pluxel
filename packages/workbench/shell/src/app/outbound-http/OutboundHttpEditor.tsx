@@ -12,7 +12,6 @@ import {
 	Stack,
 	Text,
 	Textarea,
-	TextInput,
 } from '@mantine/core'
 import { OutboundHttpRevisionConflictError } from '@pluxel/services/management/client'
 import type {
@@ -125,21 +124,13 @@ export function OutboundHttpEditor({ snapshot }: { snapshot: ManagedOutboundHttp
 			await queryClient.cancelQueries({ queryKey: queryFamily })
 			return management.outboundHttp.save(owner, expected, settings)
 		},
-		onSuccess: async ({ snapshot: applied, cleanupError }) => {
+		onSuccess: async (applied) => {
 			await queryClient.cancelQueries({ queryKey: queryFamily })
 			queryClient.setQueryData<OutboundHttpSnapshot>(queryKey, (current) =>
 				current && (!current.managed || current.revision > applied.revision) ? current : applied,
 			)
 			setDraft(undefined)
-			setFeedback(
-				cleanupError
-					? {
-							color: 'yellow',
-							title: m['outbound.editor.savedCleanupWarn']({}, opts),
-							message: cleanupError,
-						}
-					: { color: 'green', title: m['outbound.editor.savedTitle']({}, opts) },
-			)
+			setFeedback({ color: 'green', title: m['outbound.editor.savedTitle']({}, opts) })
 			await queryClient.invalidateQueries({ queryKey: queryFamily })
 		},
 		onError: async (error) => {
@@ -294,48 +285,6 @@ export function OutboundHttpEditor({ snapshot }: { snapshot: ManagedOutboundHttp
 						/>
 					</Stack>
 					<Stack gap="md" miw={0}>
-						<Select
-							label={m['outbound.proxy']({}, { locale })}
-							styles={appliedFieldStyles}
-							description={
-								<AppliedValue
-									prefix={appliedPrefix}
-									source={
-										limits.allowProxyChanges
-											? savedSettings.proxyUrl === undefined
-												? inherits
-												: savedScope
-											: m['outbound.lockedByHost']({}, { locale })
-									}
-								>
-									{effective.proxyUrl ?? m['outbound.noManagedProxy']({}, { locale })}
-								</AppliedValue>
-							}
-							data={[
-								{ value: 'inherit', label: inherits },
-								{ value: 'direct', label: m['outbound.noManagedProxy']({}, { locale }) },
-								{ value: 'url', label: m['outbound.specifyProxyUrl']({}, { locale }) },
-							]}
-							value={form.proxy.mode}
-							allowDeselect={false}
-							disabled={saving || !limits.allowProxyChanges}
-							onChange={(mode) => {
-								if (mode === 'inherit' || mode === 'direct' || mode === 'url')
-									edit('proxy', { ...form.proxy, mode })
-							}}
-						/>
-						{form.proxy.mode === 'url' && (
-							<TextInput
-								label={m['outbound.proxyUrl']({}, { locale })}
-								description={m['outbound.enterACredentialFreeHttp']({}, { locale })}
-								placeholder="http://proxy.example.com:8080"
-								value={form.proxy.url}
-								disabled={saving || !limits.allowProxyChanges}
-								onChange={(event) =>
-									edit('proxy', { ...form.proxy, url: event.currentTarget.value })
-								}
-							/>
-						)}
 						<Textarea
 							label={m['outbound.defaultHeaders']({}, { locale })}
 							description={

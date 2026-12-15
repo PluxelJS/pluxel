@@ -97,6 +97,6 @@
 		"vitest": "catalog:test"
 	},
 	"engines": {
-		"node": ">=24"
+		"node": ">=26"
 	}
 }

@@ -33,8 +33,8 @@ import {
 	type PolicyResult,
 	type EnsureForkResult,
 	type LoggingHandleApi,
+	type ManagedOutboundHttpSnapshot,
 	type OutboundHttpHandleApi,
-	type OutboundHttpSaveResult,
 	type OutboundHttpSettings,
 	type PluginDependencyGraphSnapshot,
 	type PluginConsumerRequirementsInspectionResult,
@@ -71,7 +71,7 @@ export type RuntimeLogFollowInput = Readonly<{
 export type RuntimeLogObserver = (event: unknown) => Promise<void>
 
 export type RuntimeOutboundHttpSaveDto =
-	| Readonly<{ ok: true; value: OutboundHttpSaveResult }>
+	| Readonly<{ ok: true; value: ManagedOutboundHttpSnapshot }>
 	| Readonly<{ ok: false; code: 'revision_conflict' | 'management_disabled'; error: string }>
 
 /** Disposal is the only cancellation operation for a live Management subscription. */

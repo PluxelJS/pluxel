@@ -1,6 +1,5 @@
 import type { Context as PluxelContext } from '../../context/Context'
 import { pinOwnerContext } from '../../context/owner-view'
-import { createDeferred, type Deferred } from '../../internal/deferred'
 import { EFFECTS_CHILD_SCOPE } from '../../internal/effects-child-scope'
 import { attachErrorPartPath, EFFECTS_PART_PATH } from '../../internal/effects-part-path'
 
@@ -215,7 +214,7 @@ class EffectsImpl implements Effects, EffectGuardHost {
 	private readonly stateById: EntryState[] = []
 	private readonly aById: unknown[] = []
 	private readonly bById: unknown[] = []
-	private readonly completionById: (Deferred | undefined)[] = []
+	private readonly completionById: (PromiseWithResolvers<void> | undefined)[] = []
 	private readonly metaById: (EffectsMeta | null)[] = []
 
 	constructor(
@@ -435,7 +434,7 @@ class EffectsImpl implements Effects, EffectGuardHost {
 
 	// Only asynchronous or reentrant disposal needs a promise.
 	private completion(id: number) {
-		return (this.completionById[id] ??= createDeferred())
+		return (this.completionById[id] ??= Promise.withResolvers<void>())
 	}
 
 	runAsync(id: number, token: number): Promise<void> {
@@ -492,7 +491,7 @@ class EffectsImpl implements Effects, EffectGuardHost {
 			parentRegistration?.cancel()
 			return this.resolved
 		}
-		const completion = createDeferred()
+		const completion = Promise.withResolvers<void>()
 		this.disposePromise = completion.promise
 		// Cleanup can synchronously ask a second owner to drain this same scope.
 		void (async () => {

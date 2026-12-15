@@ -78,7 +78,7 @@ describe('Core Context integration', () => {
 			},
 		}
 		const storage = vi.fn(createMemoryStorage)
-		const facilities = snapshotCoreFacilities({}, () => storage, undefined)
+		const facilities = snapshotCoreFacilities({}, () => storage)
 		const host = createCoreContextHostWithFacilities(config, facilities)
 		config.createConfigService = () => {
 			throw new Error('mutated configuration factory')
@@ -177,8 +177,6 @@ describe('Core Context integration', () => {
 		{ vault: { backend: 'encrypted' } },
 		{ vault: { durable: true } },
 		{ vault: { backend: 'bindings', deployIdentity: '' } },
-		{ http: { proxyUrl: null } },
-		{ http: { allowProxyChanges: false } },
 	] as const)('rejects facilities that the Worker assembly does not own: %j', (config) => {
 		// @ts-expect-error Exercise runtime validation of untyped deployment input.
 		expect(() => snapshotWorkerCoreFacilitiesConfig(config)).toThrow(TypeError)

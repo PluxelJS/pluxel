@@ -2,8 +2,7 @@
 	"extends": "../../tsconfig.json",
 	"include": ["src", "tests", "examples", "bench", "vitest.bench.config.ts", "vitest.config.ts"],
 	"compilerOptions": {
-		"target": "ES2022",
-		"lib": ["ES2022", "DOM"],
+		"lib": ["ES2024", "DOM"],
 		"strict": true,
 		"strictNullChecks": true,
 		"exactOptionalPropertyTypes": true,

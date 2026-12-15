@@ -26,7 +26,8 @@ export default defineConfig({
 	pack: {
 		entry: { index: 'src/index.ts' },
 		exports: { devExports: 'source' },
-		format: ['esm', 'cjs'],
+		format: ['esm'],
+		fixedExtension: true,
 		dts: { tsconfig: './tsconfig.build.json' },
 		clean: true,
 		minify: true,

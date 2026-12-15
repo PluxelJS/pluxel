@@ -14,12 +14,11 @@ export type { PluginHost } from './host'
 export { defineHostService, type HostService, type HostServiceDependencies } from './services'
 export { HostApplicationStartupError } from './application-start'
 
-export type WorkerCoreConfig = Omit<CoreFacilitiesConfig, 'zenfs' | 'logtape' | 'vault' | 'http'> &
+export type WorkerCoreConfig = Omit<CoreFacilitiesConfig, 'zenfs' | 'logtape' | 'vault'> &
 	Readonly<{
 		zenfs?: never
 		logtape?: never
 		vault?: Exclude<NonNullable<CoreFacilitiesConfig['vault']>, { backend: 'encrypted' }>
-		http?: CoreFacilitiesConfig['http'] & Readonly<{ proxyUrl?: never; allowProxyChanges?: never }>
 	}>
 
 type Env = ApplicationEnvironment['env']

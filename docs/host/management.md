@@ -47,7 +47,7 @@ CLI 凭据从 `--credentials-file` 的 JSON 文件读取：密码模式用 `{ "p
 
 列表保留已经接纳但尚未启动的节点，以及仍被策略引用的不可用节点。单节点查询使用完整 node address，与列表中的对应节点采用同一状态投影。
 
-受管出站 HTTP 的 `management.outboundHttp.get(owner)` 返回保存设置、生效值、部署限制和活动摘要。传 `null` 查询宿主默认值。编辑时通过 `save(owner, expectedRevision, settings)` 提交，设置传 `null` 恢复继承。回执的 `cleanupError` 表示新设置已经生效，并报告被替换资源的清理问题。 [Workbench 操作](../workbench/operations.md#查看受管出站-http)
+受管出站 HTTP 的 `management.outboundHttp.get(owner)` 返回保存设置、生效值、部署限制和活动摘要。传 `null` 查询宿主默认值。编辑时通过 `save(owner, expectedRevision, settings)` 提交并返回最新受管快照，设置传 `null` 恢复继承。 [Workbench 操作](../workbench/operations.md#查看受管出站-http)
 
 逐次请求使用 `management.logs` 的 `pluxel:outbound-http` 流。通过 `meta` 取得游标，使用 `range` 读取最近记录或 `follow` 实时接收。`filter.plugin` 接收包含 fork 的完整 `PluginNodeAddress`。
 

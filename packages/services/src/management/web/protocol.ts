@@ -16,7 +16,6 @@ import type {
 	ManagedOutboundHttpSnapshot,
 	OutboundHttpActivity,
 	OutboundHttpEffectiveSettings,
-	OutboundHttpSaveResult,
 	OutboundHttpSettings,
 	OutboundHttpSnapshot,
 } from '@pluxel/core/host'
@@ -28,7 +27,6 @@ export type {
 	ManagedOutboundHttpSnapshot,
 	OutboundHttpActivity,
 	OutboundHttpEffectiveSettings,
-	OutboundHttpSaveResult,
 	OutboundHttpSettings,
 	OutboundHttpSnapshot,
 }
@@ -656,5 +654,5 @@ export type OutboundHttpHandleApi = Readonly<{
 		owner: PluginNodeAddress | null,
 		expectedRevision: number,
 		settings: OutboundHttpSettings | null,
-	): Promise<OutboundHttpSaveResult>
+	): Promise<ManagedOutboundHttpSnapshot>
 }>

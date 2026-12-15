@@ -171,7 +171,7 @@ run 关闭或该 generation 被停止、重启、替换后，旧视图与已借�
 
 程序调用使用 [`@pluxel/agent-sdk`](./agent-sdk.md#从-node-连接现有-host) 的 `runScript`、`getScriptResult` 和 `cancelScript`，可直接运行普通 Node 文件。以下 CLI 命令使用同一客户端实现。
 
-在作者项目安装所用依赖，使用 Node 24 或更新版本：
+在作者项目安装所用依赖，使用 Node 26 或更新版本：
 
 ```sh
 vp add -D @pluxel/cli @pluxel/agent-sdk @pluxel/core @pluxel/host typescript

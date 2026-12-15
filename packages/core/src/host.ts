@@ -43,7 +43,6 @@ export type {
 	OutboundHttpLimits,
 	OutboundHttpConfig,
 	OutboundHttpRecords,
-	OutboundHttpSaveResult,
 	OutboundHttpSettings,
 	OutboundHttpSnapshot,
 } from './http/types'

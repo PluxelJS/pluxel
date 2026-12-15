@@ -56,12 +56,6 @@ export default defineConfig({
 		},
 		exports: {
 			devExports: '@pluxel/source',
-			customExports(exports) {
-				// Node can require this synchronous ESM entry. Both carriers share one error class.
-				const entry = exports['./better-result']
-				exports['./better-result'] = { ...entry, require: entry.import }
-				return exports
-			},
 		},
 		entry: {
 			logging: 'src/logging.ts',
@@ -97,7 +91,7 @@ export default defineConfig({
 						// from `src/fs.ts`; preserve it on emitted `fs` declarations so consumers using
 						// `"types": []` with `@types/node` installed still resolve ZenFS `node:*` imports.
 						for (const [fileName, output] of Object.entries(bundle)) {
-							if (fileName !== 'fs.d.mts' && fileName !== 'fs.d.cts') continue
+							if (fileName !== 'fs.d.mts') continue
 							if (output.type === 'chunk') {
 								if (!output.code.startsWith('/// <reference types="node"')) {
 									output.code = `/// <reference types="node" />\n${output.code}`
@@ -116,7 +110,8 @@ export default defineConfig({
 		dts: {
 			tsconfig: './tsconfig.build.json',
 		},
-		format: ['esm', 'cjs'],
+		format: ['esm'],
+		fixedExtension: true,
 		copy: ({ outDir }) => [
 			{ from: 'third-party/README.md', to: join(outDir, 'third-party') },
 			{

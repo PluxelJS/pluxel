@@ -30,7 +30,7 @@ vp run dev
 
 本包无 runtime dependencies，也不加载 `@pluxel/cli`。后者只是生成工作区的开发依赖，为用户提供 `pluxel new` 与构建命令。
 
-`vite.config.ts#pack` 生成带 shebang 的 `create-pluxel` Node 24 ESM 单文件入口，并复制固定 `template/` 到 `dist/template/`。构建完成时根据当前可发布包 manifest 更新发布模板的 Pluxel catalog；源码模板不是发布版本的另一套权威。文件位置见[实现索引](IMPLEMENTATION_INDEX.md)。
+`vite.config.ts#pack` 生成带 shebang 的 `create-pluxel` Node 26 ESM 单文件入口，并复制固定 `template/` 到 `dist/template/`。构建完成时根据当前可发布包 manifest 更新发布模板的 Pluxel catalog；源码模板不是发布版本的另一套权威。文件位置见[实现索引](IMPLEMENTATION_INDEX.md)。
 
 ## 验证
 

@@ -4,7 +4,7 @@
 
 ## 运行
 
-在本仓库的 `packages/kit` 目录，Node 24+：
+在本仓库的 `packages/kit` 目录，Node 26+：
 
 ```sh
 vp run examples

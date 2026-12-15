@@ -836,9 +836,9 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 		}
 		validateRuntimePortableData(settings, 'Outbound HTTP settings', true)
 
-		let saved
+		let snapshot
 		try {
-			saved = await requirePluginHostCoordinator(this.ctx).runExclusive(
+			snapshot = await requirePluginHostCoordinator(this.ctx).runExclusive(
 				'outbound-http-save',
 				async (session) => {
 					if (owner !== null) {
@@ -858,15 +858,7 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 			throw error
 		}
 
-		// Retirement can drain active response bodies. Release the Host gate before awaiting it.
-		const cleanupError = await saved.cleanup
-		return checkedDto({
-			ok: true,
-			value: {
-				snapshot: saved.snapshot,
-				...(cleanupError === undefined ? {} : { cleanupError }),
-			},
-		})
+		return checkedDto({ ok: true, value: snapshot })
 	}
 
 	logStreamsDto(): RuntimeLogStreamsIndex {

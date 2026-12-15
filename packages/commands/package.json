@@ -15,44 +15,35 @@
 		"!**/*.tsbuildinfo"
 	],
 	"type": "module",
-	"main": "./dist/index.cjs",
-	"module": "./dist/index.mjs",
-	"types": "./dist/index.d.cts",
+	"types": "./dist/index.d.mts",
 	"exports": {
 		".": {
 			"@pluxel/source": "./src/index.ts",
-			"import": "./dist/index.mjs",
-			"require": "./dist/index.cjs"
+			"default": "./dist/index.mjs"
 		},
 		"./argv": {
 			"@pluxel/source": "./src/argv.ts",
-			"import": "./dist/argv.mjs",
-			"require": "./dist/argv.cjs"
+			"default": "./dist/argv.mjs"
 		},
 		"./capnweb": {
 			"@pluxel/source": "./src/capnweb.ts",
-			"import": "./dist/capnweb.mjs",
-			"require": "./dist/capnweb.cjs"
+			"default": "./dist/capnweb.mjs"
 		},
 		"./manifest": {
 			"@pluxel/source": "./src/manifest.ts",
-			"import": "./dist/manifest.mjs",
-			"require": "./dist/manifest.cjs"
+			"default": "./dist/manifest.mjs"
 		},
 		"./mcp": {
 			"@pluxel/source": "./src/mcp.ts",
-			"import": "./dist/mcp.mjs",
-			"require": "./dist/mcp.cjs"
+			"default": "./dist/mcp.mjs"
 		},
 		"./pluxel": {
 			"@pluxel/source": "./src/pluxel.ts",
-			"import": "./dist/pluxel.mjs",
-			"require": "./dist/pluxel.cjs"
+			"default": "./dist/pluxel.mjs"
 		},
 		"./typebox": {
 			"@pluxel/source": "./src/typebox.ts",
-			"import": "./dist/typebox.mjs",
-			"require": "./dist/typebox.cjs"
+			"default": "./dist/typebox.mjs"
 		},
 		"./package.json": "./package.json",
 		"./control": {
@@ -63,34 +54,13 @@
 	},
 	"publishConfig": {
 		"exports": {
-			".": {
-				"import": "./dist/index.mjs",
-				"require": "./dist/index.cjs"
-			},
-			"./argv": {
-				"import": "./dist/argv.mjs",
-				"require": "./dist/argv.cjs"
-			},
-			"./capnweb": {
-				"import": "./dist/capnweb.mjs",
-				"require": "./dist/capnweb.cjs"
-			},
-			"./manifest": {
-				"import": "./dist/manifest.mjs",
-				"require": "./dist/manifest.cjs"
-			},
-			"./mcp": {
-				"import": "./dist/mcp.mjs",
-				"require": "./dist/mcp.cjs"
-			},
-			"./pluxel": {
-				"import": "./dist/pluxel.mjs",
-				"require": "./dist/pluxel.cjs"
-			},
-			"./typebox": {
-				"import": "./dist/typebox.mjs",
-				"require": "./dist/typebox.cjs"
-			},
+			".": "./dist/index.mjs",
+			"./argv": "./dist/argv.mjs",
+			"./capnweb": "./dist/capnweb.mjs",
+			"./manifest": "./dist/manifest.mjs",
+			"./mcp": "./dist/mcp.mjs",
+			"./pluxel": "./dist/pluxel.mjs",
+			"./typebox": "./dist/typebox.mjs",
 			"./package.json": "./package.json",
 			"./control": {
 				"types": "./dist/control/index.d.mts",
@@ -116,7 +86,7 @@
 		"@pluxel/test": "workspace:*",
 		"@sinclair/parsebox": "catalog:dev",
 		"@types/node": "catalog:types",
-		"capnweb": "catalog:dev",
+		"capnweb": "catalog:prod",
 		"typescript": "catalog:dev",
 		"vite-plus": "catalog:build"
 	},
@@ -128,9 +98,6 @@
 		"capnweb": {
 			"optional": true
 		}
-	},
-	"engines": {
-		"node": ">=24"
 	},
 	"pluxel": {
 		"control": "./dist/control/manifest.json"

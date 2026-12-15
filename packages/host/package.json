@@ -165,8 +165,5 @@
 	"peerDependencies": {
 		"@pluxel/core": "workspace:^",
 		"capnweb": "catalog:prod"
-	},
-	"engines": {
-		"node": ">=24"
 	}
 }

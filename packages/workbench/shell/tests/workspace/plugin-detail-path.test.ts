@@ -45,11 +45,8 @@ it('uses the entire canonical node in outbound HTTP links and preserves explicit
 		target: owner,
 		path: PLUGIN_OUTBOUND_HTTP_PATH,
 	})
-	expect(
-		readOutboundHttpForm(outboundHttpFormValues({ allowedOrigins: [], proxyUrl: null })),
-	).toEqual({
+	expect(readOutboundHttpForm(outboundHttpFormValues({ allowedOrigins: [] }))).toEqual({
 		allowedOrigins: [],
-		proxyUrl: null,
 	})
 	expect(readOutboundHttpForm(outboundHttpFormValues({}))).toBeNull()
 })

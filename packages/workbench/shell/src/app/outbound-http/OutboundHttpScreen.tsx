@@ -148,15 +148,6 @@ export function OutboundHttpScreen({ owner }: { owner?: PluginNodeAddress }) {
 									<Text size="xs" fw={650} c="dimmed">
 										{m['outbound.hostDefaults']({}, { locale })}
 									</Text>
-									<Badge
-										size="xs"
-										variant="light"
-										color={snapshot.effective.proxyUrl ? 'blue' : 'gray'}
-									>
-										{snapshot.effective.proxyUrl
-											? `${m['outbound.proxy']({}, { locale })}: ${snapshot.effective.proxyUrl}`
-											: m['outbound.direct']({}, { locale })}
-									</Badge>
 									{typeof snapshot.effective.timeoutMs === 'number' && (
 										<Badge size="xs" variant="light" color="gray">
 											{m['outbound.timeoutMs'](

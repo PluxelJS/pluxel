@@ -58,7 +58,7 @@ it('controls an addressed Wretch caller through Management and removes settings 
 	expect(await client.outboundHttp.get(null)).toMatchObject({
 		activity: [{ owner: fork, lastOrigin: 'https://outbound.test', received: 1, lastStatus: 200 }],
 	})
-	const denied = await client.outboundHttp.save(fork, localized.snapshot.revision, {
+	const denied = await client.outboundHttp.save(fork, localized.revision, {
 		allowedOrigins: [],
 	})
 	await expect(plugin.read('https://outbound.test/receipt')).rejects.toThrow(
@@ -115,9 +115,9 @@ it('controls an addressed Wretch caller through Management and removes settings 
 	expect(lines()).toHaveLength(2)
 
 	expect(await client.forks.remove(fork)).toMatchObject({ ok: true, status: 'removed' })
-	await expect(
-		client.outboundHttp.save(fork, denied.snapshot.revision, { timeoutMs: 900 }),
-	).rejects.toThrow(/unavailable/)
+	await expect(client.outboundHttp.save(fork, denied.revision, { timeoutMs: 900 })).rejects.toThrow(
+		/unavailable/,
+	)
 	expect(await client.forks.ensure({ fork })).toMatchObject({ ok: true })
 	await expect(client.outboundHttp.get(fork)).resolves.toHaveProperty('settings', {})
 })

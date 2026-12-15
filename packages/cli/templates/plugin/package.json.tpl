@@ -36,7 +36,7 @@
 		}
 	},
 	"engines": {
-		"node": ">=24"
+		"node": ">=26"
 	},
 	"files": [
 		"dist",

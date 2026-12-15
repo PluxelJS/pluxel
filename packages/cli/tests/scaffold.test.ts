@@ -504,7 +504,7 @@ describe('scaffold template rendering', () => {
 			'@pluxel/test': 'catalog:',
 			'vite-plus': 'catalog:',
 		})
-		expect(manifest.engines).toEqual({ node: '>=24' })
+		expect(manifest.engines).toEqual({ node: '>=26' })
 	})
 })
 

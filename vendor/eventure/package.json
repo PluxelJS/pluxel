@@ -2,15 +2,12 @@
 	"name": "eventure",
 	"version": "0.6.0",
 	"type": "module",
-	"main": "./dist/index.cjs",
-	"module": "./dist/index.mjs",
-	"types": "./dist/index.d.cts",
+	"types": "./dist/index.d.mts",
 	"sideEffects": false,
 	"exports": {
 		".": {
 			"source": "./src/index.ts",
-			"import": "./dist/index.mjs",
-			"require": "./dist/index.cjs"
+			"default": "./dist/index.mjs"
 		},
 		"./package.json": "./package.json"
 	},
@@ -52,10 +49,7 @@
 	},
 	"publishConfig": {
 		"exports": {
-			".": {
-				"import": "./dist/index.mjs",
-				"require": "./dist/index.cjs"
-			},
+			".": "./dist/index.mjs",
 			"./package.json": "./package.json"
 		}
 	}

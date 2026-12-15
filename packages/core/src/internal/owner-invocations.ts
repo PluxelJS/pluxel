@@ -1,6 +1,5 @@
 import type { Context } from '../context/Context'
 import { contextState, type ContextState } from '../context/context-state'
-import { createDeferred, type Deferred } from './deferred'
 
 export type OwnerInvocationLease = {
 	readonly signal: AbortSignal
@@ -25,7 +24,7 @@ class OwnerInvocationGate {
 	#controller: AbortController | undefined
 	readonly #signal: AbortSignal
 	private active = 0
-	private idle?: Deferred
+	private idle?: PromiseWithResolvers<void>
 
 	constructor() {
 		this.#controller = new AbortController()
@@ -87,7 +86,7 @@ class OwnerInvocationGate {
 
 	waitForIdle(): void | Promise<void> {
 		if (this.active === 0) return
-		this.idle ??= createDeferred()
+		this.idle ??= Promise.withResolvers<void>()
 		return this.idle.promise
 	}
 }

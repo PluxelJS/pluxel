@@ -1,17 +1,9 @@
 import type { HostStartInputs, PortableApplication } from './application'
 import { startEmbeddedApplication } from './embedded-application'
-import type { CoreFacilitiesConfig } from '@pluxel/core'
 import { snapshotZenFsCoreFacilitiesConfig } from '@pluxel/core/internal/zenfs'
 import { createHostFromOptions, type HostOptions, type PluginHost } from './host'
 
-export type EmbeddedHostOptions = Omit<HostOptions<false>, 'coreConfig'> &
-	Readonly<{
-		coreConfig?: Omit<CoreFacilitiesConfig, 'http'> &
-			Readonly<{
-				http?: CoreFacilitiesConfig['http'] &
-					Readonly<{ proxyUrl?: null; allowProxyChanges?: false }>
-			}>
-	}>
+export type EmbeddedHostOptions = HostOptions<false>
 
 /** Prepare an application-owned Host with ZenFS and the host environment’s Fetch transport. */
 export function createEmbeddedHost(options: EmbeddedHostOptions): Promise<PluginHost> {

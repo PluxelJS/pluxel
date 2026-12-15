@@ -167,7 +167,7 @@ export function createStaticApplicationConfig(
 		entry: { app: STATIC_APPLICATION_BOOTSTRAP_ID },
 		outDir,
 		platform: 'node',
-		target: 'node24',
+		target: 'node26',
 		format: 'esm',
 		fixedExtension: true,
 		dts: false,

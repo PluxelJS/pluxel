@@ -120,7 +120,7 @@ VITE_MARKET_URL=https://market.example.com vp run build:web
 
 ## 只读镜像
 
-在本目录执行 `vp run build:mirror`，把独立产物 `dist/mirror.mjs` 复制到有 Node 24 的目标服务器。镜像使用本地 SQLite，数据库目录需要持久化并允许 SQLite 写入事务日志。
+在本目录执行 `vp run build:mirror`，把独立产物 `dist/mirror.mjs` 复制到有 Node 26 的目标服务器。镜像使用本地 SQLite，数据库目录需要持久化并允许 SQLite 写入事务日志。
 
 ```sh
 node mirror.mjs sync https://market.example.com ./catalog.sqlite

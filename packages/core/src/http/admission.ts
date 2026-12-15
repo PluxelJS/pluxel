@@ -3,7 +3,6 @@ export type OutboundHttpErrorCode =
 	| 'redirect_denied'
 	| 'management_disabled'
 	| 'queue_full'
-	| 'dispatcher_conflict'
 	| 'revision_conflict'
 
 export class OutboundHttpError extends Error {

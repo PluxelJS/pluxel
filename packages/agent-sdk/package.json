@@ -61,8 +61,5 @@
 		"@types/node": "catalog:types",
 		"@types/semver": "catalog:types",
 		"vite-plus": "catalog:build"
-	},
-	"engines": {
-		"node": ">=24"
 	}
 }

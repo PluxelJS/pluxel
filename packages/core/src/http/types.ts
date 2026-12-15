@@ -13,8 +13,6 @@ export type OutboundHttpSettings = Readonly<{
 	timeoutMs?: number
 	/** Defaults for headers absent from the caller's request. */
 	headers?: Readonly<Record<string, string>>
-	/** Omit to inherit, or use null to clear the managed proxy. */
-	proxyUrl?: string | null
 }>
 
 /** Settings supplied by the Host before any saved policy is loaded. */
@@ -35,15 +33,12 @@ export type OutboundHttpConfig =
 				maxConcurrentRequests?: number
 				/** Default 256. Zero disables queueing. */
 				maxQueuedRequests?: number
-				/** Allow saved overrides to select a proxy on supported hosts. */
-				allowProxyChanges?: boolean
 			}>)
 
 export type OutboundHttpEffectiveSettings = Readonly<{
 	allowedOrigins?: readonly string[]
 	timeoutMs: number
 	headers: Readonly<Record<string, string>>
-	proxyUrl: string | null
 }>
 
 export type OutboundHttpLimits = Readonly<{
@@ -51,7 +46,6 @@ export type OutboundHttpLimits = Readonly<{
 	timeoutMs: number
 	maxConcurrentRequests: number
 	maxQueuedRequests: number
-	allowProxyChanges: boolean
 }>
 
 export type OutboundHttpActivity = Readonly<{
@@ -80,8 +74,3 @@ export type ManagedOutboundHttpSnapshot = Readonly<{
 export type OutboundHttpSnapshot =
 	| Readonly<{ managed: false; owner: PluginNodeAddress | null }>
 	| ManagedOutboundHttpSnapshot
-
-export type OutboundHttpSaveResult = Readonly<{
-	snapshot: ManagedOutboundHttpSnapshot
-	cleanupError?: string
-}>

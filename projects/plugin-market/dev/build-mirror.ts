@@ -15,6 +15,6 @@ await build({
 	outfile: process.argv[2] ?? resolve(projectRoot, 'dist/mirror.mjs'),
 	platform: 'node',
 	format: 'esm',
-	target: 'node24',
+	target: 'node26',
 	bundle: true,
 })

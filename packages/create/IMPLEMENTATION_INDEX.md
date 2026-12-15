@@ -5,7 +5,7 @@
 | 位置                       | 负责                                                                                                         |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | `src/create.ts`            | 类型化参数解析、安全暂存复制、可选 Vite+ 安装与诊断                                                          |
-| `vite.config.ts`           | npm bin、Node 24 ESM 单文件构建（`pack`）、模板复制，以及通过 pncat 按核心政策和可发布包版本更新模板 catalog |
+| `vite.config.ts`           | npm bin、Node 26 ESM 单文件构建（`pack`）、模板复制，以及通过 pncat 按核心政策和可发布包版本更新模板 catalog |
 | `template/`                | 固定示例 monorepo，目录检查与任务发现共用 [@pluxel/rolldown/config](../rolldown/src/config/index.ts)         |
 | `tests/create.test.mjs`    | 目标目录行为、工作区治理、文档链接                                                                           |
 | `scripts/smoke-starter.ts` | 仓库外打包安装、工作区验证、生产发行物与统一 Vite 集成                                                       |

@@ -18,7 +18,7 @@ description: 使用 defineHostApplication 统一组装插件、挂载服务、�
 | [文件系统后端](#选择文件后端)                     | 挂载纯内存、本地磁盘或浏览器存储后端                    |
 | [配置与策略持久化](#保存配置和运行策略)           | 配置的 `declared-first`、`saved-first` 模式与热应用机制 |
 | [凭据后端](#部署凭据与-vault-绑定)                | 配置内建 Vault 的加密后端或只读部署绑定                 |
-| [受管出站 HTTP](#受管出站-http)                   | 共享请求预算、代理及按节点收紧的访问范围                |
+| [受管出站 HTTP](#受管出站-http)                   | 共享请求预算及按节点收紧的访问范围                      |
 | [日志系统配置](#host-logging)                     | 接入 LogTape 控制台与远程传输 Sink                      |
 | [数据库服务装配](#数据库服务后端选择)             | 为 `Pg` 或 `Sqlite` 选择驱动                            |
 | [独立轻量 Host](#独立-http-host)                  | 纯脚本或轻量进程中快速创建 Host                         |
@@ -356,13 +356,13 @@ export default defineHostApplication(() => ({
 | `{ records: 'off' }`             | 仅启用受管能力                                    |
 | `{ managed: false }`             | 按平台 Fetch 的语义发送，保留生命周期取消         |
 
-`managed: false` 可以配合部署提供的 `fetch` 使用。遇到 origin、代理、超时、队列或记录等受管选项时，宿主在校验声明时拒绝组合。受管模式下，`fetch` 接收已应用策略的 `Request`。关闭接管时，`fetch` 接收原调用的 URL 或 `Request`，以及附带生命周期取消信号的选项。宿主可以在这处接入运行环境提供的 Fetch 兼容函数。
+`managed: false` 可以配合部署提供的 `fetch` 使用。遇到 origin、超时、队列或记录等受管选项时，宿主在校验声明时拒绝组合。受管模式下，`fetch` 接收已应用策略的 `Request`。关闭接管时，`fetch` 接收原调用的 URL 或 `Request`，以及附带生命周期取消信号的选项。宿主可以在这处接入运行环境提供的 Fetch 兼容函数。
 
 启用 origin 限制时，字符串或 URL 请求默认使用 `redirect: 'error'`，显式 `follow` 会在发送前被拒绝。调用方可用 `manual` 取得运行时原生响应，并通过同一入口请求获得的下一跳。已有 `Request` 的有效重定向模式由 `init.redirect` 或 `Request.redirect` 决定。
 
 管理设置在已配置的 Host 文档存储中持久化，Workbench 读取同一套设置与活动摘要。活动摘要和请求日志属于当前宿主实例，随宿主结束释放。 [受管出站管理](../workbench/operations.md#查看受管出站-http)
 
-Node Host 可用 `proxyUrl` 设置无凭据的 HTTP(S) 代理 origin，或者用 `null` 清除受管代理并使用 Host 的默认传输。默认允许管理侧调整代理，`allowProxyChanges: false` 将代理选择固定在部署配置。嵌入式 Host 默认使用宿主提供的 Fetch。
+出站代理与流量分流交由网络层、进程环境变量（如 Node 的 `NODE_USE_ENV_PROXY=1` 配合 `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`）或部署传入的 `coreConfig.http.fetch` 处理。嵌入式 Host 默认使用宿主提供的 Fetch。
 
 通过 `headers` 声明 `User-Agent`、`Accept` 等非敏感默认头。节点默认值优先于宿主保存值及部署值，插件在每个请求中显式提供的头优先。认证和 Cookie 由插件提供，连接、长度等传输头由 Fetch 管理。
 
@@ -663,7 +663,7 @@ JSON 和可直接转交的原生响应在回调结束时释放作用域。如果
 
 本地开发时，插件实现的 Vite 接受边界调用 `worker.updateCatalog(({ env }) => selectPlugins(env), { onGraphCommitted })`。选择函数收到当前已验收根的部署变量，在提交回调中同步发布新的插件引用。驱动等待已接纳的事件和依赖插件的响应体结算，将更新应用到同一个 Host，再放行新事件。`createWorkerHost` 在根启动前接到更新时只发布引用，首次启动读取更新后的声明。服务或应用装配变化走入口重载，开发入口用 `await closeOnHotReload(import.meta.hot, worker)` 在模块替换时排空旧根。`updateCatalog` 和 `close` 均由事件回调之外的所有者调用。示例见框架仓库的 `projects/plugin-market/src/application.ts`。
 
-默认内存文档在同一个根上跨请求保留。需要跨根恢复时，可用 `createWorkerHost(application, { documents })` 接入持久文档适配器。请求结束时 Host 排空已接纳的插件状态写入，流式响应在流结束、出错或取消时排空。Worker 使用平台 Fetch、部署 Vault 和应用配置的 LogTape 输出。常驻服务的传输函数应在调用时取得可用的 binding。Worker 入口拒绝托管 LogTape、ZenFS 和 Node 代理配置。插件调用 `ctx.fs()` 会得到 `ENOTSUP`。 [Worker 持久文档](./runtime-portability.md#cloudflare-持久文档)
+默认内存文档在同一个根上跨请求保留。需要跨根恢复时，可用 `createWorkerHost(application, { documents })` 接入持久文档适配器。请求结束时 Host 排空已接纳的插件状态写入，流式响应在流结束、出错或取消时排空。Worker 使用平台 Fetch、部署 Vault 和应用配置的 LogTape 输出。常驻服务的传输函数应在调用时取得可用的 binding。Worker 入口拒绝托管 LogTape 和 ZenFS 配置。插件调用 `ctx.fs()` 会得到 `ENOTSUP`。 [Worker 持久文档](./runtime-portability.md#cloudflare-持久文档)
 
 ---
 

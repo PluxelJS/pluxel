@@ -13,7 +13,8 @@ export default defineConfig({
 		dts: {
 			tsconfig: './tsconfig.build.json',
 		},
-		format: ['esm', 'cjs'],
+		format: ['esm'],
+		fixedExtension: true,
 		sourcemap: true,
 		clean: true,
 		minify: true,

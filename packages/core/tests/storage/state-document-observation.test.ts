@@ -26,13 +26,9 @@ function snapshot(title: string) {
 }
 
 async function start(documents: CoreDocumentStorage) {
-	const facilities = snapshotCoreFacilities(
-		{},
-		() => () => ({
-			documents: { open: () => documents, retention: () => 'session' },
-		}),
-		undefined,
-	)
+	const facilities = snapshotCoreFacilities({}, () => () => ({
+		documents: { open: () => documents, retention: () => 'session' },
+	}))
 	const root = createCoreContextHostWithFacilities({}, facilities).createRoot()
 	const registry = requirePluginService(root)
 	const add = registry.beginUpdate()

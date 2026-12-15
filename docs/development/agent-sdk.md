@@ -9,7 +9,7 @@ description: 用普通 Node 脚本查插件、定位和编辑部署 YAML，或�
 
 | 脚本由谁执行             | 导入入口                 | 用途                                                                        |
 | ------------------------ | ------------------------ | --------------------------------------------------------------------------- |
-| 自己启动的 Node 24+ 进程 | `@pluxel/agent-sdk`      | 查 TypeScript 源码、已生成的 control 材料和部署 YAML，也可显式连接目标 Host |
+| 自己启动的 Node 26+ 进程 | `@pluxel/agent-sdk`      | 查 TypeScript 源码、已生成的 control 材料和部署 YAML，也可显式连接目标 Host |
 | Host 执行的 `Script`     | `@pluxel/agent-sdk/host` | 借用插件实例、调用业务方法、查看或修改运行中应用                            |
 
 在已安装 SDK 的项目里写普通 `.ts` 或 `.mjs` 文件，用 `node 文件名 参数…` 运行。包名、fork 选择、筛选条件和输出由脚本决定。`runScript` 等客户端操作会访问所选实例。升级现有脚本时，把原来的 `/source`、`/control`、`/client` 导入改为 `@pluxel/agent-sdk`，源码发现的 `packageName: name` 改为 `packages: [name]`。Host 脚本从 `/host` 取类型，插件的控制声明从各插件包自身的 `./control` 导入。

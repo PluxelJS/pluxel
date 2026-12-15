@@ -51,11 +51,9 @@
 	"dependencies": {
 		"@pluxel/rolldown": "workspace:^",
 		"chokidar": "catalog:node",
-		"pathe": "catalog:node",
 		"vite": "catalog:build"
 	},
 	"devDependencies": {
-		"@logtape/logtape": "catalog:dev",
 		"@pluxel/agent-sdk": "workspace:*",
 		"@pluxel/core": "workspace:*",
 		"@pluxel/host": "workspace:*",

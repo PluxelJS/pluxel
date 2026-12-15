@@ -64,7 +64,7 @@ const miseConfig = await readFile(resolve(root, 'mise.toml'), 'utf8')
 const pnpmLock = await readFile(resolve(root, 'pnpm-lock.yaml'), 'utf8')
 
 for (const [tool, requiredMajor] of [
-	['node', 24],
+	['node', 26],
 	['pnpm', 11],
 	['"github:voidzero-dev/vite-plus"', 1],
 	['hk', 2],

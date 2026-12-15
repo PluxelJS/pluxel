@@ -297,7 +297,7 @@ export default application;`
 		entry: Object.fromEntries(entries),
 		outDir,
 		platform: 'node',
-		target: 'node24',
+		target: 'node26',
 		format: 'esm',
 		fixedExtension: true,
 		dts: false,

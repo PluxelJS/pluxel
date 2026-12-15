@@ -115,7 +115,7 @@ it('serves a real authenticated socket for a Core Host and leaves it alive when 
 		const outbound = await client.outboundHttp.get(address)
 		if (!outbound.managed) throw new Error('Expected managed outbound HTTP')
 		const saved = await client.outboundHttp.save(address, outbound.revision, { timeoutMs: 1_200 })
-		expect(saved.snapshot).toMatchObject({
+		expect(saved).toMatchObject({
 			owner: address,
 			settings: { timeoutMs: 1_200 },
 			effective: { timeoutMs: 1_200 },
@@ -123,8 +123,9 @@ it('serves a real authenticated socket for a Core Host and leaves it alive when 
 		await expect(client.outboundHttp.save(address, outbound.revision, null)).rejects.toBeInstanceOf(
 			OutboundHttpRevisionConflictError,
 		)
-		expect(await client.outboundHttp.save(address, saved.snapshot.revision, null)).toMatchObject({
-			snapshot: { settings: {}, effective: { timeoutMs: outbound.effective.timeoutMs } },
+		expect(await client.outboundHttp.save(address, saved.revision, null)).toMatchObject({
+			settings: {},
+			effective: { timeoutMs: outbound.effective.timeoutMs },
 		})
 		const started = await client.plugins.applyLifecycleCommands([{ address, command: 'start' }])
 		expect(started.ok).toBe(true)

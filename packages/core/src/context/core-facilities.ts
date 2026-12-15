@@ -7,11 +7,7 @@ import type { StateConfig } from '../state/types'
 import { snapshotVaultConfig } from '../vault/options'
 import type { VaultConfig } from '../vault/types'
 import { assertCoreConfigObject } from './core-config-object'
-import {
-	snapshotOutboundHttpConfig,
-	type ProxyDispatcherFactory,
-	type ResolvedOutboundHttpConfig,
-} from '../http/options'
+import { snapshotOutboundHttpConfig, type ResolvedOutboundHttpConfig } from '../http/options'
 import type { CoreStorage, HostDocumentProvider } from '../storage/documents'
 import { createMemoryStorage } from '../storage/memory'
 
@@ -55,13 +51,12 @@ function prepareFacilities(
 export function snapshotCoreFacilities(
 	input: CoreFacilitiesConfig,
 	prepareStorage: (input: CoreFacilitiesConfig['zenfs']) => CoreStorageFactory,
-	createProxyDispatcher: ProxyDispatcherFactory | undefined,
 ): PreparedCoreFacilities {
 	assertCoreConfigObject(input, '[core] facilities', facilityFields)
 	return prepareFacilities(input, {
 		createStorage: prepareStorage(input.zenfs),
 		vault: snapshotVaultConfig(input.vault),
-		http: snapshotOutboundHttpConfig(input.http, { createDispatcher: createProxyDispatcher }),
+		http: snapshotOutboundHttpConfig(input.http),
 	})
 }
 

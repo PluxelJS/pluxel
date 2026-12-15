@@ -2,21 +2,16 @@ import type { OutboundHttpSettings } from '@pluxel/services/management/protocol'
 
 export type OutboundHttpFormValues = Readonly<{
 	origins: Readonly<{ mode: 'inherit' | 'deny' | 'list'; text: string }>
-	proxy: Readonly<{ mode: 'inherit' | 'direct' | 'url'; url: string }>
 	timeoutMs: number | string
 	headers: string
 }>
 
 export function outboundHttpFormValues(settings: OutboundHttpSettings): OutboundHttpFormValues {
-	const { allowedOrigins, proxyUrl, timeoutMs, headers } = settings
+	const { allowedOrigins, timeoutMs, headers } = settings
 	return {
 		origins: {
 			mode: allowedOrigins === undefined ? 'inherit' : allowedOrigins.length > 0 ? 'list' : 'deny',
 			text: allowedOrigins?.join('\n') ?? '',
-		},
-		proxy: {
-			mode: proxyUrl === undefined ? 'inherit' : proxyUrl === null ? 'direct' : 'url',
-			url: proxyUrl ?? '',
 		},
 		timeoutMs: timeoutMs ?? '',
 		headers: Object.entries(headers ?? {})
@@ -26,7 +21,7 @@ export function outboundHttpFormValues(settings: OutboundHttpSettings): Outbound
 }
 
 export function readOutboundHttpForm(form: OutboundHttpFormValues): OutboundHttpSettings | null {
-	const { origins, proxy, timeoutMs, headers } = form
+	const { origins, timeoutMs, headers } = form
 	const allowedOrigins =
 		origins.mode === 'inherit'
 			? undefined
@@ -39,9 +34,6 @@ export function readOutboundHttpForm(form: OutboundHttpFormValues): OutboundHttp
 	if (origins.mode === 'list' && !allowedOrigins?.length) {
 		throw new TypeError('请填写允许的目标，或将目标策略设为禁止。')
 	}
-	const proxyUrl =
-		proxy.mode === 'inherit' ? undefined : proxy.mode === 'direct' ? null : proxy.url.trim()
-	if (proxyUrl === '') throw new TypeError('请填写代理地址。')
 	if (
 		timeoutMs !== '' &&
 		(typeof timeoutMs !== 'number' || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1)
@@ -61,7 +53,6 @@ export function readOutboundHttpForm(form: OutboundHttpFormValues): OutboundHttp
 
 	const settings: OutboundHttpSettings = {
 		...(allowedOrigins === undefined ? {} : { allowedOrigins }),
-		...(proxyUrl === undefined ? {} : { proxyUrl }),
 		...(timeoutMs === '' ? {} : { timeoutMs }),
 		...(headerValues.size > 0 ? { headers: Object.fromEntries(headerValues) } : {}),
 	}

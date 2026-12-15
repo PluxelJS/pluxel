@@ -23,7 +23,8 @@ export default defineConfig({
 		dts: {
 			tsconfig: './tsconfig.build.json',
 		},
-		format: ['esm', 'cjs'],
+		format: ['esm'],
+		fixedExtension: true,
 		sourcemap: true,
 		clean: true,
 		minify: true,
@@ -37,13 +38,6 @@ export default defineConfig({
 					removeClassFieldsWithoutInitializer: true,
 				},
 			},
-		},
-		outputOptions: (options, format) => {
-			if (format !== 'cjs') return options
-			return {
-				...options,
-				exports: 'named',
-			}
 		},
 	},
 	run: {

@@ -122,7 +122,7 @@ export async function buildNodeModule(options: BuildNodeModuleOptions): Promise<
 			},
 			build: {
 				ssr: true,
-				target: 'node24',
+				target: 'node26',
 				outDir: stagingDir,
 				emptyOutDir: true,
 				minify: options.minify ?? false,

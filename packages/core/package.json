@@ -13,212 +13,122 @@
 		"!**/*.map"
 	],
 	"type": "module",
-	"main": "./dist/index.cjs",
-	"module": "./dist/index.mjs",
-	"types": "./dist/index.d.cts",
+	"types": "./dist/index.d.mts",
 	"exports": {
 		".": {
 			"@pluxel/source": "./src/index.ts",
-			"import": "./dist/index.mjs",
-			"require": "./dist/index.cjs"
+			"default": "./dist/index.mjs"
 		},
 		"./better-result": {
 			"@pluxel/source": "./src/better-result.ts",
-			"import": "./dist/better-result.mjs",
-			"require": "./dist/better-result.mjs"
+			"default": "./dist/better-result.mjs"
 		},
 		"./federation": {
 			"@pluxel/source": "./src/federation.ts",
-			"import": "./dist/federation.mjs",
-			"require": "./dist/federation.cjs"
+			"default": "./dist/federation.mjs"
 		},
 		"./fs": {
 			"@pluxel/source": "./src/fs.ts",
-			"import": "./dist/fs.mjs",
-			"require": "./dist/fs.cjs"
+			"default": "./dist/fs.mjs"
 		},
 		"./fs/browser": {
 			"@pluxel/source": "./src/fs/browser.ts",
-			"import": "./dist/fs/browser.mjs",
-			"require": "./dist/fs/browser.cjs"
+			"default": "./dist/fs/browser.mjs"
 		},
 		"./host": {
 			"@pluxel/source": "./src/host.ts",
-			"import": "./dist/host.mjs",
-			"require": "./dist/host.cjs"
+			"default": "./dist/host.mjs"
 		},
 		"./internal": {
 			"@pluxel/source": "./src/internal.ts",
-			"import": "./dist/internal.mjs",
-			"require": "./dist/internal.cjs"
+			"default": "./dist/internal.mjs"
 		},
 		"./internal/config-values": {
 			"@pluxel/source": "./src/internal/config-values.ts",
-			"import": "./dist/internal/config-values.mjs",
-			"require": "./dist/internal/config-values.cjs"
+			"default": "./dist/internal/config-values.mjs"
 		},
 		"./internal/control-manifest": {
 			"@pluxel/source": "./src/internal/control-manifest.ts",
-			"import": "./dist/internal/control-manifest.mjs",
-			"require": "./dist/internal/control-manifest.cjs"
+			"default": "./dist/internal/control-manifest.mjs"
 		},
 		"./internal/control-reference": {
 			"@pluxel/source": "./src/internal/control-reference.ts",
-			"import": "./dist/internal/control-reference.mjs",
-			"require": "./dist/internal/control-reference.cjs"
+			"default": "./dist/internal/control-reference.mjs"
 		},
 		"./internal/plugin-address-evidence": {
 			"@pluxel/source": "./src/internal/plugin-address-evidence.ts",
-			"import": "./dist/internal/plugin-address-evidence.mjs",
-			"require": "./dist/internal/plugin-address-evidence.cjs"
+			"default": "./dist/internal/plugin-address-evidence.mjs"
 		},
 		"./internal/test": {
 			"@pluxel/source": "./src/internal-test.ts",
-			"import": "./dist/internal/test.mjs",
-			"require": "./dist/internal/test.cjs"
+			"default": "./dist/internal/test.mjs"
 		},
 		"./internal/zenfs": {
 			"@pluxel/source": "./src/internal/zenfs.ts",
-			"import": "./dist/internal/zenfs.mjs",
-			"require": "./dist/internal/zenfs.cjs"
+			"default": "./dist/internal/zenfs.mjs"
 		},
 		"./invocation": {
 			"@pluxel/source": "./src/invocation.ts",
-			"import": "./dist/invocation.mjs",
-			"require": "./dist/invocation.cjs"
+			"default": "./dist/invocation.mjs"
 		},
 		"./logging": {
 			"@pluxel/source": "./src/logging.ts",
-			"import": "./dist/logging.mjs",
-			"require": "./dist/logging.cjs"
+			"default": "./dist/logging.mjs"
 		},
 		"./logging/internal": {
 			"@pluxel/source": "./src/logging/internal.ts",
-			"import": "./dist/logging/internal.mjs",
-			"require": "./dist/logging/internal.cjs"
+			"default": "./dist/logging/internal.mjs"
 		},
 		"./logging/pretty": {
 			"@pluxel/source": "./src/logging/pretty.ts",
-			"import": "./dist/logging/pretty.mjs",
-			"require": "./dist/logging/pretty.cjs"
+			"default": "./dist/logging/pretty.mjs"
 		},
 		"./plugin-targets": {
 			"@pluxel/source": "./src/plugin-targets.ts",
-			"import": "./dist/plugin-targets.mjs",
-			"require": "./dist/plugin-targets.cjs"
+			"default": "./dist/plugin-targets.mjs"
 		},
 		"./services": {
 			"@pluxel/source": "./src/services/index.ts",
-			"import": "./dist/services.mjs",
-			"require": "./dist/services.cjs"
+			"default": "./dist/services.mjs"
 		},
 		"./store": {
 			"@pluxel/source": "./src/store.ts",
-			"import": "./dist/store.mjs",
-			"require": "./dist/store.cjs"
+			"default": "./dist/store.mjs"
 		},
 		"./toolchain": {
 			"@pluxel/source": "./src/toolchain.ts",
-			"import": "./dist/toolchain.mjs",
-			"require": "./dist/toolchain.cjs"
+			"default": "./dist/toolchain.mjs"
 		},
 		"./vault": {
 			"@pluxel/source": "./src/vault.ts",
-			"import": "./dist/vault.mjs",
-			"require": "./dist/vault.cjs"
+			"default": "./dist/vault.mjs"
 		},
 		"./package.json": "./package.json"
 	},
 	"publishConfig": {
 		"exports": {
-			".": {
-				"import": "./dist/index.mjs",
-				"require": "./dist/index.cjs"
-			},
-			"./better-result": {
-				"import": "./dist/better-result.mjs",
-				"require": "./dist/better-result.mjs"
-			},
-			"./federation": {
-				"import": "./dist/federation.mjs",
-				"require": "./dist/federation.cjs"
-			},
-			"./fs": {
-				"import": "./dist/fs.mjs",
-				"require": "./dist/fs.cjs"
-			},
-			"./fs/browser": {
-				"import": "./dist/fs/browser.mjs",
-				"require": "./dist/fs/browser.cjs"
-			},
-			"./host": {
-				"import": "./dist/host.mjs",
-				"require": "./dist/host.cjs"
-			},
-			"./internal": {
-				"import": "./dist/internal.mjs",
-				"require": "./dist/internal.cjs"
-			},
-			"./internal/config-values": {
-				"import": "./dist/internal/config-values.mjs",
-				"require": "./dist/internal/config-values.cjs"
-			},
-			"./internal/control-manifest": {
-				"import": "./dist/internal/control-manifest.mjs",
-				"require": "./dist/internal/control-manifest.cjs"
-			},
-			"./internal/control-reference": {
-				"import": "./dist/internal/control-reference.mjs",
-				"require": "./dist/internal/control-reference.cjs"
-			},
-			"./internal/plugin-address-evidence": {
-				"import": "./dist/internal/plugin-address-evidence.mjs",
-				"require": "./dist/internal/plugin-address-evidence.cjs"
-			},
-			"./internal/test": {
-				"import": "./dist/internal/test.mjs",
-				"require": "./dist/internal/test.cjs"
-			},
-			"./internal/zenfs": {
-				"import": "./dist/internal/zenfs.mjs",
-				"require": "./dist/internal/zenfs.cjs"
-			},
-			"./invocation": {
-				"import": "./dist/invocation.mjs",
-				"require": "./dist/invocation.cjs"
-			},
-			"./logging": {
-				"import": "./dist/logging.mjs",
-				"require": "./dist/logging.cjs"
-			},
-			"./logging/internal": {
-				"import": "./dist/logging/internal.mjs",
-				"require": "./dist/logging/internal.cjs"
-			},
-			"./logging/pretty": {
-				"import": "./dist/logging/pretty.mjs",
-				"require": "./dist/logging/pretty.cjs"
-			},
-			"./plugin-targets": {
-				"import": "./dist/plugin-targets.mjs",
-				"require": "./dist/plugin-targets.cjs"
-			},
-			"./services": {
-				"import": "./dist/services.mjs",
-				"require": "./dist/services.cjs"
-			},
-			"./store": {
-				"import": "./dist/store.mjs",
-				"require": "./dist/store.cjs"
-			},
-			"./toolchain": {
-				"import": "./dist/toolchain.mjs",
-				"require": "./dist/toolchain.cjs"
-			},
-			"./vault": {
-				"import": "./dist/vault.mjs",
-				"require": "./dist/vault.cjs"
-			},
+			".": "./dist/index.mjs",
+			"./better-result": "./dist/better-result.mjs",
+			"./federation": "./dist/federation.mjs",
+			"./fs": "./dist/fs.mjs",
+			"./fs/browser": "./dist/fs/browser.mjs",
+			"./host": "./dist/host.mjs",
+			"./internal": "./dist/internal.mjs",
+			"./internal/config-values": "./dist/internal/config-values.mjs",
+			"./internal/control-manifest": "./dist/internal/control-manifest.mjs",
+			"./internal/control-reference": "./dist/internal/control-reference.mjs",
+			"./internal/plugin-address-evidence": "./dist/internal/plugin-address-evidence.mjs",
+			"./internal/test": "./dist/internal/test.mjs",
+			"./internal/zenfs": "./dist/internal/zenfs.mjs",
+			"./invocation": "./dist/invocation.mjs",
+			"./logging": "./dist/logging.mjs",
+			"./logging/internal": "./dist/logging/internal.mjs",
+			"./logging/pretty": "./dist/logging/pretty.mjs",
+			"./plugin-targets": "./dist/plugin-targets.mjs",
+			"./services": "./dist/services.mjs",
+			"./store": "./dist/store.mjs",
+			"./toolchain": "./dist/toolchain.mjs",
+			"./vault": "./dist/vault.mjs",
 			"./package.json": "./package.json"
 		},
 		"access": "public"
@@ -245,8 +155,6 @@
 		"age-encryption": "catalog:prod",
 		"better-result": "catalog:prod",
 		"pathe": "catalog:node",
-		"std-env": "catalog:prod",
-		"undici": "catalog:prod",
 		"wretch": "catalog:prod"
 	},
 	"devDependencies": {
@@ -276,7 +184,7 @@
 		"vite-plus": "catalog:build"
 	},
 	"engines": {
-		"node": ">=24"
+		"node": ">=26"
 	},
 	"inlinedDependencies": {
 		"@noble/hashes": "2.4.0",

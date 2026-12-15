@@ -1,5 +1,3 @@
-import { createDeferred } from '../../internal/deferred'
-
 /* ─────────────────────────── Init Plan ─────────────────────────── */
 
 export type InitPlan<T> = {
@@ -82,7 +80,7 @@ function drainReady<T, R>(
 	settle?: (id: T, result: R | undefined) => void,
 ): Promise<void> {
 	if (ready.length === 0) return Promise.resolve()
-	const drained = createDeferred()
+	const drained = Promise.withResolvers<void>()
 	let head = 0
 	let active = 0
 	let failure: { error: unknown } | undefined

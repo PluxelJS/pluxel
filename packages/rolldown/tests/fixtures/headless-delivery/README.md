@@ -38,10 +38,10 @@ vp test run --config vitest.installed.config.ts tests/installed/headless-deliver
 ```
 
 To exercise the same receiver in an installed container runtime, explicitly
-select an image with Node 24 and compatible native libraries:
+select an image with Node 26 and compatible native libraries:
 
 ```sh
-PLUXEL_HEADLESS_IMAGE=docker.io/library/node:24-bookworm-slim \
+PLUXEL_HEADLESS_IMAGE=docker.io/library/node:26-bookworm-slim \
   vp test run --config vitest.installed.config.ts tests/installed/headless-delivery.smoke.ts
 ```
 
