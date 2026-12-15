@@ -1,6 +1,6 @@
 {
 	"extends": "../../tsconfig.json",
-	"include": ["src", "tests", "bench", "legacy"],
+	"include": ["src", "tests", "bench"],
 	"compilerOptions": {
 		"types": ["node"],
 		"customConditions": ["@pluxel/source"]

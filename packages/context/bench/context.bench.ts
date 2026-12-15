@@ -33,6 +33,7 @@ const owner = createChildContext(scope, 'owner')
 void root.service(RootValue)
 void scope.service(ScopeValue)
 void owner.service(OwnerValue)
+void root.service(OwnerValue)
 bench.add('cached root service', () => {
 	for (let index = 0; index < batch; index++) sink = root.service(RootValue)
 })
@@ -41,6 +42,10 @@ bench.add('cached scope service', () => {
 })
 bench.add('cached owner-view service', () => {
 	for (let index = 0; index < batch; index++) sink = owner.service(OwnerValue)
+})
+bench.add('alternating cached owner views', () => {
+	for (let index = 0; index < batch; index++)
+		sink = (index % 2 === 0 ? owner : root).service(OwnerValue)
 })
 bench.add('internal resolve root slot', () => {
 	for (let index = 0; index < batch; index++) sink = resolveContextService(owner, RootValue)
@@ -51,6 +56,9 @@ bench.add('mixed root/scope/owner services', () => {
 		sink = owner.service(ScopeValue)
 		sink = owner.service(OwnerValue)
 	}
+})
+bench.add('child Context creation', () => {
+	for (let index = 0; index < 100; index++) sink = createChildContext(scope, `child-${index}`)
 })
 bench.add('owner-view first miss + child creation', () => {
 	for (let index = 0; index < 100; index++)
