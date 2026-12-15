@@ -1,12 +1,11 @@
 import {
 	pluginDefinitionIndexKey,
-	pluginNodeAddressEqual,
 	pluginNodeIndexKey,
 	type PluginDefinitionAddress,
 	type PluginNodeAddress,
 } from '@pluxel/core'
 import { pluginCatalogEntry, type PluginCatalogEntry, type PluginCatalogSnapshot } from './catalog'
-import type { HostGraphPolicyDraft, HostGraphPolicySnapshot } from './policy'
+import type { HostGraphPolicySnapshot } from './policy'
 
 export type HostGraphPolicyIndex = Readonly<{
 	autoStartKeys: ReadonlySet<string>
@@ -55,35 +54,6 @@ export function isPluginAutoStartEnabled(
 	node: PluginNodeAddress,
 ): boolean {
 	return indexHostGraphPolicy(state).autoStartKeys.has(pluginNodeIndexKey(node))
-}
-
-export function setPluginAutoStart(
-	draft: HostGraphPolicyDraft,
-	node: PluginNodeAddress,
-	autoStart: boolean,
-): void {
-	const index = draft.autoStart.findIndex((candidate) => pluginNodeAddressEqual(candidate, node))
-	if (autoStart) {
-		if (index < 0) draft.autoStart.push(node)
-		return
-	}
-	if (index >= 0) draft.autoStart.splice(index, 1)
-}
-
-export function setPluginsAutoStart(
-	draft: HostGraphPolicyDraft,
-	nodes: Iterable<PluginNodeAddress>,
-	autoStart: boolean,
-): void {
-	for (const node of nodes) setPluginAutoStart(draft, node, autoStart)
-}
-
-export function replaceAutoStartPlugins(
-	draft: HostGraphPolicyDraft,
-	nodes: Iterable<PluginNodeAddress>,
-): void {
-	draft.autoStart.length = 0
-	for (const node of nodes) setPluginAutoStart(draft, node, true)
 }
 
 export function listForkIds(

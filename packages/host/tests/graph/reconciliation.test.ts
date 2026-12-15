@@ -8,7 +8,6 @@ import {
 	type PluginNodeAddress,
 } from '@pluxel/core'
 import {
-	applyHostGraphPolicyPatch,
 	applyHostPolicyMutation,
 	catalogTransitionRejections,
 	createPluginCatalogSnapshot,
@@ -35,7 +34,7 @@ function node(address: PluginDefinitionAddress, forkId?: string): PluginNodeAddr
 }
 
 describe('Host Plugin reconciliation', () => {
-	it('projects mixed patches exactly as sequential admission, including clear and reassign', () => {
+	it('honors operation order across batch boundaries including clear and reassign', () => {
 		const token = definition('Token')
 		const backend = definition('Backend')
 		const client = definition('Consumer')
@@ -70,6 +69,13 @@ describe('Host Plugin reconciliation', () => {
 			{ type: 'set-provider-default', token, provider: null },
 			{ type: 'set-auto-start', node: consumer, autoStart: true },
 		)
+		expect(() =>
+			applyHostPolicyMutation(
+				catalog,
+				initial,
+				hostGraphPolicyPatch({ type: 'remove-fork', node: east }, ...patch.operations),
+			),
+		).toThrow(expect.objectContaining({ code: 'fork_referenced' }))
 		const admitted = applyHostPolicyMutation(catalog, initial, patch)
 		expect(admitted).toEqual({
 			autoStart: [consumer],
@@ -80,9 +86,8 @@ describe('Host Plugin reconciliation', () => {
 		for (let split = 0; split <= patch.operations.length; split++) {
 			const prefix = { operations: patch.operations.slice(0, split) }
 			const suffix = { operations: patch.operations.slice(split) }
-			const partial = applyHostGraphPolicyPatch(initial, prefix)
-			expect(partial).toEqual(applyHostPolicyMutation(catalog, initial, prefix))
-			const completed = applyHostGraphPolicyPatch(partial, suffix)
+			const partial = applyHostPolicyMutation(catalog, initial, prefix)
+			const completed = applyHostPolicyMutation(catalog, partial, suffix)
 			expect(completed).toEqual(admitted)
 			expect(hostGraphPolicyEqual(completed, admitted)).toBe(true)
 		}
@@ -98,7 +103,12 @@ describe('Host Plugin reconciliation', () => {
 		const provider = node({ entry, exportName: 'Provider' })
 		const consumer = node(definition('Consumer'))
 		const before = state({ autoStart: [provider] })
-		const after = applyHostGraphPolicyPatch(
+		const catalog = createPluginCatalogSnapshot(1, [
+			{ candidate: candidate(provider.definition) },
+			{ candidate: candidate(consumer.definition, { requires: [provider.definition] }) },
+		])
+		const after = applyHostPolicyMutation(
+			catalog,
 			before,
 			hostGraphPolicyPatch({
 				type: 'set-dependency-override',
@@ -108,13 +118,15 @@ describe('Host Plugin reconciliation', () => {
 			}),
 		)
 		entry.packageName = '@test/changed'
-		const removed = applyHostGraphPolicyPatch(
+		const removed = applyHostPolicyMutation(
+			catalog,
 			after,
 			hostGraphPolicyPatch({
 				type: 'remove-node-policy',
 				node: consumer,
 			}),
 		)
+		expect(removed.autoStart).toBe(after.autoStart)
 		expect(removed.autoStart[0]!.definition.entry).toMatchObject({ packageName: '@test/from-disk' })
 		expect(removed.dependencyOverrides).toEqual([])
 		expect(after.dependencyOverrides[0]!.provider).toEqual(removed.autoStart[0])

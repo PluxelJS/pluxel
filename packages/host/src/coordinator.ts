@@ -28,7 +28,7 @@ import { HostPolicyRevisionConflictError } from './state-store'
 import { changedPolicyFields } from './policy-equality'
 import type { HostPersistenceResult } from './persistence'
 import { DeploymentEditError } from './document-storage'
-import { validateHostPolicyMutation, validateHostPolicyChange } from './mutation'
+import { validateHostPolicyChange } from './mutation'
 import {
 	catalogTransitionRejections,
 	emptyAppliedPluginGraphSnapshot,
@@ -93,10 +93,12 @@ export interface HostPolicyCoordinatorStore {
 	versionedSnapshot(): HostGraphPolicyVersion
 	managedSnapshot(): HostPolicyInput
 	effectiveSnapshot(saved: HostPolicyInput): HostGraphPolicySnapshot
-	prepareAction(patch: HostGraphPolicyPatch | undefined): HostPolicyInput
+	prepareAction(
+		catalog: PluginCatalogSnapshot,
+		patch: HostGraphPolicyPatch | undefined,
+	): HostPolicyInput
 	assertManagedRevision(expected: string | undefined): void
 	persistence(changed: boolean): HostPersistenceResult
-	assertPatchMutable(patch: HostGraphPolicyPatch | undefined): void
 	commitVersioned(expectedRevision: number, next: HostPolicyInput): Promise<HostGraphPolicyVersion>
 	stageExternalPolicy?(
 		expectedRevision: number,
@@ -478,12 +480,7 @@ export class PluginHostCoordinator<TSummary = unknown> {
 					expectedManagedRevision?: string,
 				) => {
 					this.policyStore.assertManagedRevision(expectedManagedRevision)
-					validateHostPolicyMutation(
-						this.catalog,
-						this.policyStore.versionedSnapshot().snapshot,
-						patch,
-					)
-					this.policyStore.assertPatchMutable(patch)
+					this.policyStore.prepareAction(this.catalog, patch)
 				},
 				report: () => this.currentReport(),
 				update: (update: HostPluginGraphUpdate) =>
@@ -582,10 +579,10 @@ export class PluginHostCoordinator<TSummary = unknown> {
 			if (update.graphPolicyPatch && update.policyInput !== undefined)
 				throw new TypeError('[host] Policy actions and managed replacement cannot be combined')
 			this.policyStore.assertManagedRevision(update.expectedManagedRevision)
-			validateHostPolicyMutation(proposedCatalog, pinnedState.snapshot, update.graphPolicyPatch)
 			const pinnedSavedState = this.policyStore.managedSnapshot()
 			const nextSavedState =
-				update.policyInput ?? this.policyStore.prepareAction(update.graphPolicyPatch)
+				update.policyInput ??
+				this.policyStore.prepareAction(proposedCatalog, update.graphPolicyPatch)
 			const prospectiveState = this.policyStore.effectiveSnapshot(nextSavedState)
 			if (update.policyInput !== undefined)
 				validateHostPolicyChange(proposedCatalog, pinnedState.snapshot, prospectiveState)
