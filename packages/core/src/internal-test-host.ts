@@ -430,8 +430,6 @@ export function createCoreTestHost(config: CoreTestHostConfig = {}): CoreTestHos
 			if (result.ok === false) {
 				throw result.err instanceof Error ? result.err : new Error(String(result.err))
 			}
-			const committed = registry.lastCommit
-			if (!committed) throw new Error('[pluxel/test] Core commit completed without a summary')
 			for (const key of plan.adds.keys()) enteredLifecycle.add(key)
 			for (const command of plan.defaults.values()) {
 				const requirement = command.requirement.address()
@@ -440,7 +438,7 @@ export function createCoreTestHost(config: CoreTestHostConfig = {}): CoreTestHos
 				else explicitProviderDefaults.delete(key)
 			}
 			return Object.freeze({
-				summary: projectPluginTestCommitSummary(committed, registry),
+				summary: projectPluginTestCommitSummary(result.val, registry),
 				targets: Object.freeze([...plan.targets.values()]),
 			})
 		} catch (error) {
@@ -599,8 +597,8 @@ export function createCoreTestHost(config: CoreTestHostConfig = {}): CoreTestHos
 					}
 					const result = await update.commit()
 					if (result.ok === false) failures.push(result.err)
-					else if (registry.lastCommit?.lifecycleReport.issues.length) {
-						for (const issue of registry.lastCommit.lifecycleReport.issues) {
+					else {
+						for (const issue of result.val.lifecycleReport.issues) {
 							failures.push(
 								new Error(
 									`[pluxel/test] ${issue.kind} during Core host disposal: ${issue.message}`,
@@ -712,7 +710,7 @@ function validatePlan(
 
 function applyGraphPlan(
 	plan: CoreDraftPlan,
-	update: RuntimeUpdateTransaction<unknown>,
+	update: RuntimeUpdateTransaction,
 	registry: PluginService,
 ): void {
 	for (const add of plan.adds.values()) {

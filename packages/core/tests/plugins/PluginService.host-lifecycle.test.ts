@@ -119,6 +119,38 @@ it('finalizes after author init and publishes before watchers and summary consum
 	expect(publications[2]).toMatchObject({ started: [], stopped: [], failed: [] })
 })
 
+it('returns the exact published summary for each update and closes both handles together', async () => {
+	await using host = hostWithHooks({})
+	await host.start(Peer)
+	const registry = host.pluginService
+	const published = vi.fn()
+	host.ctx.effects.defer(registry.subscribeCommitted(published))
+	const update = registry.beginUpdate({ reason: 'replace peer' })
+	update.restartNode(Peer.nodeAddress())
+	const prepared = update.prepare()
+	expect(update.prepare()).toBe(prepared)
+	expect(() => update.restartNode(Peer.nodeAddress())).toThrow(/already prepared/)
+	const pending = prepared.commit()
+	update.rollback()
+	expect(() => prepared.commit()).toThrow(/closed/)
+	const applied = await pending
+	if (applied.ok === false) throw applied.err
+	expect(applied.val).toBe(published.mock.calls[0]![0])
+	expect(applied.val.runtimeUpdate.reason).toBe('replace peer')
+	expect(applied.val.pluginChanges.restarted).toHaveLength(1)
+	const discarded = registry.beginUpdate()
+	discarded.restartNode(Peer.nodeAddress())
+	const abandoned = discarded.prepare()
+	abandoned.rollback()
+	expect(() => abandoned.commit()).toThrow(/closed/)
+	const unchanged = await registry.beginUpdate({ reason: 'no change' }).commit()
+	if (unchanged.ok === false) throw unchanged.err
+	expect(unchanged.val).toBe(published.mock.calls[1]![0])
+	expect(unchanged.val.pluginChanges.restarted).toEqual([])
+	expect(registry.lastCommit).toBe(unchanged.val)
+	expect(applied.val).not.toBe(unchanged.val)
+})
+
 it('drains a generation rejected by the host finalizer and blocks its required consumer', async () => {
 	const cleanup = vi.fn()
 	await using host = hostWithHooks({

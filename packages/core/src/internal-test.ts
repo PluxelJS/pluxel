@@ -157,18 +157,6 @@ function targetAddress(target: AnyTarget): PluginNodeAddress {
 	return typeof target === 'function' ? target.nodeAddress() : parsePluginNodeAddress(target)
 }
 
-function assertCommitResult(
-	result: Awaited<ReturnType<ReturnType<PluginService['beginUpdate']>['commit']>>,
-	registry: PluginService,
-): CommitSummary {
-	if (result.ok === false) {
-		throw result.err instanceof Error ? result.err : new Error(String(result.err))
-	}
-	const summary = registry.lastCommit
-	if (!summary) throw new Error('Core Plugin update committed without a CommitSummary')
-	return summary
-}
-
 function nodeFor(summary: CommitSummary, target: AnyTarget): PluginNodeSlot | undefined {
 	const address = targetAddress(target)
 	const candidates: unknown[] = []
@@ -277,7 +265,12 @@ export function createCoreInternalTestHost(
 		const current = update ?? registry.beginUpdate({ reason: 'core-test-retry' })
 		update = undefined
 		try {
-			const summary = assertCommitResult(await current.commit(commitOptions), registry)
+			const result = await current.commit(commitOptions)
+			if (result.ok === false)
+				throw result.err instanceof Error
+					? result.err
+					: new Error(String(result.err), { cause: result.err })
+			const summary = result.val
 			if (!allowFailure) assertCommitStarted(summary)
 			return summary
 		} catch (error) {

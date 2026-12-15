@@ -109,7 +109,6 @@ type DefinitionFamilyDelta = {
 export type PluginGraphDelta = GraphDelta<PluginNodeSlot>
 
 export type PreparedDefinitionBuild = {
-	graph: PluginGraph
 	runtime: PluginRuntime
 	delta: PluginGraphDelta
 	confirm: () => void
@@ -427,7 +426,6 @@ export class PluginDefinitions {
 		const runtime = this.committedRuntime.forGraph(graph)
 		let confirmed = false
 		const ret: PreparedDefinitionBuild = {
-			graph,
 			runtime,
 			delta: { ...built.val.delta, replaced },
 			confirm: () => {
