@@ -10,6 +10,7 @@ import { PluginScopeProvider } from '../plugins/detail/context'
 import { usePluginDetail } from '../plugins/detail/usePluginDetail'
 import { PluginRuntimeSummaryCard } from '../plugins/detail/cards/PluginRuntimeSummaryCard'
 import { PluginDependencyDetailCard } from '../plugins/detail/cards/PluginDependencyDetailCard'
+import { openConsoleLogsDrawer } from '../log_viewer/openLogs'
 import { LogPolicyPopover } from '../log_viewer/LogPolicyPopover'
 import { PluginPanelDirectory } from './PluginPanelDirectory'
 import { useWorkspaceSession } from './workspaceContext'
@@ -40,9 +41,8 @@ function PluginToolContent({ pluginRoute }: { pluginRoute: string }) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
 	const session = useWorkspaceSession()
-	const { detail, statusEntry, dependencyGraph, loading, error, refetch } =
-		usePluginDetail(pluginRoute)
-	if (!detail || !statusEntry) {
+	const { status, dependencyGraph, loading, error, refetch } = usePluginDetail(pluginRoute)
+	if (!status) {
 		if (error)
 			return (
 				<ErrorState
@@ -63,17 +63,7 @@ function PluginToolContent({ pluginRoute }: { pluginRoute: string }) {
 		)
 	}
 	return (
-		<PluginScopeProvider
-			value={{
-				owner: detail.address,
-				pluginRoute,
-				pluginLabel: detail.label,
-				description: detail.desc,
-				status: statusEntry,
-				dependencyGraph,
-				refetch,
-			}}
-		>
+		<PluginScopeProvider value={{ status, dependencyGraph, refetch }}>
 			<section
 				className="plx-plugin-tool plx-plugin-tool--inspector"
 				aria-label={m['plugin.inspectorAria']({}, opts)}
@@ -83,28 +73,26 @@ function PluginToolContent({ pluginRoute }: { pluginRoute: string }) {
 						size="sm"
 						fw={600}
 						truncate="end"
-						title={`${detail.label} (${pluginRoute})`}
+						title={`${status.label.text} (${pluginRoute})`}
 						style={{ minWidth: 0 }}
 					>
-						{detail.label}
+						{status.label.text}
 					</Text>
 					<Group gap={6} justify="space-between" wrap="wrap">
-						<LogPolicyPopover owner={detail.address} />
+						<LogPolicyPopover owner={status.address} />
 						<Button
 							size="compact-xs"
 							variant="subtle"
 							color="gray"
 							leftSection={<IconTerminal2 size={12} />}
-							onClick={() =>
-								void session.openConsoleLogs().catch((cause: unknown) => session.report(cause))
-							}
+							onClick={() => openConsoleLogsDrawer(session)}
 						>
 							{m['plugin.inspectorOpenConsoleLogs']({}, opts)}
 						</Button>
 					</Group>
 				</Stack>
 				<Stack gap="xs" p="var(--plx-panel-padding)" className="plx-plugin-tool__scroll">
-					<PluginRuntimeSummaryCard status={statusEntry} description={detail.desc} />
+					<PluginRuntimeSummaryCard status={status} />
 					<PluginPanelDirectory />
 					<PluginDependencyDetailCard />
 				</Stack>

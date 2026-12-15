@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { controlCatalog, controlStatus } from '../fixtures/plugin-controls'
 import { MantineProvider } from '@mantine/core'
 import { pluginNodeIndexKey, type PluginNodeAddress } from '@pluxel/core'
 import { useQueryClient } from '@tanstack/react-query'
@@ -51,17 +52,7 @@ vi.mock('../../src/runtime', async (importOriginal) => ({
 vi.mock('../../src/app/plugins/pluginOverview', () => ({
 	usePluginOverview: () => ({
 		hasSnapshot: true,
-		overview: {
-			status: {
-				statuses: fixture.nodes.map((address) => ({
-					address,
-					lifecycleState: 'running',
-					desiredState: 'running',
-					availability: 'available',
-					issues: [],
-				})),
-			},
-		},
+		overview: controlCatalog(fixture.nodes.map(controlStatus)),
 	}),
 }))
 vi.mock('../../src/app/home/HomeIntro', () => ({ HomeIntro: BuiltinPage }))
@@ -70,7 +61,6 @@ vi.mock('../../src/app/workbench/PluginPanelDirectory', async (importOriginal) =
 	PluginPanelDirectory: () => null,
 }))
 vi.mock('../../src/app/log_viewer/LogsPage', () => ({ LogsPage: BuiltinPage }))
-vi.mock('../../src/app/log_viewer/LogPreview', () => ({ LogPreview: () => <p>Owner logs</p> }))
 vi.mock('../../src/app/security/SecurityScreen', () => ({ SecurityScreen: BuiltinPage }))
 vi.mock('../../src/app/security/SecurityAuditScreen', () => ({ SecurityAuditScreen: BuiltinPage }))
 vi.mock('../../src/app/plugins/catalog/PluginCatalog', () => ({

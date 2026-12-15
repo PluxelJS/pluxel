@@ -680,9 +680,10 @@ export class WorkbenchRegistry {
 		const providerSlot = providerOwner.pluginInfo.nodeSlot
 		const bound = formatPluginNodeReference(providerOwner.pluginInfo.nodeAddress)
 		if (
-			!requirePluginService(this.root)
-				.graph.depsOf(owner.pluginInfo.nodeSlot)
-				.includes(providerSlot)
+			!requirePluginService(this.root).graph.hasRequiredDependency(
+				owner.pluginInfo.nodeSlot,
+				providerSlot,
+			)
 		) {
 			throw new TypeError(
 				`[workbench] ${bindingPath}.provider must be a direct required dependency (${expected}, bound ${bound})`,

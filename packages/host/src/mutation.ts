@@ -89,23 +89,19 @@ export class HostPolicyMutationRejectedError extends Error {
  * creates or changes intent must be structurally valid at its serialization point. Operations
  * are checked in patch order so callers can compose prerequisite and cleanup operations safely.
  */
-export function validateHostPolicyMutation(
-	catalog: PluginCatalogSnapshot,
-	pinnedState: HostGraphPolicySnapshot,
-	patch: HostGraphPolicyPatch | undefined,
-): void {
-	if (!patch || patch.operations.length === 0) return
-	admitHostPolicyMutation(catalog, pinnedState, patch)
-}
-
-/** Admits and applies one patch while reusing the same pinned-state indexes. */
 export function applyHostPolicyMutation(
 	catalog: PluginCatalogSnapshot,
 	pinnedState: HostGraphPolicySnapshot,
 	patch: HostGraphPolicyPatch | undefined,
 ): HostGraphPolicySnapshot {
 	if (!patch || patch.operations.length === 0) return pinnedState
-	return snapshotAdmissionState(admitHostPolicyMutation(catalog, pinnedState, patch))
+	const state = admitHostPolicyMutation(catalog, pinnedState, patch)
+	return freezeTrustedHostGraphPolicy({
+		autoStart: columnValues(pinnedState.autoStart, state.autoStart),
+		forks: columnValues(pinnedState.forks, state.forks),
+		providerDefaults: columnValues(pinnedState.providerDefaults, state.providerDefaults),
+		dependencyOverrides: columnValues(pinnedState.dependencyOverrides, state.dependencyOverrides),
+	})
 }
 
 function admitHostPolicyMutation(
@@ -114,7 +110,7 @@ function admitHostPolicyMutation(
 	patch: HostGraphPolicyPatch,
 ): AdmissionState {
 	const state = createAdmissionState(pinnedState)
-	for (const operation of patch.operations) validateOperation(catalog, state, operation)
+	for (const operation of patch.operations) applyOperation(catalog, state, operation)
 	return state
 }
 
@@ -142,16 +138,20 @@ function createAdmissionState(snapshot: HostGraphPolicySnapshot): AdmissionState
 	return state
 }
 
-function snapshotAdmissionState(state: AdmissionState): HostGraphPolicySnapshot {
-	return freezeTrustedHostGraphPolicy({
-		autoStart: [...state.autoStart.values()],
-		forks: [...state.forks.values()],
-		providerDefaults: [...state.providerDefaults.values()],
-		dependencyOverrides: [...state.dependencyOverrides.values()],
-	})
+// Admission indexes retain the original rows in insertion order until a choice changes.
+// Only freezeTrustedHostGraphPolicy can recognize and reuse an already canonical column.
+function columnValues<T>(previous: readonly T[], indexed: ReadonlyMap<string, T>): readonly T[] {
+	if (previous.length === indexed.size) {
+		let index = 0
+		for (const row of indexed.values()) {
+			if (previous[index++] !== row) return [...indexed.values()]
+		}
+		return previous
+	}
+	return [...indexed.values()]
 }
 
-function validateOperation(
+function applyOperation(
 	catalog: PluginCatalogSnapshot,
 	state: AdmissionState,
 	operation: HostGraphPolicyPatchOperation,
@@ -459,5 +459,5 @@ export function validateHostPolicyChange(
 	for (const node of forks.removed) operations.push({ type: 'remove-fork', node })
 	for (const node of autoStart.changed)
 		operations.push({ type: 'set-auto-start', node, autoStart: true })
-	validateHostPolicyMutation(catalog, previous, { operations })
+	if (operations.length > 0) admitHostPolicyMutation(catalog, previous, { operations })
 }

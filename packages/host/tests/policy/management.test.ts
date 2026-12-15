@@ -4,6 +4,7 @@ import {
 	hostGraphPolicyPatch,
 	lookupPluginConfig,
 	requireHostPolicyStore,
+	requirePluginHostCoordinator,
 } from '@pluxel/host/internal'
 import { describe, expect, it, vi } from 'vitest'
 import { plugin, createHost, defineHostService, HostPolicyPersistenceError } from '../../src/index'
@@ -26,7 +27,9 @@ describe('Host public policy management', () => {
 			document: false,
 		})
 		await host.start()
-		using graph = vi.spyOn(requirePluginService(host.ctx), 'readCommittedDependencyAdjacency')
+		const registry = requirePluginService(host.ctx)
+		using graph = vi.spyOn(registry, 'readCommittedDependencyAdjacency')
+		using running = vi.spyOn(registry, 'isRunning')
 		expect(await host.policy.get()).toMatchObject({ ok: true })
 		expect(await host.policy.validate({ startConcurrency: 3 })).toMatchObject({ ok: true })
 		expect(await lookupPluginConfig(host.ctx, Managed.nodeAddress('east'))).toMatchObject({
@@ -37,9 +40,10 @@ describe('Host public policy management', () => {
 			ok: false,
 			code: 'node_unavailable',
 		})
-		expect(graph).not.toHaveBeenCalled()
+		expect(running).not.toHaveBeenCalled()
 		expect(await host.status()).toMatchObject({ summary: { running: 2 } })
-		expect(graph).toHaveBeenCalled()
+		expect(running).toHaveBeenCalledTimes(2)
+		expect(graph).not.toHaveBeenCalled()
 	})
 
 	it('preserves cancellation identity when the reason is a recoverable policy error', async () => {
@@ -460,20 +464,22 @@ it('applies only the choices after the last consumer reset when preparing a batc
 		],
 		document: false,
 	})
+	await host.start()
+	const catalog = requirePluginHostCoordinator(host.ctx).catalogSnapshot()
 	const store = requireHostPolicyStore(host.ctx)
 	const reset = { type: 'remove-node-policy', node: consumer } as const
 	const replace = { type: 'set-dependency-override', consumer, requirement, provider } as const
 	const enable = { type: 'set-auto-start', node: consumer, autoStart: true } as const
-	expect(store.prepareAction(hostGraphPolicyPatch(replace, reset, enable))).toEqual({
+	expect(store.prepareAction(catalog, hostGraphPolicyPatch(replace, reset, enable))).toEqual({
 		autoStart: [{ node: consumer, autoStart: true }],
 		dependencyOverrides: [{ consumer, requirement, provider: null }],
 	})
-	expect(store.prepareAction(hostGraphPolicyPatch(reset, replace, reset, enable, replace))).toEqual(
-		{
-			autoStart: [{ node: consumer, autoStart: true }],
-			dependencyOverrides: [{ consumer, requirement, provider }],
-		},
-	)
+	expect(
+		store.prepareAction(catalog, hostGraphPolicyPatch(reset, replace, reset, enable, replace)),
+	).toEqual({
+		autoStart: [{ node: consumer, autoStart: true }],
+		dependencyOverrides: [{ consumer, requirement, provider }],
+	})
 	expect(store.managedSnapshot()).toEqual({})
 })
 

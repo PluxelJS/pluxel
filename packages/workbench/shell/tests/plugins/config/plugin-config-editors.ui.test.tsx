@@ -20,11 +20,12 @@ import type { VaultCredentialQueries } from '../../../../../services/src/plugins
 import {
 	createManagementQueryClient,
 	ManagementQueryProvider,
+	managementQueryKeys,
 } from '../../../src/app/managementQuery'
 import { ConfigForm } from '../../../src/app/plugins/config/ConfigForm'
 import { ConfigYamlEditor } from '../../../src/app/plugins/config/ConfigYamlEditor'
 import {
-	commitPluginConfig,
+	writePluginConfig,
 	type PluginConfigState,
 	usePluginConfig,
 } from '../../../src/app/plugins/config/usePluginConfig'
@@ -55,6 +56,57 @@ describe('plugin config queries', () => {
 	beforeEach(() => {
 		prepareReactDom()
 		follow.mockClear()
+	})
+
+	it.each(['initial read', 'refetch'])(
+		'keeps a confirmed receipt when a stale %s settles and refreshes both plugin views',
+		async (phase) => {
+			const client = createManagementQueryClient()
+			const queryKey = managementQueryKeys.pluginSavedConfig(firstOwner)
+			if (phase === 'refetch') client.setQueryData(queryKey, configSnapshot({ enabled: false }))
+			const stale = Promise.withResolvers<ConfigResultOk>()
+			const read = client
+				.fetchQuery({ queryKey, queryFn: () => stale.promise, staleTime: 0 })
+				.catch(() => undefined)
+			const overview = vi.fn(async () => ({}))
+			const graph = vi.fn(async () => ({}))
+			await client.fetchQuery({ queryKey: managementQueryKeys.pluginOverview(), queryFn: overview })
+			await client.fetchQuery({
+				queryKey: managementQueryKeys.pluginDependencyGraph(),
+				queryFn: graph,
+			})
+			const saved = savedConfig({ enabled: true })
+			expect(await writePluginConfig(client, firstOwner, async () => saved)).toBe(saved)
+			stale.resolve(configSnapshot({ enabled: false }))
+			await read
+			expect(client.getQueryState(queryKey)).toMatchObject({
+				data: saved,
+				status: 'success',
+				fetchStatus: 'idle',
+				error: null,
+			})
+			await vi.waitFor(() => {
+				expect(overview).toHaveBeenCalledTimes(2)
+				expect(graph).toHaveBeenCalledTimes(2)
+			})
+			client.clear()
+		},
+	)
+
+	it('rereads uncertain writes without replacing the original transport failure', async () => {
+		const client = createManagementQueryClient()
+		const queryKey = managementQueryKeys.pluginSavedConfig(firstOwner)
+		const get = vi.fn(async () => configSnapshot({ enabled: false }))
+		await client.fetchQuery({ queryKey, queryFn: get })
+		const reason = new Error('connection closed during save')
+		get.mockRejectedValueOnce(new Error('refresh failed'))
+		await expect(
+			writePluginConfig(client, firstOwner, async () => {
+				throw reason
+			}),
+		).rejects.toBe(reason)
+		expect(get).toHaveBeenCalledTimes(2)
+		client.clear()
 	})
 
 	it('treats a Plugin without a config schema as an empty config state', async () => {
@@ -107,10 +159,12 @@ describe('plugin config queries', () => {
 	})
 
 	it('shares reads by owner and lets authoritative mutation data update every consumer', async () => {
-		const presentation = vi.fn().mockResolvedValue({
-			ok: true,
-			plan: { version: 2, fieldName: 'config', fields: [], sections: [] },
-		})
+		const presentation = vi
+			.fn<RuntimeManagementClient['config']['presentation']>()
+			.mockResolvedValue({
+				ok: true,
+				plan: { version: 3, sections: [] },
+			})
 		const get = vi.fn().mockResolvedValue(configSnapshot({ enabled: true }))
 		const client = { config: { presentation, get, follow } } as unknown as RuntimeManagementClient
 		const queryClient = createManagementQueryClient()
@@ -141,7 +195,7 @@ describe('plugin config queries', () => {
 		expect(presentation).toHaveBeenCalledOnce()
 		expect(get).toHaveBeenCalledOnce()
 		await act(async () => {
-			commitPluginConfig(queryClient, firstOwner, savedConfig({ enabled: false }))
+			await writePluginConfig(queryClient, firstOwner, async () => savedConfig({ enabled: false }))
 			await vi.waitFor(
 				() => expect(states.at(-1)?.data?.snapshot?.managedInput).toEqual({ enabled: false }),
 				{ interval: 5 },
@@ -157,9 +211,9 @@ describe('plugin config queries', () => {
 		const client = {
 			config: {
 				follow,
-				presentation: vi.fn().mockResolvedValue({
+				presentation: vi.fn<RuntimeManagementClient['config']['presentation']>().mockResolvedValue({
 					ok: true,
-					plan: { version: 2, fieldName: 'config', fields: [], sections: [] },
+					plan: { version: 3, sections: [] },
 				}),
 				get: vi
 					.fn()
@@ -378,34 +432,56 @@ describe('Plugin config multi-section, horizontal TOC, and YAML diagnostics UX',
 			)
 		})
 
-		// Drive the 250ms L1 syntax and 350ms L2 server validation debounces without real wall waits.
 		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-		try {
+		async function edit(text: string) {
 			await act(async () => {
-				view!.dispatch({
-					changes: { from: 0, to: view!.state.doc.length, insert: 'port: [unterminated' },
-				})
-			})
-			await act(async () => {
-				await vi.advanceTimersByTimeAsync(250)
-			})
-			expect(container.querySelector('.plx-yamlEditor__diagnostics')?.textContent).toContain('YAML')
-
-			await act(async () => {
-				view!.dispatch({
-					changes: { from: 0, to: view!.state.doc.length, insert: 'port: 99999' },
-				})
+				view!.dispatch({ changes: { from: 0, to: view!.state.doc.length, insert: text } })
 			})
 			await act(async () => {
 				await vi.advanceTimersByTimeAsync(600)
 			})
-			expect(validate).toHaveBeenCalled()
-			expect(container.querySelector('.plx-yamlEditor__diagnostics')?.textContent).toContain(
-				'Port must be <= 65535',
-			)
-		} finally {
-			vi.useRealTimers()
 		}
+
+		await edit('port: [unterminated')
+		expect(container.querySelector('.plx-yamlEditor__diagnostics')?.textContent).toContain('YAML')
+		expect(validate).not.toHaveBeenCalled()
+		await edit('port: 99999')
+		expect(container.querySelector('.plx-yamlEditor__diagnostics')?.textContent).toContain(
+			'Port must be <= 65535',
+		)
+
+		const late = Promise.withResolvers<ConfigResultOk>()
+		validate.mockReturnValueOnce(late.promise).mockResolvedValueOnce({
+			ok: false,
+			code: 'node_unavailable',
+			state: 'unchanged',
+			message: 'Node stopped',
+		})
+		await edit('port: 8081')
+		await edit('port: 8082')
+		await act(async () => late.resolve(configSnapshot({ port: 8081 })))
+		expect(container.textContent).toContain('Node stopped')
+		expect(container.textContent).not.toContain('校验通过')
+
+		validate.mockRejectedValueOnce(new Error('Connection lost'))
+		await edit('port: 8083')
+		expect(container.textContent).toContain('Connection lost')
+		expect(container.textContent).not.toContain('校验通过')
+		validate.mockResolvedValueOnce(configSnapshot({ port: 8084 }))
+		await edit('port: 8084')
+		expect(container.textContent).toContain('校验通过')
+		expect(container.textContent).not.toContain('Connection lost')
+		validate.mockResolvedValueOnce({
+			ok: false,
+			code: 'revision_conflict',
+			state: 'unchanged',
+			message: 'Reload',
+			managedRevision: 'external',
+		})
+		await edit('port: 8085')
+		expect(container.textContent).toContain('放弃草稿并加载最新')
+		expect(container.textContent).not.toContain('校验通过')
+		expect(view!.state.doc.toString()).toContain('8085')
 	})
 
 	it('filters fields to overrides and dirty edits only, and shows an empty state with quick reset', async () => {

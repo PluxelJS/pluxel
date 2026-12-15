@@ -3,16 +3,14 @@ import type { RuntimeManagementClient } from '@pluxel/services/management/client
 /** Borrowed unary management operations. Session ownership and subscriptions remain with the Shell. */
 export type WorkbenchManagementOperations = Pick<
 	RuntimeManagementClient,
-	| 'describe'
-	| 'catalog'
-	| 'plugins'
-	| 'config'
-	| 'policy'
-	| 'dependencies'
-	| 'forks'
-	| 'logging'
-	| 'security'
->
+	'describe' | 'catalog' | 'plugins' | 'policy' | 'dependencies' | 'forks' | 'logging' | 'security'
+> &
+	Readonly<{
+		config: Pick<
+			RuntimeManagementClient['config'],
+			'presentation' | 'get' | 'patch' | 'validate' | 'reset' | 'apply'
+		>
+	}>
 
 /** Bind every callable leaf to the lifetime of one opened View, without exposing the source client. */
 export function bindWorkbenchManagement(
@@ -45,9 +43,7 @@ export function bindWorkbenchManagement(
 			patch: method(input.config, 'patch'),
 			validate: method(input.config, 'validate'),
 			reset: method(input.config, 'reset'),
-			patchField: method(input.config, 'patchField'),
 			apply: method(input.config, 'apply'),
-			follow: method(input.config, 'follow'),
 		}),
 		policy: Object.freeze({
 			get: method(input.policy, 'get'),

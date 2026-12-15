@@ -1,10 +1,12 @@
 import {
-	comparePluginDefinitionAddress,
 	comparePluginNodeAddress,
+	formatPluginNodeReference,
+	formatPluginNodeRoute,
 	type PluginDefinitionAddress,
 	type PluginNodeAddress,
 } from '@pluxel/core'
 import { describe, expect, it } from 'vitest'
+import { comparePluginDependencyEdges } from '../../../src/management/web/dependency-graph.ts'
 import type { PluginStatusSnapshot } from '../../../src/management/web/protocol'
 import { parsePluginDependencyGraphSnapshot } from '../../../src/management/web/management-validation.ts'
 import { RuntimeProtocolValidationError } from '../../../src/management/web/validation.ts'
@@ -28,8 +30,8 @@ function status(
 	const available = options.available ?? true
 	return {
 		address,
-		reference: `package:${address.definition.entry.kind === 'package-root' ? address.definition.entry.packageName : 'source'}::${address.definition.exportName}`,
-		route: `plugins/v1/package/${address.definition.exportName}`,
+		reference: formatPluginNodeReference(address),
+		route: formatPluginNodeRoute(address),
 		displayName: address.definition.exportName,
 		label: { title: address.definition.exportName, text: address.definition.exportName },
 		rootExportName: address.definition.exportName,
@@ -96,15 +98,6 @@ function sortNodes<T extends { status: { address: PluginNodeAddress } }>(nodes: 
 	)
 }
 
-function sortEdges<T extends { consumer: PluginNodeAddress; requirement: PluginDefinitionAddress }>(
-	edges: T[],
-): T[] {
-	return edges.sort((left, right) => {
-		const consumerOrder = comparePluginNodeAddress(left.consumer, right.consumer)
-		return consumerOrder || comparePluginDefinitionAddress(left.requirement, right.requirement)
-	})
-}
-
 const consumer = node(definition('ConsumerPlugin'))
 const directProvider = node(definition('DirectProvider'))
 const selectedProvider = node(definition('SelectedProvider'))
@@ -119,7 +112,7 @@ describe('Plugin dependency graph browser validation', () => {
 				graphNode(directProvider, true),
 				graphNode(selectedProvider, false, { desired: false }),
 			]),
-			edges: sortEdges([
+			edges: [
 				resolvedEdge(consumer, directProvider.definition, directProvider, {
 					effective: true,
 				}),
@@ -130,7 +123,7 @@ describe('Plugin dependency graph browser validation', () => {
 				resolvedEdge(consumer, optionalProvider.definition, optionalProvider, {
 					mode: 'optional',
 				}),
-			]),
+			].sort(comparePluginDependencyEdges),
 		}
 
 		const snapshot = parsePluginDependencyGraphSnapshot(wire)
@@ -140,6 +133,18 @@ describe('Plugin dependency graph browser validation', () => {
 		expect(Object.isFrozen(snapshot.edges)).toBe(true)
 		expect(Object.isFrozen(snapshot.nodes[0]!.status.address.definition.entry)).toBe(true)
 		expect(Object.isFrozen(snapshot.edges[0]!.resolution)).toBe(true)
+	})
+
+	it('rejects a route for another node even when its reference is correct', () => {
+		const base = graphNode(consumer, false)
+		expect(() =>
+			parsePluginDependencyGraphSnapshot({
+				nodes: [
+					{ ...base, status: { ...base.status, route: formatPluginNodeRoute(directProvider) } },
+				],
+				edges: [],
+			}),
+		).toThrow(/route must match its canonical address/)
 	})
 
 	it('rejects unknown fields, union tags, resolution modes, and dangerous keys', () => {
@@ -219,9 +224,39 @@ describe('Plugin dependency graph browser validation', () => {
 		expect(() =>
 			parsePluginDependencyGraphSnapshot({
 				nodes: edgeNodes,
-				edges: sortEdges([firstEdge, secondEdge]).toReversed(),
+				edges: [firstEdge, secondEdge].sort(comparePluginDependencyEdges).toReversed(),
 			}),
 		).toThrow(/sorted by canonical consumer and requirement identity/)
+	})
+
+	it('orders a distinct required override before its optional default and rejects a repeated target', () => {
+		const fork = { definition: directProvider.definition, variant: 'fork', forkId: 'east' } as const
+		const nodes = sortNodes([
+			graphNode(consumer, true),
+			graphNode(fork, true),
+			graphNode(directProvider, true),
+		])
+		const required = resolvedEdge(consumer, directProvider.definition, fork, {
+			via: 'dependency-override',
+			effective: true,
+		})
+		const optional = resolvedEdge(consumer, directProvider.definition, directProvider, {
+			mode: 'optional',
+			effective: true,
+		})
+		expect(() =>
+			parsePluginDependencyGraphSnapshot({ nodes, edges: [optional, required] }),
+		).toThrow(/sorted by canonical/)
+		const sameTarget = resolvedEdge(consumer, directProvider.definition, directProvider, {
+			via: 'dependency-override',
+			effective: true,
+		})
+		expect(() =>
+			parsePluginDependencyGraphSnapshot({ nodes, edges: [sameTarget, optional] }),
+		).toThrow(/distinct required override/)
+		expect(() =>
+			parsePluginDependencyGraphSnapshot({ nodes, edges: [required, optional, optional] }),
+		).toThrow(/duplicate consumer and requirement/)
 	})
 
 	it('rejects dishonest node, resolution, and membership combinations', () => {
@@ -311,22 +346,33 @@ describe('Plugin dependency graph browser validation', () => {
 		).toThrow(/resolution.via must be one of direct/)
 	})
 
+	it('requires a direct edge to point to the default node of its requirement', () => {
+		for (const mode of ['required', 'optional'] as const) {
+			expect(() =>
+				parsePluginDependencyGraphSnapshot({
+					nodes: sortNodes([graphNode(consumer, false), graphNode(directProvider, false)]),
+					edges: [resolvedEdge(consumer, optionalProvider.definition, directProvider, { mode })],
+				}),
+			).toThrow(/direct edge.*default node/)
+		}
+	})
+
 	it('rejects a cycle in the effective subset while allowing inactive relations', () => {
 		const left = node(definition('CycleLeft'))
 		const right = node(definition('CycleRight'))
 		const nodes = sortNodes([graphNode(left, true), graphNode(right, true)])
-		const cycle = sortEdges([
+		const cycle = [
 			resolvedEdge(left, right.definition, right, { effective: true }),
 			resolvedEdge(right, left.definition, left, { effective: true }),
-		])
+		].sort(comparePluginDependencyEdges)
 		expect(() => parsePluginDependencyGraphSnapshot({ nodes, edges: cycle })).toThrow(
 			/effective node and edge subset must be a DAG/,
 		)
 
-		const declarationCycle = sortEdges([
+		const declarationCycle = [
 			resolvedEdge(left, right.definition, right),
 			resolvedEdge(right, left.definition, left),
-		])
+		].sort(comparePluginDependencyEdges)
 		expect(
 			parsePluginDependencyGraphSnapshot({ nodes, edges: declarationCycle }).edges,
 		).toHaveLength(2)

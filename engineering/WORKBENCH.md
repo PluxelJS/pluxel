@@ -133,7 +133,7 @@ Owner 撤回先关闭 invocation admission、abort open signal，再等待已接
 
 Shell 的 Worksplit content effect 拥有 activation 使用期限，SDK 执行 Bridge → facade → handle 的释放顺序。共享 session、草稿和业务任务由应用 owner 持有；关闭只等待固定的已知 cleanup 集合，不等待普通 setup Promise，RPC stub 本地 dispose 也不表示服务端完成。React 重放、编辑和关闭回执见 [Frontend](FRONTEND.md#动作与关闭)。
 
-Host facade 提供 appearance、feedback、受限 relative navigation、document 状态和显式借用的 unary Management 操作。Detached/cached methods 同样绑定 View lifetime，不取得 session、socket 或 subscription 所有权。工作区布局与菜单由 [Frontend](FRONTEND.md#原生工作区与文档路由) 拥有。
+Host facade 提供 appearance、feedback、受限 relative navigation、document 状态和显式借用的 unary Management 操作。Detached/cached methods 同样绑定 View lifetime，不取得 session、socket 或 subscription 所有权。配置修订订阅 `config.follow` 由 Shell 创建并释放，View 只借用配置查询和写入方法。工作区布局与菜单由 [Frontend](FRONTEND.md#原生工作区与文档路由) 拥有。
 
 ## 实现与验证入口
 

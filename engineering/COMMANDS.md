@@ -8,7 +8,7 @@
 
 `commands()` 为每个 Core root 创建目录。Plugin 或 Part 在默认节点的 `init()` 中绑定单条定义、已归属的子树或带可选前缀的纯规格树。目录发现重名时回滚该批已暂存的成员。命令登记的返回值通过 `Symbol.dispose` 撤回该批。撤回关闭新调用的接纳，已接纳的调用仍由 owner lease 跟踪。代停止时取消在途调用并等待排空，再释放 owner 资源。
 
-目录按定义和命令名索引，候选代单独暂存成员表。Core 的同步 `publishCommit` 移除已退出代并发布接纳的代。目录仅在可见描述变化时推进 revision。`snapshot()` 返回按定义和名称排序的冻结描述，`subscribe()` 观察可见变化。
+目录按定义和命令名索引，地址中没有 fork 维度，因此只接受默认节点登记。候选代单独暂存成员表。Core 的同步 `publishCommit` 移除已退出代并发布接纳的代。目录仅在可见描述变化时推进 revision。`snapshot()` 返回按定义和名称排序的冻结描述，`subscribe()` 观察可见变化。
 
 `execute({ definition, name }, input, call?)` 查找当前已提交成员。静态调用 `execute(def, input, call?)` 还核对注册成员的规格身份。成员缺失返回 `CommandNotFoundError`，同名成员换成新规格时，旧静态引用返回 `PublicationGoneError`。命令内核在 lease 期间校验和复制输出。
 
@@ -24,7 +24,7 @@
 
 执行信号合并调用、所属代、`signal(value)` 钩子与截止时间。`bind(value, { signal })` 用最终信号适配入口值。处理函数的上下文字段和 `get(key)` 读取适配后的值。`CommandInvocationEvent` 记录 Plugin 定义和命令名，`get(key)` 读取原入口值，完成事件的 `outcome` 为 `'ok'` 或失败的 `_tag`。
 
-权限服务用同一 Core 原语定义 `permContext`。其 `mapError` 将执行中的 `PermissionEngineError` 映射为 `DependencyError`。业务方法使用静态 `Perm.Scope` 扩展 `caller`，使用静态 `Perm.Action` 裁决。[权限指南](../docs/plugins/permissions.md) · [发行隔离回归](../packages/rolldown/tests/published-permissions.test.ts)
+命令内核只校验输入和可信上下文。需要先查资源归属、组合多个动作或过滤批量结果时，由业务处理函数在取得实际目标后调用权限服务。权限服务用同一 Core 原语定义 `permContext`。其 `mapError` 将执行中的 `PermissionEngineError` 映射为 `DependencyError`。业务方法使用静态 `Perm.Scope` 扩展 `caller`，使用静态 `Perm.Action` 裁决。[权限指南](../docs/plugins/permissions.md) · [发行隔离回归](../packages/rolldown/tests/permissions-published-contract.test.ts)
 
 ## 静态业务端点与 SDK
 
@@ -38,10 +38,10 @@ Cap’n Web 以 RPC 拒绝报告命令失败。已声明的领域错误投影为
 
 ## 实现与回归
 
-| 契约                 | 实现与回归                                                                                                                                                                                                                                       |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 规格、编译与校验     | [声明](../packages/commands/src/pluxel/definition.ts)、[内核](../packages/commands/src/define.ts)、[发布校验](../packages/commands/tests/published.test.ts)                                                                                      |
-| 注册、调用、撤回     | [目录](../packages/commands/src/pluxel/directory.ts)、[Host 回归](../packages/services/tests/services/commands-service.test.ts)、[并发权限](../packages/services/tests/services/command-permissions.test.ts)                                     |
-| 端点、CLI 与 MCP     | [端点](../packages/commands/src/adapters/capnweb.ts)、[Host HTTP batch](../packages/services/tests/services/command-export.test.ts)、[CLI](../packages/cli/tests/command-cli.test.ts)、[清单与 MCP](../packages/commands/tests/manifest.test.ts) |
-| SDK 发行与脚本       | [SDK 构建](../packages/rolldown/src/commands/sdk.ts)、[独立 SDK 消费方](../packages/rolldown/tests/command-sdk.test.ts)、[Vite 与 Node 脚本](../packages/services/tests/installed/commands.smoke.mjs)                                            |
-| 独立 argv 与聊天命令 | [argv](../packages/commands/src/argv/router.ts)、[CLI 用法](../packages/commands/README.md#cli-layout)、[Chimel](../docs/plugin-development/commands.md#向-chimel-机器人提供聊天命令)                                                            |
+| 契约                 | 实现与回归                                                                                                                                                                                                                              |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 规格、编译与校验     | [声明](../packages/commands/src/pluxel/definition.ts)、[内核](../packages/commands/src/define.ts)、[发布校验](../packages/commands/tests/published.test.ts)                                                                             |
+| 注册、调用、撤回     | [目录](../packages/commands/src/pluxel/directory.ts)、[Host 回归](../packages/commands/tests/pluxel-lifecycle.test.ts)、[并发权限](../packages/services/tests/services/command-permissions.test.ts)                                     |
+| 端点、CLI 与 MCP     | [端点](../packages/commands/src/adapters/capnweb.ts)、[Host HTTP batch](../packages/commands/tests/command-export.test.ts)、[CLI](../packages/cli/tests/command-cli.test.ts)、[清单与 MCP](../packages/commands/tests/manifest.test.ts) |
+| SDK 发行与脚本       | [SDK 构建](../packages/rolldown/src/commands/sdk.ts)、[独立 SDK 消费方](../packages/rolldown/tests/command-sdk.test.ts)、[Vite 与 Node 脚本](../packages/services/tests/installed/commands.smoke.mjs)                                   |
+| 独立 argv 与聊天命令 | [argv](../packages/commands/src/argv/router.ts)、[CLI 用法](../packages/commands/README.md#cli-layout)、[Chimel](../docs/plugin-development/commands.md#向-chimel-机器人提供聊天命令)                                                   |

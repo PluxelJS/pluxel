@@ -27,17 +27,22 @@ process; the archived Bun result is not a current regression reference.
 
 ## Commands
 
+The current kernel benchmark measures retained plugin instances. It separates replacing the
+implementation in one slot from changing the owner of a token. The archived eight-case table
+below describes the original migration workload. Current results go to the package's
+`.bench-results/di/` directory by default.
+
 ```sh
 # current lifecycle benchmark on Node
-pnpm --filter @pluxel/core bench:dist
+vp run @pluxel/core#bench:dist
 
 # current internal DI kernel vs retained benchmark-local diod
 PLUXEL_DI_BENCH_TIME_MS=1000 PLUXEL_DI_WARMUP_MS=300 PLUXEL_DI_BENCH_ROUNDS=3 \
 PLUXEL_DI_BENCH_OUTPUT_DIR=.bench-results/core/di \
-  pnpm --filter @pluxel/core bench:di
+  vp run @pluxel/core#bench:di
 
 # same-runner base/head regression comparison on Node
-pnpm bench:core:compare
+vp run bench:core:compare
 ```
 
 ## Raw Reports

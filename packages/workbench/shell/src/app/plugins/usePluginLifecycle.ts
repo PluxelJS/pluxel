@@ -2,11 +2,15 @@ import { type Locale } from '#i18n'
 import { m } from '#i18n/messages'
 import type { PluginNodeAddress } from '@pluxel/core'
 import type { QueryClient } from '@tanstack/react-query'
-import { runtimeErrorMessage, type RuntimeManagementClient } from '../../runtime'
+import {
+	runtimeErrorMessage,
+	type RuntimeManagementClient,
+	type PluginControlBatchResult,
+} from '../../runtime'
 import { notifyAndRecord } from '../notifications/notifyBridge'
 import { describePluginLifecycleOutcome } from './detail/controls/pluginControlModel'
 import { describePluginControlBatchFailure } from './pluginControlBatchPresentation'
-import { applyPluginLifecycleCommand, type PluginLifecycleCommand } from './pluginStatusActions'
+import { applyPluginLifecycleCommands, type PluginLifecycleCommand } from './pluginStatusActions'
 
 export interface RunPluginLifecycleOptions {
 	management: RuntimeManagementClient
@@ -15,7 +19,6 @@ export interface RunPluginLifecycleOptions {
 	label: string
 	command: PluginLifecycleCommand
 	locale?: Locale
-	onErrorRefetch?: () => void | Promise<void>
 }
 
 /**
@@ -29,11 +32,12 @@ export async function executePluginLifecycleCommand({
 	label,
 	command,
 	locale,
-	onErrorRefetch,
-}: RunPluginLifecycleOptions): Promise<boolean> {
+}: RunPluginLifecycleOptions): Promise<PluginControlBatchResult | undefined> {
 	const opts = locale ? { locale } : {}
 	try {
-		const batch = await applyPluginLifecycleCommand(management, queryClient, owner, command)
+		const batch = await applyPluginLifecycleCommands(management, queryClient, [
+			{ address: owner, command },
+		])
 		if (batch.ok === false) {
 			const result = batch.results[0]
 			notifyAndRecord({
@@ -44,20 +48,19 @@ export async function executePluginLifecycleCommand({
 					: describePluginControlBatchFailure('lifecycle', batch, () => label, locale)),
 				diagnosticText: JSON.stringify({ command, batch }, null, 2),
 			})
-			return false
+			return batch
 		}
 		notifyAndRecord({
 			...describePluginLifecycleOutcome(label, command, batch.results[0]!, locale),
 			diagnosticText: JSON.stringify({ command, batch }, null, 2),
 		})
-		return true
+		return batch
 	} catch (error: unknown) {
 		notifyAndRecord({
 			title: m['plugin.lifecycleFailedTitle']({}, opts),
 			message: runtimeErrorMessage(error, m['common.operationFailed']({}, opts)),
 			color: 'red',
 		})
-		await onErrorRefetch?.()
-		return false
+		return undefined
 	}
 }

@@ -18,4 +18,4 @@ Context shape 和安装计划固定，不提供运行时注册或安装。Core �
 
 ## 验证
 
-测试覆盖 root/scope/child/view、Host/root 隔离、必需/可选查找、身份冲突、访问控制、构造失败与重试、owner backing 和显式替换。`bench/context.bench.ts` 分开记录服务热读取、owner 首次读取和计划/Context 创建成本；historical comparison 仅作历史算法对比，不提供兼容入口。
+测试覆盖 root/scope/child/view、Host/root 隔离、必需/可选查找、身份冲突、访问控制、构造失败与重试、owner backing 和显式替换。在根目录运行 `vp run @pluxel/context#bench`，分别测量服务缓存命中、交替读取两个 owner、首次创建 owner view、创建 child 和 scope，以及编译安装计划的成本。迁移前的可变服务注册表与当时的对照基准保存在提交 `ea341268d`。

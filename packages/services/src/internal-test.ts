@@ -1,12 +1,8 @@
 export { createServiceInternalTestHost } from './testing/service-host'
 export type { ServiceInternalTestHost } from './testing/service-host'
-export {
-	createServiceInternalTestContext,
-	createServiceInternalTestHarness,
-} from './testing/service-internal-harness'
+export { createServiceInternalTestHarness } from './testing/service-internal-harness'
 export type {
 	ServiceInternalTestConfigHandle,
-	ServiceInternalTestContext,
 	ServiceInternalTestHarness,
 	ServiceInternalTestTarget,
 } from './testing/service-internal-harness'

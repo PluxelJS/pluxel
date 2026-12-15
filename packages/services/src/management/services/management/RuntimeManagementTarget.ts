@@ -62,7 +62,6 @@ import {
 	pluginConfigApply,
 	pluginConfigValidate,
 	pluginConfigReset,
-	pluginConfigPatchField,
 	pluginConfigPresentation,
 } from '../../api/usecases/pluginConfig'
 import {
@@ -495,26 +494,6 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 		)
 	}
 
-	async patchPluginConfigFieldDto(
-		owner: unknown,
-		input: unknown,
-		options?: unknown,
-	): Promise<ConfigWireResult> {
-		this.signal?.throwIfAborted()
-		const address = parseRpcNode(owner)
-		if (!address) return checkedDto(invalidConfigInput('Invalid Plugin node address'))
-		const record = await readConfigMutation(input, this.signal)
-		if (!record) return checkedDto(invalidConfigInput('Config field mutation must be an object'))
-		const parsed = parseManagedInputOptions(options)
-		if (!parsed.ok) return checkedDto(invalidConfigInput('Invalid config mutation options'))
-		return encodeConfigResult(
-			await pluginConfigPatchField(this.ctx, address, record, {
-				...parsed.value,
-				...this.#admission,
-			}),
-		)
-	}
-
 	async pluginDependencyGraphDto(): Promise<PluginDependencyGraphSnapshot> {
 		this.signal?.throwIfAborted()
 		return checkedDto(await pluginDependencyGraph(this.ctx, this.#admission))
@@ -810,7 +789,7 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 		this.signal?.throwIfAborted()
 		const owner = outboundHttpOwner(input)
 		if (owner !== null) {
-			await requirePluginHostCoordinator(this.ctx).readCommittedState(
+			await requirePluginHostCoordinator(this.ctx).readCommitted(
 				(view) => requireAvailablePluginNode(view, owner),
 				this.#admission,
 			)
@@ -842,7 +821,7 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 				'outbound-http-save',
 				async (session) => {
 					if (owner !== null) {
-						session.readCommitted((view) => requireAvailablePluginNode(view, owner))
+						requireAvailablePluginNode(session.state(), owner)
 					}
 					return requireOutboundHttp(this.ctx.root).save(owner, expectedRevision, settings)
 				},

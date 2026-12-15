@@ -61,7 +61,7 @@ const report = {
 const plugin: PluginStatusSnapshot = {
 	address,
 	reference: 'package:@fixture/management-validation::FixturePlugin',
-	route: '/v1/package/FixturePlugin/@fixture/management-validation',
+	route: 'v1/package/FixturePlugin/@fixture/management-validation',
 	displayName: 'Fixture Plugin',
 	label: { title: 'Fixture Plugin', text: 'Fixture Plugin' },
 	rootExportName: 'FixturePlugin',

@@ -80,6 +80,7 @@ export type { HostPolicySnapshot, HostNodePolicySelection } from './state-store'
 export type { HostPolicy, HostPolicyResult } from './policy-management'
 
 export type {
+	HostPluginControlSnapshot,
 	HostPluginStatusSnapshot,
 	HostPluginStatusOverview,
 	HostPluginStatusIssue,

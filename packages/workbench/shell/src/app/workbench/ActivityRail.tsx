@@ -29,13 +29,13 @@ function PluginsAttentionBadge({ expanded }: { expanded: boolean }) {
 	const opts = { locale }
 	const overview = usePluginOverview()
 	const attentionCount = useMemo(() => {
-		const statuses = overview.overview?.status.statuses ?? []
+		const statuses = overview.overview?.plugins ?? []
 		let count = 0
 		for (const plugin of statuses) {
 			if (isBlockingAttention(pluginAttention(plugin, locale))) count++
 		}
 		return count
-	}, [locale, overview.overview?.status.statuses])
+	}, [locale, overview.overview?.plugins])
 	if (attentionCount <= 0) return null
 	const ariaLabel = m['nav.attentionBadge']({ count: attentionCount }, opts)
 	if (expanded) {

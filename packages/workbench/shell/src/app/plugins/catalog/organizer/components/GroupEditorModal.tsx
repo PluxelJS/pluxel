@@ -1,37 +1,32 @@
 import { m } from '#i18n/messages'
 import { ActionIcon, Button, Group, Modal, Stack, Text, TextInput } from '@mantine/core'
 import { IconTrash } from '@tabler/icons-react'
-import { useEffect, useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useOptionalAppLocale } from '../../../../frames/AppLocaleProvider'
 import type { GroupConfig } from '../types'
 
 export function GroupEditorModal({
-	opened,
 	groups,
+	disabled,
+	notice,
 	onClose,
 	onSubmit,
 	onReset,
 }: {
-	opened: boolean
 	groups: GroupConfig[]
+	disabled: boolean
+	notice: ReactNode
 	onClose: () => void
 	onReset?: () => void
 	onSubmit: (groups: GroupConfig[]) => void
 }) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
-	const [draft, setDraft] = useState<GroupConfig[]>([])
-	useEffect(() => {
-		if (opened) setDraft(groups.map((group) => ({ ...group, pluginIds: [...group.pluginIds] })))
-	}, [opened, groups])
+	const [draft, setDraft] = useState(groups)
 	return (
-		<Modal
-			opened={opened}
-			onClose={onClose}
-			title={m['catalog.editPluginGroups']({}, { locale })}
-			centered
-		>
+		<Modal opened onClose={onClose} title={m['catalog.editPluginGroups']({}, { locale })} centered>
 			<Stack gap="sm">
+				{notice}
 				<Text size="sm" c="dimmed">
 					{m['catalog.savingPinsTheCurrentGrouping']({}, { locale })}
 				</Text>
@@ -78,7 +73,7 @@ export function GroupEditorModal({
 					{m['catalog.createGroup']({}, opts)}
 				</Button>
 				{onReset ? (
-					<Button variant="subtle" onClick={onReset}>
+					<Button variant="subtle" disabled={disabled} onClick={onReset}>
 						{m['catalog.restoreAutomaticGroups']({}, { locale })}
 					</Button>
 				) : null}
@@ -87,9 +82,15 @@ export function GroupEditorModal({
 						{m['actions.cancel']({}, opts)}
 					</Button>
 					<Button
-						disabled={draft.some((group) => !group.name.trim())}
+						disabled={disabled || draft.some((group) => !group.name.trim())}
 						onClick={() =>
-							onSubmit(draft.map((group) => Object.assign({}, group, { name: group.name.trim() })))
+							onSubmit(
+								draft.map(({ groupId, name, pluginIds }) => ({
+									groupId,
+									name: name.trim(),
+									pluginIds,
+								})),
+							)
 						}
 					>
 						{m['common.save']({}, opts)}

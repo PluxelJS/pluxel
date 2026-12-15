@@ -46,14 +46,13 @@ import { parsePluginDetailHref, buildPluginDetailHref } from '../../../workbench
 import { openConsoleLogsDrawer, openLogsTab } from '../../log_viewer/openLogs'
 import { WorkbenchRouteRenderer } from '../../router/workbench/WorkbenchRouteRenderer'
 import { notifyAndRecord } from '../../notifications/notifyBridge'
-import { type PluginConfigState } from '../config/usePluginConfig'
+import { writePluginConfig, type PluginConfigState } from '../config/usePluginConfig'
+import type { ConfigResultOk } from '@pluxel/services/management/client'
 import { ConfigForm } from '../config/ConfigForm'
-import { describePluginControlBatchFailure } from '../pluginControlBatchPresentation'
 import { isBlockingAttention, pluginAttention } from '../pluginOverviewModel'
-import { applyPluginLifecycleCommand } from '../pluginStatusActions'
+import { executePluginLifecycleCommand } from '../usePluginLifecycle'
 import { ActionBar } from './controls/ActionBar'
-import { describePluginLifecycleOutcome } from './controls/pluginControlModel'
-import { usePluginMeta } from './context'
+import { usePluginScope } from './context'
 import { usePluginDetailSearch } from './pluginDetailSearchState'
 import { useWorkspaceSession } from '../../workbench/workspaceContext'
 import { useWorkbenchState } from '@worksplit/react'
@@ -134,11 +133,14 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
 	const navigation = useOptionalWorkspaceNavigation()
-	const { owner, pluginLabel, pluginRoute, status } = usePluginMeta()
-	const blockingIssue = (() => {
-		const att = pluginAttention(status, locale)
-		return isBlockingAttention(att) && att?.message ? att : null
-	})()
+	const { status } = usePluginScope()
+	const {
+		address: owner,
+		label: { text: pluginLabel },
+		route: pluginRoute,
+	} = status
+	const attention = pluginAttention(status, locale)
+	const blockingIssue = isBlockingAttention(attention) && attention?.message ? attention : null
 	const { entries, snapshot } = useWorkbenchTabs(owner)
 	const pathname = useCurrentPathname()
 	const restPath = parsePluginDetailHref(pathname)?.path ?? ''
@@ -363,26 +365,24 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 	)
 }
 
-const EMPTY_PLUGIN_PAGES: readonly { key: string; label: string; to: string }[] = []
-
 function ConfigContent({
 	config,
 	owner,
 	displayName,
 	active,
-	pluginPages = EMPTY_PLUGIN_PAGES,
+	pluginPages,
 }: {
 	config: PluginConfigState
-	owner: import('@pluxel/core').PluginNodeAddress
+	owner: PluginNodeAddress
 	displayName: string
 	active: boolean
-	pluginPages?: readonly { key: string; label: string; to: string }[]
+	pluginPages: readonly { key: string; label: string; to: string }[]
 }) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
 	const [yaml, setYaml] = useState(false)
 	const [dirty, setDirty] = useState(false)
-	if (config.error)
+	if (config.error && !config.data?.snapshot)
 		return (
 			<ErrorState
 				title={m['config.loadErrorTitle']({}, opts)}
@@ -451,7 +451,18 @@ function ConfigContent({
 
 	return (
 		<div className="plx-pluginWorkbench__configShell">
-			{showRestartNotice || showRetryApply ? (
+			{config.error ? (
+				<Alert color="yellow" py="xs" px="sm" mb="xs">
+					<Group gap="xs" wrap="nowrap">
+						<Text size="xs" style={{ flex: 1, overflowWrap: 'anywhere' }}>
+							{m['plugin.refreshFailedShowingPreviousData']({ error: config.error.message }, opts)}
+						</Text>
+						<Button size="compact-xs" variant="default" onClick={() => void config.refetch()}>
+							{m['common.retry']({}, opts)}
+						</Button>
+					</Group>
+				</Alert>
+			) : showRestartNotice || showRetryApply ? (
 				<Group gap="xs" className="plx-pluginWorkbench__configApplyBanner">
 					{showRestartNotice ? (
 						<>
@@ -466,11 +477,7 @@ function ConfigContent({
 						</>
 					) : null}
 					{showRetryApply ? (
-						<RetryConfigApply
-							owner={owner}
-							revision={snapshot.desiredRevision}
-							refetch={config.refetch}
-						/>
+						<RetryConfigApply key={snapshot.desiredRevision} owner={owner} snapshot={snapshot} />
 					) : null}
 				</Group>
 			) : null}
@@ -478,6 +485,7 @@ function ConfigContent({
 				<ConfigYamlEditor
 					owner={owner}
 					snapshot={snapshot}
+					readFailed={Boolean(config.error)}
 					sections={config.data.sections}
 					onDirtyChange={setDirty}
 					modeControl={modeControl}
@@ -487,6 +495,7 @@ function ConfigContent({
 					owner={owner}
 					displayName={displayName}
 					snapshot={snapshot}
+					readFailed={Boolean(config.error)}
 					sections={config.data.sections}
 					active={active}
 					onDirtyChange={setDirty}
@@ -502,7 +511,7 @@ function RestartPluginNowButton({
 	displayName,
 	refetch,
 }: {
-	owner: import('@pluxel/core').PluginNodeAddress
+	owner: PluginNodeAddress
 	displayName: string
 	refetch: PluginConfigState['refetch']
 }) {
@@ -514,27 +523,18 @@ function RestartPluginNowButton({
 	async function restartNow() {
 		setRestarting(true)
 		try {
-			const batch = await applyPluginLifecycleCommand(management, queryClient, owner, 'restart')
-			if (batch.ok === false) {
-				const result = batch.results[0]
-				notifyAndRecord({
-					...(batch.status === 'applied-with-issues' &&
-					result?.ok === false &&
-					result.code === 'lifecycle_failed'
-						? describePluginLifecycleOutcome(displayName, 'restart', result, locale)
-						: describePluginControlBatchFailure('lifecycle', batch, () => displayName, locale)),
-					diagnosticText: JSON.stringify({ command: 'restart', batch }, null, 2),
-				})
-			} else {
-				notifyAndRecord({
-					...describePluginLifecycleOutcome(displayName, 'restart', batch.results[0]!, locale),
-					diagnosticText: JSON.stringify({ command: 'restart', batch }, null, 2),
-				})
-			}
-			await refetch()
+			const batch = await executePluginLifecycleCommand({
+				management,
+				queryClient,
+				owner,
+				label: displayName,
+				command: 'restart',
+				locale,
+			})
+			if (batch) await refetch()
 		} catch (error: unknown) {
 			notifyAndRecord({
-				title: m['plugin.lifecycleFailedTitle']({}, { locale }),
+				title: m['config.loadErrorTitle']({}, { locale }),
 				message: runtimeErrorMessage(error, m['common.operationFailed']({}, { locale })),
 				color: 'red',
 			})
@@ -557,15 +557,14 @@ function RestartPluginNowButton({
 	)
 }
 
-export function RetryConfigApply({
+function RetryConfigApply({
 	owner,
-	revision,
-	refetch,
+	snapshot,
 }: {
-	owner: import('@pluxel/core').PluginNodeAddress
-	revision: number
-	refetch: PluginConfigState['refetch']
+	owner: PluginNodeAddress
+	snapshot: ConfigResultOk
 }) {
+	const queryClient = useQueryClient()
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
 	const management = useRuntimeManagementClient()
@@ -575,11 +574,10 @@ export function RetryConfigApply({
 		setRetrying(true)
 		setFailure('')
 		try {
-			const result = await management.config.apply(owner, revision)
+			const result = await writePluginConfig(queryClient, owner, () =>
+				management.config.apply(owner, snapshot.desiredRevision),
+			)
 			if (result.ok === false) setFailure(result.message)
-			else if (result.application === 'saved-not-applied')
-				setFailure(result.applyFailure?.message ?? m['config.applyFallbackError']({}, opts))
-			await refetch()
 		} catch (error) {
 			setFailure(error instanceof Error ? error.message : String(error))
 		} finally {
@@ -591,11 +589,9 @@ export function RetryConfigApply({
 			<Button size="xs" variant="light" loading={retrying} onClick={() => void retry()}>
 				{m['config.retryApply']({}, opts)}
 			</Button>
-			{failure && (
-				<Text size="sm" c="red" role="alert">
-					{failure}
-				</Text>
-			)}
+			<Text size="sm" c="red" role="alert">
+				{failure || snapshot.applyFailure?.message || m['config.applyFallbackError']({}, opts)}
+			</Text>
 		</>
 	)
 }
@@ -606,7 +602,7 @@ function RouteContent({
 	displayPath,
 	restPath,
 }: {
-	target: import('@pluxel/core').PluginNodeAddress
+	target: PluginNodeAddress
 	displayName: string
 	displayPath: string
 	restPath: string

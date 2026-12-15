@@ -63,7 +63,7 @@ node projects/plugin-host/dev/control.mjs packages/services/dist/control \
   'package:@pluxel/commands/pluxel::Commands' snapshot --service
 ```
 
-打开目录只读取清单与其中登记的 `catalog.json`。目录行缺少 `members` 表示这份材料没有成员索引，空数组表示已知没有公开业务成员。首次查详细接口时校验材料并启动 TypeScript，后续查询复用同一会话，`using` 负责关闭。查询读取材料声明与已安装的公开类型依赖。在有成员索引的快照上，如果请求的成员只出现在索引或本地解析的声明一侧，会抛出带 `code: 'control_declaration_mismatch'` 的错误。可根据错误里的 `snapshot`、`kind`、`reference` 和 `member` 核对材料及依赖版本。查询完整接口时也会校对成员集合。查询两边均无的成员会抛出 `RangeError`。
+打开目录只读取清单与其中登记的 `catalog.json`。未提供目录时由清单列出插件与服务。提供目录时，每行须有 `kind`，且每个插件和服务都须恰好出现一次。材料不完整时请重新构建并同步。目录行缺少 `members` 表示这份材料没有成员索引，空数组表示已知没有公开业务成员。首次查详细接口时校验材料并启动 TypeScript，后续查询复用同一会话，`using` 负责关闭。查询读取材料声明与已安装的公开类型依赖。在有成员索引的快照上，如果请求的成员只出现在索引或本地解析的声明一侧，会抛出带 `code: 'control_declaration_mismatch'` 的错误。可根据错误里的 `snapshot`、`kind`、`reference` 和 `member` 核对材料及依赖版本。查询完整接口时也会校对成员集合。查询两边均无的成员会抛出 `RangeError`。
 
 ## 取得控制入口
 

@@ -1,7 +1,6 @@
 import { baseLocale, type Locale } from '#i18n'
 import { m } from '#i18n/messages'
 import type {
-	PluginCatalogSection,
 	PluginCatalogSnapshot,
 	PluginStatusSnapshot,
 	PluginDeploymentPolicy,
@@ -9,36 +8,22 @@ import type {
 import { pluginDefinitionIndexKey, pluginNodeIndexKey } from '@pluxel/core'
 import type { HostInputMode, HostNodePolicyTarget } from '@pluxel/host'
 
-export type PluginStatusEntry = Readonly<
-	Omit<PluginStatusSnapshot, 'label'> & {
-		/** Canonical catalog identity used by routes and local view state. */
-		id: string
-		label: string
+const statusIndexes = new WeakMap<
+	readonly PluginStatusSnapshot[],
+	ReadonlyMap<string, PluginStatusSnapshot>
+>()
+
+export function findPluginByRoute(
+	catalog: PluginCatalogSnapshot | null,
+	route: string,
+): PluginStatusSnapshot | undefined {
+	if (!catalog) return undefined
+	let index = statusIndexes.get(catalog.plugins)
+	if (!index) {
+		index = new Map(catalog.plugins.map((plugin) => [plugin.route, plugin]))
+		statusIndexes.set(catalog.plugins, index)
 	}
->
-
-export type PluginOverview = Readonly<{
-	policy: PluginDeploymentPolicy
-	status: Readonly<{
-		statuses: readonly PluginStatusEntry[]
-		summary: PluginCatalogSnapshot['summary']
-	}>
-	sections: readonly PluginCatalogSection[]
-}>
-
-function projectStatus(entry: PluginStatusSnapshot): PluginStatusEntry {
-	return Object.freeze({ ...entry, id: entry.route, label: entry.label.text })
-}
-
-export function buildPluginOverview(catalog: PluginCatalogSnapshot): PluginOverview {
-	return Object.freeze({
-		policy: catalog.policy,
-		status: Object.freeze({
-			statuses: Object.freeze(catalog.plugins.map(projectStatus)),
-			summary: catalog.summary,
-		}),
-		sections: Object.freeze([...catalog.sections]),
-	})
+	return index.get(route)
 }
 
 function targetKey(target: HostNodePolicyTarget): string {
@@ -107,13 +92,23 @@ export function describePluginPolicyTarget(
 	}`
 }
 
-const LIFECYCLE_FAILURES = new Set<string>([
+type PluginIssue = PluginStatusSnapshot['issues'][number]
+
+const LIFECYCLE_FAILURES = new Set<PluginIssue['code']>([
 	'resolve_failed',
 	'config_failed',
 	'start_failed',
 	'dependency_blocked',
 	'drain_failed',
 ])
+
+function isAttachmentFailure(issue: PluginIssue): boolean {
+	return issue.code === 'attachment_setup_failed' || issue.code === 'attachment_cleanup_failed'
+}
+
+export function isPluginFailure(issue: PluginIssue): boolean {
+	return LIFECYCLE_FAILURES.has(issue.code) || isAttachmentFailure(issue)
+}
 
 export type PluginAttention = Readonly<{
 	tone: 'error' | 'pending' | 'warning'
@@ -135,55 +130,33 @@ export type PluginStatusPresentation = Readonly<{
 
 /** Canonical single-source status projection shared by Home queues, Catalog rows, and Dependency Graph. */
 export function describePluginStatus(
-	plugin: Pick<PluginStatusEntry, 'issues' | 'availability' | 'desiredState' | 'lifecycleState'>,
+	plugin: Pick<PluginStatusSnapshot, 'issues' | 'availability' | 'desiredState' | 'lifecycleState'>,
 	locale: Locale = baseLocale,
 ): PluginStatusPresentation {
 	const opts = { locale }
 	const attention = pluginAttention(plugin, locale)
 	const blocking = isBlockingAttention(attention)
-	if (plugin.availability === 'unavailable') {
-		return Object.freeze({
+	if (plugin.availability === 'unavailable')
+		return {
 			status: 'unavailable',
 			label: m['catalog.statusUnavailable']({}, opts),
 			attention,
-			blocking: true,
-		})
-	}
-	if (attention?.tone === 'error') {
-		return Object.freeze({
-			status: 'error',
-			label: attention.label,
-			attention,
-			blocking: true,
-		})
-	}
-	if (plugin.lifecycleState === 'running') {
-		return Object.freeze({
-			status: 'running',
-			label: m['catalog.statusRunning']({}, opts),
-			attention,
-			blocking: false,
-		})
-	}
-	if (plugin.desiredState === 'running') {
-		return Object.freeze({
-			status: 'pending',
-			label: m['catalog.rowWaiting']({}, opts),
-			attention,
-			blocking: true,
-		})
-	}
-	return Object.freeze({
-		status: 'stopped',
-		label: m['catalog.statusStopped']({}, opts),
+			blocking,
+		}
+	if (attention?.tone === 'error' || attention?.tone === 'pending')
+		return { status: attention.tone, label: attention.label, attention, blocking }
+	const running = plugin.lifecycleState === 'running'
+	return {
+		status: running ? 'running' : 'stopped',
+		label: running ? m['catalog.statusRunning']({}, opts) : m['catalog.statusStopped']({}, opts),
 		attention,
 		blocking,
-	})
+	}
 }
 
 /** Why a Plugin needs an operator's attention, or `null` when its runtime facts agree. */
 export function pluginAttention(
-	plugin: Pick<PluginStatusEntry, 'issues' | 'availability' | 'desiredState' | 'lifecycleState'>,
+	plugin: Pick<PluginStatusSnapshot, 'issues' | 'availability' | 'desiredState' | 'lifecycleState'>,
 	locale: Locale = baseLocale,
 ): PluginAttention | null {
 	const opts = { locale }
@@ -195,13 +168,14 @@ export function pluginAttention(
 			label:
 				failure.code === 'dependency_blocked'
 					? m['plugin.status.dependencyBlocked']({}, opts)
-					: m['plugin.status.runtimeError']({}, opts),
+					: failure.code === 'drain_failed'
+						? m['plugin.status.drainFailed']({}, opts)
+						: failure.code === 'start_failed'
+							? m['plugin.status.startFailed']({}, opts)
+							: m['plugin.status.runtimeError']({}, opts),
 			message: failure.message,
 		}
-	const attachment = issues.find(
-		(issue) =>
-			issue.code === 'attachment_setup_failed' || issue.code === 'attachment_cleanup_failed',
-	)
+	const attachment = issues.find(isAttachmentFailure)
 	if (attachment)
 		return {
 			tone: 'error',

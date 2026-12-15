@@ -25,7 +25,6 @@ import {
 import { type ServiceInternalTestHostOptions } from './options'
 
 import {
-	applyHostGraphPolicyPatch,
 	createPluginCatalogSnapshot,
 	requirePluginHostCoordinator,
 	PluginGraphRejectedError,
@@ -34,7 +33,6 @@ import {
 	type PluginHostCoordinator,
 	type HostGraphPolicyPatchOperation,
 	requireHostPolicyStore,
-	isPluginAutoStartEnabled,
 	type HostPolicyStore,
 	type HostConfigStore,
 	mergeConfigRecords,
@@ -51,7 +49,6 @@ type TypedTarget<TPlugin extends PluginConstructor> = TPlugin | PluginNodeHandle
 export type ServiceInternalTestConfigHandle<TPlugin extends PluginConstructor> =
 	CoreHostConfigHandle<TPlugin> & {
 		setAutoStart(autoStart: boolean): void
-		autoStart(): boolean
 	}
 
 /**
@@ -97,13 +94,6 @@ export interface ServiceInternalTestHarness extends AsyncDisposable {
 		target: TypedTarget<TPlugin>,
 	): ServiceInternalTestConfigHandle<TPlugin>
 	plugins(): PluginConstructor[]
-	dispose(): Promise<void>
-}
-
-/** Root-only authority for service tests that do not need a staged catalog. */
-export interface ServiceInternalTestContext extends AsyncDisposable {
-	readonly ctx: RootContext
-	readonly root: RootContext
 	dispose(): Promise<void>
 }
 
@@ -454,14 +444,6 @@ export async function createServiceInternalTestHarness(
 				},
 				rev: () => configService.getConfigRevision(owner),
 				setAutoStart: (autoStart) => stageState({ type: 'set-auto-start', node: owner, autoStart }),
-				autoStart: () =>
-					isPluginAutoStartEnabled(
-						applyHostGraphPolicyPatch(
-							stateStore.snapshot(),
-							hostGraphPolicyPatch(...stateOperations),
-						),
-						owner,
-					),
 			}
 		}) as ServiceInternalTestHarness['cfg'],
 		plugins: () => [...draftEntries.values()].map((entry) => entry.candidate.implementation),
@@ -470,45 +452,4 @@ export async function createServiceInternalTestHarness(
 	})
 	harness = internalHarness
 	return internalHarness
-}
-
-/** Creates a raw Host root for framework service tests without a Plugin transaction harness. */
-export async function createServiceInternalTestContext(
-	config: ServiceInternalTestHostOptions = {},
-	rootOptions: ServiceInternalTestRootOptions = {},
-): Promise<ServiceInternalTestContext> {
-	const application = await createServiceTestApplication(config, rootOptions)
-	const ctx = application.ctx
-	const pluginService = requirePluginService(ctx)
-	requirePluginHostCoordinator(ctx)
-	let disposal: Promise<void> | undefined
-	const dispose = (): Promise<void> => {
-		if (disposal) return disposal
-		disposal = (async () => {
-			const errors: unknown[] = []
-			try {
-				await closeOwnerInvocations(ctx.root)
-			} catch (error) {
-				errors.push(error)
-			}
-			try {
-				pluginService.resetDraft()
-			} catch (error) {
-				errors.push(error)
-			}
-			try {
-				await application.close()
-			} catch (error) {
-				errors.push(error)
-			}
-			if (errors.length > 0) {
-				throw new AggregateError(
-					errors,
-					'[pluxel/test] Service internal test context disposal failed',
-				)
-			}
-		})()
-		return disposal
-	}
-	return Object.freeze({ ctx, root: ctx, dispose, [Symbol.asyncDispose]: dispose })
 }

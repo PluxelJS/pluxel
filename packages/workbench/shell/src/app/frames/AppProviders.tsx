@@ -22,7 +22,7 @@ function WorkbenchProviders({ children }: { children: ReactNode }) {
 	const { locale } = useAppLocale()
 	const colorScheme = useComputedColorScheme('light', { getInitialValueInEffect: true })
 	const pluginOverview = usePluginOverview()
-	const runningPluginSignature = (pluginOverview.overview?.status.statuses ?? [])
+	const runningPluginSignature = (pluginOverview.overview?.plugins ?? [])
 		.filter((plugin) => plugin.lifecycleState === 'running')
 		.map((plugin) => pluginNodeIndexKey(plugin.address))
 		.sort((left, right) => left.localeCompare(right))

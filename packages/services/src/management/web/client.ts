@@ -28,7 +28,6 @@ import type {
 	VaultUnlockOptions,
 } from '@pluxel/core/vault'
 import {
-	type ConfigFieldMutation,
 	type ManagedInputMutationOptions,
 	type ForkMutationOptions,
 	type ConfigPresentationOptions,
@@ -174,11 +173,6 @@ export type RuntimeManagementClient = Readonly<{
 		reset(
 			owner: PluginNodeAddress,
 			paths?: readonly (readonly string[])[],
-			options?: ManagedInputMutationOptions,
-		): Promise<ConfigResult>
-		patchField(
-			owner: PluginNodeAddress,
-			input: ConfigFieldMutation,
 			options?: ManagedInputMutationOptions,
 		): Promise<ConfigResult>
 	}>
@@ -344,10 +338,6 @@ export function createRuntimeManagementClient(
 				),
 			reset: (owner, paths, options) =>
 				call((root) => root.resetPluginConfigDto(owner, paths, options), decodeConfigResult),
-			patchField: (owner, input, options) =>
-				encodeConfigMutation(input).then((wire) =>
-					call((root) => root.patchPluginConfigFieldDto(owner, wire, options), decodeConfigResult),
-				),
 		}),
 		policy: Object.freeze({
 			get: () => call((root) => root.hostPolicyDto(), parsePolicyResult),

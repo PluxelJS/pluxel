@@ -49,13 +49,20 @@ describe('plugin graph focus route', () => {
 		expect(parsePluginGraphFocus(href)).toEqual({ kind: 'node', address: scopedPackageNode })
 	})
 
-	it('round-trips edge requirement references containing encoded slash and percent text', () => {
-		const href = buildPluginGraphEdgeHref(consumer, requirement)
+	it.each([
+		['required', 'requires'],
+		['optional', 'optional'],
+	] as const)(
+		'round-trips a %s edge containing encoded slash and percent text',
+		(mode, segment) => {
+			const href = buildPluginGraphEdgeHref({ consumer, requirement, mode })
 
-		expect(href).toContain('%252F')
-		expect(href).toContain('%2525')
-		expect(parsePluginGraphFocus(href)).toEqual({ kind: 'edge', consumer, requirement })
-	})
+			expect(href).toContain(`/${segment}/`)
+			expect(href).toContain('%252F')
+			expect(href).toContain('%2525')
+			expect(parsePluginGraphFocus(href)).toEqual({ kind: 'edge', consumer, requirement, mode })
+		},
+	)
 
 	it.each([
 		'plugin-graph/node/v1/package/Plugin/pkg',

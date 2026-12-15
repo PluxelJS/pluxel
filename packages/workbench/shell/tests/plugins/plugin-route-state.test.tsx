@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { controlStatus } from '../fixtures/plugin-controls'
 import { Actions, BorderNode, DockLocation, TabNode } from 'flexlayout-react'
 import { formatPluginNodeRoute } from '@pluxel/core'
 import { act, useEffect, useState, useMemo } from 'react'
@@ -66,8 +67,7 @@ vi.mock('../../src/app/plugins/detail/cards/PluginRuntimeSummaryCard', () => ({
 }))
 vi.mock('../../src/app/plugins/detail/usePluginDetail', () => ({
 	usePluginDetail: (route: string) => ({
-		detail: { address: parsePluginDetailHref(`/plugins/${route}`)!.target, label: route, desc: '' },
-		statusEntry: { route },
+		status: controlStatus(parsePluginDetailHref(`/plugins/${route}`)!.target),
 		dependencyGraph: { detail: null },
 		refetch: async () => {},
 	}),
@@ -112,19 +112,16 @@ function PluginPage({ pluginRoute }: { pluginRoute: string }) {
 	if (!state.details)
 		return <input aria-label="插件表单" data-owner={pluginRoute} defaultValue={pluginRoute} />
 	const value: PluginScopeContextValue = {
-		owner,
-		pluginRoute,
-		pluginLabel: owner.definition.exportName,
-		description: '',
 		dependencyGraph: { detail: null, isLoading: false, isStale: false },
 		status: {
+			...controlStatus(owner),
 			execution: {
 				kind: 'native',
 				origin: 'fixed',
 				artifact: { kind: 'application-bundle' },
 				update: { kind: 'next-start' },
 			},
-		} as PluginScopeContextValue['status'],
+		},
 		refetch: async () => {},
 	}
 	return (
@@ -303,20 +300,8 @@ describe('plugin state within native documents', () => {
 		input.value = 'kept draft'
 		await act(async () => workspace.toggleBorder('right'))
 		const inspector = content('plugin-inspector')
-		expect(inspector.querySelector('[role="tablist"]')).toBeNull()
-		expect(
-			[...inspector.querySelectorAll<HTMLButtonElement>('[role="tab"]')].some(
-				(tab) => tab.textContent === '最近日志',
-			),
-		).toBe(false)
 		expect(container.querySelector('[data-testid="scoped-info"]')?.textContent).toBe(firstRoute)
 		expect(inspector.textContent).toContain('依赖管理')
-		expect(inspector.textContent).toContain('日志级别')
-		expect(
-			[...inspector.querySelectorAll<HTMLButtonElement>('button')].find((button) =>
-				button.textContent?.includes('底栏日志'),
-			),
-		).toBeDefined()
 		await act(async () => {
 			await workspace.workbench.dispatch(Actions.adjustBorderSplit('border_right', 400))
 			await workspace.toggleBorder('right')

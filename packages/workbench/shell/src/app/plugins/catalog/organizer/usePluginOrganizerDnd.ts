@@ -8,16 +8,7 @@ import {
 	useSensors,
 } from '@dnd-kit/core'
 import { arrayMove, sortableKeyboardCoordinates } from '@dnd-kit/sortable'
-import {
-	startTransition,
-	useCallback,
-	useEffect,
-	useMemo,
-	useState,
-	type Dispatch,
-	type MutableRefObject,
-	type SetStateAction,
-} from 'react'
+import { startTransition, useCallback, useEffect, useMemo, useState } from 'react'
 import { sortPluginIdsByOrder } from './groupOperations'
 import { assertNoDup } from './organizerModel'
 import {
@@ -35,14 +26,11 @@ import type { GroupConfig } from './types'
 type UsePluginOrganizerDndArgs = {
 	groups: GroupConfig[]
 	expandFamilies: (ids: string[]) => string[]
-	groupsRef: MutableRefObject<GroupConfig[]>
-	ungroupedRef: MutableRefObject<string[]>
+	ungroupedOrder: string[]
 	selectedIds: string[]
 	selectedSet: Set<string>
 	selectOnly: (pluginId: string) => void
-	setGroups: Dispatch<SetStateAction<GroupConfig[]>>
-	setUngroupedOrder: Dispatch<SetStateAction<string[]>>
-	onGroupsChangeRef: MutableRefObject<(groups: GroupConfig[]) => void>
+	moveRows: (groups: GroupConfig[], ungrouped: string[]) => void
 }
 
 const insertKeepOrder = (
@@ -93,14 +81,11 @@ const computeTargetIndex = (
 export function usePluginOrganizerDnd({
 	groups,
 	expandFamilies,
-	groupsRef,
-	ungroupedRef,
+	ungroupedOrder,
 	selectedIds,
 	selectedSet,
 	selectOnly,
-	setGroups,
-	setUngroupedOrder,
-	onGroupsChangeRef,
+	moveRows,
 }: UsePluginOrganizerDndArgs) {
 	const sensors = useSensors(
 		useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
@@ -111,10 +96,13 @@ export function usePluginOrganizerDnd({
 	const groupIdsSortable = useMemo(() => groups.map((group) => gid(group.groupId)), [groups])
 
 	useEffect(() => {
+		if (dragActiveId === null) return
+		const previous = document.body.style.userSelect
+		document.body.style.userSelect = 'none'
 		return () => {
-			document.body.style.userSelect = ''
+			document.body.style.userSelect = previous
 		}
-	}, [])
+	}, [dragActiveId])
 
 	const handleDragStart = useCallback(
 		({ active }: DragStartEvent) => {
@@ -125,32 +113,28 @@ export function usePluginOrganizerDnd({
 					startTransition(() => selectOnly(pluginId))
 				}
 			}
-			document.body.style.userSelect = 'none'
 		},
 		[selectedSet, selectOnly],
 	)
 
 	const handleDragEnd = useCallback(
 		({ active, over, delta }: DragEndEvent) => {
-			document.body.style.userSelect = ''
 			setDragActiveId(null)
 
 			const activeId = active?.id as UniqueIdentifier
 			const overId = over?.id as UniqueIdentifier | undefined
 			if (!overId) return
 
-			const containers = buildContainers(groupsRef.current, ungroupedRef.current)
+			const containers = buildContainers(groups, ungroupedOrder)
 
 			if (isGid(activeId) && isGid(overId)) {
 				const movingGroupId = fromGid(String(activeId))
 				const targetGroupId = fromGid(String(overId))
-				const groupOrder = groupsRef.current.map((group) => group.groupId)
+				const groupOrder = groups.map((group) => group.groupId)
 				const oldIndex = groupOrder.indexOf(movingGroupId)
 				const newIndex = groupOrder.indexOf(targetGroupId)
 				if (oldIndex === -1 || newIndex === -1 || oldIndex === newIndex) return
-				const nextGroups = arrayMove(groupsRef.current, oldIndex, newIndex)
-				setGroups(nextGroups)
-				queueMicrotask(() => onGroupsChangeRef.current(nextGroups))
+				moveRows(arrayMove(groups, oldIndex, newIndex), ungroupedOrder)
 				return
 			}
 
@@ -159,8 +143,8 @@ export function usePluginOrganizerDnd({
 			const draggingPluginId = fromIid(String(activeId))
 			const movingIds = sortPluginIdsByOrder(
 				expandFamilies(selectedIds.includes(draggingPluginId) ? selectedIds : [draggingPluginId]),
-				groupsRef.current,
-				ungroupedRef.current,
+				groups,
+				ungroupedOrder,
 			)
 			const movingSet = new Set(movingIds)
 			const originContainer = containers.itemToContainer.get(draggingPluginId)
@@ -178,7 +162,7 @@ export function usePluginOrganizerDnd({
 			const targetIndex = computeTargetIndex(targetItems, movingSet, targetId, {
 				selfBehavior: (delta?.y ?? 0) < 0 ? 'before' : 'after',
 			})
-			const nextGroups = groupsRef.current.map((group) => ({
+			const nextGroups = groups.map((group) => ({
 				...group,
 				pluginIds:
 					group.groupId === targetContainer
@@ -187,29 +171,18 @@ export function usePluginOrganizerDnd({
 			}))
 			const nextUngrouped =
 				targetContainer === 'ROOT_UNGROUPED'
-					? insertKeepOrder(ungroupedRef.current, movingSet, movingIds, targetIndex)
-					: ungroupedRef.current.filter((id) => !movingSet.has(id))
+					? insertKeepOrder(ungroupedOrder, movingSet, movingIds, targetIndex)
+					: ungroupedOrder.filter((id) => !movingSet.has(id))
 			assertNoDup(nextGroups, nextUngrouped)
-			groupsRef.current = nextGroups
-			ungroupedRef.current = nextUngrouped
-			setGroups(nextGroups)
-			setUngroupedOrder(nextUngrouped)
-			queueMicrotask(() => onGroupsChangeRef.current(nextGroups))
+			moveRows(nextGroups, nextUngrouped)
 		},
-		[
-			expandFamilies,
-			groupsRef,
-			onGroupsChangeRef,
-			selectedIds,
-			setGroups,
-			setUngroupedOrder,
-			ungroupedRef,
-		],
+		[expandFamilies, groups, moveRows, selectedIds, ungroupedOrder],
 	)
 
 	return {
 		dragActiveId,
 		groupIdsSortable,
+		handleDragCancel: () => setDragActiveId(null),
 		handleDragEnd,
 		handleDragStart,
 		sensors,

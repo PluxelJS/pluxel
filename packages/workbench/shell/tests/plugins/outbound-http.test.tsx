@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { controlCatalog, controlStatus } from '../fixtures/plugin-controls'
 import { MantineProvider } from '@mantine/core'
 import { formatPluginNodeRoute, pluginNodeAddressEqual, type PluginNodeAddress } from '@pluxel/core'
 import {
@@ -43,16 +44,18 @@ const owner: PluginNodeAddress = {
 	forkId: 'staging',
 }
 
+const reports = {
+	...controlStatus(owner),
+	label: { title: 'Reports / staging', text: 'Reports / staging' },
+}
 vi.mock('../../src/app/plugins/pluginOverview', () => ({
 	usePluginOverview: () => ({
-		overview: { status: { statuses: [{ address: owner, label: 'Reports' }] } },
+		overview: controlCatalog([reports]),
 	}),
 }))
 vi.mock('../../src/app/plugins/detail/usePluginDetail', () => ({
 	usePluginDetail: (route: string) => ({
-		ready: route === formatPluginNodeRoute(owner),
-		detail: { address: owner, label: 'Reports' },
-		statusEntry: { route },
+		status: route === formatPluginNodeRoute(owner) ? reports : undefined,
 		dependencyGraph: { detail: null, isLoading: false, isStale: false },
 		refetch: async () => {},
 	}),
@@ -254,7 +257,8 @@ it('reconciles activity with the log stream and opens the exact node settings', 
 		await waitFor(() => expect(link('出站设置')).toBeTruthy())
 		expect(container.textContent).toContain('策略拒绝')
 		expect(container.textContent).toContain('https://api.example.com')
-		expect(container.textContent).toContain('Reports · staging')
+		expect(container.querySelector('tbody')?.textContent).toContain('Reports / staging')
+		expect(container.querySelector('tbody')?.textContent).not.toContain('staging · staging')
 		expect(container.textContent).toContain(lines[0]!.msg)
 		expect(container.querySelectorAll('tbody tr')).toHaveLength(2)
 		expect(container.querySelector('form')).toBeNull()

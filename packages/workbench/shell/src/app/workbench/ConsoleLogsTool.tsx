@@ -9,7 +9,11 @@ import {
 	TextInput,
 	Tooltip,
 } from '@mantine/core'
-import { formatPluginNodeReference, pluginNodeIndexKey, type PluginNodeAddress } from '@pluxel/core'
+import {
+	formatPluginNodeReference,
+	formatPluginNodeRoute,
+	type PluginNodeAddress,
+} from '@pluxel/core'
 import { IconAlertTriangle, IconExternalLink, IconSearch } from '@tabler/icons-react'
 import { useWorkbenchState } from '@worksplit/react'
 import { useDeferredValue, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
@@ -26,6 +30,7 @@ import { LogList } from '../log_viewer/LogList'
 import { openLogsTab } from '../log_viewer/openLogs'
 import { useLogStream } from '../log_viewer/useLogStream'
 import { usePluginOverview } from '../plugins/pluginOverview'
+import { findPluginByRoute } from '../plugins/pluginOverviewModel'
 import { useOptionalWorkspaceNavigation } from './context'
 import { useWorkspaceSession } from './workspaceContext'
 
@@ -60,14 +65,10 @@ function ConsoleLogsDrawerBody({ activeOwner }: { activeOwner?: PluginNodeAddres
 		setFollow(true)
 	}, [ownerKey])
 
-	const activeOwnerLabel = useMemo(() => {
-		if (!activeOwner) return null
-		const key = pluginNodeIndexKey(activeOwner)
-		const match = overview?.status.statuses.find(
-			(entry) => pluginNodeIndexKey(entry.address) === key,
-		)
-		return match?.label ?? activeOwner.definition.exportName
-	}, [activeOwner, overview?.status.statuses])
+	const activeOwnerLabel = activeOwner
+		? (findPluginByRoute(overview, formatPluginNodeRoute(activeOwner))?.label.text ??
+			activeOwner.definition.exportName)
+		: null
 
 	const { store, status, error, clear, retry } = useLogStream({
 		streamId: 'default',

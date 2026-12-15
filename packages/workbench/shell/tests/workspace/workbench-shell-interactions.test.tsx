@@ -17,7 +17,6 @@ import { ACCENT_STORAGE_KEY } from '../../src/theme/accent/accentPresets'
 import { openDocument, prepareNativeWorkbenchDom } from '../fixtures/native-workbench'
 import { controlNode } from '../fixtures/plugin-controls'
 
-vi.mock('../../src/app/log_viewer/LogPreview', () => ({ LogPreview: () => null }))
 vi.mock('../../src/workbench/runtime', () => ({
 	useWorkbenchTargetSnapshot: () => ({ layout: { entries: [], revision: 1 } }),
 	useWorkbenchRuntime: () => ({ runningPluginsReady: false, runningPluginKeys: new Set() }),

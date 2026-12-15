@@ -8,6 +8,7 @@ import { resolveWorkbenchEntryLink } from '../../../workbench/entry-link'
 import { useWorkbenchTargetSnapshot } from '../../../workbench/runtime'
 import { useOptionalAppLocale } from '../../frames/AppLocaleProvider'
 import { usePluginOverview } from '../../plugins/pluginOverview'
+import { findPluginByRoute } from '../../plugins/pluginOverviewModel'
 import { PinnedApplications } from '../../workbench/PinnedApplications'
 import { WorkspaceNavigation } from '../../workbench/WorkspaceNavigation'
 import { useWorkspaceSession } from '../../workbench/workspaceContext'
@@ -26,16 +27,13 @@ function AppsRoute() {
 				e.placement.kind === 'tab' ||
 				(e.placement.kind === 'route' && Boolean(e.placement.navigation)),
 		)
-		const statusByRoute = new Map(
-			(overview?.status.statuses ?? []).map((entry) => [entry.route, entry]),
-		)
 		let running = 0
 		let apps = 0
 		let tabs = 0
 		for (const entry of published) {
 			if (entry.placement.kind === 'route') apps++
 			else tabs++
-			const status = statusByRoute.get(formatPluginNodeRoute(entry.target.node))
+			const status = findPluginByRoute(overview, formatPluginNodeRoute(entry.target.node))
 			if (status?.lifecycleState === 'running') running++
 		}
 		let stalePins = 0
@@ -43,7 +41,7 @@ function AppsRoute() {
 			if (resolveWorkbenchEntryLink(shortcut, snapshot).unavailable) stalePins++
 		}
 		return { total: published.length, apps, tabs, running, pinned: shortcuts.length, stalePins }
-	}, [overview?.status.statuses, shortcuts, snapshot])
+	}, [overview, shortcuts, snapshot])
 
 	return (
 		<div className="plx-apps">

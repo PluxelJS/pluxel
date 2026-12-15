@@ -33,16 +33,15 @@ import {
 	PluginGenerationConstructionError,
 	requirePluginGenerationInfo,
 	type PluginGraph,
+	type PluginGraphDelta,
 	type PluginRuntime,
+	type PreparedDefinitionBuild,
 } from './PluginDefinitions'
 import {
-	collectRuntimeEvictions,
 	createCommitExecutionPlan,
 	createPluginCommitChanges,
 	createRuntimeUpdateSummary,
 	EMPTY_PLUGIN_COMMIT_CHANGES,
-	isCommitExecutionPlanEmpty,
-	type CommitExecutionDelta,
 	type CommitExecutionPlan,
 	type CommitSummary,
 } from './plugin-service/CommitPlan'
@@ -88,15 +87,13 @@ export type {
 } from './plugin-service/CommitPlan'
 
 type RuntimeUpdateCommitResult =
-	| { ok: true; val: { graph: PluginGraph; delta: CommitExecutionDelta } }
+	| { ok: true; val: { graph: PluginGraph; delta: PluginGraphDelta } }
 	| { ok: false; err: unknown }
 
 type RuntimeUpdateCheckpoint = {
 	pendingStart: Set<PluginNodeSlot>
 	pendingRestart: Set<PluginNodeSlot>
 }
-
-type PreparedDefinitionBuild = Extract<ReturnType<PluginDefinitions['build']>, { ok: true }>['val']
 
 export type CommittedPluginDependencyEdge = Readonly<{
 	consumer: PluginNodeAddress
@@ -440,12 +437,16 @@ export class PluginService {
 	private dematerializeNode(address: PluginNodeAddress, options?: CascadeOptions): void {
 		const node = this.definitions.resolvePlanningNode(address)
 		if (!node) return
-		const targets =
-			options?.cascadeDependents === false
-				? new Set([node])
-				: this.definitions.collectPlanningCascadeTargets([node])
-		for (const target of targets) this.definitions.dematerializeNode(target)
-		this.clearPendingOperations(targets)
+		if (options?.cascadeDependents === false) return this.dematerializeSlot(node)
+		for (const target of this.definitions.collectPlanningCascadeTargets(node)) {
+			this.dematerializeSlot(target)
+		}
+	}
+
+	private dematerializeSlot(node: PluginNodeSlot): void {
+		this.definitions.dematerializeNode(node)
+		this._pendingStart.delete(node)
+		this._pendingRestart.delete(node)
 	}
 
 	private prepareRuntimeUpdate(
@@ -455,7 +456,7 @@ export class PluginService {
 		if (this.activeRuntimeUpdate !== tx) throw new Error(STALE_PREPARED_UPDATE_MESSAGE)
 		const action = this.definitions.build()
 		if (!action.ok) {
-			throw new CorePluginGraphVerificationError(action.err.err)
+			throw new CorePluginGraphVerificationError(action.err)
 		}
 		const expectedRevision = this.commitRevision
 		let state: 'prepared' | 'committing' | 'closed' = 'prepared'
@@ -572,13 +573,6 @@ export class PluginService {
 		const node = isPluginNodeSlot(input) ? input : this.definitions.slots.lookupNode(input)
 		if (!node) return undefined
 		return !graph || graph.has(node) ? node : undefined
-	}
-
-	private clearPendingOperations(nodes: Iterable<PluginNodeSlot>): void {
-		for (const node of nodes) {
-			this._pendingStart.delete(node)
-			this._pendingRestart.delete(node)
-		}
 	}
 
 	private createLifecycleOperation(meta: RuntimeUpdateCommitMeta): CorePluginLifecycleOperation {
@@ -1273,7 +1267,7 @@ export class PluginService {
 					plan.toStartSlots.add(nextSlot)
 				}
 			}
-			if (isCommitExecutionPlanEmpty(delta, plan)) {
+			if (plan.toStop.size === 0 && plan.toStart.size === 0) {
 				onPointOfNoReturn()
 				confirmGraph()
 				this.replacePendingStarts([])
@@ -1303,7 +1297,8 @@ export class PluginService {
 			await this.applyTeardown(oldGraph, plan.toStopSlots, report)
 			// Point of no return: every structural check completed in prepare().
 			confirmGraph()
-			runtime.deleteMany(collectRuntimeEvictions(plan))
+			runtime.deleteMany(plan.toStop)
+			runtime.deleteMany(plan.toStart)
 			const failed = await this.startPlannedGenerations(
 				plan,
 				graph,
@@ -1364,7 +1359,7 @@ export class PluginService {
 	private buildCommitPlan(
 		oldGraph: PluginGraph,
 		graph: PluginGraph,
-		delta: CommitExecutionDelta,
+		delta: PluginGraphDelta,
 	): CommitExecutionPlan {
 		const restartRequested = new Set(this._pendingRestart)
 		this._pendingRestart.clear()
@@ -1374,7 +1369,6 @@ export class PluginService {
 			delta,
 			restartRequested,
 			pendingStart: this._pendingStart,
-			resolveGraphKey: (current, node) => this.resolveGraphKey(current, node),
 		})
 	}
 

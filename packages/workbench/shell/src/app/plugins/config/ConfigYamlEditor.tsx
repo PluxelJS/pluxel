@@ -29,7 +29,7 @@ import { useRuntimeManagementClient } from '../../../runtime'
 import { useOptionalAppLocale } from '../../frames/AppLocaleProvider'
 import { useWorkbenchEditor } from '../../workbench/useWorkbenchEditor'
 import {
-	commitPluginConfig,
+	writePluginConfig,
 	refreshPluginConfig,
 	type PluginConfigSection,
 	type PluginConfigSnapshot,
@@ -39,12 +39,18 @@ import {
 	mapSchemaErrorsToYamlDiagnostics,
 	validateYamlSyntax,
 	type YamlDiagnostic,
+	type YamlSyntaxCheckResult,
 } from './yamlDiagnostics'
 
 const LazyYamlCodeEditor = lazy(() => import('./YamlCodeEditor'))
 
 type Baseline = { text: string; revision: string; input: Readonly<Record<string, unknown>> }
-type ValidationStatus = 'idle' | 'checking' | 'valid' | 'invalid'
+type YamlValidation =
+	| { status: 'idle' | 'checking' | 'valid' }
+	| { status: 'invalid'; diagnostics: YamlDiagnostic[] }
+	| { status: 'unavailable'; message: string }
+
+const NO_DIAGNOSTICS: YamlDiagnostic[] = []
 
 const YAML_TAG_SNIPPETS = [
 	{ label: '!!timestamp (UTC Date)', snippet: '!!timestamp 2026-12-01T09:00:00.000Z' },
@@ -70,12 +76,14 @@ const EMPTY_SECTIONS: readonly PluginConfigSection[] = []
 export function ConfigYamlEditor({
 	owner,
 	snapshot,
+	readFailed = false,
 	sections = EMPTY_SECTIONS,
 	onDirtyChange,
 	modeControl,
 }: {
 	owner: PluginNodeAddress
 	snapshot: PluginConfigSnapshot
+	readFailed?: boolean
 	sections?: readonly PluginConfigSection[]
 	onDirtyChange: (dirty: boolean) => void
 	modeControl?: ReactNode
@@ -90,17 +98,17 @@ export function ConfigYamlEditor({
 	const [pending, setPending] = useState(false)
 	const [conflicted, setConflicted] = useState(false)
 	const [message, setMessage] = useState('')
-	const [diagnostics, setDiagnostics] = useState<YamlDiagnostic[]>([])
-	const [validationStatus, setValidationStatus] = useState<ValidationStatus>('idle')
+	const [validation, setValidation] = useState<YamlValidation>({ status: 'idle' })
+	const diagnostics = validation.status === 'invalid' ? validation.diagnostics : NO_DIAGNOSTICS
 	const [showEffective, setShowEffective] = useState(false)
 	const [effectiveText, setEffectiveText] = useState('')
 	const guard = useRef(false)
-	const validationSeq = useRef(0)
 	const submittedSnapshot = useRef<PluginConfigSnapshot | undefined>(undefined)
 
 	const currentText = draft ?? baseline?.text ?? ''
 	const dirty = draft !== undefined && draft !== baseline?.text
 	const newerRevision = baseline !== undefined && baseline.revision !== snapshot.managedRevision
+	const canWrite = !snapshot.readonly && !readFailed
 
 	useEffect(() => {
 		if (
@@ -117,8 +125,7 @@ export function ConfigYamlEditor({
 				if (!active) return
 				setBaseline(next)
 				setDraft(undefined)
-				setDiagnostics([])
-				setValidationStatus('idle')
+				setValidation({ status: 'idle' })
 			} catch (error) {
 				if (active) setMessage(error instanceof Error ? error.message : String(error))
 			}
@@ -147,89 +154,88 @@ export function ConfigYamlEditor({
 		}
 	}, [showEffective, snapshot.effectiveInput])
 
-	// Two-stage live diagnostics: L1 local YAML/Pluxel tags (250ms) -> L2 server schema validate (600ms).
+	// Each draft owns its timers and async replies, including a syntax import still in flight.
 	useEffect(() => {
-		if (!baseline) return
-		if (!dirty) {
-			validationSeq.current++
-			setDiagnostics([])
-			setValidationStatus('idle')
+		if (!baseline || !dirty) {
+			setValidation({ status: 'idle' })
 			return
 		}
-		const seq = ++validationSeq.current
+		if (pending) return
+		let active = true
 		let serverTimer: ReturnType<typeof setTimeout> | undefined
-		setValidationStatus('checking')
+		setValidation({ status: 'checking' })
 
-		const syntaxTimer = setTimeout(() => {
-			void (async () => {
-				const syntax = await validateYamlSyntax(currentText)
-				if (validationSeq.current !== seq) return
-				if (!syntax.ok) {
-					setDiagnostics(syntax.diagnostics)
-					setValidationStatus('invalid')
-					return
+		const checkServer = async (input: Baseline['input']) => {
+			try {
+				const result = await management.config.validate(owner, yamlPatch(baseline.input, input), {
+					expectedManagedRevision: baseline.revision,
+				})
+				if (!active) return
+				if (result.ok) {
+					setValidation({ status: 'valid' })
+				} else if (result.code === 'validation_failed') {
+					const errors = mapSchemaErrorsToYamlDiagnostics(currentText, result.errors)
+					setValidation(
+						errors.length > 0
+							? { status: 'invalid', diagnostics: errors }
+							: { status: 'unavailable', message: result.message },
+					)
+				} else if (result.code === 'revision_conflict') {
+					setValidation({ status: 'idle' })
+					setConflicted(true)
+					await refreshPluginConfig(cache, owner)
+				} else {
+					setValidation({ status: 'unavailable', message: result.message })
 				}
-
-				const secretErrors = yamlCredentialDiagnostics(
-					currentText,
-					syntax.value,
-					sections,
-					m['config.yamlSecretInPlaintext']({}, { locale }),
-				)
-				if (secretErrors.length > 0) {
-					setDiagnostics(secretErrors)
-					setValidationStatus('invalid')
-					return
-				}
-				const validateFn = management.config?.validate
-				if (typeof validateFn !== 'function') {
-					setDiagnostics([])
-					setValidationStatus('valid')
-					return
-				}
-
-				serverTimer = setTimeout(() => {
-					void (async () => {
-						try {
-							const result = await validateFn(owner, yamlPatch(baseline.input, syntax.value), {
-								expectedManagedRevision: baseline.revision,
-							})
-							if (validationSeq.current !== seq) return
-							if (result.ok === false && result.code === 'validation_failed') {
-								setDiagnostics(mapSchemaErrorsToYamlDiagnostics(currentText, result.errors))
-								setValidationStatus('invalid')
-								return
-							}
-							if (result.ok === false && result.code === 'revision_conflict') {
-								setDiagnostics([])
-								setValidationStatus('idle')
-								return
-							}
-							setDiagnostics([])
-							setValidationStatus('valid')
-						} catch {
-							if (validationSeq.current === seq) {
-								setDiagnostics([])
-								setValidationStatus('idle')
-							}
-						}
-					})()
-				}, 350)
-			})()
-		}, 250)
-
-		return () => {
-			clearTimeout(syntaxTimer)
-			if (serverTimer) clearTimeout(serverTimer)
+			} catch (error) {
+				if (active)
+					setValidation({
+						status: 'unavailable',
+						message: error instanceof Error ? error.message : String(error),
+					})
+			}
 		}
-	}, [baseline, currentText, dirty, locale, management.config, owner, sections])
+		const checkLocal = async () => {
+			const syntax = await validateYamlDraft(
+				currentText,
+				sections,
+				m['config.yamlSecretInPlaintext']({}, { locale }),
+			)
+			if (!active) return
+			if (!syntax.ok) {
+				setValidation({ status: 'invalid', diagnostics: syntax.diagnostics })
+			} else if (readFailed || newerRevision || conflicted) {
+				setValidation({ status: 'idle' })
+			} else {
+				serverTimer = setTimeout(() => void checkServer(syntax.value), 350)
+			}
+		}
+		const syntaxTimer = setTimeout(() => void checkLocal(), 250)
+		return () => {
+			active = false
+			clearTimeout(syntaxTimer)
+			clearTimeout(serverTimer)
+		}
+	}, [
+		baseline,
+		cache,
+		conflicted,
+		currentText,
+		dirty,
+		locale,
+		management.config,
+		newerRevision,
+		owner,
+		pending,
+		readFailed,
+		sections,
+	])
 
 	const formatYaml = useCallback(async () => {
 		if (!baseline || snapshot.readonly || pending) return
 		const syntax = await validateYamlSyntax(currentText)
 		if (!syntax.ok) {
-			setDiagnostics(syntax.diagnostics)
-			setValidationStatus('invalid')
+			setValidation({ status: 'invalid', diagnostics: syntax.diagnostics })
 			setMessage(syntax.diagnostics[0]?.message ?? 'Invalid YAML')
 			return
 		}
@@ -244,11 +250,10 @@ export function ConfigYamlEditor({
 	}, [baseline, currentText, pending, snapshot.readonly])
 
 	async function save(action: 'save' | 'replace' | 'inherit' = 'save') {
-		if (!baseline || guard.current || snapshot.readonly || (action !== 'inherit' && !dirty)) return
+		if (!baseline || guard.current || !canWrite || (action !== 'inherit' && !dirty)) return
 		guard.current = true
 		setPending(true)
 		setMessage('')
-		let submitted = false
 		try {
 			const latest = action === 'replace'
 			const options = {
@@ -256,38 +261,31 @@ export function ConfigYamlEditor({
 			}
 			let result
 			if (action === 'inherit') {
-				submitted = true
-				result = await management.config.reset(owner, undefined, options)
+				result = await writePluginConfig(cache, owner, () =>
+					management.config.reset(owner, undefined, options),
+				)
 			} else {
-				const syntax = await validateYamlSyntax(draft!)
-				if (!syntax.ok) {
-					setDiagnostics(syntax.diagnostics)
-					setValidationStatus('invalid')
-					setMessage(syntax.diagnostics.map((d) => `L${d.line}: ${d.message}`).join('\n'))
-					return
-				}
-				const secretErrors = yamlCredentialDiagnostics(
+				const syntax = await validateYamlDraft(
 					draft!,
-					syntax.value,
 					sections,
 					m['config.yamlSecretInPlaintext']({}, opts),
 				)
-				if (secretErrors.length > 0) {
-					setDiagnostics(secretErrors)
-					setValidationStatus('invalid')
-					setMessage(secretErrors[0]?.message ?? 'Invalid configuration credential')
+				if (!syntax.ok) {
+					setValidation({ status: 'invalid', diagnostics: syntax.diagnostics })
+					setMessage(syntax.diagnostics.map((d) => `L${d.line}: ${d.message}`).join('\n'))
 					return
 				}
 				const previous = latest ? (snapshot.managedInput ?? {}) : baseline.input
-				submitted = true
-				result = await management.config.patch(owner, yamlPatch(previous, syntax.value), options)
+				const patch = yamlPatch(previous, syntax.value)
+				result = await writePluginConfig(cache, owner, () =>
+					management.config.patch(owner, patch, options),
+				)
 			}
 			if (result.ok === false) {
 				if (result.code === 'revision_conflict') setConflicted(true)
 				if (result.code === 'validation_failed') {
 					const schemaDiags = mapSchemaErrorsToYamlDiagnostics(draft ?? '', result.errors)
-					setDiagnostics(schemaDiags)
-					setValidationStatus('invalid')
+					setValidation({ status: 'invalid', diagnostics: schemaDiags })
 					setMessage(
 						Object.values(result.errors)
 							.flatMap((group) => Object.values(group).flat())
@@ -297,29 +295,29 @@ export function ConfigYamlEditor({
 				} else {
 					setMessage(result.message)
 				}
-				if (result.code === 'revision_conflict' || result.state === 'unknown')
-					await refreshPluginConfig(cache, owner)
 				return
 			}
 
 			submittedSnapshot.current = snapshot
-			commitPluginConfig(cache, owner, result)
-			setBaseline(await readBaseline(result))
 			tokenRef.current.token++
 			setDraft(undefined)
 			setConflicted(false)
-			setDiagnostics([])
-			setValidationStatus('idle')
-			setMessage(
+			setValidation({ status: 'idle' })
+			const receipt =
 				result.application === 'applied'
 					? m['config.yamlApplied']({}, opts)
 					: result.application === 'deferred'
 						? m['config.yamlDeferred']({}, opts)
-						: (result.applyFailure?.message ?? m['config.yamlNotApplied']({}, opts)),
-			)
+						: (result.applyFailure?.message ?? m['config.yamlNotApplied']({}, opts))
+			try {
+				setBaseline(await readBaseline(result))
+				setMessage(receipt)
+			} catch (error) {
+				setBaseline(undefined)
+				setMessage([receipt, error instanceof Error ? error.message : String(error)].join(' '))
+			}
 		} catch (error) {
 			setMessage(error instanceof Error ? error.message : String(error))
-			if (submitted) await refreshPluginConfig(cache, owner).catch(() => {})
 		} finally {
 			guard.current = false
 			setPending(false)
@@ -329,8 +327,7 @@ export function ConfigYamlEditor({
 	function discard() {
 		setDraft(undefined)
 		setConflicted(false)
-		setDiagnostics([])
-		setValidationStatus('idle')
+		setValidation({ status: 'idle' })
 		setMessage('')
 	}
 
@@ -381,11 +378,11 @@ export function ConfigYamlEditor({
 						<Badge size="sm" variant="light" color={dirty ? 'yellow' : 'green'}>
 							{dirty ? m['config.unsaved']({}, opts) : m['config.saved']({}, opts)}
 						</Badge>
-						{validationStatus === 'checking' ? (
+						{validation.status === 'checking' ? (
 							<Badge size="sm" variant="light" color="blue" leftSection={<Loader size={10} />}>
 								{m['config.yamlChecking']({}, opts)}
 							</Badge>
-						) : validationStatus === 'invalid' && diagnostics.length > 0 ? (
+						) : validation.status === 'invalid' && diagnostics.length > 0 ? (
 							<Badge
 								size="sm"
 								variant="light"
@@ -394,7 +391,7 @@ export function ConfigYamlEditor({
 							>
 								{m['config.yamlErrorCount']({ count: diagnostics.length }, opts)}
 							</Badge>
-						) : validationStatus === 'valid' ? (
+						) : validation.status === 'valid' ? (
 							<Badge
 								size="sm"
 								variant="light"
@@ -422,7 +419,7 @@ export function ConfigYamlEditor({
 							variant={dirty ? 'filled' : 'default'}
 							leftSection={<IconDeviceFloppy size={13} />}
 							loading={pending}
-							disabled={!dirty || snapshot.readonly}
+							disabled={!dirty || !canWrite}
 							onClick={() => void save()}
 						>
 							{m['config.saveYaml']({}, opts)}
@@ -463,11 +460,7 @@ export function ConfigYamlEditor({
 								<Menu.Item
 									leftSection={<IconRestore size={14} />}
 									disabled={
-										!baseline ||
-										dirty ||
-										pending ||
-										snapshot.readonly ||
-										snapshot.managedInput === null
+										!baseline || dirty || pending || !canWrite || snapshot.managedInput === null
 									}
 									onClick={() => void save('inherit')}
 								>
@@ -500,14 +493,14 @@ export function ConfigYamlEditor({
 						<Button
 							size="xs"
 							variant="default"
-							disabled={!newerRevision || pending}
+							disabled={readFailed || !newerRevision || pending}
 							onClick={discard}
 						>
 							{m['config.discardAndReload']({}, opts)}
 						</Button>
 						<Button
 							size="xs"
-							disabled={!newerRevision || pending || snapshot.readonly}
+							disabled={!newerRevision || pending || !canWrite}
 							onClick={() => void save('replace')}
 						>
 							{m['config.resubmitLatest']({}, opts)}
@@ -603,6 +596,11 @@ export function ConfigYamlEditor({
 				) : null}
 			</div>
 
+			{validation.status === 'unavailable' && (
+				<Alert color="yellow" role="alert">
+					{validation.message}
+				</Alert>
+			)}
 			{diagnostics.length > 0 ? (
 				<div
 					className="plx-yamlEditor__diagnostics"
@@ -668,6 +666,17 @@ function yamlPatch(
 	}
 	walk(previous, set, [])
 	return { set, remove }
+}
+
+async function validateYamlDraft(
+	text: string,
+	sections: readonly PluginConfigSection[],
+	message: string,
+): Promise<YamlSyntaxCheckResult> {
+	const syntax = await validateYamlSyntax(text)
+	if (!syntax.ok) return syntax
+	const diagnostics = yamlCredentialDiagnostics(text, syntax.value, sections, message)
+	return diagnostics.length > 0 ? { ok: false, diagnostics } : syntax
 }
 
 function yamlCredentialDiagnostics(

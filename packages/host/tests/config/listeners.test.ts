@@ -5,7 +5,7 @@ import {
 	requirePluginService,
 } from '@pluxel/core/internal'
 import * as v from 'valibot'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { plugin, createHost } from '../../src/index'
 
 const target = v.object({ target: v.optional(v.string(), 'initial') })
@@ -272,6 +272,17 @@ it('rejects the first managed config read after the generation stops', async () 
 	const instance = requirePluginService(host.ctx).getInstance(node) as RichOwner
 	await host.stopNode(node)
 	expect(await instance.view()).toMatchObject({ ok: false, code: 'generation_changed' })
+})
+
+it('reads the owner configuration without enumerating the dependency graph', async () => {
+	await using host = await createHost({ document: false, plugins: [plugin(RichOwner)] })
+	const node = RichOwner.nodeAddress()
+	await host.startNode(node)
+	const registry = requirePluginService(host.ctx)
+	const instance = registry.getInstance(node) as RichOwner
+	using adjacency = vi.spyOn(registry, 'readCommittedDependencyAdjacency')
+	expect(await instance.view()).toMatchObject({ ok: true })
+	expect(adjacency).not.toHaveBeenCalled()
 })
 
 it('conditionally persists the owner slice, isolates rich values, and retries a failed revision', async () => {

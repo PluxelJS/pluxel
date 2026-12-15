@@ -83,27 +83,13 @@ export default defineConfig({
 		},
 		plugins: [
 			{
-				name: 'pluxel:preserve-fs-node-reference',
-				generateBundle: {
-					order: 'post',
-					handler(_options, bundle) {
-						// Oxc isolatedDeclarations strips `/// <reference types="node" preserve="true" />`
-						// from `src/fs.ts`; preserve it on emitted `fs` declarations so consumers using
-						// `"types": []` with `@types/node` installed still resolve ZenFS `node:*` imports.
-						for (const [fileName, output] of Object.entries(bundle)) {
-							if (fileName !== 'fs.d.mts') continue
-							if (output.type === 'chunk') {
-								if (!output.code.startsWith('/// <reference types="node"')) {
-									output.code = `/// <reference types="node" />\n${output.code}`
-								}
-							} else if (
-								typeof output.source === 'string' &&
-								!output.source.startsWith('/// <reference types="node"')
-							) {
-								output.source = `/// <reference types="node" />\n${output.source}`
-							}
-						}
-					},
+				name: 'pluxel:node-declaration-references',
+				// Shared ZenFS declarations are also reachable through entries that never import /fs.
+				renderChunk(code, chunk) {
+					if (!chunk.fileName.endsWith('.d.mts')) return null
+					if (!chunk.imports.some((id) => id.startsWith('node:') || id === 'buffer')) return null
+					const reference = '/// <reference types="node" />'
+					return code.startsWith(reference) ? null : { code: `${reference}\n${code}`, map: null }
 				},
 			},
 		],

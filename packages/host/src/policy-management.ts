@@ -102,12 +102,11 @@ export function createHostPolicy(ctx: Context, store: HostPolicyStore): HostPoli
 		return mutate((current) => applyHostPolicyPatch(current, edit), options)
 	}
 	return Object.freeze({
-		get: (options?: HostOperationOptions) =>
-			coordinator.readCommittedState(() => result(), options),
+		get: (options?: HostOperationOptions) => coordinator.readCommitted(() => result(), options),
 		async validate(values: HostPolicyPatch, options?: HostOperationOptions) {
 			try {
 				const edit = canonicalHostPolicyPatch(values)
-				return await coordinator.readCommittedState((view) => {
+				return await coordinator.readCommitted((view) => {
 					store.assertManagedRevision(options?.expectedManagedRevision)
 					const input = applyHostPolicyPatch(store.managedSnapshot(), edit)
 					validateHostPolicyChange(

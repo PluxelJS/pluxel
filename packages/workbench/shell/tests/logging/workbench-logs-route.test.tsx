@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { controlCatalog, controlStatus } from '../fixtures/plugin-controls'
 import { MantineProvider } from '@mantine/core'
 import { formatPluginNodeReference, type PluginNodeAddress } from '@pluxel/core'
 import {
@@ -29,7 +30,9 @@ vi.mock('../../src/app/log_viewer/LogPolicyPopover', () => ({
 }))
 vi.mock('../../src/app/plugins/pluginOverview', () => ({
 	usePluginOverview: () => ({
-		overview: { status: { statuses: [{ address: owner, label: 'Orders East' }] } },
+		overview: controlCatalog([
+			{ ...controlStatus(owner), label: { title: 'Orders East', text: 'Orders East' } },
+		]),
 	}),
 }))
 const owner: PluginNodeAddress = {

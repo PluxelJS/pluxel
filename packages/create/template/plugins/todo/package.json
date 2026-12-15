@@ -39,6 +39,9 @@
 	},
 	"pluxel": {
 		"artifactRoot": "dist",
-		"nodeArtifacts": true
+		"nodeArtifacts": true,
+		"pluginPackages": {
+			"@example/audit-plugin": "optional"
+		}
 	}
 }

@@ -4,11 +4,12 @@ The React client calls `/api/example/todos`. `HttpPlugin` requires `TodoPlugin`,
 
 ## Start the application
 
-Install Node.js 24+, the global Vite+ CLI and Pitchfork. For an npm-based checkout, run these commands from the workspace root. [Tool setup](https://github.com/PluxelJS/pluxel/blob/main/docs/development/workspace-toolchain.md)
+Install Node.js 26+, the global Vite+ CLI and Pitchfork. For an npm-based checkout, run these commands from the workspace root. [Tool setup](https://github.com/PluxelJS/pluxel/blob/main/docs/development/workspace-toolchain.md)
 
 ```sh
 vp install
 vp run setup
+vp run check
 vp run dev
 ```
 
@@ -35,7 +36,9 @@ vp install
 
 ## Check and test
 
-`vp run test` runs every workspace member with a `test` script. For a new plugin, use the Todo plugin's package scripts and `vite.config.ts` (`pluginPackage()` + `pluxelMemberTasks()`). Use `vp run check` for static checks and `vp run fix` to apply repairs. These commands prepare non-host packages and i18n artifacts before checking the Host and plugin source and manifests. Review the diff and run `vp install` if dependencies changed. To verify Todo on its own, run both commands. [Source rules and settings](./docs/pluxel/reference/oxlint.md) · [Plugin package checks](./docs/pluxel/development/plugin-package.md#检查与修复)
+`vp run test` runs every workspace member with a `test` script. For a new plugin, use the Todo plugin's package scripts and `vite.config.ts` (`pluginPackage()` + `pluxelMemberTasks()`). `vp run check` checks source and manifests without repairing them. When plugin dependencies change, use `vp run fix` to sync peer declarations and the required or optional roles in `pluxel.pluginPackages`. Review the diff and run `vp install` if dependencies changed.
+
+To check and test Todo on its own, run both commands. [Source rules and settings](./docs/pluxel/reference/oxlint.md) · [Plugin package checks](./docs/pluxel/development/plugin-package.md#检查与修复)
 
 ```sh
 vp exec pluxel lint --root ./plugins/todo

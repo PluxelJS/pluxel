@@ -106,7 +106,7 @@ type ControlCatalogSummary = Readonly<{
 	reference: string
 	exportName: string
 	documentation?: string
-	/** Absent when the original material predates member indexes for this kind. */
+	/** Absent when the material provides no index. An empty array means no public members. */
 	members?: readonly string[]
 }>
 
@@ -133,7 +133,7 @@ export function renderControlCatalog(entries: readonly ControlCatalogEntry[]): s
 	return `[\n${lines.join(',\n')}\n]\n`
 }
 
-/** Bind indexed metadata to the manifest. Older materials supply identity/access without member names. */
+/** An explicit catalog must describe every manifest entry exactly once. */
 export function parseControlCatalog(
 	text: string | undefined,
 	manifest: Pick<PluginControlManifest, 'definitions' | 'services'>,
@@ -158,18 +158,14 @@ export function parseControlCatalog(
 	if (text === undefined) return Object.freeze(entries)
 	const rows: unknown = JSON.parse(text)
 	if (!Array.isArray(rows)) throw new TypeError('Invalid control catalog')
-	const legacy = rows.every(
-		(row: unknown) => row && typeof row === 'object' && !Object.hasOwn(row, 'kind'),
-	)
-	if (rows.length !== (legacy ? plugins.length : entries.length))
+	if (rows.length !== entries.length)
 		throw new TypeError('Control catalog does not cover the manifest definitions')
 	const expected = new Map(entries.map((entry) => [`${entry.kind}:${entry.reference}`, entry]))
 	const result = rows.map((value: unknown) => {
 		if (!value || typeof value !== 'object') throw new TypeError('Invalid control catalog entry')
-		const kind = legacy ? 'plugin' : 'kind' in value ? value.kind : undefined
+		const kind = 'kind' in value ? value.kind : undefined
 		if (kind !== 'plugin' && kind !== 'service') throw new TypeError('Invalid control catalog kind')
-		const keys = ['reference', 'exportName', kind === 'plugin' ? 'hasConfig' : 'access']
-		if (!legacy) keys.push('kind')
+		const keys = ['kind', 'reference', 'exportName', kind === 'plugin' ? 'hasConfig' : 'access']
 		for (const key of ['documentation', 'members']) if (Object.hasOwn(value, key)) keys.push(key)
 		const row = record(value, keys, 'Control catalog entry')
 		const { reference, documentation, members } = row
@@ -198,7 +194,7 @@ export function parseControlCatalog(
 			...(Array.isArray(members) && { members: Object.freeze(members as string[]) }),
 		})
 	})
-	return Object.freeze(legacy ? [...result, ...services] : result)
+	return Object.freeze(result)
 }
 
 export type ServiceControlDescriptorData = Readonly<{

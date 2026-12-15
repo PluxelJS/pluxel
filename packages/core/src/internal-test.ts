@@ -219,27 +219,6 @@ export function findPluginLifecycleIssue(
 	})
 }
 
-export function pluginLifecycleIssuePlugins(
-	summary: CommitSummary,
-	expected: CoreHostLifecycleIssueExpectation = {},
-): PluginNodeSlot[] {
-	const blockedBy = expected.blockedBy ? nodeFor(summary, expected.blockedBy) : undefined
-	return [
-		...new Set(
-			summary.lifecycleReport.issues
-				.filter((issue) => {
-					if (expected.phase && issue.phase !== expected.phase) return false
-					if (expected.kind && issue.kind !== expected.kind) return false
-					if (blockedBy && issue.blockedBy !== blockedBy) return false
-					if (expected.message instanceof RegExp && !expected.message.test(issue.message))
-						return false
-					return typeof expected.message !== 'string' || issue.message.includes(expected.message)
-				})
-				.map((issue) => issue.plugin),
-		),
-	]
-}
-
 export function assertPluginLifecycleIssue(
 	summary: CommitSummary,
 	plugin: AnyTarget,

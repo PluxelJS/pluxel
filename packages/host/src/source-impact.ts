@@ -88,20 +88,13 @@ function projectImpact(
 	packages: ReadonlySet<string>,
 	files: ReadonlyMap<string, string>,
 ): PluginSourceImpact {
-	const entries = hostPluginCatalogEntriesFromView({
-		catalog: view.catalog,
-		declaredNodes: view.declaredNodes,
-		state: view.graphPolicy.snapshot,
-		sessionIntents: view.sessionIntents,
-		desiredControl: view.desiredControl,
-		coreNodes: view.coreAdjacency.nodes,
-		runningNodeKeys: view.runningNodeKeys,
-	})
+	const entries = hostPluginCatalogEntriesFromView(view)
 	const byDefinition = Map.groupBy(entries, ({ address }) =>
 		pluginDefinitionIndexKey(address.definition),
 	)
-	const required = consumersByProvider(view.coreAdjacency.required)
-	const optional = consumersByProvider(view.coreAdjacency.optional)
+	const adjacency = view.readCommittedDependencyAdjacency()
+	const required = consumersByProvider(adjacency.required)
+	const optional = consumersByProvider(adjacency.optional)
 	const definitions: PluginSourceImpact['definitions'][number][] = []
 	for (const { address, indexKey, provenance } of view.catalog.entries) {
 		const owners = new Set<string>()
@@ -122,7 +115,7 @@ function projectImpact(
 				const key = pluginNodeIndexKey(node)
 				return {
 					address: node,
-					running: view.runningNodeKeys.has(key),
+					running: view.isRunning(node),
 					requiredConsumers: required.get(key) ?? [],
 					optionalConsumers: optional.get(key) ?? [],
 				}

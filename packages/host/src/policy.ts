@@ -93,13 +93,6 @@ export class HostGraphPolicyRevisionConflictError extends Error {
 	}
 }
 
-export type HostGraphPolicyDraft = {
-	autoStart: PluginNodeAddress[]
-	forks: PluginForkNodeAddress[]
-	providerDefaults: HostProviderDefault[]
-	dependencyOverrides: HostDependencyOverride[]
-}
-
 export type HostForkPolicy = PluginForkNodeAddress
 
 export type HostProviderDefault = {

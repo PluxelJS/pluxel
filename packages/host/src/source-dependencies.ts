@@ -11,7 +11,7 @@ import {
 } from '@pluxel/core/internal/control-manifest'
 import { normalize } from 'node:path'
 import { extendPluginDefinitionRoleHistory, PluginCatalogError } from './catalog'
-import type { HostPluginGraphCommittedView } from './coordinator'
+import type { HostPluginGraphCommittedState } from './coordinator'
 import {
 	type PolicyDeclaration,
 	livePolicyRejections,
@@ -70,7 +70,7 @@ type PolicyProjection = Extract<PluginSourceDependencyReview, { status: 'project
 
 /** Project changes to declared roots together. Foreign re-exports exclusively supplied by a changing publisher have no candidate declaration. */
 export function reviewSourceDependencies(
-	view: HostPluginGraphCommittedView,
+	view: HostPluginGraphCommittedState,
 	sources: readonly PluginSourcePublication[],
 ): PluginSourceDependencyReview {
 	const current = view.catalog.declarations

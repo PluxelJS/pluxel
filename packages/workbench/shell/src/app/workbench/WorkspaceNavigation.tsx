@@ -38,6 +38,7 @@ import {
 	type ReactNode,
 } from 'react'
 import { formatPluginNodeRoute } from '@pluxel/core'
+import type { PluginStatusSnapshot } from '@pluxel/services/management/client'
 import type { WorkbenchEntryLink } from '@pluxel/workbench'
 import { readWorkbenchEntryLink } from '@pluxel/workbench/client'
 import { buildPluginDetailHref } from '../../workbench/paths'
@@ -49,7 +50,7 @@ import { openLogsTab } from '../log_viewer/openLogs'
 import { executePluginLifecycleCommand } from '../plugins/usePluginLifecycle'
 import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
 import { usePluginOverview } from '../plugins/pluginOverview'
-import { pluginAttention } from '../plugins/pluginOverviewModel'
+import { findPluginByRoute, pluginAttention } from '../plugins/pluginOverviewModel'
 import { useWorkbenchNavigation } from './context'
 import { isActiveHotkeyScope } from './hotkeyScope'
 
@@ -400,8 +401,8 @@ function NavigationResults({
 			.setSidebarShortcut(shortcut, !session.isSidebarShortcut(shortcut))
 			.catch((error: unknown) => session.report(error))
 	}
-	const visiblePlugins = (mode === 'all' ? (plugins.overview?.status.statuses ?? []) : []).filter(
-		(plugin) => matches(`${plugin.label} ${plugin.route}`),
+	const visiblePlugins = (mode === 'all' ? (plugins.overview?.plugins ?? []) : []).filter(
+		(plugin) => matches(`${plugin.label.text} ${plugin.route}`),
 	)
 	const pluginGroups = [
 		{ key: 'running', label: m['catalog.statusRunning']({}, opts) },
@@ -419,7 +420,8 @@ function NavigationResults({
 				)
 				.sort(
 					(left, right) =>
-						left.label.localeCompare(right.label) || left.route.localeCompare(right.route),
+						left.label.text.localeCompare(right.label.text) ||
+						left.route.localeCompare(right.route),
 				),
 		}))
 		.filter((group) => group.entries.length > 0)
@@ -438,10 +440,6 @@ function NavigationResults({
 			),
 		[catalogGroups, compact, entries],
 	)
-	const statusByRoute = useMemo(
-		() => new Map((plugins.overview?.status.statuses ?? []).map((entry) => [entry.route, entry])),
-		[plugins.overview?.status.statuses],
-	)
 	const visibleSections = applicationSections
 		.map(({ key, label: sectionLabel, entries: applications }) => ({
 			key,
@@ -451,7 +449,7 @@ function NavigationResults({
 				const { placement } = entry
 				if (compact && pubFilter !== 'all') {
 					const ownerRoute = formatPluginNodeRoute(entry.target.node)
-					const ownerStatus = statusByRoute.get(ownerRoute)
+					const ownerStatus = findPluginByRoute(plugins.overview, ownerRoute)
 					if (pubFilter === 'apps' && placement.kind !== 'route') return false
 					if (pubFilter === 'tabs' && placement.kind !== 'tab') return false
 					if (pubFilter === 'ready' && ownerStatus?.lifecycleState !== 'running') return false
@@ -527,10 +525,10 @@ function NavigationResults({
 			setBusyPluginRoute(null)
 		}
 	}
-	const openPluginLogs = (plugin: { address: PageEntry['target']['node']; label: string }) => {
+	const openPluginLogs = (plugin: PluginStatusSnapshot) => {
 		openLogsTab(navigation, {
 			plugin: plugin.address,
-			pluginLabel: plugin.label,
+			pluginLabel: plugin.label.text,
 			locale,
 		})
 		onChosen?.()
@@ -561,7 +559,7 @@ function NavigationResults({
 					const { placement } = entry
 					const { label } = publicationNavigation(entry)
 					const ownerRoute = formatPluginNodeRoute(entry.target.node)
-					const ownerStatus = statusByRoute.get(ownerRoute)
+					const ownerStatus = findPluginByRoute(plugins.overview, ownerRoute)
 					const ownerAttention = ownerStatus ? pluginAttention(ownerStatus, locale) : null
 					const standalone = placement.kind === 'route' && placement.frame === 'standalone'
 					const parameterized =
@@ -780,7 +778,7 @@ function NavigationResults({
 								return (
 									<NavigationItem
 										key={plugin.route}
-										label={plugin.label}
+										label={plugin.label.text}
 										description={status}
 										compact={compact}
 										icon={
@@ -788,7 +786,7 @@ function NavigationResults({
 												<IconPlugConnected size={15} stroke={1.7} aria-hidden />
 											) : undefined
 										}
-										detail={`${plugin.label}
+										detail={`${plugin.label.text}
 ${plugin.route}
 ${status}${attention?.message ? ` · ${attention.message}` : ''}`}
 										statusTone={attention?.tone ?? plugin.lifecycleState}
@@ -804,12 +802,12 @@ ${status}${attention?.message ? ` · ${attention.message}` : ''}`}
 															variant="subtle"
 															color="teal"
 															loading={busy}
-															aria-label={`${m['palette.actionStart']({}, opts)} · ${plugin.label}`}
+															aria-label={`${m['palette.actionStart']({}, opts)} · ${plugin.label.text}`}
 															onClick={(event) => {
 																event.stopPropagation()
 																void runPluginLifecycleAction(
 																	plugin.route,
-																	plugin.label,
+																	plugin.label.text,
 																	plugin.address,
 																	'start',
 																)
@@ -826,12 +824,12 @@ ${status}${attention?.message ? ` · ${attention.message}` : ''}`}
 															variant="subtle"
 															color="gray"
 															loading={busy}
-															aria-label={`${m['palette.actionRestart']({}, opts)} · ${plugin.label}`}
+															aria-label={`${m['palette.actionRestart']({}, opts)} · ${plugin.label.text}`}
 															onClick={(event) => {
 																event.stopPropagation()
 																void runPluginLifecycleAction(
 																	plugin.route,
-																	plugin.label,
+																	plugin.label.text,
 																	plugin.address,
 																	'restart',
 																)
@@ -846,7 +844,7 @@ ${status}${attention?.message ? ` · ${attention.message}` : ''}`}
 														size="sm"
 														variant="subtle"
 														color="gray"
-														aria-label={`${m['palette.actionLogs']({}, opts)} · ${plugin.label}`}
+														aria-label={`${m['palette.actionLogs']({}, opts)} · ${plugin.label.text}`}
 														onClick={(event) => {
 															event.stopPropagation()
 															openPluginLogs(plugin)

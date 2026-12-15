@@ -46,24 +46,13 @@ export function OutboundHttpScreen({ owner }: { owner?: PluginNodeAddress }) {
 	const [search, setSearch] = useState('')
 	const [outcomeFilter, setOutcomeFilter] = useState<'all' | 'issues'>('all')
 	const [retrySignal, setRetrySignal] = useState(0)
-	const labels = useMemo(() => {
-		const nodes = (overview?.status.statuses ?? []).map(({ address, label }) => ({
-			address,
-			label: address.variant === 'fork' ? `${label} · ${address.forkId}` : label,
-		}))
-		const seen = new Set<string>()
-		const repeated = new Set<string>()
-		for (const { label } of nodes) {
-			if (seen.has(label)) repeated.add(label)
-			seen.add(label)
-		}
-		return new Map(
-			nodes.map(({ address, label }) => [
-				pluginNodeIndexKey(address),
-				repeated.has(label) ? `${label} · ${formatPluginNodeReference(address)}` : label,
-			]),
-		)
-	}, [overview])
+	const labels = useMemo(
+		() =>
+			new Map(
+				overview?.plugins.map(({ address, label }) => [pluginNodeIndexKey(address), label.text]),
+			),
+		[overview?.plugins],
+	)
 	const query = useQuery({
 		queryKey: managementQueryKeys.outboundHttpScope(null),
 		queryFn: () => management.outboundHttp.get(null),

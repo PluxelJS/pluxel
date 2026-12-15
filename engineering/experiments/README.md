@@ -20,4 +20,4 @@ vp run @pluxel/commands#compile
 vp exec node engineering/experiments/command-pipeline.mjs
 ```
 
-实验手工组装地点、天气、行李建议三个具名 RPC 方法，检查 HTTP 批量执行、上游拒绝传播和 WebSocket 会话内分支。[Host 端到端回归](../../packages/services/tests/services/command-export.test.ts) 从已提交登记生成契约包，并通过独立消费进程验证业务端点。
+实验手工组装地点、天气、行李建议三个具名 RPC 方法，检查 HTTP 批量执行、上游拒绝传播和 WebSocket 会话内分支。[Host 端到端回归](../../packages/commands/tests/command-export.test.ts) 从已提交登记生成契约包，并通过独立消费进程验证业务端点。

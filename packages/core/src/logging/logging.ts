@@ -550,12 +550,6 @@ export function getActiveRuntimeLogging(): RuntimeLoggingManager | undefined {
 	return (globalThis as RuntimeLoggingGlobal)[ACTIVE_RUNTIME_LOGGING]
 }
 
-export function requireActiveRuntimeLogging(): RuntimeLoggingManager {
-	const logging = getActiveRuntimeLogging()
-	if (!logging) throw new Error('RuntimeLogging is not installed')
-	return logging
-}
-
 /** @internal Bind one immutable root identity to its launcher-owned logging manager. */
 export function bindContextRuntimeLogging(
 	ctx: Context,
