@@ -197,6 +197,10 @@ export class PluginDefinitions {
 		ConcretePluginDefinitionCandidate
 	>()
 	private readonly nextRevision = new WeakMap<PluginDefinitionSlot, number>()
+	private readonly factories = new WeakMap<
+		PluginNodeRecord,
+		ProviderDecl<PluginNodeRecord>['create']
+	>()
 	private readonly dirtyDefinitions = new Set<PluginDefinitionSlot>()
 	private readonly dirtyConsumers = new Set<PluginNodeSlot>()
 	private readonly dirtyProviderTokens = new Set<PluginDefinitionSlot>()
@@ -237,6 +241,14 @@ export class PluginDefinitions {
 		const slot = this.slots.lookupNode(address)
 		if (!slot) return undefined
 		return this.nodes.has(slot) ? slot : undefined
+	}
+
+	committedNodeAddresses(): readonly PluginNodeAddress[] {
+		return Array.from(this.nodes.keys(), (slot) => this.slots.nodeAddress(slot))
+	}
+
+	committedProviderDefaultAddresses(): readonly PluginDefinitionAddress[] {
+		return Array.from(this.providerDefaults.keys(), (slot) => this.slots.definitionAddress(slot))
 	}
 
 	committedNodeRecord(slot: PluginNodeSlot): PluginNodeRecord | undefined {
@@ -316,12 +328,6 @@ export class PluginDefinitions {
 		const definition = this.slots.lookupDefinition(address)
 		if (!definition || !this.definitionRecord(definition)) return
 		const family = [...this.definitionNodes(definition)]
-		if (!candidate.declaration.forkable && family.some((node) => node.variant === 'fork')) {
-			throw new TypeError(
-				'[pluxel/core] Cannot remove forkability while fork nodes are materialized',
-			)
-		}
-
 		const next = this.createDefinitionRecord(definition, candidate)
 		this.setDefinitionRecord(definition, next)
 		for (const node of family) {
@@ -508,13 +514,18 @@ export class PluginDefinitions {
 				tokens.push(record.provides)
 			}
 		}
+		let create = this.factories.get(node)
+		if (!create) {
+			create = (...resolvedDependencies) => this.instantiateNode(node, resolvedDependencies)
+			this.factories.set(node, create)
+		}
 		return {
 			key: node.slot,
 			tokens,
 			deps,
 			optionalDeps: [...optionalDeps],
 			meta: node,
-			create: (...resolvedDependencies) => this.instantiateNode(node, resolvedDependencies),
+			create,
 		}
 	}
 
@@ -564,6 +575,10 @@ export class PluginDefinitions {
 
 	private validateStructuralState(): GraphBuildError | undefined {
 		for (const definition of this.dirtyDefinitions) {
+			for (const binding of this.inboundBindings.get(definition) ?? []) {
+				const issue = this.validateBinding(binding)
+				if (issue) return issue
+			}
 			const record = this.definitionRecord(definition)
 			if (!record) continue
 			if (this.providersByAbstract.get(definition)?.size) {
@@ -582,10 +597,6 @@ export class PluginDefinitions {
 				if (node.variant === 'fork' && !record.forkable) {
 					return invalidDeclaration(node, 'Plugin definition does not allow fork nodes')
 				}
-			}
-			for (const binding of this.inboundBindings.get(definition) ?? []) {
-				const issue = this.validateBinding(binding)
-				if (issue) return issue
 			}
 		}
 		for (const token of this.dirtyProviderTokens) {

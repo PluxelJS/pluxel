@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { pluginNodeIndexKey, type PluginNodeAddress } from '@pluxel/core'
 import type { ConfigRevisionNotice } from '@pluxel/host'
@@ -188,11 +188,16 @@ export function usePluginConfig(owner: PluginNodeAddress | undefined): PluginCon
 		enabled: owner !== undefined,
 	})
 	const hasConfig = Boolean(saved.data)
+	const ownerRef = useRef(owner)
+	useLayoutEffect(() => {
+		ownerRef.current = owner
+	})
 	useEffect(() => {
-		if (!owner || !hasConfig) return
+		const target = ownerRef.current
+		if (!ownerKey || !target || !hasConfig) return
+		const node: PluginNodeAddress = target
 		let active = true
 		let subscription: Disposable | undefined
-		const node = owner
 		async function subscribe() {
 			try {
 				const handle = await client.config.follow(node, async (notice) => {
@@ -214,7 +219,7 @@ export function usePluginConfig(owner: PluginNodeAddress | undefined): PluginCon
 			active = false
 			subscription?.[Symbol.dispose]()
 		}
-	}, [client, queryClient, owner, hasConfig])
+	}, [client, queryClient, ownerKey, hasConfig])
 	const error = presentation.error ?? saved.error
 	const snapshot = saved.data
 	const data = sections && snapshot !== undefined ? { sections, snapshot } : undefined

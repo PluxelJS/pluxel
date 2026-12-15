@@ -32,6 +32,7 @@ export function ConfigTabContent({
 	fields,
 	savedValue,
 	saving,
+	readOnly = false,
 	showToc = true,
 	overridesOnly = false,
 	onDisableOverridesOnly,
@@ -49,6 +50,7 @@ export function ConfigTabContent({
 	fields: readonly FieldNode[]
 	savedValue: Record<string, unknown>
 	saving: boolean
+	readOnly?: boolean
 	showToc?: boolean
 	overridesOnly?: boolean
 	onDisableOverridesOnly?: () => void
@@ -231,7 +233,13 @@ export function ConfigTabContent({
 							) : null}
 						</div>
 					) : (
-						<AutoForm.Fields sectionIdPrefix={sectionIdPrefix} fieldIdPrefix={fieldIdPrefix} />
+						<Box
+							component="fieldset"
+							disabled={readOnly}
+							style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
+						>
+							<AutoForm.Fields sectionIdPrefix={sectionIdPrefix} fieldIdPrefix={fieldIdPrefix} />
+						</Box>
 					)}
 				</Box>
 			</ScrollArea>

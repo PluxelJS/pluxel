@@ -4,7 +4,7 @@ import { m } from '#i18n/messages'
 import { Alert, Box, Button, Group, Text } from '@mantine/core'
 import { useHotkeys } from '@mantine/hooks'
 import { type PluginConfigChange, type PluginNodeAddress } from '@pluxel/core'
-import { createAtom } from '@tanstack/react-store'
+import { createAtom, useSelector } from '@tanstack/react-store'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { fieldContains, type FieldNode } from 'valibot-form'
 import type { ConfigValidationErrors } from '@pluxel/services/management/client'
@@ -238,7 +238,7 @@ function ConfigFormInstance({
 	const activeSection = sectionItems.find((section) => section.key === activeKey) ?? sectionItems[0]
 	const resolvedActiveKey = activeSection?.key ?? ''
 	const activeState = formStates[resolvedActiveKey] ?? EMPTY_FORM_STATE
-	const activeBaseline = forms.get()[resolvedActiveKey]?.baseline
+	const activeBaseline = useSelector(forms, (registered) => registered[resolvedActiveKey]?.baseline)
 	const canRestoreInheritance = Boolean(
 		canWrite &&
 		activeSection &&
@@ -385,12 +385,7 @@ function ConfigFormInstance({
 	// Both native section submits and the save-all action enter the same transaction.
 	const save = useCallback(
 		async (key?: string, revision = editingRevision) => {
-			if (
-				!canWrite ||
-				savingRef.current ||
-				Object.values(forms.get()).some(({ form }) => hasInvalidSecretDraft(form.state.values))
-			)
-				return
+			if (!canWrite || savingRef.current) return
 			const submitted = sectionItems.flatMap((section) => {
 				const bridge = forms.get()[section.key]
 				return bridge
@@ -399,6 +394,7 @@ function ConfigFormInstance({
 			})
 			const targets =
 				key === undefined ? submitted : submitted.filter(({ section }) => section.key === key)
+			if (targets.some(({ state }) => hasInvalidSecretDraft(state.values))) return
 			const writes = targets.filter(({ patch }) => patch.set || patch.remove?.length)
 			if (
 				writes.length === 0 ||
@@ -528,12 +524,7 @@ function ConfigFormInstance({
 	const useRail = hasMultipleSections && shouldUseSectionRail(sectionNavItems)
 
 	return (
-		<Box
-			component="fieldset"
-			disabled={readOnly}
-			className="plx-pluginWorkbench__configForm"
-			style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
-		>
+		<Box className="plx-pluginWorkbench__configForm" style={{ minWidth: 0 }}>
 			{readOnly || !snapshot.ok || snapshot.shadowedPaths.length > 0 ? (
 				<div className="plx-pluginWorkbench__configNotices">
 					{readOnly ? (
@@ -666,6 +657,7 @@ function ConfigFormInstance({
 										effectiveInput: recordAtPath(snapshot.effectiveInput, section.path),
 									}}
 									saving={saving}
+									readOnly={readOnly}
 									tabKey={section.key}
 									showToc={active && isActive}
 									overridesOnly={overridesOnly}

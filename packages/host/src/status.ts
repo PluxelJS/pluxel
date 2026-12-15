@@ -16,6 +16,7 @@ import { requirePluginHostCoordinator } from './install'
 import { readHostPluginLifecycleIssues, type HostPluginLifecycleDiagnostic } from './diagnostics'
 import { indexHostGraphPolicy } from './state-helpers'
 import {
+	canonicalDefaultNode,
 	pluginReconciliationIssueKey,
 	type PluginActivationReason,
 	type PluginReconciliationIssue,
@@ -127,7 +128,7 @@ function createHostPluginStatusProjectionFromView(
 			Object.freeze({
 				id: issue.attachment
 					? JSON.stringify([key, issue.kind, issue.partPath ?? [], issue.attachment.site])
-					: `lifecycle:${key}:${issue.kind}`,
+					: JSON.stringify([key, issue.kind, issue.message]),
 				code: issue.kind,
 				message: issue.message,
 			}),
@@ -418,7 +419,7 @@ export function hostPluginCatalogEntriesFromView(
 	const definitions = definitionKey ? (selected ? [selected] : []) : view.catalog.entries
 	for (const entry of definitions) {
 		const declaration = entry.candidate.declaration
-		add({ definition: declaration.address, variant: 'default' }, declaration.displayName)
+		add(canonicalDefaultNode(declaration.address), declaration.displayName)
 	}
 	for (const address of state.forks) {
 		add(

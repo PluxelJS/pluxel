@@ -33,6 +33,7 @@ import {
 	catalogTransitionRejections,
 	emptyAppliedPluginGraphSnapshot,
 	reconcilePluginGraph,
+	selectPluginGraph,
 	type AppliedPluginGraphSnapshot,
 	type CorePluginOperation,
 	type PluginSessionIntent,
@@ -538,9 +539,15 @@ export class PluginHostCoordinator<TSummary = unknown> {
 			!update.sessionPatch &&
 			!update.lifecycleCommands &&
 			!update.retryStartNodes &&
+			!update.assertExternalDocumentCurrent &&
 			update.restartNodes !== undefined
 		) {
-			return this.applyRestartOnly(update.reason, update.restartNodes)
+			return this.applyRestartOnly(
+				update.reason,
+				update.restartNodes,
+				update.expectedManagedRevision,
+				update.onGraphCommitted,
+			)
 		}
 		for (;;) {
 			const committedCatalog = this.catalog
@@ -579,7 +586,7 @@ export class PluginHostCoordinator<TSummary = unknown> {
 						  )
 						? rebaseSessionForPolicyPatch(
 								baseSession,
-								this.desiredControl,
+								this.applied.nodes,
 								pinnedState.snapshot,
 								prospectiveState,
 							)
@@ -619,11 +626,7 @@ export class PluginHostCoordinator<TSummary = unknown> {
 				if (
 					!plan.applied.nodes.has(key) ||
 					this.core.isRunning(address) ||
-					operations.some(
-						(operation) =>
-							operation.type === 'materialize-node' &&
-							pluginNodeIndexKey(operation.address) === key,
-					)
+					!this.applied.nodes.has(key)
 				) {
 					continue
 				}
@@ -726,10 +729,13 @@ export class PluginHostCoordinator<TSummary = unknown> {
 	private async applyRestartOnly(
 		reason: string,
 		restartNodes: readonly PluginNodeAddress[],
+		expectedManagedRevision?: string,
+		onGraphCommitted?: () => void,
 	): Promise<PluginApplyReport<TSummary>> {
 		for (;;) {
 			const committedCatalog = this.catalog
 			const pinnedState = this.policyStore.versionedSnapshot()
+			this.policyStore.assertManagedRevision(expectedManagedRevision)
 			const operations: CorePluginOperation[] = []
 			const seen = new Set<string>()
 			for (const address of restartNodes) {
@@ -749,6 +755,7 @@ export class PluginHostCoordinator<TSummary = unknown> {
 			}
 
 			if (!prepared) {
+				onGraphCommitted?.()
 				return Object.freeze({
 					catalogRevision: committedCatalog.revision,
 					policyRevision: pinnedState.revision,
@@ -758,7 +765,9 @@ export class PluginHostCoordinator<TSummary = unknown> {
 					core: Object.freeze({ status: 'unchanged' as const }),
 				})
 			}
-			const summary = await prepared.commit({ onGraphCommitted: NOOP_GRAPH_COMMIT })
+			const summary = await prepared.commit({
+				onGraphCommitted: onGraphCommitted ?? NOOP_GRAPH_COMMIT,
+			})
 			return Object.freeze({
 				catalogRevision: committedCatalog.revision,
 				policyRevision: pinnedState.revision,
@@ -854,19 +863,30 @@ function applyCanonicalLifecycleCommands(
 ): ReadonlyMap<string, HostPluginSessionEntry> {
 	if (!commands || commands.length === 0) return current
 	const next = new Map(current)
+	const targets = new Map<
+		string,
+		Readonly<{ address: PluginNodeAddress; desiredState: 'running' | 'stopped' }>
+	>()
 	for (const command of commands) {
 		const key = pluginNodeIndexKey(command.address)
+		targets.set(key, command)
+		next.set(
+			key,
+			Object.freeze({
+				address: command.address,
+				intent: command.desiredState === 'running' ? ('run' as const) : ('stop' as const),
+			}),
+		)
+	}
+	for (const [key, command] of targets) {
 		next.delete(key)
-		const inherited = reconcilePluginGraph({
-			catalog,
+		const inherited = selectPluginGraph({
+			declarations: catalog.declarations,
 			graphPolicy: state,
-			policyRevision: 0,
 			sessionIntents: next,
 		})
 		const inheritedState = inherited.desiredControl.has(key) ? 'running' : 'stopped'
-		if (command.desiredState === inheritedState) {
-			continue
-		}
+		if (command.desiredState === inheritedState) continue
 		next.set(
 			key,
 			Object.freeze({
@@ -881,7 +901,7 @@ function applyCanonicalLifecycleCommands(
 /** Keeps the already-requested process state stable while durable cold-boot policy changes. */
 function rebaseSessionForPolicyPatch(
 	current: ReadonlyMap<string, HostPluginSessionEntry>,
-	desired: ReadonlyMap<string, HostPluginDesiredControl>,
+	appliedNodes: ReadonlyMap<string, unknown>,
 	before: HostGraphPolicySnapshot,
 	after: HostGraphPolicySnapshot,
 ): ReadonlyMap<string, HostPluginSessionEntry> {
@@ -899,7 +919,7 @@ function rebaseSessionForPolicyPatch(
 		const autoStart = afterByKey.has(key)
 		if (wasAutoStart === autoStart) continue
 		didChange = true
-		const keepRunning = desired.has(key)
+		const keepRunning = appliedNodes.has(key) || current.get(key)?.intent === 'run'
 		if (keepRunning === autoStart) {
 			next.delete(key)
 			continue

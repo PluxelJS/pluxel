@@ -1073,3 +1073,73 @@ it('uses each adoption receipt without replacing it with a stale or failed read'
 	expect(panel.textContent).not.toContain('Read unavailable')
 	expect(get).toHaveBeenCalledOnce()
 })
+
+it('closes a dirty YAML draft on Save and continue once the write succeeds', async () => {
+	const patch = vi
+		.fn<RuntimeManagementClient['config']['patch']>()
+		.mockResolvedValue(savedConfig({ ...initial, destination: 'yaml-closed' }))
+	const { session, id, view } = await workspaceEditor({ patch }, 'YAML')
+	await editYaml(view!, 'destination: yaml-closed\n')
+	await vi.waitFor(() => expect(session.documents.get(id)?.isDirty()).toBe(true))
+
+	let closing!: ReturnType<typeof session.workbench.close>
+	await act(async () => {
+		closing = session.workbench.close(id)
+	})
+	await confirmClose()
+	await act(async () => expect(await closing).toMatchObject({ status: 'applied' }))
+	expect(patch).toHaveBeenCalledOnce()
+	expect(session.workbench.getDocuments()).toEqual([])
+})
+
+it('keeps mode switching interactive on read-only plugin configs while disabling field inputs', async () => {
+	const get = vi
+		.fn<RuntimeManagementClient['config']['get']>()
+		.mockResolvedValue(configSnapshot(initial, { readonly: true }))
+	const { id, panel, control } = await workspaceEditor({ get })
+	expect(control(id).matches(':disabled')).toBe(true)
+	const yamlRadio = panel.querySelector<HTMLInputElement>('input[type="radio"][value="yaml"]')
+	expect(yamlRadio).not.toBeNull()
+	expect(yamlRadio!.matches(':disabled')).toBe(false)
+	await act(async () => {
+		yamlRadio!.click()
+	})
+	const view = await waitYamlEditor(panel)
+	await vi.waitFor(() => expect(view.state.doc.toString()).toContain('on-call'))
+})
+
+it('keeps YAML schema diagnostics after a failed replace submit without wiping them on settle', async () => {
+	const patch = vi.fn<RuntimeManagementClient['config']['patch']>().mockResolvedValue({
+		ok: false,
+		code: 'validation_failed',
+		message: 'Invalid destination',
+		errors: {
+			nested: {
+				destination: [
+					{
+						path: ['destination'],
+						message: 'Destination is reserved',
+					},
+				],
+			},
+		},
+	} as never)
+	const { container, render } = surface({ patch })
+	const editor = (state: PluginConfigSnapshot) => (
+		<MantineProvider env="test">
+			<ConfigYamlEditor owner={owner} snapshot={state} onDirtyChange={vi.fn()} />
+		</MantineProvider>
+	)
+	await render(editor(snapshot))
+	const view = await waitYamlEditor(container)
+	await vi.waitFor(() => expect(view.state.doc.toString()).toContain('on-call'))
+	await editYaml(view, 'destination: forbidden\n')
+	await render(
+		editor(configSnapshot({ destination: 'external' }, { managedRevision: 'config:external' })),
+	)
+	await click(container, '基于最新修订重新提交')
+	await vi.waitFor(() => expect(container.textContent).toContain('Destination is reserved'))
+	await new Promise((resolve) => setTimeout(resolve, 350))
+	expect(container.textContent).toContain('Destination is reserved')
+	expect(container.textContent).toContain('1 处错误')
+})

@@ -66,7 +66,7 @@ import { assertDataObject, changeConfigInput, snapshotConfigInput } from './conf
 import type { HostInputMode } from './input-mode'
 import type { HostPersistenceResult } from './persistence'
 import { assertConfigPaths, isConfigObject } from './config-paths'
-import { ConfigMutationRejectedError } from './mutation'
+import { ConfigMutationRejectedError, validateHostPolicyChange } from './mutation'
 import type { DeploymentObservation } from './deployment-document'
 
 type ReadonlyConfigValue<T> = T extends object
@@ -956,7 +956,20 @@ async function reloadSavedConfigExclusive(
 		options?.signal?.throwIfAborted()
 		let updates: ReturnType<HostConfigStore['acceptExternal']> = []
 		let report: PluginApplyReport
-		if (changedPolicy) {
+		if (changedPolicy && session.state().catalog.revision === 0) {
+			const currentPolicy = session.state().graphPolicy
+			validateHostPolicyChange(catalog, currentPolicy.snapshot, state)
+			if (!policy.stageExternalPolicy)
+				throw new Error('[host] Host policy store does not support external policy adoption')
+			const publishExternalPolicy = policy.stageExternalPolicy(
+				currentPolicy.revision,
+				document.policy,
+			)
+			if (mode !== 'initial') await store.assertExternalCurrent(document)
+			publishExternalPolicy()
+			updates = store.acceptExternal(document, validated)
+			report = session.report()
+		} else if (changedPolicy) {
 			report = await session.update({
 				policyInput: document.policy,
 				reason: 'deployment-file-adopt',

@@ -182,6 +182,18 @@ export type PolicyDeclaration = Pick<
 > &
 	Readonly<{ forkable?: boolean; attachments?: readonly PluginDefinitionAddress[] }>
 type Declarations = ReadonlyMap<string, PolicyDeclaration>
+const canonicalDefaultNodes = new WeakMap<PluginDefinitionAddress, PluginNodeAddress>()
+
+/** Return the canonical frozen default node address for a definition, preserving WeakMap key caching. */
+export function canonicalDefaultNode(definition: PluginDefinitionAddress): PluginNodeAddress {
+	let node = canonicalDefaultNodes.get(definition)
+	if (!node) {
+		node = parsePluginNodeAddress({ definition, variant: 'default' })
+		canonicalDefaultNodes.set(definition, node)
+	}
+	return node
+}
+
 /** Evaluate desired policy on declarations before attaching any executable implementation. */
 export function selectPluginGraph(input: {
 	declarations: Declarations
@@ -293,7 +305,8 @@ export function selectPluginGraph(input: {
 		validOverrides.set(nodePolicyKey(override), resolvedOverride)
 	}
 
-	expandRequiredProviders({
+	const rootDesiredKeys = new Set(desired.keys())
+	const resolvedProvidersByConsumer = expandRequiredProviders({
 		catalog: input.declarations,
 		candidates,
 		desired,
@@ -308,9 +321,28 @@ export function selectPluginGraph(input: {
 		issueKeys,
 	})
 
+	// Materialize only providers reachable from unblocked root-desired nodes so blocked
+	// consumers cannot leave orphaned dependency-only providers running.
+	const activeNodes = new Set<string>()
+	const activeQueue: string[] = []
+	for (const key of rootDesiredKeys) {
+		if (blocked.has(key) || !candidates.has(key)) continue
+		activeNodes.add(key)
+		activeQueue.push(key)
+	}
+	for (let cursor = 0; cursor < activeQueue.length; cursor++) {
+		const consumerKey = activeQueue[cursor]!
+		for (const providerKey of resolvedProvidersByConsumer.get(consumerKey) ?? []) {
+			if (activeNodes.has(providerKey) || blocked.has(providerKey) || !candidates.has(providerKey))
+				continue
+			activeNodes.add(providerKey)
+			activeQueue.push(providerKey)
+		}
+	}
+
 	const desiredNodes = new Map<string, CandidateNode>()
 	for (const [key, node] of candidates) {
-		if (!desired.has(key) || blocked.has(key)) continue
+		if (!activeNodes.has(key)) continue
 		desiredNodes.set(key, node)
 	}
 
@@ -334,6 +366,14 @@ export function selectPluginGraph(input: {
 	for (const [key, address] of desired) {
 		const activationReason = activationReasons.get(key)
 		if (!activationReason) continue
+		if (
+			!rootDesiredKeys.has(key) &&
+			!activeNodes.has(key) &&
+			!blocked.has(key) &&
+			candidates.has(key)
+		) {
+			continue
+		}
 		desiredControl.set(key, Object.freeze({ address, activationReason }))
 	}
 	return Object.freeze({
@@ -356,25 +396,41 @@ export function catalogTransitionRejections(input: {
 	plan: ReconciliationPlan
 }): readonly PluginReconciliationIssue[] {
 	const changed = new Set<string>()
+	const removedProvides = new Set<string>()
 	for (const entry of input.next.entries) {
 		const previous = input.previous.byDefinition.get(entry.indexKey)
-		if (!previous || previous.candidate !== entry.candidate) changed.add(entry.indexKey)
+		if (!previous || previous.candidate !== entry.candidate) {
+			changed.add(entry.indexKey)
+			const previousProvides = previous?.candidate.declaration.provides
+			const nextProvides = entry.candidate.declaration.provides
+			if (
+				previousProvides &&
+				(!nextProvides || !pluginDefinitionAddressEqual(previousProvides, nextProvides))
+			) {
+				removedProvides.add(pluginDefinitionIndexKey(previousProvides))
+			}
+		}
 	}
-	return livePolicyRejections(changed, input.plan.blocked)
+	return livePolicyRejections(changed, input.plan.blocked, removedProvides)
 }
 
 /** Policy failures that retain the committed catalog when the given definitions change live. */
 export function livePolicyRejections(
 	changed: ReadonlySet<string>,
 	issues: readonly PluginReconciliationIssue[],
+	removedProvides?: ReadonlySet<string>,
 ): readonly PluginReconciliationIssue[] {
 	return Object.freeze(
 		issues.filter((issue) => {
 			switch (issue.kind) {
 				case 'consumer_unavailable':
-				case 'missing_required_provider':
 				case 'requirement_removed':
 					return changed.has(pluginDefinitionIndexKey(issue.consumer.definition))
+				case 'missing_required_provider':
+					return (
+						changed.has(pluginDefinitionIndexKey(issue.consumer.definition)) ||
+						Boolean(removedProvides?.has(pluginDefinitionIndexKey(issue.requirement)))
+					)
 				case 'fork_not_allowed':
 					return changed.has(pluginDefinitionIndexKey(issue.node.definition))
 				default:
@@ -415,8 +471,9 @@ function expandRequiredProviders(input: {
 	unavailableOverrides: ReadonlyMap<string, readonly PluginNodeAddress[]>
 	issues: PluginReconciliationIssue[]
 	issueKeys: Set<string>
-}): void {
+}): Map<string, string[]> {
 	const dependentsByProvider = new Map<string, RequiredProviderEdge[]>()
+	const resolvedProvidersByConsumer = new Map<string, string[]>()
 	const desiredQueue = [...input.desired.keys()]
 
 	for (let cursor = 0; cursor < desiredQueue.length; cursor++) {
@@ -441,7 +498,7 @@ function expandRequiredProviders(input: {
 						addDependencyDesired(input, desiredQueue, invalidDefault.provider)
 					}
 					blockMissingProvider(input, consumerKey, node.address, requirement)
-					break
+					continue
 				}
 			}
 			const selected =
@@ -449,13 +506,16 @@ function expandRequiredProviders(input: {
 			const providerKey = selected ? pluginNodeIndexKey(selected) : undefined
 			if (!selected || !providerKey || input.explicitStops.has(providerKey)) {
 				blockMissingProvider(input, consumerKey, node.address, requirement)
-				break
+				continue
 			}
 			addDependencyDesired(input, desiredQueue, selected)
 			if (!input.candidates.has(providerKey)) {
 				blockMissingProvider(input, consumerKey, node.address, requirement)
-				break
+				continue
 			}
+			const providers = resolvedProvidersByConsumer.get(consumerKey)
+			if (providers) providers.push(providerKey)
+			else resolvedProvidersByConsumer.set(consumerKey, [providerKey])
 			const dependents = dependentsByProvider.get(providerKey) ?? []
 			dependents.push({ consumerKey, consumer: node.address, requirement })
 			dependentsByProvider.set(providerKey, dependents)
@@ -471,6 +531,7 @@ function expandRequiredProviders(input: {
 			blockedQueue.push(edge.consumerKey)
 		}
 	}
+	return resolvedProvidersByConsumer
 }
 
 function addDependencyDesired(
@@ -516,7 +577,7 @@ function candidateNodes(
 ): Map<string, CandidateNode> {
 	const nodes = new Map<string, CandidateNode>()
 	for (const declaration of catalog.values()) {
-		const address: PluginNodeAddress = { definition: declaration.address, variant: 'default' }
+		const address = canonicalDefaultNode(declaration.address)
 		nodes.set(pluginNodeIndexKey(address), Object.freeze({ address, declaration }))
 	}
 	for (const address of state.forks) {
@@ -571,7 +632,7 @@ function resolveProviderDefaults(input: {
 		if (!token) continue
 		const key = pluginDefinitionIndexKey(token)
 		if (explicit.has(key)) continue
-		const provider = parsePluginNodeAddress({ definition: declaration.address, variant: 'default' })
+		const provider = canonicalDefaultNode(declaration.address)
 		const previous = effective.get(key)
 		if (!previous || pluginNodeIndexKey(provider) < pluginNodeIndexKey(previous.provider)) {
 			effective.set(key, { token, provider })
@@ -676,7 +737,7 @@ function resolveImplicitProvider(
 	providerDefaults: ReadonlyMap<string, Readonly<HostProviderDefault>>,
 ): PluginNodeAddress | undefined {
 	const concrete = catalog.get(pluginDefinitionIndexKey(requirement))
-	if (concrete) return { definition: concrete.address, variant: 'default' }
+	if (concrete) return canonicalDefaultNode(concrete.address)
 	return providerDefaults.get(pluginDefinitionIndexKey(requirement))?.provider
 }
 

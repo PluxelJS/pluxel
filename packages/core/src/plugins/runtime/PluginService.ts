@@ -152,7 +152,6 @@ export class PluginService {
 	>()
 	private _commitLock: Promise<unknown> = Promise.resolve()
 	private _lastCommit?: CommitSummary
-	private _activeRuntime?: PluginRuntime
 	private readonly commitListeners = new Set<(summary: CommitSummary) => void>()
 	private readonly _pendingStart = new Set<PluginNodeSlot>()
 	private readonly _pendingRestart = new Set<PluginNodeSlot>()
@@ -414,6 +413,63 @@ export class PluginService {
 		else this.definitions.resetDraft()
 	}
 
+	/**
+	 * Drain every committed generation during Host shutdown.
+	 * Uses a normal Core update when healthy so Host services receive `host-close`, and falls back
+	 * to direct teardown if the Host invariant already failed so running generations never leak.
+	 */
+	async shutdown(reason = 'host-close'): Promise<readonly unknown[]> {
+		const failures: unknown[] = []
+		await this._commitLock
+		if (!this.hostInvariantFailed) {
+			if (this.activeRuntimeUpdate || this.definitions.hasPendingChanges()) this.resetDraft()
+			const nodes = this.definitions.committedNodeAddresses()
+			const providerDefaults = this.definitions.committedProviderDefaultAddresses()
+			if (nodes.length > 0 || providerDefaults.length > 0) {
+				try {
+					const update = this.beginUpdate({ reason })
+					for (const token of providerDefaults) update.setProviderDefault(token, null)
+					for (const node of nodes) update.dematerializeNode(node, { cascadeDependents: false })
+					const result = await update.commit()
+					if (result.ok === false) failures.push(result.err)
+					else {
+						for (const issue of result.val.lifecycleReport.issues) {
+							failures.push(issue.error ?? new Error(issue.message))
+						}
+					}
+				} catch (error) {
+					failures.push(error)
+				}
+			}
+		}
+
+		// Ensure no running generation leaks even when host publication failed earlier or during close.
+		const drainRemaining = this._commitLock.then(async (): Promise<undefined> => {
+			const graph = this.graph
+			const runtime = this.definitions.runtime
+			const runningSlots = new Set<number>()
+			for (let slot = 0; slot < graph.slotCount(); slot++) {
+				const node = graph.keyOf(slot)
+				if (isPluginNodeSlot(node) && this.getRunningRuntimeInstance(node)) runningSlots.add(slot)
+			}
+			if (runningSlots.size === 0) return undefined
+			const report = createLifecycleReport()
+			await this.applyTeardown(graph, runningSlots, report)
+			for (const slot of runningSlots) {
+				const node = graph.keyOf(slot)
+				if (node !== undefined) runtime.delete(node)
+			}
+			this.watcherRegistry.publish(graph)
+			for (const issue of finalizeLifecycleReport(report).issues) {
+				failures.push(issue.error ?? new Error(issue.message))
+			}
+			return undefined
+		})
+		this._commitLock = drainRemaining.catch((): undefined => undefined)
+		await drainRemaining
+		return failures
+	}
+
 	private dematerializeNode(address: PluginNodeAddress, options?: CascadeOptions): void {
 		const node = this.definitions.resolvePlanningNode(address)
 		if (!node) return
@@ -448,12 +504,17 @@ export class PluginService {
 			}
 			let pointOfNoReturn = false
 			let graphCommitted = false
-			const confirmGraph = () => {
-				if (graphCommitted) return
+			const confirmGraph = (): unknown => {
+				if (graphCommitted) return undefined
 				action.confirm()
 				this.commitRevision += 1
 				graphCommitted = true
-				options?.onGraphCommitted?.()
+				try {
+					options?.onGraphCommitted?.()
+					return undefined
+				} catch (error) {
+					return error
+				}
 			}
 			try {
 				const result = await this.executePreparedCommit(
@@ -474,9 +535,8 @@ export class PluginService {
 					// Teardown has begun, so structural rollback is no longer valid. Force the
 					// already-prepared graph to become fact, then leave every non-running node
 					// eligible for a later reconciliation retry.
-					try {
-						confirmGraph()
-					} catch (confirmError) {
+					const confirmError = confirmGraph()
+					if (confirmError !== undefined) {
 						resultError = new AggregateError(
 							[caughtError, confirmError],
 							'Core Plugin update failed after teardown and graph confirmation also failed',
@@ -596,16 +656,17 @@ export class PluginService {
 		failed: Set<PluginNodeSlot>
 		report: MutableLifecycleReport
 		stopped: Set<PluginContext>
-	}): Promise<void> {
+	}): Promise<readonly PluginNodeSlot[] | undefined> {
 		const settle = this.lifecycleHooks.settleGenerations
-		if (!settle) return
+		if (!settle) return undefined
 		const { operation, graph, runtime, plan, failed, report, stopped } = args
 		const settled = new Set<PluginContext>()
 
 		while (true) {
+			const ordered = this.stableStartOrder(graph, plan.toStart)
 			const candidates: PluginContext[] = []
 			const nodeByContext = new Map<PluginContext, PluginNodeSlot>()
-			for (const node of this.stableStartOrder(graph, plan.toStart)) {
+			for (const node of ordered) {
 				if (failed.has(node)) continue
 				const instance = runtime.peekByKey<BasePlugin>(node)
 				if (!instance || !this.lifecycleManager.isRunning(instance)) continue
@@ -615,7 +676,7 @@ export class PluginService {
 				candidates.push(ctx)
 				nodeByContext.set(ctx, node)
 			}
-			if (candidates.length === 0) return
+			if (candidates.length === 0) return ordered
 
 			let returned: unknown
 			try {
@@ -629,13 +690,13 @@ export class PluginService {
 			} catch (error) {
 				this.poisonHost(error)
 			}
-			if (returned === undefined) continue
+			if (returned === undefined) return ordered
 			if (!Array.isArray(returned)) {
 				this.poisonHost(
 					new TypeError('[pluxel/core] settleGenerations must return an array of rejections'),
 				)
 			}
-			if (returned.length === 0) continue
+			if (returned.length === 0) return ordered
 
 			const rejectionByNode = new Map<PluginNodeSlot, unknown>()
 			for (const rejection of returned) {
@@ -742,7 +803,7 @@ export class PluginService {
 	}
 
 	private activeRuntime(): PluginRuntime {
-		return this._activeRuntime ?? this.definitions.runtime
+		return this.definitions.runtime
 	}
 
 	private getRuntimeInstance(node: PluginNodeSlot | undefined): BasePlugin | undefined {
@@ -1120,7 +1181,7 @@ export class PluginService {
 		action: PreparedDefinitionBuild,
 		reason: string,
 		onPointOfNoReturn: () => void,
-		confirmGraph: () => void,
+		confirmGraph: () => unknown,
 	): Promise<RuntimeUpdateCommitResult> {
 		const oldRuntime = this.definitions.runtime
 		const oldGraph = oldRuntime.graph
@@ -1128,7 +1189,6 @@ export class PluginService {
 		const { graph } = runtime
 		const operation = Object.freeze({ revision: this.commitRevision + 1, reason })
 		const runtimeUpdate = Object.freeze({ reason })
-		this._activeRuntime = runtime
 		try {
 			const plan = createCommitExecutionPlan({
 				oldGraph,
@@ -1148,7 +1208,11 @@ export class PluginService {
 			}
 			if (plan.toStop.size === 0 && plan.toStart.size === 0) {
 				onPointOfNoReturn()
-				confirmGraph()
+				const commitError = confirmGraph()
+				if (commitError !== undefined) {
+					this.watcherRegistry.publish(this.graph)
+					throw commitError
+				}
 				this.replacePendingStarts([])
 				if (this.lifecycleHooks.prepareCommit || this.lifecycleHooks.publishCommit) {
 					const publication: CoreCommitPublication = Object.freeze({
@@ -1174,10 +1238,27 @@ export class PluginService {
 			this.captureRunningGenerationContexts(oldRuntime, plan.toStop, stopped)
 			onPointOfNoReturn()
 			await this.applyTeardown(oldGraph, stopSlots, report)
-			// Point of no return: every structural check completed in prepare().
-			confirmGraph()
 			runtime.deleteMany(plan.toStop)
 			runtime.deleteMany(plan.toStart)
+			// Point of no return: every structural check completed in prepare().
+			const commitError = confirmGraph()
+			if (commitError !== undefined) {
+				if (
+					stopped.size > 0 &&
+					(this.lifecycleHooks.prepareCommit || this.lifecycleHooks.publishCommit)
+				) {
+					const publication: CoreCommitPublication = Object.freeze({
+						operation,
+						started: Object.freeze([]),
+						stopped: this.stableContextOrder(stopped),
+						failed: Object.freeze([]),
+					})
+					await this.prepareHostCommit(publication)
+					this.publishHostCommit(publication)
+				}
+				this.watcherRegistry.publish(this.graph)
+				throw commitError
+			}
 			const failed = await this.startPlannedGenerations(
 				plan,
 				graph,
@@ -1186,7 +1267,7 @@ export class PluginService {
 				operation,
 				stopped,
 			)
-			await this.settleHostGenerations({
+			const settledOrder = await this.settleHostGenerations({
 				operation,
 				graph,
 				runtime,
@@ -1200,7 +1281,7 @@ export class PluginService {
 			this.replacePendingStarts(failed)
 			let publication: CoreCommitPublication | undefined
 			if (this.lifecycleHooks.prepareCommit || this.lifecycleHooks.publishCommit) {
-				const ordered = this.stableStartOrder(graph, plan.toStart)
+				const ordered = settledOrder ?? this.stableStartOrder(graph, plan.toStart)
 				publication = Object.freeze({
 					operation,
 					started: this.collectStartedGenerationContexts(runtime, ordered, failed),
@@ -1230,7 +1311,6 @@ export class PluginService {
 			return createOk(summary)
 		} finally {
 			this.attachmentReport = undefined
-			this._activeRuntime = undefined
 		}
 	}
 

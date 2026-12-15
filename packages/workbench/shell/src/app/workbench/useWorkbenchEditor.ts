@@ -5,8 +5,9 @@ import { useOptionalWorkspaceSession } from './workspaceContext'
 export interface UseWorkbenchEditorOptions {
 	dirty: boolean
 	pending: boolean
-	/** Change token that increments whenever dirty/pending facts change. */
-	token: string | number
+	/** Synchronous state readers evaluated right after `save()` settles, before React re-renders. */
+	getState: () => { hasUnsavedChanges: boolean; token: string | number }
+	isWritePending: () => boolean
 	/** Optional save handler invoked when the user confirms "Save and continue" on leave. */
 	save?: () => void | Promise<void>
 	/** Disable registration (e.g. while data is not loaded yet). */
@@ -15,29 +16,29 @@ export interface UseWorkbenchEditorOptions {
 
 /**
  * Shared bridge between an editable view and Worksplit's document leave/save controller.
- * Replaces divergent ref/token/revision plumbing across ConfigForm, ConfigYamlEditor, and OutboundHttpEditor.
+ * Reads synchronous refs during leave/save handoff so React 19 state batching cannot block close.
  */
 export function useWorkbenchEditor({
 	dirty,
 	pending,
-	token,
+	getState,
+	isWritePending,
 	save,
 	enabled = true,
 }: UseWorkbenchEditorOptions): void {
 	const document = useOptionalWorkbenchDocument()
 	const session = useOptionalWorkspaceSession()
-	const stateRef = useRef({ dirty, pending, token, save })
-	stateRef.current = { dirty, pending, token, save }
+	const callbacksRef = useRef({ getState, isWritePending, save })
+	useLayoutEffect(() => {
+		callbacksRef.current = { getState, isWritePending, save }
+	})
 
 	useLayoutEffect(() => {
 		if (!enabled || !document || !session) return
 		const editor: DocumentEditor = {
-			getState: () => ({
-				hasUnsavedChanges: stateRef.current.dirty,
-				token: stateRef.current.token,
-			}),
-			isWritePending: () => stateRef.current.pending,
-			save: () => stateRef.current.save?.(),
+			getState: () => callbacksRef.current.getState(),
+			isWritePending: () => callbacksRef.current.isWritePending(),
+			save: () => callbacksRef.current.save?.(),
 		}
 		document.state.editor = editor
 		session.notifyContentState()
@@ -52,5 +53,5 @@ export function useWorkbenchEditor({
 	useEffect(() => {
 		if (!enabled || !document || !session) return
 		session.notifyContentState()
-	}, [dirty, pending, token, enabled, document, session])
+	}, [dirty, pending, enabled, document, session])
 }

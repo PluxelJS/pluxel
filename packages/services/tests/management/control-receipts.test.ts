@@ -150,7 +150,13 @@ it('rejects an invalid item before applying the valid prefix of the batch', asyn
 		results: [] as const,
 	}
 	expect(await client.plugins.applyLifecycleCommands([start, malformed])).toMatchObject(rejected)
+	expect(await client.plugins.applyLifecycleCommands([])).toMatchObject(rejected)
 	const policy = await client.policy.get()
+	expect(
+		await client.plugins.setAutoStart([], {
+			expectedManagedRevision: 'stale-revision',
+		}),
+	).toMatchObject(rejected)
 	expect(
 		await client.plugins.setAutoStart([{ address, autoStart: true }], {
 			expectedManagedRevision: 42 as never,

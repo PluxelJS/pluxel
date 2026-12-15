@@ -167,3 +167,31 @@ it('does not attribute an earlier lifecycle failure to a rejected shutdown', asy
 		await expect(host.close()).rejects.toMatchObject({ errors: [shutdown] })
 	}
 })
+
+it('still drains running generations on close after an earlier host publication failure', async () => {
+	retired.length = 0
+	let failNextPublish = false
+	const publicationError = new Error('directory commit failed')
+
+	const host = await createHost({
+		document: false,
+		plugins: [plugin(Store, { autoStart: true }), plugin(Publisher, { autoStart: true })],
+		services: [
+			defineHostService({
+				name: 'poison-on-second-commit',
+				provides: [],
+				lifecycle: () => ({
+					publishCommit() {
+						if (failNextPublish) throw publicationError
+						return undefined
+					},
+				}),
+			}),
+		],
+	})
+	await host.start()
+	failNextPublish = true
+	await expect(host.restartNode(Publisher.nodeAddress())).rejects.toBe(publicationError)
+	await host.close()
+	expect(retired).toEqual(['publisher', 'publisher', 'default'])
+})
