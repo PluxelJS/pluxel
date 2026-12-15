@@ -235,7 +235,7 @@ export default (async (sdk, { signal }) => {
 }) satisfies Script
 ```
 
-`selector` 接受 由静态 `Perm.Scope` 构造的选择器，例如 `allOfScopes(discordChannel.eq(7n), Reports.perms.scopes.project.eq('A'))`。跨进程使用 `{ definition?, key, values }[]`。省略或 `[]` 表示全局，每维最多 128 个值，保存时按规范文本去重排序。
+`selector` 接受由静态 `Perm.Scope` 构造的选择器，例如 `allOfScopes(discordChannel.eq(7n), Reports.perms.scopes.project.eq('A'))`。跨进程使用 `{ definition?, key, values }[]`。省略或 `[]` 表示全局，每维最多 128 个值，保存时按规范文本去重排序。
 
 用 `target` 指定授权对象。本地可传单个动作 `Reports.perms.actions.export`、前缀模式 `Reports.perms.pattern('report.*')` 或插件下所有动作 `Reports.perms.all`；Workbench RPC 使用 `target: { definition, pattern }`。按资源查看或清理策略时，本地可传 `{ scope: scopeDef.of(value) }`、直接传 `context.toScopes()` 返回的 `{ definition?, key, value }`，或跨进程传 `{ scopeId, value }`（`value` 使用该维度的规范文本）。
 
@@ -247,7 +247,12 @@ export default (async (sdk, { signal }) => {
 
 `applyChanges` 返回 `policyRevision` 以及新建角色的 `createdRoles`（`ref -> roleId` 映射）。`revision_conflict` 带当前版本，`invalid_policy` 提供字段位置。`commit_unknown` 后先等恢复再读取事实。`setGrant` 默认要求 pattern 匹配当前动作，`allowInactive: true` 可显式预置离线动作。`pruneExpired()` 省略版本时在串行写入内取当前版本。
 
-聚合读取与查询接口适合管理台和巡检脚本，并均支持可选 `signal` 取消排队或读取。`getWorkspaceOverview({ locale?, signal? })` 一次返回状态、角色概览（含 `grantCount / memberCount / parentIds`）和已注册维度。`listActions({ plugin?, query?, locale?, cursor?, limit? })` 支持 1–500 条分页（默认 50），`plugin` 与 `listGrants`、`getEffectivePermissions` 一样本地可直接传插件类、静态声明 `Reports.perms` 或 `PluginDefinitionAddress`。`getOwnerPolicy({ owner, signal? })` 返回指定角色或主体的直接规则、展开后的继承规则（含来源角色 `fromRoleId`）和成员绑定。`listPolicySubjects({ query?, roleId?, cursor?, signal? })` 按索引分页列出已有策略的主体。`listGrants` 和 `listSubjectRoles` 返回规范 selector。当前可解析的 selector 可传回编辑接口，含离线维度的规则仍可按 `grantId` 或 `membershipId` 撤销。`getSubjectRoleSummary(context, { outranks? })` 返回该情境的有效角色（继承激活的角色带 `inheritedFromRoleId`）和最高等级，传入 `outranks` 还可比较另一主体上下文或 `{ rank }`。分页修订变化后从首页重新读取。
+管理台和巡检脚本按任务选择读取入口。分页修订变化后从首页重新读取。
+
+- `getWorkspaceOverview({ locale?, signal? })` 返回状态、角色概览（含 `grantCount / memberCount / parentIds`）和已注册维度。`getOwnerPolicy({ owner, signal? })` 返回指定角色或主体的直接规则、展开后的继承规则（含来源角色 `fromRoleId`）和成员绑定。
+- `listPolicySubjects({ query?, roleId?, cursor?, signal? })` 按索引分页列出已有策略的主体。`listGrants` 和 `listSubjectRoles` 返回规范 selector。当前可解析的 selector 可传回编辑接口，含离线维度的规则仍可按 `grantId` 或 `membershipId` 撤销。这些策略查询可传 `signal` 取消等待。
+- `listActions({ plugin?, query?, locale?, cursor?, limit? })` 支持每页 1–500 条（默认 50）。它和 `listScopes` 直接读取内存目录，均不接收 `signal`。`listActions`、`listGrants`、`getEffectivePermissions` 的 `plugin` 筛选条件可传插件类、静态声明 `Reports.perms` 或 `PluginDefinitionAddress`。
+- `getSubjectRoleSummary(context, { outranks? })` 返回该情境的有效角色（继承激活的角色带 `inheritedFromRoleId`）和最高等级，传入 `outranks` 还可比较另一主体上下文或 `{ rank }`。
 
 `explain` 返回的 `allowed` 是实际结果，`decision` 给出真实策略的裁决和原因。`decision.until` 是胜出拒绝的期限，`expiresAt` 是本次动作解释下次可能变化的时间。`getEffectivePermissions` 在动作说明生成后复核事件与快照，期间取消会传播原始原因，目录、策略或期限失效会抛 `stale_view`。
 

@@ -2569,6 +2569,9 @@ importers:
 
   plugins/permissions:
     dependencies:
+      '@pluxel/kit':
+        specifier: workspace:^
+        version: link:../../packages/kit
       mutative:
         specifier: catalog:frontend
         version: 2.0.2
@@ -2639,6 +2642,9 @@ importers:
       react-dom:
         specifier: catalog:frontend
         version: 19.3.1(react@19.3.1)
+      tsx:
+        specifier: catalog:dev
+        version: 4.23.15
       typescript:
         specifier: catalog:dev
         version: 7.0.2
@@ -2740,6 +2746,9 @@ importers:
       '@napi-rs/canvas':
         specifier: catalog:prod
         version: 1.1.0
+      '@pluxel/kit':
+        specifier: workspace:^
+        version: link:../../../packages/kit
       valibot:
         specifier: catalog:validation
         version: 1.5.0(typescript@7.0.2)
