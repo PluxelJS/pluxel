@@ -129,8 +129,10 @@ it('withdraws cached reads, writes, and methods after replacing the provider', a
 	const { provider: previous } = await host.start(Consumer)
 	const cached = previous.increment
 
+	const slot = host.require(Provider).ctx.pluginInfo.nodeSlot
 	host.replace(Provider, Replacement)
-	await host.commit()
+	const { pluginChanges } = await host.commit()
+	expect(pluginChanges.replaced).toEqual([{ from: slot, to: slot }])
 	const replacement = host.require(Provider)
 	expect(replacement).toBeInstanceOf(Replacement)
 	expect(host.require(Consumer).provider.increment()).toBe(1)

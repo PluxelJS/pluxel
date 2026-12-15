@@ -257,7 +257,3 @@ export function createPluginConfigs(owner: Context): PluginConfigs {
 	ownerByFacade.set(facade, owner)
 	return facade
 }
-
-export function isConfigSentinel(value: unknown): boolean {
-	return value === SENTINEL
-}

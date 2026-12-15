@@ -33,16 +33,15 @@ import {
 	PluginGenerationConstructionError,
 	requirePluginGenerationInfo,
 	type PluginGraph,
+	type PluginGraphDelta,
 	type PluginRuntime,
+	type PreparedDefinitionBuild,
 } from './PluginDefinitions'
 import {
-	collectRuntimeEvictions,
 	createCommitExecutionPlan,
 	createPluginCommitChanges,
 	createRuntimeUpdateSummary,
 	EMPTY_PLUGIN_COMMIT_CHANGES,
-	isCommitExecutionPlanEmpty,
-	type CommitExecutionDelta,
 	type CommitExecutionPlan,
 	type CommitSummary,
 } from './plugin-service/CommitPlan'
@@ -88,15 +87,13 @@ export type {
 } from './plugin-service/CommitPlan'
 
 type RuntimeUpdateCommitResult =
-	| { ok: true; val: { graph: PluginGraph; delta: CommitExecutionDelta } }
+	| { ok: true; val: { graph: PluginGraph; delta: PluginGraphDelta } }
 	| { ok: false; err: unknown }
 
 type RuntimeUpdateCheckpoint = {
 	pendingStart: Set<PluginNodeSlot>
 	pendingRestart: Set<PluginNodeSlot>
 }
-
-type PreparedDefinitionBuild = Extract<ReturnType<PluginDefinitions['build']>, { ok: true }>['val']
 
 export type CommittedPluginDependencyEdge = Readonly<{
 	consumer: PluginNodeAddress
@@ -443,7 +440,7 @@ export class PluginService {
 		const targets =
 			options?.cascadeDependents === false
 				? new Set([node])
-				: this.definitions.collectPlanningCascadeTargets([node])
+				: this.definitions.collectPlanningCascadeTargets(node)
 		for (const target of targets) this.definitions.dematerializeNode(target)
 		this.clearPendingOperations(targets)
 	}
@@ -455,7 +452,7 @@ export class PluginService {
 		if (this.activeRuntimeUpdate !== tx) throw new Error(STALE_PREPARED_UPDATE_MESSAGE)
 		const action = this.definitions.build()
 		if (!action.ok) {
-			throw new CorePluginGraphVerificationError(action.err.err)
+			throw new CorePluginGraphVerificationError(action.err)
 		}
 		const expectedRevision = this.commitRevision
 		let state: 'prepared' | 'committing' | 'closed' = 'prepared'
@@ -1273,7 +1270,7 @@ export class PluginService {
 					plan.toStartSlots.add(nextSlot)
 				}
 			}
-			if (isCommitExecutionPlanEmpty(delta, plan)) {
+			if (plan.toStop.size === 0 && plan.toStart.size === 0) {
 				onPointOfNoReturn()
 				confirmGraph()
 				this.replacePendingStarts([])
@@ -1303,7 +1300,8 @@ export class PluginService {
 			await this.applyTeardown(oldGraph, plan.toStopSlots, report)
 			// Point of no return: every structural check completed in prepare().
 			confirmGraph()
-			runtime.deleteMany(collectRuntimeEvictions(plan))
+			runtime.deleteMany(plan.toStop)
+			runtime.deleteMany(plan.toStart)
 			const failed = await this.startPlannedGenerations(
 				plan,
 				graph,
@@ -1364,7 +1362,7 @@ export class PluginService {
 	private buildCommitPlan(
 		oldGraph: PluginGraph,
 		graph: PluginGraph,
-		delta: CommitExecutionDelta,
+		delta: PluginGraphDelta,
 	): CommitExecutionPlan {
 		const restartRequested = new Set(this._pendingRestart)
 		this._pendingRestart.clear()
@@ -1374,7 +1372,6 @@ export class PluginService {
 			delta,
 			restartRequested,
 			pendingStart: this._pendingStart,
-			resolveGraphKey: (current, node) => this.resolveGraphKey(current, node),
 		})
 	}
 

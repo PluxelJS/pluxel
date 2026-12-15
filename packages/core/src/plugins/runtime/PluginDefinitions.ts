@@ -2,7 +2,7 @@ import type { Context, PluginContext } from '../../context/Context'
 import { createErr, createOk, type Result } from 'option-t/plain_result'
 import {
 	DraftGraph,
-	factoryProvider,
+	type ProviderDecl,
 	GraphBuildError,
 	type GraphDelta,
 	type GraphSnapshot,
@@ -104,14 +104,9 @@ type DefinitionFamilyDelta = {
 	readonly removed: Set<PluginNodeSlot>
 }
 
-type PluginGraphDelta = Omit<GraphDelta, 'added' | 'removed' | 'replaced' | 'affected'> & {
-	readonly added: readonly PluginNodeSlot[]
-	readonly removed: readonly PluginNodeSlot[]
-	readonly replaced: readonly { from: PluginNodeSlot; to: PluginNodeSlot }[]
-	readonly affected: readonly PluginNodeSlot[]
-}
+export type PluginGraphDelta = GraphDelta<PluginNodeSlot>
 
-type BuildRet = {
+export type PreparedDefinitionBuild = {
 	graph: PluginGraph
 	runtime: PluginRuntime
 	delta: PluginGraphDelta
@@ -218,25 +213,13 @@ export class PluginDefinitions {
 		return this.nodes.has(slot) ? slot : undefined
 	}
 
-	planningNodeRecord(slot: PluginNodeSlot): PluginNodeRecord | undefined {
-		this.slots.nodeAddress(slot)
-		return this.nodeRecord(slot)
-	}
-
 	committedNodeRecord(slot: PluginNodeSlot): PluginNodeRecord | undefined {
 		this.slots.nodeAddress(slot)
 		return this.nodes.get(slot)
 	}
 
-	planningDefinitionRecord(
-		address: PluginDefinitionAddress,
-	): ConcretePluginDefinitionRecord | undefined {
-		const definition = this.slots.lookupDefinition(address)
-		return definition ? this.definitionRecord(definition) : undefined
-	}
-
-	collectPlanningCascadeTargets(nodes: Iterable<PluginNodeSlot>): Set<PluginNodeSlot> {
-		return this.draft.collectCascadeTargetsFrom(nodes) as Set<PluginNodeSlot>
+	collectPlanningCascadeTargets(node: PluginNodeSlot): Set<PluginNodeSlot> {
+		return this.draft.collectCascadeTargets(node) as Set<PluginNodeSlot>
 	}
 
 	materializeNode(
@@ -320,7 +303,7 @@ export class PluginDefinitions {
 			})
 			this.setNodeRecord(node, nodeRecord)
 			this.dirtyConsumers.add(node)
-			this.draft.replace(node, this.createProviderDeclaration(nodeRecord))
+			this.draft.put(this.createProviderDeclaration(nodeRecord))
 		}
 		this.dirtyDefinitions.add(definition)
 	}
@@ -352,7 +335,7 @@ export class PluginDefinitions {
 		for (const node of [previous, provider]) {
 			if (!node) continue
 			const record = this.nodeRecord(node)
-			if (record) this.draft.replace(node, this.createProviderDeclaration(record))
+			if (record) this.draft.put(this.createProviderDeclaration(record))
 		}
 	}
 
@@ -389,7 +372,7 @@ export class PluginDefinitions {
 		this.pendingBindingsByConsumer.set(consumer, current.size === 0 ? null : current)
 		this.dirtyConsumers.add(consumer)
 		const node = this.nodeRecord(consumer)
-		if (node) this.draft.replace(consumer, this.createProviderDeclaration(node))
+		if (node) this.draft.put(this.createProviderDeclaration(node))
 	}
 
 	resetDraft(): void {
@@ -397,29 +380,22 @@ export class PluginDefinitions {
 		this.clearPendingState()
 	}
 
-	build(): Result<BuildRet, { err: GraphBuildError; reset: () => void }> {
+	build(): Result<PreparedDefinitionBuild, GraphBuildError> {
 		const structural = this.validateStructuralState()
-		if (structural) {
-			return createErr({ err: structural, reset: () => this.resetDraft() })
-		}
+		if (structural) return createErr(structural)
 		const built = this.draft.build()
-		if (built.ok === false) {
-			return createErr({
-				err: this.enrichGraphBuildError(built.err),
-				reset: () => this.resetDraft(),
-			})
-		}
+		if (built.ok === false) return createErr(this.enrichGraphBuildError(built.err))
 		assertPluginGraphDelta(built.val.delta)
 		const graph = built.val.graph
 		// Editing a default or an override rewrites DI declarations without replacing the
 		// underlying node record. Only changed implementations invalidate their own instance.
 		const replaced = built.val.delta.replaced.filter(
-			({ from, to }) => this.lastGraph.declaration(from)?.meta !== graph.declaration(to)?.meta,
+			(node) => this.lastGraph.declaration(node)?.meta !== graph.declaration(node)?.meta,
 		)
 		const runtime =
 			this.committedRuntime?.graph === graph ? this.committedRuntime : built.val.runtime
 		let confirmed = false
-		const ret: BuildRet = {
+		const ret: PreparedDefinitionBuild = {
 			graph,
 			runtime,
 			delta: { ...built.val.delta, replaced },
@@ -476,7 +452,7 @@ export class PluginDefinitions {
 		return record
 	}
 
-	private createProviderDeclaration(node: PluginNodeRecord) {
+	private createProviderDeclaration(node: PluginNodeRecord): ProviderDecl<PluginNodeRecord> {
 		const record = node.definition
 		const bindings = this.consumerBindings(node.slot)
 		const deps = record.requires.map(
@@ -497,14 +473,14 @@ export class PluginDefinitions {
 				tokens.push(record.provides)
 			}
 		}
-		return factoryProvider<BasePlugin, PluginNodeRecord>({
+		return {
 			key: node.slot,
 			tokens,
 			deps,
 			optionalDeps: [...optionalDeps],
 			meta: node,
-			use: (...resolvedDependencies) => this.instantiateNode(node, resolvedDependencies),
-		})
+			create: (...resolvedDependencies) => this.instantiateNode(node, resolvedDependencies),
+		}
 	}
 
 	private instantiateNode(
@@ -916,10 +892,7 @@ function assertPluginGraphDelta(delta: GraphDelta): asserts delta is PluginGraph
 	for (const key of delta.added) assertNode(key)
 	for (const key of delta.removed) assertNode(key)
 	for (const key of delta.affected) assertNode(key)
-	for (const replacement of delta.replaced) {
-		assertNode(replacement.from)
-		assertNode(replacement.to)
-	}
+	for (const key of delta.replaced) assertNode(key)
 }
 
 function assertNode(value: unknown): asserts value is PluginNodeSlot {

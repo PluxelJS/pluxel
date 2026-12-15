@@ -384,11 +384,6 @@ export function createRootPluginParts(
 	)
 }
 
-/** @internal Core test helper; deliberately not exported from a package entry point. */
-export function pluginPartContextOf(part: PluginPart<any, any>): Context {
-	return pluginPartStateOf(part).ctx
-}
-
 export function finalizePluginParts(host: PluginParts<BasePlugin>): void {
 	;(host as PluginPartsRuntime<BasePlugin>).finalize()
 }
