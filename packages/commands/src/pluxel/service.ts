@@ -23,7 +23,12 @@ import type {
 } from '../types'
 import { executeCommandApi, type CommandApiDefinition } from '../static-api'
 import { linkAbortSignals } from '../internal/signal'
-import type { CommandCatalogSnapshot, CommandDirectory, CommandAddress } from './directory'
+import type {
+	CommandCatalogSnapshot,
+	CommandDirectory,
+	CommandAddress,
+	CommandPublication,
+} from './directory'
 import {
 	contextGetter,
 	executeWithContext,
@@ -321,6 +326,10 @@ export class Commands {
 	}
 	subscribe(listener: (revision: number) => void | Promise<void>): () => void {
 		return this.#directory.subscribe(listener)
+	}
+	/** Resolve the current registration. Deferred calls must not follow a replacement. */
+	capture(target: CommandAddress): CommandPublication | undefined {
+		return this.#directory.capture(target)
 	}
 	execute<
 		I extends CommandObjectSchema,

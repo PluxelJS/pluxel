@@ -12,6 +12,14 @@
 
 `execute({ definition, name }, input, call?)` 查找当前已提交成员。静态调用 `execute(def, input, call?)` 还核对注册成员的规格身份。成员缺失返回 `CommandNotFoundError`，同名成员换成新规格时，旧静态引用返回 `PublicationGoneError`。命令内核在 lease 期间校验和复制输出。
 
+### 登记身份与目录版本
+
+审批或模型推理期间可能发生同契约重挂。目录可以沿用展示快照，已经选定的那次登记却已撤回。把 `revision` 当作登记身份会放行同名新实现，也会让其他命令的变动误伤这次选择。
+
+[`CommandDirectory.capture`](../packages/commands/src/pluxel/directory.ts) 从当前提交的成员表取出每次登记独有的冻结描述。对外只提供描述、即时的 `current` 和延后执行的入口。引用不持有旧处理器、owner 或授权上下文。执行时同步比对当前成员的描述身份，匹配后直接进入原有执行路径取得 lease。撤回与同名替换均拒绝旧调用，已经接纳的调用仍遵循原有结算规则。
+
+[生命周期回归](../packages/commands/tests/pluxel-lifecycle.test.ts)同时检查展示快照复用、旧选择失效、按旧描述的地址重新捕获新登记以及显式撤回。载体负责决定是否要求重新选择和授权。[公开调用方式](../docs/plugin-development/commands.md#延后执行选中的命令)
+
 ## 载体与输入
 
 本地入口 `compileCommandInput()` 复用命令内核的 schema 校验与解码。需要自行管理授权与结算的载体用 `ArgvRoutes<T>` 将描述符挂到目标，`match()` 选择最长路径，`parse()` 在通过准入后才创建候选输入。已排队的匹配仍持有原目标，载体负责在撤销时取消。独立程序的 `createArgvRouter()` 基于同一语法表，一次返回命令与参数。

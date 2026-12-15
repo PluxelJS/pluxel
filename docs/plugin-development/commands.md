@@ -90,6 +90,33 @@ console.log(res.value.text)
 
 `directory.snapshot()` 返回已提交的 `revision` 和 `descriptors`。`directory.subscribe(listener)` 返回取消订阅函数。`annotations` 可提供读写、幂等与弃用提示。配置控制命令集合时，在 `configs.onUpdate` 中返回 `{ restartRequired: true }`。重启后按新配置登记，目录随整个代提交。
 
+### 延后执行选中的命令
+
+列表、工具选择器或审批队列中，选择和执行可能相隔几分钟。假设用户选中某条命令后，提供方重启并用相同的地址和参数重新登记。调用方需要先决定这次选择是否还有效。
+
+| 调用意图               | 使用方式                                                      | 提供方重启后的行为                                        |
+| ---------------------- | ------------------------------------------------------------- | --------------------------------------------------------- |
+| 调用此刻提供服务的成员 | `directory.execute(address, input)`                           | 使用当前实现，已下线时返回 `CommandNotFoundError`         |
+| 使用带类型的命令定义   | `directory.execute(def, input)`                               | 校验规格对象的身份。换了规格会返回 `PublicationGoneError` |
+| 只执行选中时的那次登记 | `directory.capture(address)` 后调用 `selected.execute(input)` | 旧引用失效，调用方需要重新选择                            |
+
+沿用上面的 `directory` 和 `Notes`。下面的函数在展示确认界面前固定登记，确认后仍通过原引用执行。
+
+```ts no-twoslash
+async function readAfterConfirmation(confirm: (description: string) => Promise<boolean>) {
+	const selected = directory.capture({ definition: Notes.address(), name: 'read' })
+	if (!selected) throw new Error('笔记命令当前不可用')
+	if (!(await confirm(selected.descriptor.description))) return
+	const result = await selected.execute({ id: 'weekly' })
+	if (result.isErr()) throw result.error
+	return result.value
+}
+```
+
+`capture` 接受地址或快照中的描述，按调用时刻查找已提交的登记。找不到时返回 `undefined`。`selected.current` 可用于刷新界面，执行时仍会再次核对。即使新旧契约相同、目录版本没有变化，撤回前的引用也会失效。收到 `PublicationGoneError` 后应提示调用方重新选择，避免把旧确认交给新实现。
+
+引用仅在本进程内使用，不会阻止插件停止，也不会保留调用权限。命令需要的可信上下文、取消信号和截止时间仍在 `selected.execute(input, call)` 时传入。
+
 ### 在多个 Plugin 中复用 Part
 
 Part 可以直接登记纯规格树。宿主 Plugin 将同一份 `healthSpecs` 放在 `definePluginCommands(Owner, { health: healthSpecs })` 的对应路径，调用方即可通过静态定义访问该登记。`prefix` 可用点分隔多层路径，省略时从命令树根开始。
