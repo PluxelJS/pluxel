@@ -816,6 +816,34 @@ describe('Host Plugin graph publication', () => {
 			const intents = await coordinator.readCommitted(({ sessionIntents }) => sessionIntents.size)
 			expect(intents).toBe(0)
 		}
+
+		// Explicit multi-start preserves both run intents independently of order so stopping the
+		// consumer later keeps the explicitly started provider running.
+		for (const commands of [
+			[
+				{ address: node(Provider), desiredState: 'running' as const },
+				{ address: node(Consumer), desiredState: 'running' as const },
+			],
+			[
+				{ address: node(Consumer), desiredState: 'running' as const },
+				{ address: node(Provider), desiredState: 'running' as const },
+			],
+		]) {
+			const coordinator = new PluginHostCoordinator(
+				memoryStateStore(state()),
+				coreDriver(async ({ onGraphCommitted }) => {
+					onGraphCommitted()
+					return 'committed'
+				}),
+			)
+			await coordinator.reconcileStartup(catalog)
+			await coordinator.update({ lifecycleCommands: commands, reason: 'start-both' })
+			await coordinator.stopNode(node(Consumer))
+			const appliedKeys = await coordinator.readCommitted(({ applied }) => [
+				...applied.nodes.keys(),
+			])
+			expect(appliedKeys).toEqual([pluginNodeIndexKey(node(Provider))])
+		}
 	})
 })
 

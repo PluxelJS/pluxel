@@ -868,32 +868,46 @@ function applyCanonicalLifecycleCommands(
 		Readonly<{ address: PluginNodeAddress; desiredState: 'running' | 'stopped' }>
 	>()
 	for (const command of commands) {
-		const key = pluginNodeIndexKey(command.address)
-		targets.set(key, command)
-		next.set(
-			key,
-			Object.freeze({
-				address: command.address,
-				intent: command.desiredState === 'running' ? ('run' as const) : ('stop' as const),
-			}),
-		)
+		targets.set(pluginNodeIndexKey(command.address), command)
 	}
+	const stoppedTargets: Array<[string, PluginNodeAddress]> = []
+	const startedTargets: Array<[string, PluginNodeAddress]> = []
 	for (const [key, command] of targets) {
+		if (command.desiredState === 'stopped') {
+			next.set(key, Object.freeze({ address: command.address, intent: 'stop' as const }))
+			stoppedTargets.push([key, command.address])
+		} else {
+			startedTargets.push([key, command.address])
+		}
+	}
+	// Evaluate explicit starts against the post-stop base before inserting sibling starts
+	// so starting [Provider, Consumer] preserves both explicit run intents independently of order.
+	if (startedTargets.length > 0) {
+		const base = new Map(next)
+		for (const [key, address] of startedTargets) {
+			const withoutKey = base.has(key)
+				? new Map([...base].filter(([candidate]) => candidate !== key))
+				: base
+			const inherited = selectPluginGraph({
+				declarations: catalog.declarations,
+				graphPolicy: state,
+				sessionIntents: withoutKey,
+			})
+			if (inherited.desiredControl.has(key)) next.delete(key)
+			else next.set(key, Object.freeze({ address, intent: 'run' as const }))
+		}
+	}
+	// Canonicalize explicit stops against the final batch intents so multi-stop batches
+	// drop redundant stop intents independently of command order.
+	for (const [key, address] of stoppedTargets) {
 		next.delete(key)
 		const inherited = selectPluginGraph({
 			declarations: catalog.declarations,
 			graphPolicy: state,
 			sessionIntents: next,
 		})
-		const inheritedState = inherited.desiredControl.has(key) ? 'running' : 'stopped'
-		if (command.desiredState === inheritedState) continue
-		next.set(
-			key,
-			Object.freeze({
-				address: command.address,
-				intent: command.desiredState === 'running' ? ('run' as const) : ('stop' as const),
-			}),
-		)
+		if (!inherited.desiredControl.has(key)) continue
+		next.set(key, Object.freeze({ address, intent: 'stop' as const }))
 	}
 	return next
 }
