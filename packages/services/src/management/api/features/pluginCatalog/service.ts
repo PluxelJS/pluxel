@@ -16,7 +16,7 @@ import type {
 	PluginCatalogLayoutEntry,
 	PluginCatalogSectionLayout,
 } from '../../../services/management/PluginCatalogLayoutService'
-import { portablePluginStatus, projectCommittedPluginCatalog } from '../../usecases/plugins'
+import { projectCommittedPluginCatalog } from '../../usecases/plugins'
 
 export async function readPluginCatalog(
 	ctx: Context,
@@ -50,7 +50,7 @@ function requirePluginCatalogLayout(ctx: Context) {
 async function readPinnedCatalog(ctx: Context, options?: HostOperationOptions) {
 	return await requirePluginHostCoordinator(ctx).readCommitted((view) => {
 		const projection = projectCommittedPluginCatalog(ctx, view)
-		const layoutEntries: PluginCatalogLayoutEntry[] = projection.entries.map((entry) => {
+		const layoutEntries: PluginCatalogLayoutEntry[] = projection.plugins.map((entry) => {
 			const declaration = view.catalog.byDefinition.get(
 				pluginDefinitionIndexKey(entry.address.definition),
 			)?.candidate.declaration
@@ -88,10 +88,9 @@ function toSnapshot(
 	sections: readonly PluginCatalogSectionLayout[],
 ): PluginCatalogSnapshot {
 	return Object.freeze({
-		plugins: Object.freeze(pinned.projection.entries.map(portablePluginStatus)),
+		...pinned.projection,
 		policy: pinned.policy,
 		sections: Object.freeze(sections.map(toSection)),
-		summary: pinned.projection.summary,
 	})
 }
 

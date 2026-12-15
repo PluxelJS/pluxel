@@ -1,4 +1,10 @@
-import { BasePlugin, definePluginRef, parsePluginNodeAddress, Plugin } from '@pluxel/core'
+import {
+	BasePlugin,
+	definePluginRef,
+	parsePluginNodeAddress,
+	pluginNodeAddressEqual,
+	Plugin,
+} from '@pluxel/core'
 import { plugin, createHost } from '@pluxel/host'
 import { RpcStub } from 'capnweb'
 import { expect, it } from 'vitest'
@@ -77,6 +83,23 @@ it('shows declared edges before startup and effective edges only for the active 
 	const active = await client.dependencies.graph()
 	expect(await journalChoice()).toMatchObject({ requirement, inheritedProvider: provider })
 	// A local caller bypasses RPC serialization and must not be able to mutate the applied graph.
+	const localGraph = await target.pluginDependencyGraphDto()
+	const entry = localGraph.nodes.find((node) =>
+		pluginNodeAddressEqual(node.status.address, consumer),
+	)!
+	const catalog = await client.catalog.snapshot()
+	expect(catalog.plugins).toContainEqual(entry.status)
+	expect(await client.plugins.status(consumer)).toEqual({ ok: true, value: entry.status })
+	for (const field of [
+		entry.status,
+		entry.status.address,
+		entry.status.address.definition,
+		entry.status.issues,
+		entry.status.label,
+		entry.status.execution,
+	]) {
+		expect(Object.isFrozen(field)).toBe(true)
+	}
 	const local = await target.inspectPluginConsumerRequirementsDto(consumer)
 	if (local.ok === false) throw new Error(local.error)
 	const inherited = local.items.find((item) => item.kind === 'abstract')?.inheritedProvider

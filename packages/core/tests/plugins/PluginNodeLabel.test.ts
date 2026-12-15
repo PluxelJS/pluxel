@@ -1,6 +1,5 @@
-import type { PluginNodeAddress } from '@pluxel/core'
+import { buildPluginNodeLabels, type PluginNodeAddress } from '@pluxel/core'
 import { describe, expect, it } from 'vitest'
-import { buildPluginNodeLabels } from '../../src/management/api/features/plugins/catalog-projection.ts'
 
 function packageNode(packageName: string, exportName: string, forkId?: string): PluginNodeAddress {
 	const definition = {

@@ -9,7 +9,7 @@ import {
 import type { HostPluginGraphCommittedView } from './coordinator'
 import { readHostRecentUpdates } from './recent-update'
 import { requirePluginHostCoordinator } from './install'
-import { readHostPluginLifecycleIssues } from './diagnostics'
+import { readHostPluginLifecycleIssues, type HostPluginLifecycleDiagnostic } from './diagnostics'
 import type { HostGraphPolicySnapshot } from './policy'
 import { indexHostGraphPolicy } from './state-helpers'
 import type { PluginCatalogSnapshot } from './catalog'
@@ -30,23 +30,9 @@ import {
 } from './execution'
 export type HostPluginAvailability = 'available' | 'unavailable'
 export type HostPluginReconciliationCode =
-	| 'consumer_unavailable'
-	| 'requirement_removed'
-	| 'provider_unavailable'
-	| 'provider_incompatible'
-	| 'fork_not_allowed'
-	| 'fork_default_forbidden'
-	| 'provider_default_requires_abstract'
-	| 'explicit_binding_invalid'
-	| 'missing_required_provider'
+	| PluginReconciliationIssue['kind']
+	| HostPluginLifecycleDiagnostic['kind']
 	| 'definition_unavailable'
-	| 'resolve_failed'
-	| 'config_failed'
-	| 'start_failed'
-	| 'dependency_blocked'
-	| 'drain_failed'
-	| 'attachment_setup_failed'
-	| 'attachment_cleanup_failed'
 	| 'control_analysis_failed'
 	| 'control_source_changed'
 export type HostPluginStatusIssue = Readonly<{
@@ -103,7 +89,7 @@ export type HostPluginControlProjectionView = Readonly<{
 export type HostPluginStatusProjectionView = HostPluginControlProjectionView &
 	Readonly<{
 		reconciliation: readonly PluginReconciliationIssue[]
-		lifecycleIssues?: readonly import('./diagnostics').HostPluginLifecycleDiagnostic[]
+		lifecycleIssues?: readonly HostPluginLifecycleDiagnostic[]
 		recentUpdate: PluginRecentUpdateRead | undefined
 	}>
 
@@ -157,9 +143,7 @@ function createHostPluginStatusProjectionFromView(
 		catalog,
 		state,
 		stateIndex,
-		issuesByNode: new Map(
-			[...issuesByNode].map(([key, issues]) => [key, Object.freeze(issues)] as const),
-		),
+		issuesByNode,
 		runningNodeKeys: view.runningNodeKeys,
 		sessionIntents: view.sessionIntents,
 		desiredControl: view.desiredControl,

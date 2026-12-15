@@ -1,6 +1,8 @@
 import {
 	comparePluginDefinitionAddress,
 	comparePluginNodeAddress,
+	formatPluginNodeReference,
+	formatPluginNodeRoute,
 	type PluginDefinitionAddress,
 	type PluginNodeAddress,
 } from '@pluxel/core'
@@ -28,8 +30,8 @@ function status(
 	const available = options.available ?? true
 	return {
 		address,
-		reference: `package:${address.definition.entry.kind === 'package-root' ? address.definition.entry.packageName : 'source'}::${address.definition.exportName}`,
-		route: `plugins/v1/package/${address.definition.exportName}`,
+		reference: formatPluginNodeReference(address),
+		route: formatPluginNodeRoute(address),
 		displayName: address.definition.exportName,
 		label: { title: address.definition.exportName, text: address.definition.exportName },
 		rootExportName: address.definition.exportName,
@@ -140,6 +142,18 @@ describe('Plugin dependency graph browser validation', () => {
 		expect(Object.isFrozen(snapshot.edges)).toBe(true)
 		expect(Object.isFrozen(snapshot.nodes[0]!.status.address.definition.entry)).toBe(true)
 		expect(Object.isFrozen(snapshot.edges[0]!.resolution)).toBe(true)
+	})
+
+	it('rejects a route for another node even when its reference is correct', () => {
+		const base = graphNode(consumer, false)
+		expect(() =>
+			parsePluginDependencyGraphSnapshot({
+				nodes: [
+					{ ...base, status: { ...base.status, route: formatPluginNodeRoute(directProvider) } },
+				],
+				edges: [],
+			}),
+		).toThrow(/route must match its canonical address/)
 	})
 
 	it('rejects unknown fields, union tags, resolution modes, and dangerous keys', () => {

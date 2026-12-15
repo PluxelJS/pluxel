@@ -4,7 +4,9 @@ Management 将 committed Plugin declarations 投影为目录分组。插件管�
 
 ## Ownership and projection
 
-一次 pinned committed view 同时提供 plugins、summary 和 declarations。Native/Vite 共用 Management service；disabled 时不创建 service 或读写文档。
+同一份已提交视图提供 plugins、summary 和 declarations。[状态投影](../packages/services/src/management/api/usecases/plugins.ts)为目录、单节点和依赖图补充地址引用、路由和标签。缓存仅保存同一 Host 下目录成员和名称决定的展示字段，运行状态和诊断每次从 Host 读取。Native/Vite 共用 Management service；disabled 时不创建 service 或读写文档。
+
+Management 客户端先校验每个节点的 `reference` 和 `route` 与 `address` 一致。Shell 直接缓存 `catalog.snapshot()`，按 `route` 查找节点，展示 `label.text`。同一批节点共用路由索引。分组编辑器在读取目录和接收保存回执时都用 Core 的 `formatPluginNodeRoute` 将成员地址转换为行标识。
 
 分组以 definition family 为单位，default/fork nodes 共用位置，orphan reference 读取不创建 slot/Context。`catalog-groups.ts` 负责纯布局算法，`PluginCatalogLayoutService` 负责文档验证和串行 IO。
 
@@ -47,7 +49,7 @@ Wire 版本由 [`RUNTIME_MANAGEMENT_PROTOCOL_MAJOR`](../packages/services/src/ma
 - `packages/services/src/management/services/management/PluginCatalogLayoutService.ts`：文档、串行 IO 与失败恢复。
 - 同目录 `catalog-groups.ts`：family 投影和自动分组。
 - `packages/services/tests/management/plugin-catalog-layout.test.ts`：存储、修改与恢复。
-- `packages/services/tests/management/catalog-navigation.test.ts` 验证目录读取、分组编辑和节点标题更新。`management/catalog-labels.test.ts` 验证提交后目录的标签与重名区分。
+- `packages/services/tests/management/catalog-navigation.test.ts` 验证目录读取、分组编辑和节点标题更新。[Core 标签回归](../packages/core/tests/plugins/PluginNodeLabel.test.ts)验证重名区分。
 
 ## Verification
 

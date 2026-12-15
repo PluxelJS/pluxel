@@ -1,5 +1,7 @@
 import {
 	comparePluginDefinitionAddress,
+	parsePluginNodeAddress,
+	parsePluginDefinitionAddress,
 	comparePluginNodeAddress,
 	pluginDefinitionIndexKey,
 	pluginNodeIndexKey,
@@ -15,17 +17,11 @@ import {
 	type HostOperationOptions,
 } from '@pluxel/host/internal'
 import { projectCommittedPluginCatalog } from './plugins'
-import {
-	clonePluginExecutionSnapshot,
-	clonePluginRecentUpdateSnapshot,
-} from '@pluxel/host/internal/protocol'
 import type {
 	PluginDependencyGraphEdge,
 	PluginDependencyGraphNode,
 	PluginDependencyGraphSnapshot,
-	PluginStatusSnapshot,
 } from '../../web/protocol'
-import type { PluginCatalogProjectionEntry } from '../features/plugins/catalog-projection'
 
 export function pluginDependencyGraph(
 	ctx: Context,
@@ -45,11 +41,11 @@ export function projectPluginDependencyGraph(
 	const coreNodeKeys = new Set(view.coreAdjacency.nodes.map(pluginNodeIndexKey))
 	assertSameNodeMembership(appliedNodeKeys, coreNodeKeys)
 
-	const nodes = catalog.entries
+	const nodes = catalog.plugins
 		.map((entry) =>
 			Object.freeze({
-				status: freezePluginStatus(entry),
-				effective: appliedNodeKeys.has(entry.nodeKey),
+				status: entry,
+				effective: appliedNodeKeys.has(pluginNodeIndexKey(entry.address)),
 			}),
 		)
 		.sort((left, right) => comparePluginNodeAddress(left.status.address, right.status.address))
@@ -115,12 +111,12 @@ export function projectPluginDependencyGraph(
 				const provider = defaultNodeAddress(requirement)
 				edges.push(
 					Object.freeze({
-						consumer: cloneNodeAddress(consumer),
-						requirement: cloneDefinitionAddress(requirement),
+						consumer: parsePluginNodeAddress(consumer),
+						requirement: parsePluginDefinitionAddress(requirement),
 						mode: 'optional' as const,
 						resolution: Object.freeze({
 							state: 'resolved' as const,
-							provider: cloneNodeAddress(provider),
+							provider: parsePluginNodeAddress(provider),
 							via: 'direct' as const,
 						}),
 						effective: optionalAdjacency.has(adjacencyKey(consumer, provider)),
@@ -153,35 +149,23 @@ function projectRequiredEdge(input: {
 				: undefined
 	if (!resolved) {
 		return Object.freeze({
-			consumer: cloneNodeAddress(input.consumer),
-			requirement: cloneDefinitionAddress(input.requirement),
+			consumer: parsePluginNodeAddress(input.consumer),
+			requirement: parsePluginDefinitionAddress(input.requirement),
 			mode: 'required' as const,
 			resolution: Object.freeze({ state: 'unresolved' as const }),
 			effective: false as const,
 		})
 	}
 	return Object.freeze({
-		consumer: cloneNodeAddress(input.consumer),
-		requirement: cloneDefinitionAddress(input.requirement),
+		consumer: parsePluginNodeAddress(input.consumer),
+		requirement: parsePluginDefinitionAddress(input.requirement),
 		mode: 'required' as const,
 		resolution: Object.freeze({
 			state: 'resolved' as const,
-			provider: cloneNodeAddress(resolved.provider),
+			provider: parsePluginNodeAddress(resolved.provider),
 			via: resolved.via,
 		}),
 		effective: input.effectiveAdjacency.has(adjacencyKey(input.consumer, resolved.provider)),
-	})
-}
-
-function freezePluginStatus(entry: PluginCatalogProjectionEntry): PluginStatusSnapshot {
-	const { nodeKey: _nodeKey, execution, recentUpdate, issues, label, address, ...status } = entry
-	return Object.freeze({
-		...status,
-		address: cloneNodeAddress(address),
-		label: Object.freeze({ ...label }),
-		issues: Object.freeze(issues.map((issue) => Object.freeze({ ...issue }))),
-		execution: clonePluginExecutionSnapshot(execution),
-		recentUpdate: recentUpdate === null ? null : clonePluginRecentUpdateSnapshot(recentUpdate),
 	})
 }
 
@@ -286,16 +270,4 @@ function compareEdges(left: PluginDependencyGraphEdge, right: PluginDependencyGr
 
 function defaultNodeAddress(definition: PluginDefinitionAddress): PluginNodeAddress {
 	return Object.freeze({ definition, variant: 'default' })
-}
-
-function cloneDefinitionAddress(address: PluginDefinitionAddress): PluginDefinitionAddress {
-	const entry = Object.freeze({ ...address.entry })
-	return Object.freeze({ entry, exportName: address.exportName })
-}
-
-function cloneNodeAddress(address: PluginNodeAddress): PluginNodeAddress {
-	const definition = cloneDefinitionAddress(address.definition)
-	return address.variant === 'default'
-		? Object.freeze({ definition, variant: 'default' as const })
-		: Object.freeze({ definition, variant: 'fork' as const, forkId: address.forkId })
 }

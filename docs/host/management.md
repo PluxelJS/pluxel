@@ -5,7 +5,7 @@ description: 装配宿主管理接口、权限认证与状态快照服务。
 
 `@pluxel/services/management` 提供了宿主底层的管理与自省能力。它是 Workbench 界面与远程控制台的数据源，负责向客户端提供插件状态快照、配置修改与控制指令。
 
-当前管理协议为 `pluxel.management` major 16。客户端先核对 `describe()` 元数据，版本不匹配时结束管理操作。策略按目标报告采用的 mode、来源及遮盖状态。批量自动启动回执携带 `managedRevision`，撤销在该版本下恢复原保存值，原先缺少记录时删除相应键。升级服务端时同步升级 Workbench 与管理客户端。
+客户端先核对 `describe()` 返回的协议名 `pluxel.management` 和主版本。主版本需与 `@pluxel/services/management/client` 导出的 `RUNTIME_MANAGEMENT_PROTOCOL_MAJOR` 一致，版本不匹配时结束管理操作。策略按目标报告采用的 mode、来源及遮盖状态。批量自动启动回执携带 `managedRevision`，撤销在该版本下恢复原保存值，原先缺少记录时删除相应键。升级服务端时同步升级 Workbench 与管理客户端。
 
 ## 组装管理服务
 
@@ -36,6 +36,10 @@ const services = [
 客户端先经原生 Runtime Session 认证取得可选的 `execution` capability，再通过 Cap’n Web 提交、查询或取消；SDK 调用留在应用进程。同一认证主体重新连接后可用原回执查询运行，关闭连接不会取消已经接纳的任务。撤回认证提供者、替换凭据或显式退出会取消相关主体的任务；取消仍要等待已经开始的实际工作结算，失败和取消都不会自动回滚或重新提交。提供者的 `authorizationSignal` 表达凭据撤回寿命，独立于连接与 provider session 的释放。
 
 CLI 凭据从 `--credentials-file` 的 JSON 文件读取：密码模式用 `{ "password": "..." }`，TOTP 用额外的 `"code"`，已完成浏览器登录的会话可提供 `"cookie"`。CLI 在首次上传前输出并可保存只包含目标、运行标识和内容指纹的回执；查询和取消使用原回执。[完整 SDK、CLI 与资源释放示例](../development/scripts.md)。
+
+## 编辑插件配置
+
+单个字段和整批修改都用 `client.config.patch(owner, { remove, set }, { expectedManagedRevision })`。先按属性路径移除保存值，再合并 `set`，最后统一校验。替换整个对象时，同时移除该路径并写入新对象。路径按数组分段，`['a.b']` 只指向名为 `a.b` 的一个属性。提交前可用 `client.config.validate` 预检同一份修改。保存冲突时重新读取配置并保留本地草稿，供用户核对。
 
 ## 读取管理状态快照
 

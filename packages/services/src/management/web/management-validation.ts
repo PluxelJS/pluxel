@@ -14,6 +14,7 @@ import {
 	comparePluginDefinitionAddress,
 	comparePluginNodeAddress,
 	formatPluginNodeReference,
+	formatPluginNodeRoute,
 	OutboundHttpError,
 	parsePluginDefinitionAddress,
 	parsePluginNodeAddress,
@@ -1204,10 +1205,14 @@ function pluginStatusSnapshot(input: unknown, label: string): PluginStatusSnapsh
 	if (reference !== formatPluginNodeReference(address)) {
 		fail(`${label}.reference must match its canonical address`)
 	}
+	const route = text(value.route, `${label}.route`)
+	if (route !== formatPluginNodeRoute(address)) {
+		fail(`${label}.route must match its canonical address`)
+	}
 	return Object.freeze({
 		address,
 		reference,
-		route: text(value.route, `${label}.route`),
+		route,
 		displayName: text(value.displayName, `${label}.displayName`),
 		label: Object.freeze({
 			title: text(projectedLabel.title, `${label}.label.title`),

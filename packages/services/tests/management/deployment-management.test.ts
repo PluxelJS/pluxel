@@ -104,7 +104,7 @@ it('round-trips a large attachment and adopts the exact previewed revision throu
 			expect((stored as Blob).size).toBe(size)
 			expect(await (stored as Blob).slice(size - 3).text()).toBe('===')
 		}
-		const dot = await client.config.patchField(owner, { fieldPath: ['a.b'], value: 4 })
+		const dot = await client.config.patch(owner, { remove: [['a.b']], set: { 'a.b': 4 } })
 		expect(dot).toMatchObject({ ok: true, managedInput: { 'a.b': 4 } })
 
 		const changed = files

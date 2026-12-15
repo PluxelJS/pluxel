@@ -140,10 +140,7 @@ it('previews and saves input through Management, while an older editor keeps its
 	const patch = { set: { endpoint: '   offline   ' } }
 	const revision = { expectedManagedRevision: before.managedRevision }
 	expect(
-		await client.config.patchField(dispatcher, {
-			fieldPath: ['__proto__', 'endpoint'],
-			value: true,
-		}),
+		await client.config.patch(dispatcher, { remove: [['__proto__', 'endpoint']] }),
 	).toMatchObject({ ok: false, code: 'invalid_input', state: 'unchanged' })
 	expect(await client.config.validate(dispatcher, patch, revision)).toMatchObject({
 		ok: true,
