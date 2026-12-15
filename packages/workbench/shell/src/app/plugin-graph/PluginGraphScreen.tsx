@@ -35,7 +35,6 @@ import { usePluginDependencyGraph } from '../plugins/pluginDependencyGraph'
 import {
 	buildPluginGraphVisualModel,
 	describePluginGraphNode,
-	filterPluginGraphVisualModel,
 	pluginGraphSelectionKey,
 	rebasePluginGraphSelection,
 	resolvePluginGraphFocus,
@@ -53,17 +52,6 @@ const PluginGraphRenderer = lazy(() =>
 	import('./PluginGraphRenderer').then((module) => ({ default: module.PluginGraphRenderer })),
 )
 
-function isProblemGraphNode(node: PluginGraphVisualModel['nodes'][number]): boolean {
-	if (node.kind !== 'plugin') return true
-	const presentation = describePluginGraphNode(node)
-	return (
-		presentation.state === 'error' ||
-		presentation.state === 'attention' ||
-		presentation.state === 'unavailable' ||
-		presentation.state === 'missing'
-	)
-}
-
 export function PluginGraphScreen({ pathname }: { pathname: string }) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
@@ -75,28 +63,19 @@ export function PluginGraphScreen({ pathname }: { pathname: string }) {
 	const [searchActiveIdx, setSearchActiveIdx] = useState(0)
 	const [manualSelectionKey, setManualSelectionKey] =
 		useState<ManualPluginGraphSelection>(undefined)
-	const baseModel = useMemo(
-		() => (graphState.graph ? buildPluginGraphVisualModel(graphState.graph, view, mode) : null),
-		[graphState.graph, mode, view],
+	const model = useMemo(
+		() =>
+			graphState.graph
+				? buildPluginGraphVisualModel(graphState.graph, view, mode, onlyProblems)
+				: null,
+		[graphState.graph, view, mode, onlyProblems],
 	)
-	const problemNodes = useMemo(
-		() => (baseModel ? baseModel.nodes.filter(isProblemGraphNode) : []),
-		[baseModel],
-	)
-	const hiddenDeclarationProblemCount = useMemo(() => {
-		if (!graphState.graph || view !== 'effective') return 0
-		const declarationModel = buildPluginGraphVisualModel(graphState.graph, 'declaration', mode)
-		const visibleProblemIds = new Set(problemNodes.map((n) => n.id))
-		return declarationModel.nodes.filter(
-			(node) => isProblemGraphNode(node) && !visibleProblemIds.has(node.id),
-		).length
-	}, [graphState.graph, mode, problemNodes, view])
 	const nonBlockingDiagnostics = useMemo(() => {
-		if (!baseModel) return []
+		if (!graphState.graph) return []
 		const grouped = new Map<string, { label: string; message: string; count: number }>()
-		for (const node of baseModel.nodes) {
-			if (node.kind !== 'plugin') continue
-			const attention = pluginAttention(node.node.status, locale)
+		for (const node of graphState.graph.snapshot.nodes) {
+			if (view === 'effective' && !node.effective) continue
+			const attention = pluginAttention(node.status, locale)
 			if (!attention || isBlockingAttention(attention)) continue
 			const msg = attention.message ?? ''
 			const key = `${attention.label}::${msg}`
@@ -105,17 +84,7 @@ export function PluginGraphScreen({ pathname }: { pathname: string }) {
 			else grouped.set(key, { label: attention.label, message: msg, count: 1 })
 		}
 		return [...grouped.values()].sort((a, b) => b.count - a.count)
-	}, [baseModel, locale])
-	const model = useMemo<PluginGraphVisualModel | null>(() => {
-		if (!baseModel || !onlyProblems) return baseModel
-		const keepIds = new Set<string>()
-		for (const { id } of problemNodes) {
-			keepIds.add(id)
-			for (const edge of baseModel.incomingById.get(id) ?? []) keepIds.add(edge.source)
-			for (const edge of baseModel.outgoingById.get(id) ?? []) keepIds.add(edge.target)
-		}
-		return filterPluginGraphVisualModel(baseModel, keepIds)
-	}, [baseModel, onlyProblems, problemNodes])
+	}, [graphState.graph, locale, view])
 
 	const routeFocus = useMemo(() => parsePluginGraphFocus(pathname), [pathname])
 	const routeSelection = useMemo(
@@ -212,7 +181,7 @@ export function PluginGraphScreen({ pathname }: { pathname: string }) {
 									{ locale },
 								)}
 							</Badge>
-							{(onlyProblems || problemNodes.length > 0) && (
+							{(onlyProblems || model.problemCount > 0) && (
 								<Button
 									size="compact-xs"
 									radius="xl"
@@ -225,10 +194,10 @@ export function PluginGraphScreen({ pathname }: { pathname: string }) {
 										setManualSelectionKey(undefined)
 									}}
 								>
-									{m['graph.onlyProblems']({}, opts)} ({problemNodes.length})
+									{m['graph.onlyProblems']({}, opts)} ({model.problemCount})
 								</Button>
 							)}
-							{hiddenDeclarationProblemCount > 0 && (
+							{model.hiddenDeclarationProblemCount > 0 && (
 								<Button
 									size="compact-xs"
 									radius="xl"
@@ -242,7 +211,7 @@ export function PluginGraphScreen({ pathname }: { pathname: string }) {
 									}}
 								>
 									{m['graph.inactiveFailuresDeclarationView'](
-										{ hiddenDeclarationProblemCount },
+										{ hiddenDeclarationProblemCount: model.hiddenDeclarationProblemCount },
 										{ locale },
 									)}
 								</Button>

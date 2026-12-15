@@ -103,6 +103,28 @@ describe('plugin graph visual model', () => {
 		expect(optional.edges.every((item) => item.mode === 'optional')).toBe(true)
 	})
 
+	it('counts distinct hidden problems in the selected mode even when the filtered view is empty', () => {
+		const source = snapshot()
+		const graph = buildPluginDependencyGraphProjection({
+			...source,
+			edges: [...source.edges, resolvedEdge(isolated, absentOptional, 'optional', false)],
+		})
+		const effective = buildPluginGraphVisualModel(graph, 'effective', 'all', true)
+		expect(effective.nodes).toHaveLength(0)
+		expect(effective.hiddenDeclarationProblemCount).toBe(2)
+		expect(
+			buildPluginGraphVisualModel(graph, 'effective', 'optional').hiddenDeclarationProblemCount,
+		).toBe(1)
+		const declaration = buildPluginGraphVisualModel(graph, 'declaration', 'optional', true)
+		expect(declaration.problemCount).toBe(1)
+		expect(declaration.hiddenDeclarationProblemCount).toBe(0)
+		expect(declaration.nodes.map((item) => item.label)).toEqual([
+			'ConsumerPlugin',
+			isolated.definition.exportName,
+			'AbsentOptional',
+		])
+	})
+
 	it('keeps links and layout distinct for a required fork and its optional default', () => {
 		const fork = { definition: provider.definition, variant: 'fork', forkId: 'east' } as const
 		const graph = buildPluginDependencyGraphProjection({

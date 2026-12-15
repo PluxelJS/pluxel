@@ -67,6 +67,8 @@ export type PluginGraphComponent = Readonly<{
 export type PluginGraphVisualModel = Readonly<{
 	view: PluginGraphView
 	mode: PluginGraphModeFilter
+	problemCount: number
+	hiddenDeclarationProblemCount: number
 	nodes: readonly PluginGraphVisualNode[]
 	edges: readonly PluginGraphVisualEdge[]
 	connectedNodes: readonly PluginGraphVisualNode[]
@@ -119,16 +121,11 @@ function unresolvedRequirementNodeId(requirement: PluginDefinitionAddress): stri
 	return `unresolved-requirement:${pluginDefinitionIndexKey(requirement)}`
 }
 
-export function buildPluginGraphVisualModel(
-	graph: PluginDependencyGraphProjection,
-	view: PluginGraphView,
-	mode: PluginGraphModeFilter,
-): PluginGraphVisualModel {
+function declarationRelations(graph: PluginDependencyGraphProjection, mode: PluginGraphModeFilter) {
 	const edges: PluginGraphVisualEdge[] = []
 	const byId = new Map<string, PluginGraphVisualNode>()
 
 	for (const node of graph.snapshot.nodes) {
-		if (view === 'effective' && !node.effective) continue
 		const visualNode = Object.freeze({
 			id: pluginGraphPluginNodeId(node.status.address),
 			kind: 'plugin' as const,
@@ -144,13 +141,11 @@ export function buildPluginGraphVisualModel(
 
 	for (const edge of graph.snapshot.edges) {
 		if (mode !== 'all' && edge.mode !== mode) continue
-		if (view === 'effective' && !edge.effective) continue
 
 		const consumerId = pluginGraphPluginNodeId(edge.consumer)
 		if (!byId.has(consumerId)) continue
 		let providerId: string
 		if (edge.resolution.state === 'unresolved') {
-			if (view === 'effective') continue
 			providerId = unresolvedRequirementNodeId(edge.requirement)
 			if (!byId.has(providerId)) {
 				const reference = formatPluginDefinitionReference(edge.requirement)
@@ -167,7 +162,6 @@ export function buildPluginGraphVisualModel(
 		} else {
 			providerId = pluginGraphPluginNodeId(edge.resolution.provider)
 			if (!byId.has(providerId)) {
-				if (view === 'effective') continue
 				providerId = absentProviderNodeId(edge.resolution.provider)
 				if (!byId.has(providerId)) {
 					const reference = formatPluginNodeReference(edge.resolution.provider)
@@ -195,25 +189,45 @@ export function buildPluginGraphVisualModel(
 		edges.push(visualEdge)
 	}
 
-	return indexVisualModel(view, mode, byId, edges)
+	return { byId, edges }
 }
 
-export function filterPluginGraphVisualModel(
-	base: PluginGraphVisualModel,
-	keepIds: ReadonlySet<string>,
-): PluginGraphVisualModel {
-	const byId = new Map<string, PluginGraphVisualNode>()
-	for (const node of base.nodes) if (keepIds.has(node.id)) byId.set(node.id, node)
-	const edges = base.edges.filter((edge) => byId.has(edge.source) && byId.has(edge.target))
-	return indexVisualModel(base.view, base.mode, byId, edges)
-}
-
-function indexVisualModel(
+export function buildPluginGraphVisualModel(
+	graph: PluginDependencyGraphProjection,
 	view: PluginGraphView,
 	mode: PluginGraphModeFilter,
-	byId: ReadonlyMap<string, PluginGraphVisualNode>,
-	edges: readonly PluginGraphVisualEdge[],
+	onlyProblems = false,
 ): PluginGraphVisualModel {
+	// Count hidden problems in the same declarations, before indexing the visible graph.
+	const { byId, edges: declared } = declarationRelations(graph, mode)
+	const problems = new Set<string>()
+	let hiddenDeclarationProblemCount = 0
+	for (const [id, node] of byId) {
+		const hidden = view === 'effective' && !node.effective
+		const status =
+			node.kind === 'plugin' ? describePluginStatus(node.node.status).status : 'missing'
+		if (status !== 'running' && status !== 'stopped') {
+			if (hidden) hiddenDeclarationProblemCount++
+			else problems.add(id)
+		}
+		if (hidden) byId.delete(id)
+	}
+
+	let edges =
+		view === 'effective'
+			? declared.filter((edge) => edge.effective && byId.has(edge.source) && byId.has(edge.target))
+			: declared
+	if (onlyProblems) {
+		// Test against the original set so neighbours never expand transitively.
+		const keep = new Set(problems)
+		for (const { source, target } of edges) {
+			if (problems.has(source)) keep.add(target)
+			if (problems.has(target)) keep.add(source)
+		}
+		for (const id of byId.keys()) if (!keep.has(id)) byId.delete(id)
+		edges = edges.filter((edge) => keep.has(edge.source) && keep.has(edge.target))
+	}
+
 	const nodes = [...byId.values()]
 	const edgeById = new Map(edges.map((edge) => [edge.id, edge] as const))
 	const incomingById = buildEdgeIndex(edges, (edge) => edge.target)
@@ -238,6 +252,8 @@ function indexVisualModel(
 	return Object.freeze({
 		view,
 		mode,
+		problemCount: problems.size,
+		hiddenDeclarationProblemCount,
 		nodes: Object.freeze(nodes),
 		edges: Object.freeze(edges),
 		connectedNodes: Object.freeze(connectedNodes),
