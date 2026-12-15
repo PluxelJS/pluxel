@@ -29,6 +29,7 @@ import { useRuntimeManagementClient } from '../../../runtime'
 import { useOptionalAppLocale } from '../../frames/AppLocaleProvider'
 import { useWorkbenchEditor } from '../../workbench/useWorkbenchEditor'
 import {
+	isCurrentConfigWrite,
 	writePluginConfig,
 	refreshPluginConfig,
 	type PluginConfigSection,
@@ -76,14 +77,14 @@ const EMPTY_SECTIONS: readonly PluginConfigSection[] = []
 export function ConfigYamlEditor({
 	owner,
 	snapshot,
-	readFailed = false,
+	readBlocked = false,
 	sections = EMPTY_SECTIONS,
 	onDirtyChange,
 	modeControl,
 }: {
 	owner: PluginNodeAddress
 	snapshot: PluginConfigSnapshot
-	readFailed?: boolean
+	readBlocked?: boolean
 	sections?: readonly PluginConfigSection[]
 	onDirtyChange: (dirty: boolean) => void
 	modeControl?: ReactNode
@@ -108,7 +109,7 @@ export function ConfigYamlEditor({
 	const currentText = draft ?? baseline?.text ?? ''
 	const dirty = draft !== undefined && draft !== baseline?.text
 	const newerRevision = baseline !== undefined && baseline.revision !== snapshot.managedRevision
-	const canWrite = !snapshot.readonly && !readFailed
+	const canWrite = !snapshot.readonly && !readBlocked
 
 	useEffect(() => {
 		if (
@@ -204,7 +205,7 @@ export function ConfigYamlEditor({
 			if (!active) return
 			if (!syntax.ok) {
 				setValidation({ status: 'invalid', diagnostics: syntax.diagnostics })
-			} else if (readFailed || newerRevision || conflicted) {
+			} else if (readBlocked || newerRevision || conflicted) {
 				setValidation({ status: 'idle' })
 			} else {
 				serverTimer = setTimeout(() => void checkServer(syntax.value), 350)
@@ -227,7 +228,7 @@ export function ConfigYamlEditor({
 		newerRevision,
 		owner,
 		pending,
-		readFailed,
+		readBlocked,
 		sections,
 	])
 
@@ -298,20 +299,21 @@ export function ConfigYamlEditor({
 				return
 			}
 
-			submittedSnapshot.current = snapshot
-			tokenRef.current.token++
-			setDraft(undefined)
-			setConflicted(false)
-			setValidation({ status: 'idle' })
 			const receipt =
 				result.application === 'applied'
 					? m['config.yamlApplied']({}, opts)
 					: result.application === 'deferred'
 						? m['config.yamlDeferred']({}, opts)
 						: (result.applyFailure?.message ?? m['config.yamlNotApplied']({}, opts))
+			setMessage(receipt)
+			if (!isCurrentConfigWrite(cache, owner, result)) return
+			submittedSnapshot.current = snapshot
+			tokenRef.current.token++
+			setDraft((current) => (current === draft ? undefined : current))
+			setConflicted(false)
+			setValidation({ status: 'idle' })
 			try {
 				setBaseline(await readBaseline(result))
-				setMessage(receipt)
 			} catch (error) {
 				setBaseline(undefined)
 				setMessage([receipt, error instanceof Error ? error.message : String(error)].join(' '))
@@ -493,7 +495,7 @@ export function ConfigYamlEditor({
 						<Button
 							size="xs"
 							variant="default"
-							disabled={readFailed || !newerRevision || pending}
+							disabled={readBlocked || !newerRevision || pending}
 							onClick={discard}
 						>
 							{m['config.discardAndReload']({}, opts)}

@@ -3,7 +3,7 @@
 import { EditorView } from '@codemirror/view'
 import { MantineProvider } from '@mantine/core'
 import type { PluginNodeAddress } from '@pluxel/core'
-import type { ConfigResult } from '@pluxel/services/management/client'
+import type { ConfigPresentationResult, ConfigResult } from '@pluxel/services/management/client'
 import { RuntimeManagementClientProvider } from '@pluxel/services/management/react'
 import { Workbench } from '@worksplit/react'
 import { useQuery } from '@tanstack/react-query'
@@ -12,6 +12,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { extractFormFields } from 'valibot-form'
 import * as v from 'valibot'
+import { AppLocaleProvider, useAppLocale } from '../../../src/app/frames/AppLocaleProvider'
 import { managementQueryKeys, ManagementQueryProvider } from '../../../src/app/managementQuery'
 import * as notifyBridge from '../../../src/app/notifications/notifyBridge'
 import { ConfigYamlEditor } from '../../../src/app/plugins/config/ConfigYamlEditor'
@@ -691,6 +692,11 @@ it('attaches a Part issue to its own occurrence and summarizes a literal path on
 
 async function workspaceEditor(config: Partial<RuntimeManagementClient['config']>, mode = 'form') {
 	const session = new WorkspaceSession({ basepath: '/' })
+	let setLocale!: ReturnType<typeof useAppLocale>['setLocale']
+	function Workspace() {
+		setLocale = useAppLocale().setLocale
+		return <Workbench instance={session.workbench} />
+	}
 	const { container, render } = surface({
 		get: async () => snapshot,
 		follow: async () => ({ [Symbol.dispose]() {} }),
@@ -703,7 +709,9 @@ async function workspaceEditor(config: Partial<RuntimeManagementClient['config']
 	cleanups.push(() => session.dispose())
 	await render(
 		<WorkspaceProviders session={session}>
-			<Workbench instance={session.workbench} />
+			<AppLocaleProvider>
+				<Workspace />
+			</AppLocaleProvider>
 		</WorkspaceProviders>,
 	)
 	const id = await openDocument(session, buildPluginDetailHref(owner))
@@ -714,7 +722,7 @@ async function workspaceEditor(config: Partial<RuntimeManagementClient['config']
 	await vi.waitFor(() =>
 		expect(view?.state.doc.toString() ?? control(id).value).toContain('on-call'),
 	)
-	return { session, id, control, panel, view }
+	return { session, id, control, panel, view, setLocale }
 }
 
 async function confirmClose() {
@@ -800,6 +808,109 @@ async function editYaml(view: EditorView, value: string) {
 		})
 	})
 }
+
+it.each(['form', 'YAML'])(
+	'protects a %s draft when follow observes an external revision before the save acknowledgement',
+	async (mode) => {
+		const external = configSnapshot({ destination: 'external' }, { managedRevision: 'external' })
+		const get = vi
+			.fn<RuntimeManagementClient['config']['get']>()
+			.mockResolvedValueOnce(snapshot)
+			.mockResolvedValue(external)
+		const follow = vi
+			.fn<RuntimeManagementClient['config']['follow']>()
+			.mockResolvedValue({ [Symbol.dispose]() {} })
+		const acknowledgement = Promise.withResolvers<ConfigResult>()
+		const patch = vi
+			.fn<RuntimeManagementClient['config']['patch']>()
+			.mockReturnValueOnce(acknowledgement.promise)
+		const { session, id, panel, view } = await workspaceEditor({ get, follow, patch }, mode)
+		const draft = view ? 'destination: submitted' : 'newer draft'
+		if (view) await editYaml(view, draft)
+		else await edit(input(panel), 'submitted')
+		await click(panel, view ? '保存 YAML' : '保存')
+		expect(patch).toHaveBeenCalledOnce()
+		if (!view) await edit(input(panel), draft)
+		await act(async () => follow.mock.calls[0]![1](external))
+		await vi.waitFor(() => expect(panel.textContent).toContain('保存层修订冲突'))
+		await act(async () => acknowledgement.resolve(savedConfig({ destination: 'submitted' })))
+		expect(get).toHaveBeenCalledTimes(3)
+		expect(view?.state.doc.toString() ?? input(panel).value).toBe(draft)
+		expect(session.documents.get(id)?.isDirty()).toBe(true)
+		await click(panel, '放弃草稿并加载最新')
+		await vi.waitFor(() =>
+			expect(view?.state.doc.toString() ?? input(panel).value).toContain('external'),
+		)
+		expect(patch).toHaveBeenCalledOnce()
+	},
+)
+
+it('ignores a late presentation after switching back to the original language', async () => {
+	const late = Promise.withResolvers<ConfigPresentationResult>()
+	const presentation = vi
+		.fn<RuntimeManagementClient['config']['presentation']>()
+		.mockResolvedValueOnce({ ok: true, plan: { version: 3, sections: sections.slice(0, 1) } })
+		.mockReturnValueOnce(late.promise)
+	const { panel, setLocale } = await workspaceEditor({ presentation })
+	const editor = input(panel)
+	await edit(editor, 'keep this draft')
+	await act(async () => setLocale('en'))
+	expect(presentation).toHaveBeenLastCalledWith(owner, { locale: 'en' })
+	expect(button(panel, 'Save').disabled).toBe(true)
+	await act(async () => setLocale('zh-CN'))
+	await act(async () => late.resolve({ ok: true, plan: { version: 3, sections: [] } }))
+	expect(input(panel)).toBe(editor)
+	expect(editor.value).toBe('keep this draft')
+	expect(saveButton(panel).disabled).toBe(false)
+	expect(presentation).toHaveBeenCalledTimes(2)
+})
+
+it.each(['form', 'YAML'])(
+	'keeps the %s draft and close guard through a failed language change and pending retry',
+	async (mode) => {
+		const plan = (title: string): ConfigPresentationResult => ({
+			ok: true,
+			plan: {
+				version: 3,
+				sections: mode === 'form' ? [{ ...sections[0]!, title }] : [],
+			},
+		})
+		const retry = Promise.withResolvers<ConfigPresentationResult>()
+		const presentation = vi
+			.fn<RuntimeManagementClient['config']['presentation']>()
+			.mockResolvedValueOnce(plan('值班通知'))
+			.mockRejectedValueOnce(new Error('Translation unavailable'))
+			.mockReturnValueOnce(retry.promise)
+		const patch = vi.fn<RuntimeManagementClient['config']['patch']>()
+		const { session, id, panel, view, setLocale } = await workspaceEditor(
+			{ presentation, patch },
+			mode,
+		)
+		const editor = view?.dom ?? input(panel)
+		const draft = view ? 'destination: local draft' : 'local draft'
+		if (view) await editYaml(view, draft)
+		else await edit(input(panel), draft)
+		await act(async () => setLocale('en'))
+		await vi.waitFor(() => expect(panel.textContent).toContain('Translation unavailable'))
+		expect(presentation).toHaveBeenLastCalledWith(owner, { locale: 'en' })
+		expect(editor.isConnected).toBe(true)
+		expect(session.documents.get(id)?.isDirty()).toBe(true)
+		const save = () => button(panel, view ? 'Save YAML' : 'Save')
+		expect(save().disabled).toBe(true)
+		await click(panel, 'Retry')
+		expect(presentation).toHaveBeenCalledTimes(3)
+		expect(save().disabled).toBe(true)
+		await act(async () => session.documents.get(id)?.editor?.save?.())
+		expect(patch).not.toHaveBeenCalled()
+		await act(async () => retry.resolve(plan('On call')))
+		await vi.waitFor(() => expect(save().disabled).toBe(false))
+		expect(editor.isConnected).toBe(true)
+		expect(view?.state.doc.toString() ?? input(panel).value).toBe(draft)
+		expect(session.documents.get(id)?.isDirty()).toBe(true)
+		expect(panel.textContent).not.toContain('Translation unavailable')
+		expect(patch).not.toHaveBeenCalled()
+	},
+)
 
 it.each(['form', 'YAML'])(
 	'keeps the %s draft and close guard when an uncertain save and its reread both fail',
