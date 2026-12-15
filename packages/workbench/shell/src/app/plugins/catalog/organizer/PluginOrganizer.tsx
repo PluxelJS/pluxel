@@ -21,6 +21,7 @@ import {
 } from 'react'
 import {
 	DEFAULT_STATUS_FILTER,
+	type StatusFilterState,
 	hasActiveSearchTokens,
 	hasActiveStatusFilter,
 	matchesGroupSearch,
@@ -33,22 +34,17 @@ import { FlatPluginList } from './components/FlatPluginList'
 import { GroupEditorModal } from './components/GroupEditorModal'
 import { GroupPlacementModal } from './components/GroupPlacementModal'
 import { GroupCard } from './components/GroupCard'
-import { SortableRow, type PluginQuickAction, type RowMeta } from './components/SortableRow'
-import { cid, gid, iid } from './controllerModel'
-import { DENSITY, FILTERED_FLAT_VIRTUALIZE_THRESHOLD, type Density } from './constants'
+import { SortableRow, type PluginQuickAction } from './components/SortableRow'
+import { cid, iid } from './controllerModel'
+import { DENSITY, type Density } from './constants'
 import type { GroupConfig, PluginStatuses } from './types'
-import { arraysEqual, COLLAPSE_STORAGE_KEY, readCollapsedState, sanitize } from './organizerModel'
+import { areGroupsEqual } from '../catalogOverview'
+import { COLLAPSE_STORAGE_KEY, readCollapsedState, sanitize } from './organizerModel'
 import { movePluginIdsToTarget, sortPluginIdsByOrder } from './groupOperations'
 import { usePluginOrganizerDnd } from './usePluginOrganizerDnd'
 import { usePluginSelectionController } from './usePluginSelectionController'
 
 export type { GroupConfig, PluginStatus, PluginStatuses } from './types'
-
-export type StatusFilter = {
-	running: boolean
-	stopped: boolean
-	unavailable: boolean
-}
 
 type Props = {
 	statuses: PluginStatuses
@@ -56,7 +52,7 @@ type Props = {
 	onGroupsChange: (groups: GroupConfig[]) => void
 	onResetGroups?: () => void
 	filterQuery?: string
-	statusFilter?: StatusFilter
+	statusFilter?: StatusFilterState
 	LinkComponent?: ComponentType<
 		{
 			to: string
@@ -83,20 +79,6 @@ const COMPACT_UNGROUPED_MAX_ITEMS = 2
 const COMPACT_UNGROUPED_CHROME_HEIGHT = 50
 const MIN_SECTION_HEIGHT = 72
 
-const groupsEqual = (a: GroupConfig[], b: GroupConfig[]) => {
-	if (a === b) return true
-	if (a.length !== b.length) return false
-	for (let i = 0; i < a.length; i += 1) {
-		const ga = a[i]
-		const gb = b[i]
-		if (!gb) return false
-		if (ga.groupId !== gb.groupId || ga.name !== gb.name) return false
-		if (!arraysEqual(ga.pluginIds, gb.pluginIds)) return false
-	}
-	return true
-}
-
-// ---------- 主组件 ----------
 export function PluginOrganizer({
 	statuses,
 	initialGroups,
@@ -121,58 +103,6 @@ export function PluginOrganizer({
 	const effectiveStatusFilter = statusFilter ?? DEFAULT_STATUS_FILTER
 	const searchTokens = useMemo(() => parseSearchTokens(filterQuery), [filterQuery])
 	const hasStatusFilter = hasActiveStatusFilter(effectiveStatusFilter)
-
-	// 基础映射
-	const runningSet = useMemo(() => {
-		const s = new Set<string>()
-		for (const [id, status] of Object.entries(statuses)) {
-			if (status.lifecycleState === 'running') s.add(id)
-		}
-		return s
-	}, [statuses])
-	const availableSet = useMemo(() => {
-		const s = new Set<string>()
-		for (const [id, status] of Object.entries(statuses)) {
-			if (status.availability === 'available') s.add(id)
-		}
-		return s
-	}, [statuses])
-	const desiredRunningSet = useMemo(() => {
-		const s = new Set<string>()
-		for (const [id, status] of Object.entries(statuses)) {
-			if (status.desiredState === 'running') s.add(id)
-		}
-		return s
-	}, [statuses])
-	const showExecutionIndicators = useMemo(() => {
-		const labels = new Set<string>()
-		for (const status of Object.values(statuses)) {
-			if (status.executionTone === 'yellow') return true
-			if (status.executionLabel) labels.add(status.executionLabel)
-			if (labels.size > 1) return true
-		}
-		return false
-	}, [statuses])
-	const getName = useCallback((id: string) => statuses[id]?.name ?? id, [statuses])
-	const getMeta = useCallback(
-		(id: string): RowMeta => {
-			const status = statuses[id]
-			return {
-				failureLabel: status?.failureLabel,
-				failureDescription: status?.failureDescription,
-				definition: status?.definitionLabel,
-				exportName: status?.exportName,
-				reference: status?.reference,
-				executionLabel: showExecutionIndicators ? status?.executionLabel : undefined,
-				executionTone: showExecutionIndicators ? status?.executionTone : undefined,
-				executionDescription: showExecutionIndicators ? status?.executionDescription : undefined,
-				recentUpdateWarningLabel: status?.recentUpdateWarningLabel,
-				recentUpdateWarningTone: status?.recentUpdateWarningTone,
-				recentUpdateWarningDescription: status?.recentUpdateWarningDescription,
-			}
-		},
-		[showExecutionIndicators, statuses],
-	)
 
 	const allIds = useMemo(() => Object.keys(statuses), [statuses])
 	const expandFamilies = useCallback(
@@ -218,11 +148,11 @@ export function PluginOrganizer({
 	const lastInitialGroupsRef = useRef<GroupConfig[]>(saneGroups)
 	useEffect(() => {
 		const lastInitial = lastInitialGroupsRef.current
-		if (groupsEqual(lastInitial, saneGroups)) return
+		if (areGroupsEqual(lastInitial, saneGroups)) return
 
 		const localGroups = groupsRef.current
-		const localMatchesLast = groupsEqual(localGroups, lastInitial)
-		const localMatchesNext = groupsEqual(localGroups, saneGroups)
+		const localMatchesLast = areGroupsEqual(localGroups, lastInitial)
+		const localMatchesNext = areGroupsEqual(localGroups, saneGroups)
 
 		if (localMatchesLast && !localMatchesNext) {
 			setGroups(saneGroups)
@@ -243,7 +173,7 @@ export function PluginOrganizer({
 	// 过滤（混合：组名 or 插件 name/ID + 语法）
 	const isFiltering = hasActiveSearchTokens(searchTokens) || hasStatusFilter
 	const pluginMatch = useCallback(
-		(id: string) => matchesPluginSearch(id, statuses[id], searchTokens, effectiveStatusFilter),
+		(id: string) => matchesPluginSearch(statuses[id], searchTokens, effectiveStatusFilter),
 		[effectiveStatusFilter, searchTokens, statuses],
 	)
 
@@ -254,43 +184,21 @@ export function PluginOrganizer({
 		return s
 	}, [groups])
 
-	const visibleUngrouped = useMemo(
-		() => ungroupedOrder.filter((id) => !assignedSet.has(id)).filter(pluginMatch),
-		[ungroupedOrder, assignedSet, pluginMatch],
+	// Without filters this list is the ungrouped area. Filtering combines matches in display order.
+	const listIds = useMemo(() => {
+		const ids = ungroupedOrder.filter((id) => !assignedSet.has(id) && pluginMatch(id))
+		if (isFiltering) {
+			for (const group of groups) {
+				const matchedGroup = matchesGroupSearch(group.name, searchTokens)
+				for (const id of group.pluginIds) if (matchedGroup || pluginMatch(id)) ids.push(id)
+			}
+		}
+		return ids
+	}, [ungroupedOrder, assignedSet, groups, isFiltering, pluginMatch, searchTokens])
+	const running = useMemo(
+		() => listIds.filter((id) => statuses[id]?.lifecycleState === 'running').length,
+		[listIds, statuses],
 	)
-	const visibleUngroupedRunning = useMemo(() => {
-		let count = 0
-		for (const id of visibleUngrouped) if (runningSet.has(id)) count += 1
-		return count
-	}, [runningSet, visibleUngrouped])
-
-	const ungroupedDisplayOrder = visibleUngrouped
-
-	// 混合搜索：组名命中 -> 展示完整组；否则裁剪到命中插件子集
-	const visibleGroups = useMemo(() => {
-		if (!isFiltering) return groups
-		return groups.reduce<GroupConfig[]>((acc, group) => {
-			const nameMatch = matchesGroupSearch(group.name || '', searchTokens)
-			const pluginIds = nameMatch ? [...group.pluginIds] : group.pluginIds.filter(pluginMatch)
-			if (!nameMatch && pluginIds.length === 0) return acc
-			acc.push({ ...group, pluginIds })
-			return acc
-		}, [])
-	}, [groups, isFiltering, pluginMatch, searchTokens])
-	const flatVisibleIds = useMemo(() => {
-		if (!isFiltering) return ungroupedDisplayOrder
-		const flattened = [...ungroupedDisplayOrder]
-		for (const group of visibleGroups) flattened.push(...group.pluginIds)
-		return flattened
-	}, [isFiltering, ungroupedDisplayOrder, visibleGroups])
-	const flatVisibleRunning = useMemo(() => {
-		let count = 0
-		for (const id of flatVisibleIds) if (runningSet.has(id)) count += 1
-		return count
-	}, [flatVisibleIds, runningSet])
-	const showFlatResults = isFiltering
-	const shouldVirtualizeFlatResults =
-		showFlatResults && flatVisibleIds.length > FILTERED_FLAT_VIRTUALIZE_THRESHOLD
 
 	// —— 外界状态变化（新增/删除插件 id）下的本地对齐 —— //
 	useEffect(() => {
@@ -391,9 +299,9 @@ export function PluginOrganizer({
 		allIds,
 		controlledSelectedIds,
 		onSelectedIdsChange,
-		visibleGroups: showFlatResults ? [] : visibleGroups,
+		visibleGroups: isFiltering ? [] : groups,
 		collapsedGroups: collapsed,
-		ungroupedDisplayOrder: showFlatResults ? flatVisibleIds : ungroupedDisplayOrder,
+		ungroupedDisplayOrder: listIds,
 		onMoveSelection: () => setPlacementModalOpen(true),
 		onMoveToUngrouped: () => moveSelectedPlugins('ROOT_UNGROUPED'),
 		locked,
@@ -423,7 +331,7 @@ export function PluginOrganizer({
 				groups: groupsRef.current,
 				ungroupedOrder: ungroupedRef.current,
 				pluginIds: orderedPluginIds,
-				targetGroupId: targetGroupId === 'ROOT_UNGROUPED' ? 'ROOT_UNGROUPED' : targetGroupId,
+				targetGroupId,
 			})
 			setGroups(nextState.groups)
 			setUngroupedOrder(nextState.ungroupedOrder)
@@ -447,21 +355,36 @@ export function PluginOrganizer({
 			onGroupsChangeRef,
 		})
 
-	const LinkComp = LinkComponent
+	const renderRow = (id: string) => (
+		<SortableRow
+			key={id}
+			pid={id}
+			status={statuses[id]}
+			selected={selectedSet.has(id)}
+			active={activeSet.has(id)}
+			onSelect={handleRowSelect}
+			onQuickAction={onQuickAction}
+			quickBusy={busyIds?.has(id)}
+			LinkComp={LinkComponent}
+			dragDisabled={isFiltering || locked}
+			focused={focusedId === id}
+			dh={dh}
+			sortableId={iid(id)}
+		/>
+	)
 	const organizerGridRows = useMemo(() => {
-		if (groups.length === 0 || showFlatResults) return 'minmax(0, 1fr)'
-		if (visibleUngrouped.length <= COMPACT_UNGROUPED_MAX_ITEMS) {
-			const compactHeight =
-				COMPACT_UNGROUPED_CHROME_HEIGHT + Math.max(1, visibleUngrouped.length) * dh.rowH
+		if (groups.length === 0 || isFiltering) return 'minmax(0, 1fr)'
+		if (listIds.length <= COMPACT_UNGROUPED_MAX_ITEMS) {
+			const compactHeight = COMPACT_UNGROUPED_CHROME_HEIGHT + Math.max(1, listIds.length) * dh.rowH
 			return `${compactHeight}px minmax(0, 1fr)`
 		}
 
-		const groupedRows = visibleGroups.reduce(
+		const groupedRows = groups.reduce(
 			(total, group) => total + 1 + (collapsed[group.groupId] ? 0 : group.pluginIds.length),
 			0,
 		)
-		return `minmax(${MIN_SECTION_HEIGHT}px, ${visibleUngrouped.length}fr) minmax(${MIN_SECTION_HEIGHT}px, ${Math.max(1, groupedRows)}fr)`
-	}, [collapsed, dh.rowH, groups.length, showFlatResults, visibleGroups, visibleUngrouped.length])
+		return `minmax(${MIN_SECTION_HEIGHT}px, ${listIds.length}fr) minmax(${MIN_SECTION_HEIGHT}px, ${Math.max(1, groupedRows)}fr)`
+	}, [collapsed, dh.rowH, groups, isFiltering, listIds.length])
 
 	return (
 		<DndContext
@@ -507,7 +430,7 @@ export function PluginOrganizer({
 					<div className="plx-pluginCatalog__sectionHeader">
 						<div className="plx-pluginCatalog__sectionHeading">
 							<Text size="xs" className="plx-pluginCatalog__sectionTitle">
-								{showFlatResults
+								{isFiltering
 									? m['catalog.filtered']({}, { locale })
 									: groups.length > 0
 										? m['catalog.ungrouped']({}, { locale })
@@ -517,20 +440,18 @@ export function PluginOrganizer({
 								size="xs"
 								className="plx-pluginCatalog__sectionMetric"
 								title={
-									showFlatResults
+									isFiltering
 										? m['catalog.runningOfResults'](
-												{ flatVisibleRunning, count: flatVisibleIds.length },
+												{ flatVisibleRunning: running, count: listIds.length },
 												{ locale },
 											)
 										: m['catalog.runningOfPlugins'](
-												{ visibleUngroupedRunning, count: visibleUngrouped.length },
+												{ visibleUngroupedRunning: running, count: listIds.length },
 												{ locale },
 											)
 								}
 							>
-								{showFlatResults
-									? `${flatVisibleRunning}/${flatVisibleIds.length}`
-									: `${visibleUngroupedRunning}/${visibleUngrouped.length}`}
+								{running}/{listIds.length}
 							</Text>
 						</div>
 						<Box className="plx-pluginCatalog__sectionActions">
@@ -582,39 +503,20 @@ export function PluginOrganizer({
 						</Box>
 					</div>
 
-					{showFlatResults ? (
+					{isFiltering ? (
 						<FlatPluginList
-							ids={flatVisibleIds}
-							virtualize={shouldVirtualizeFlatResults}
-							runningSet={runningSet}
-							availableSet={availableSet}
-							desiredRunningSet={desiredRunningSet}
-							selectedSet={selectedSet}
-							activeSet={activeSet}
+							ids={listIds}
 							focusedId={focusedId}
-							onSelect={handleRowSelect}
-							onQuickAction={onQuickAction}
-							busyIds={busyIds}
-							LinkComp={LinkComp}
-							getName={getName}
-							getMeta={getMeta}
-							dh={dh}
-							emptyLabel={
-								isFiltering
-									? m['catalog.noMatchingPlugins']({}, { locale })
-									: m['catalog.noPluginsToDisplay']({}, { locale })
-							}
-							listLabel={
-								isFiltering
-									? m['catalog.filteredPlugins']({}, { locale })
-									: m['catalog.flatPluginList']({}, { locale })
-							}
+							renderRow={renderRow}
+							rowHeight={dh.rowH}
+							emptyLabel={m['catalog.noMatchingPlugins']({}, { locale })}
+							listLabel={m['catalog.filteredPlugins']({}, { locale })}
 						/>
 					) : (
 						<DroppableContainer
 							id={cid('ROOT_UNGROUPED')}
-							disabled={isFiltering || locked}
-							minDropHeight={visibleUngrouped.length > 0 ? 0 : dh.rowH}
+							disabled={locked}
+							minDropHeight={listIds.length > 0 ? 0 : dh.rowH}
 							style={{
 								flex: 1,
 								minHeight: 0,
@@ -623,10 +525,7 @@ export function PluginOrganizer({
 								paddingRight: 4,
 							}}
 						>
-							<SortableContext
-								items={ungroupedDisplayOrder.map((id) => iid(id))}
-								strategy={verticalListSortingStrategy}
-							>
+							<SortableContext items={listIds.map(iid)} strategy={verticalListSortingStrategy}>
 								<Stack
 									gap={0}
 									align="stretch"
@@ -637,27 +536,7 @@ export function PluginOrganizer({
 											: m['catalog.allPlugins']({}, { locale })
 									}
 								>
-									{ungroupedDisplayOrder.map((id) => (
-										<SortableRow
-											key={id}
-											pid={id}
-											name={getName(id)}
-											running={runningSet.has(id)}
-											available={availableSet.has(id)}
-											desiredRunning={desiredRunningSet.has(id)}
-											selected={selectedSet.has(id)}
-											active={activeSet.has(id)}
-											onSelect={handleRowSelect}
-											onQuickAction={onQuickAction}
-											quickBusy={busyIds?.has(id)}
-											LinkComp={LinkComp}
-											dragDisabled={isFiltering || locked}
-											focused={focusedId === id}
-											meta={getMeta(id)}
-											dh={dh}
-											sortableId={iid(id)}
-										/>
-									))}
+									{listIds.map(renderRow)}
 								</Stack>
 							</SortableContext>
 						</DroppableContainer>
@@ -665,7 +544,7 @@ export function PluginOrganizer({
 				</Card>
 
 				{/* 分类只在可编辑且实际存在时占用空间。 */}
-				{groups.length > 0 && !showFlatResults ? (
+				{groups.length > 0 && !isFiltering ? (
 					<Card
 						className="plx-pluginCatalog__sectionCard"
 						bg="transparent"
@@ -687,7 +566,7 @@ export function PluginOrganizer({
 										{m['catalog.groups']({}, { locale })}
 									</Text>
 									<Text size="xs" className="plx-pluginCatalog__sectionMetric">
-										{m['home.label']({ count: visibleGroups.length }, { locale })}
+										{m['home.label']({ count: groups.length }, { locale })}
 									</Text>
 								</div>
 							</div>
@@ -702,43 +581,18 @@ export function PluginOrganizer({
 								<Box style={{ minWidth: 0 }}>
 									<SortableContext items={groupIdsSortable} strategy={verticalListSortingStrategy}>
 										<Stack gap={2} align="stretch" py={2}>
-											{visibleGroups.length === 0 ? (
-												<Text c="dimmed" size="xs" pl="xs">
-													{m['catalog.noGroupsMatchCurrentFilter']({}, { locale })}
-												</Text>
-											) : (
-												visibleGroups.map((g) => {
-													const vis = g.pluginIds
-													const isCollapsed = !!collapsed[g.groupId]
-													return (
-														<GroupCard
-															key={g.groupId}
-															g={g}
-															visibleIds={vis}
-															runningSet={runningSet}
-															availableSet={availableSet}
-															desiredRunningSet={desiredRunningSet}
-															selectedSet={selectedSet}
-															activeSet={activeSet}
-															onSelect={handleRowSelect}
-															onQuickAction={onQuickAction}
-															busyIds={busyIds}
-															focusedId={focusedId}
-															LinkComp={LinkComp}
-															sortableId={gid(g.groupId)}
-															droppableId={cid(g.groupId)}
-															isFiltering={isFiltering}
-															isCollapsed={isCollapsed}
-															toggleCollapse={() => toggleGroupCollapse(g.groupId)}
-															getName={getName}
-															getMeta={getMeta}
-															getItemSortableId={(id) => iid(id)}
-															dh={dh}
-															locked={locked}
-														/>
-													)
-												})
-											)}
+											{groups.map((group) => (
+												<GroupCard
+													key={group.groupId}
+													group={group}
+													statuses={statuses}
+													renderRow={renderRow}
+													isCollapsed={!!collapsed[group.groupId]}
+													toggleCollapse={() => toggleGroupCollapse(group.groupId)}
+													rowHeight={dh.rowH}
+													locked={locked}
+												/>
+											))}
 										</Stack>
 									</SortableContext>
 								</Box>

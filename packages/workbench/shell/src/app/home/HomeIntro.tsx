@@ -34,7 +34,7 @@ import {
 import { QueryClientContext, useQuery } from '@tanstack/react-query'
 import { useWorkbenchState } from '@worksplit/react'
 import { useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
-import type { RuntimeMeta } from '@pluxel/services/management/client'
+import type { PluginStatusSnapshot, RuntimeMeta } from '@pluxel/services/management/client'
 import {
 	runtimeErrorMessage,
 	useOptionalRuntimeManagementClient,
@@ -59,7 +59,7 @@ import { notifyAndRecord } from '../notifications/notifyBridge'
 import { buildLogsHref } from '../router/logsSearch'
 import { RouterLinkAdapter } from '../router/RouterLinkAdapter'
 import { describePluginControlBatchFailure } from '../plugins/pluginControlBatchPresentation'
-import { usePluginOverview, type PluginStatusEntry } from '../plugins/pluginOverview'
+import { usePluginOverview } from '../plugins/pluginOverview'
 import {
 	isBlockingAttention,
 	pluginAttention,
@@ -82,17 +82,14 @@ export function HomeIntro() {
 	const runtimeMeta = useRuntimeMeta()
 	const session = useOptionalWorkspaceSession()
 	const platform = runtimeMeta?.platform
-	const summary = overview.overview?.status.summary
-	const statuses = useMemo(
-		() => overview.overview?.status.statuses ?? [],
-		[overview.overview?.status.statuses],
-	)
+	const summary = overview.overview?.summary
+	const statuses = useMemo(() => overview.overview?.plugins ?? [], [overview.overview?.plugins])
 
 	const { blockingAttention, diagnosticGroups } = useMemo(() => {
 		const blocking: AttentionItem[] = []
 		const groupMap = new Map<
 			string,
-			{ label: string; message: string; plugins: PluginStatusEntry[] }
+			{ label: string; message: string; plugins: PluginStatusSnapshot[] }
 		>()
 		for (const plugin of statuses) {
 			const reason = pluginAttention(plugin, locale)
@@ -558,11 +555,11 @@ export function platformNotice(
 	return null
 }
 
-type AttentionItem = Readonly<{ plugin: PluginStatusEntry; reason: PluginAttention }>
+type AttentionItem = Readonly<{ plugin: PluginStatusSnapshot; reason: PluginAttention }>
 type DiagnosticGroup = Readonly<{
 	label: string
 	message: string
-	plugins: readonly PluginStatusEntry[]
+	plugins: readonly PluginStatusSnapshot[]
 }>
 
 function updateProblemTitle(
@@ -636,7 +633,7 @@ function AttentionPanel({
 				})
 			} else {
 				const labelByKey = new Map(
-					recoverable.map(({ plugin }) => [pluginNodeIndexKey(plugin.address), plugin.label]),
+					recoverable.map(({ plugin }) => [pluginNodeIndexKey(plugin.address), plugin.label.text]),
 				)
 				notifyAndRecord({
 					...describePluginControlBatchFailure(
@@ -711,7 +708,7 @@ function AttentionPanel({
 									title={reason.message ?? undefined}
 								>
 									<span className="plx-home__statusDot" data-status={reason.tone} />
-									<span className="plx-home__attentionName">{plugin.label}</span>
+									<span className="plx-home__attentionName">{plugin.label.text}</span>
 									<Badge
 										size="sm"
 										variant="light"
@@ -781,7 +778,7 @@ function AttentionPanel({
 													to={`/plugins/${plugin.route}`}
 													className="plx-home__diagPluginChip"
 												>
-													{plugin.label}
+													{plugin.label.text}
 												</RouterLinkAdapter>
 											))}
 										</div>
@@ -854,7 +851,7 @@ function AttentionPanel({
 	)
 }
 
-function PluginRowQuickActions({ plugin }: { plugin: PluginStatusEntry }) {
+function PluginRowQuickActions({ plugin }: { plugin: PluginStatusSnapshot }) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
 	const management = useOptionalRuntimeManagementClient()
@@ -877,7 +874,7 @@ function PluginRowQuickActions({ plugin }: { plugin: PluginStatusEntry }) {
 				management,
 				queryClient,
 				owner: plugin.address,
-				label: plugin.label,
+				label: plugin.label.text,
 				command,
 				locale,
 			})
@@ -890,7 +887,7 @@ function PluginRowQuickActions({ plugin }: { plugin: PluginStatusEntry }) {
 		if (!navigation) return
 		openLogsTab(navigation, {
 			plugin: plugin.address,
-			pluginLabel: plugin.label,
+			pluginLabel: plugin.label.text,
 			problemsOnly: true,
 			locale,
 		})
@@ -905,7 +902,7 @@ function PluginRowQuickActions({ plugin }: { plugin: PluginStatusEntry }) {
 						variant="subtle"
 						color={isRunning ? 'blue' : 'teal'}
 						loading={busy}
-						aria-label={`${plugin.label}: ${actionLabel}`}
+						aria-label={`${plugin.label.text}: ${actionLabel}`}
 						onClick={() => void runLifecycle()}
 					>
 						{isRunning ? <IconRotateClockwise size={14} /> : <IconPlayerPlay size={14} />}
@@ -918,7 +915,7 @@ function PluginRowQuickActions({ plugin }: { plugin: PluginStatusEntry }) {
 						size="sm"
 						variant="subtle"
 						color="gray"
-						aria-label={`${plugin.label}: ${m['home.openPluginLogs']({}, { locale })}`}
+						aria-label={`${plugin.label.text}: ${m['home.openPluginLogs']({}, { locale })}`}
 						onClick={openLogs}
 					>
 						<IconTerminal2 size={14} />

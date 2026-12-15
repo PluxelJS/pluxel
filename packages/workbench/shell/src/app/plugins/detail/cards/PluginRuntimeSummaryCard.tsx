@@ -1,3 +1,4 @@
+import type { PluginStatusSnapshot } from '@pluxel/services/management/client'
 import { m } from '#i18n/messages'
 import {
 	ActionIcon,
@@ -20,7 +21,7 @@ import {
 } from '@tabler/icons-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useOptionalAppLocale } from '../../../frames/AppLocaleProvider'
-import type { PluginStatusEntry } from '../../pluginOverview'
+import { isPluginFailure } from '../../pluginOverviewModel'
 import { describePluginRuntime } from '../../pluginExecutionPresentation'
 import { describePluginControl } from '../controls/pluginControlModel'
 
@@ -35,23 +36,7 @@ const summaryStyles = {
 	itemValue: { flex: 1, minWidth: 0 },
 } as const
 
-const BLOCKING_ISSUE_CODES = new Set([
-	'resolve_failed',
-	'config_failed',
-	'start_failed',
-	'dependency_blocked',
-	'drain_failed',
-	'attachment_setup_failed',
-	'attachment_cleanup_failed',
-])
-
-export function PluginRuntimeSummaryCard({
-	status,
-	description,
-}: {
-	status: PluginStatusEntry
-	description?: string
-}) {
+export function PluginRuntimeSummaryCard({ status }: { status: PluginStatusSnapshot }) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
 	const sep = locale === 'en' ? '; ' : '；'
@@ -65,8 +50,8 @@ export function PluginRuntimeSummaryCard({
 	useEffect(() => {
 		setNoticesExpanded(false)
 	}, [canonicalReference])
-	const blockingIssues = status.issues.filter((issue) => BLOCKING_ISSUE_CODES.has(issue.code))
-	const nonBlockingIssues = status.issues.filter((issue) => !BLOCKING_ISSUE_CODES.has(issue.code))
+	const blockingIssues = status.issues.filter(isPluginFailure)
+	const nonBlockingIssues = status.issues.filter((issue) => !isPluginFailure(issue))
 	const hasVerboseNotices = nonBlockingIssues.some(
 		(issue) => issue.message.length > 180 || issue.message.includes('\n'),
 	)
@@ -104,11 +89,6 @@ export function PluginRuntimeSummaryCard({
 	return (
 		<Paper withBorder p="xs" bg="var(--plx-raised)" miw={0}>
 			<Stack gap="xs" miw={0}>
-				{description ? (
-					<Text size="xs" c="dimmed">
-						{description}
-					</Text>
-				) : null}
 				<DataList
 					size="xs"
 					gap={2}

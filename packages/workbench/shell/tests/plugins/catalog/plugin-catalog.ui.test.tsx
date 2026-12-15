@@ -4,6 +4,7 @@ import { MantineProvider } from '@mantine/core'
 import { act, createRef, type ComponentPropsWithoutRef, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describePluginStatus } from '../../../src/app/plugins/pluginOverviewModel'
 import { SearchBar } from '../../../src/app/plugins/catalog/components/SearchBar'
 import {
 	PluginOrganizer,
@@ -14,7 +15,10 @@ import {
 	SortableRow,
 	type SortableRowProps,
 } from '../../../src/app/plugins/catalog/organizer/components/SortableRow'
-import { DENSITY } from '../../../src/app/plugins/catalog/organizer/constants'
+import {
+	DENSITY,
+	FILTERED_FLAT_VIRTUALIZE_THRESHOLD,
+} from '../../../src/app/plugins/catalog/organizer/constants'
 import { usePluginSelectionController } from '../../../src/app/plugins/catalog/organizer/usePluginSelectionController'
 import { prepareReactDom } from '../../fixtures/react-dom'
 
@@ -63,33 +67,45 @@ async function mountMantine(content: ReactNode, width = '260px') {
 describe('plugin catalog controls', () => {
 	const name = 'AccountManagementPlugin'
 	const pid = 'v1/package/AccountManagementPlugin/@fixture/accounts'
-	const meta = {
-		definition: '@fixture/accounts',
+	const status = {
+		...buildStatuses(4)['plugin-003']!,
+		id: pid,
+		name,
+		definitionLabel: '@fixture/accounts',
 		exportName: 'AccountManagementPlugin',
 		reference: 'package:@fixture/accounts::AccountManagementPlugin',
-		executionLabel: '宿主重载',
-		executionTone: 'blue' as const,
-		executionDescription: '静态插件目录 · 构建模块；应用模块图变化时更新',
+		executionBadge: {
+			label: '宿主重载',
+			tone: 'orange' as const,
+			description: '宿主重载 · Vite 固定插件 · 构建模块；应用装配或此插件变化时重建宿主',
+		},
 	}
 
 	it('keeps selection separate from the name link and exposes status and diagnostics on the compact row', async () => {
 		const onSelect = vi.fn()
 		const props: SortableRowProps = {
 			pid,
-			name,
-			running: true,
-			available: true,
+			status,
 			selected: false,
 			active: false,
 			focused: false,
 			onSelect,
 			dragDisabled: false,
 			dh: DENSITY.ultra,
-			meta,
 			sortableId: pid,
 		}
 		const container = await mountMantine(
-			<SortableRow {...props} meta={{ ...meta, recentUpdateWarningLabel: '上次更新失败' }} />,
+			<SortableRow
+				{...props}
+				status={{
+					...status,
+					recentUpdateWarning: {
+						label: '上次更新失败',
+						tone: 'yellow',
+						description: '上次更新失败',
+					},
+				}}
+			/>,
 		)
 		const row = container.querySelector('[role="listitem"]')!
 		const link = row.querySelector<HTMLAnchorElement>('a')!
@@ -107,7 +123,7 @@ describe('plugin catalog controls', () => {
 		await act(async () => execution.focus())
 		const tooltips = [...document.querySelectorAll('[role="tooltip"]')]
 		expect(tooltips.map((tooltip) => tooltip.textContent?.trim())).toContainEqual(
-			expect.stringContaining(meta.executionDescription),
+			expect.stringContaining(status.executionBadge.description),
 		)
 	})
 
@@ -228,6 +244,11 @@ function buildStatuses(count: number): PluginStatuses {
 		const pluginId = `plugin-${String(index).padStart(3, '0')}`
 		const exportName = `Plugin${String(index).padStart(3, '0')}`
 		const packageName = `@fixture/${pluginId}`
+		const facts = {
+			availability: index % 7 === 0 ? 'unavailable' : 'available',
+			desiredState: index % 3 === 0 ? 'running' : 'stopped',
+			lifecycleState: index % 3 === 0 ? 'running' : 'stopped',
+		} as const
 		statuses[pluginId] = {
 			id: pluginId,
 			address: {
@@ -242,16 +263,11 @@ function buildStatuses(count: number): PluginStatuses {
 			definitionLabel: packageName,
 			packageName,
 			exportName,
-			executionLabel: index % 5 === 0 ? '源码 HMR' : '静态构建',
-			executionTone: index % 5 === 0 ? 'blue' : 'gray',
-			executionDescription:
-				index % 5 === 0 ? '动态插件入口 · 源码模块；源码依赖图 HMR' : '应用静态构建',
 			recentUpdateSearchTerms: [],
 			executionSearchTerms: index % 5 === 0 ? ['vite', 'definition-hmr'] : ['application-bundle'],
-			availability: index % 7 === 0 ? 'unavailable' : 'available',
+			...facts,
 			autoStart: index % 2 === 0,
-			desiredState: index % 3 === 0 ? 'running' : 'stopped',
-			lifecycleState: index % 3 === 0 ? 'running' : 'stopped',
+			presentation: describePluginStatus({ ...facts, issues: [] }),
 		}
 	}
 	return statuses
@@ -264,6 +280,8 @@ async function renderOrganizer(props: {
 	activeId?: string | null
 	selectedIds?: string[]
 	onSelectedIdsChange?: (ids: string[]) => void
+	onQuickAction?: SortableRowProps['onQuickAction']
+	busyIds?: ReadonlySet<string>
 	onGroupsChange?: (groups: GroupConfig[]) => void
 	onResetGroups?: () => void
 	clicked?: Array<{ to: string }>
@@ -310,6 +328,8 @@ async function renderOrganizer(props: {
 						activeId={props.activeId}
 						selectedIds={props.selectedIds}
 						onSelectedIdsChange={props.onSelectedIdsChange}
+						onQuickAction={props.onQuickAction}
+						busyIds={props.busyIds}
 						LinkComponent={LinkComponent}
 					/>
 				</div>
@@ -325,6 +345,26 @@ async function renderOrganizer(props: {
 }
 
 describe('PluginOrganizer virtualization and group editing', () => {
+	it('keeps quick actions and pending state on virtualized search results', async () => {
+		const onQuickAction = vi.fn()
+		const count = FILTERED_FLAT_VIRTUALIZE_THRESHOLD + 1
+		const container = await renderOrganizer({
+			statuses: buildStatuses(count),
+			filterQuery: 'plugin',
+			onQuickAction,
+			busyIds: new Set(['plugin-001']),
+		})
+		const viewport = container.querySelector('[data-virtual-scroll="true"]')!
+		expect(viewport.querySelectorAll('[data-plugin-row="true"]').length).toBeLessThan(count)
+		const startButton = (id: string) =>
+			viewport.querySelector<HTMLButtonElement>(
+				`[data-plugin-id="${id}"] button[aria-label="启动插件"]`,
+			)!
+		expect(startButton('plugin-001').disabled).toBe(true)
+		await act(async () => startButton('plugin-002').click())
+		expect(onQuickAction).toHaveBeenCalledExactlyOnceWith('plugin-002', 'start')
+	})
+
 	it('keeps ungrouped browse mode unflattened when no filtering is active', async () => {
 		const statuses = buildStatuses(12)
 		const container = await renderOrganizer({ statuses })

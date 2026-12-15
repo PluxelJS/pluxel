@@ -14,7 +14,6 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PluginCatalogFilterPreset } from '../../src/app/constants'
 import { createManagementQueryClient, managementQueryKeys } from '../../src/app/managementQuery'
-import { buildPluginOverview } from '../../src/app/plugins/pluginOverviewModel'
 import { RuntimeManagementClientProvider } from '../../src/runtime'
 import { buildPluginLogsHref } from '../../src/workbench/paths'
 import { prepareNativeWorkbenchDom } from '../fixtures/native-workbench'
@@ -170,7 +169,7 @@ async function renderView(options: {
 		plugins: { applyLifecycleCommands, setAutoStart },
 	} as unknown as RuntimeManagementClient
 	const queryClient = createManagementQueryClient()
-	queryClient.setQueryData(managementQueryKeys.pluginOverview(), buildPluginOverview(catalog))
+	queryClient.setQueryData(managementQueryKeys.pluginOverview(), catalog)
 
 	const container = document.createElement('div')
 	document.body.appendChild(container)

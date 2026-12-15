@@ -3,7 +3,10 @@ import {
 	type PluginDefinitionAddress,
 	type PluginNodeAddress,
 } from '@pluxel/core'
-import type { PluginConsumerRequirementState } from '@pluxel/services/management/client'
+import type {
+	PluginStatusSnapshot,
+	PluginConsumerRequirementState,
+} from '@pluxel/services/management/client'
 import { describe, expect, it } from 'vitest'
 import {
 	buildConsumerOverrideSelection,
@@ -13,7 +16,6 @@ import {
 	describePluginControl,
 	describePluginLifecycleOutcome,
 } from '../../src/app/plugins/detail/controls/pluginControlModel'
-import type { PluginStatusEntry } from '../../src/app/plugins/pluginOverview'
 
 const requirement = definition('CacheProvider')
 const memory = node('MemoryCache')
@@ -299,14 +301,13 @@ function dependencyOption(address: PluginNodeAddress, displayName: string, avail
 	}
 }
 
-function controlStatus(overrides: Partial<PluginStatusEntry> = {}): PluginStatusEntry {
+function controlStatus(overrides: Partial<PluginStatusSnapshot> = {}): PluginStatusSnapshot {
 	return {
-		id: 'memory',
 		address: memory,
 		reference: 'package:@fixture/plugin-detail-controls::MemoryCache',
 		route: 'v1/package/MemoryCache/@fixture/plugin-detail-controls',
 		displayName: 'Memory',
-		label: 'Memory',
+		label: { title: 'Memory', text: 'Memory' },
 		rootExportName: 'MemoryCache',
 		availability: 'available',
 		issues: [],

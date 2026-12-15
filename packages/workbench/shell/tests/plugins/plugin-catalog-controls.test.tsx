@@ -16,7 +16,7 @@ import { PluginCatalog } from '../../src/app/plugins/catalog/PluginCatalog'
 import type { PluginOrganizer } from '../../src/app/plugins/catalog/organizer/PluginOrganizer'
 import { PluginScopeProvider } from '../../src/app/plugins/detail/context'
 import { ActionBar } from '../../src/app/plugins/detail/controls/ActionBar'
-import { buildPluginOverview } from '../../src/app/plugins/pluginOverviewModel'
+import { refreshPluginReadModels } from '../../src/app/plugins/pluginReadModels'
 import { isActiveHotkeyScope } from '../../src/app/workbench/hotkeyScope'
 import { RuntimeManagementClientProvider } from '../../src/runtime'
 import {
@@ -232,9 +232,7 @@ describe('plugin control batch notifications', () => {
 						},
 					} as const)
 				: baseline
-		const overview = buildPluginOverview(snapshot)
-		queryClient.setQueryData(managementQueryKeys.pluginOverview(), overview)
-		const owner = plugins[0]!
+		queryClient.setQueryData(managementQueryKeys.pluginOverview(), snapshot)
 		return mount(
 			<RuntimeManagementClientProvider client={client}>
 				<QueryClientProvider client={queryClient}>
@@ -243,13 +241,9 @@ describe('plugin control batch notifications', () => {
 					) : (
 						<PluginScopeProvider
 							value={{
-								owner: owner.address,
-								pluginRoute: owner.route,
-								pluginLabel: owner.displayName,
-								description: '',
 								dependencyGraph: { detail: null, isLoading: false, isStale: false },
-								status: overview.status.statuses[0]!,
-								refetch: async () => {},
+								status: snapshot.plugins[0]!,
+								refetch: () => refreshPluginReadModels(queryClient),
 							}}
 						>
 							<ActionBar />
@@ -398,6 +392,35 @@ describe('plugin control batch notifications', () => {
 		})
 	})
 
+	it.each([
+		['setAutoStart', 'input[type="checkbox"]'],
+		['applyLifecycleCommands', '.plx-pluginWorkbench__lifecycleActions button:last-child'],
+	] as const)(
+		'refreshes each read model once after a %s transport failure',
+		async (method, selector) => {
+			const api = clientDouble(applied)
+			api[method].mockRejectedValueOnce(new Error('transport disconnected'))
+			const container = await mountControls(api.client, statuses, 'detail')
+			const invalidate = vi.spyOn(queryClients.at(-1)!, 'invalidateQueries')
+			await click(container, selector)
+
+			expect(api[method]).toHaveBeenCalledOnce()
+			expect(invalidate).toHaveBeenCalledTimes(2)
+			expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual(
+				expect.arrayContaining([
+					managementQueryKeys.pluginOverview(),
+					managementQueryKeys.pluginDependencyGraph(),
+				]),
+			)
+			expect(api.snapshot).toHaveBeenCalledOnce()
+			expect(notify).toHaveBeenCalledOnce()
+			expect(notify.mock.calls[0]![0]).toMatchObject({
+				message: 'transport disconnected',
+				color: 'red',
+			})
+		},
+	)
+
 	it('shows top-level auto-start rejection in the single-plugin action bar', async () => {
 		const batch = invalidControlBatch('Managed policy revision is required')
 		const { client, setAutoStart } = clientDouble(batch)
@@ -538,7 +561,7 @@ describe('hotkeyScope & PluginCatalog window hotkeys', () => {
 		queryClients.push(queryClient)
 		const node = controlNode('DemoPlugin')
 		const snapshot = controlCatalog([controlStatus(node)])
-		queryClient.setQueryData(managementQueryKeys.pluginOverview(), buildPluginOverview(snapshot))
+		queryClient.setQueryData(managementQueryKeys.pluginOverview(), snapshot)
 		const client = {
 			catalog: { updateLayout: vi.fn() },
 			plugins: {},

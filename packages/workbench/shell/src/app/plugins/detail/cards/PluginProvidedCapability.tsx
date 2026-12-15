@@ -22,7 +22,7 @@ import { managementQueryKeys } from '../../../managementQuery'
 export function usePluginProviderPolicy(refresh: () => Promise<void>) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
-	const { owner } = usePluginScope()
+	const { address: owner } = usePluginScope().status
 	const deploymentPolicy = usePluginOverview().overview?.policy
 	const providerPolicy = readPluginPolicyTarget(deploymentPolicy, 'providerDefaults')
 	const canChangeDefault = providerPolicy?.canWrite === true

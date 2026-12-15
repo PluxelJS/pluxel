@@ -48,12 +48,10 @@ import { WorkbenchRouteRenderer } from '../../router/workbench/WorkbenchRouteRen
 import { notifyAndRecord } from '../../notifications/notifyBridge'
 import { type PluginConfigState } from '../config/usePluginConfig'
 import { ConfigForm } from '../config/ConfigForm'
-import { describePluginControlBatchFailure } from '../pluginControlBatchPresentation'
 import { isBlockingAttention, pluginAttention } from '../pluginOverviewModel'
-import { applyPluginLifecycleCommand } from '../pluginStatusActions'
+import { executePluginLifecycleCommand } from '../usePluginLifecycle'
 import { ActionBar } from './controls/ActionBar'
-import { describePluginLifecycleOutcome } from './controls/pluginControlModel'
-import { usePluginMeta } from './context'
+import { usePluginScope } from './context'
 import { usePluginDetailSearch } from './pluginDetailSearchState'
 import { useWorkspaceSession } from '../../workbench/workspaceContext'
 import { useWorkbenchState } from '@worksplit/react'
@@ -134,11 +132,14 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
 	const navigation = useOptionalWorkspaceNavigation()
-	const { owner, pluginLabel, pluginRoute, status } = usePluginMeta()
-	const blockingIssue = (() => {
-		const att = pluginAttention(status, locale)
-		return isBlockingAttention(att) && att?.message ? att : null
-	})()
+	const { status } = usePluginScope()
+	const {
+		address: owner,
+		label: { text: pluginLabel },
+		route: pluginRoute,
+	} = status
+	const attention = pluginAttention(status, locale)
+	const blockingIssue = isBlockingAttention(attention) && attention?.message ? attention : null
 	const { entries, snapshot } = useWorkbenchTabs(owner)
 	const pathname = useCurrentPathname()
 	const restPath = parsePluginDetailHref(pathname)?.path ?? ''
@@ -363,20 +364,18 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 	)
 }
 
-const EMPTY_PLUGIN_PAGES: readonly { key: string; label: string; to: string }[] = []
-
 function ConfigContent({
 	config,
 	owner,
 	displayName,
 	active,
-	pluginPages = EMPTY_PLUGIN_PAGES,
+	pluginPages,
 }: {
 	config: PluginConfigState
-	owner: import('@pluxel/core').PluginNodeAddress
+	owner: PluginNodeAddress
 	displayName: string
 	active: boolean
-	pluginPages?: readonly { key: string; label: string; to: string }[]
+	pluginPages: readonly { key: string; label: string; to: string }[]
 }) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
@@ -502,7 +501,7 @@ function RestartPluginNowButton({
 	displayName,
 	refetch,
 }: {
-	owner: import('@pluxel/core').PluginNodeAddress
+	owner: PluginNodeAddress
 	displayName: string
 	refetch: PluginConfigState['refetch']
 }) {
@@ -514,27 +513,18 @@ function RestartPluginNowButton({
 	async function restartNow() {
 		setRestarting(true)
 		try {
-			const batch = await applyPluginLifecycleCommand(management, queryClient, owner, 'restart')
-			if (batch.ok === false) {
-				const result = batch.results[0]
-				notifyAndRecord({
-					...(batch.status === 'applied-with-issues' &&
-					result?.ok === false &&
-					result.code === 'lifecycle_failed'
-						? describePluginLifecycleOutcome(displayName, 'restart', result, locale)
-						: describePluginControlBatchFailure('lifecycle', batch, () => displayName, locale)),
-					diagnosticText: JSON.stringify({ command: 'restart', batch }, null, 2),
-				})
-			} else {
-				notifyAndRecord({
-					...describePluginLifecycleOutcome(displayName, 'restart', batch.results[0]!, locale),
-					diagnosticText: JSON.stringify({ command: 'restart', batch }, null, 2),
-				})
-			}
-			await refetch()
+			const batch = await executePluginLifecycleCommand({
+				management,
+				queryClient,
+				owner,
+				label: displayName,
+				command: 'restart',
+				locale,
+			})
+			if (batch) await refetch()
 		} catch (error: unknown) {
 			notifyAndRecord({
-				title: m['plugin.lifecycleFailedTitle']({}, { locale }),
+				title: m['config.loadErrorTitle']({}, { locale }),
 				message: runtimeErrorMessage(error, m['common.operationFailed']({}, { locale })),
 				color: 'red',
 			})
@@ -562,7 +552,7 @@ export function RetryConfigApply({
 	revision,
 	refetch,
 }: {
-	owner: import('@pluxel/core').PluginNodeAddress
+	owner: PluginNodeAddress
 	revision: number
 	refetch: PluginConfigState['refetch']
 }) {
@@ -606,7 +596,7 @@ function RouteContent({
 	displayPath,
 	restPath,
 }: {
-	target: import('@pluxel/core').PluginNodeAddress
+	target: PluginNodeAddress
 	displayName: string
 	displayPath: string
 	restPath: string

@@ -47,13 +47,6 @@ export const readCollapsedState = (): Record<string, boolean> => {
 				return acc
 			}, {})
 		}
-		if (parsed && typeof parsed === 'object') {
-			const acc: Record<string, boolean> = {}
-			for (const [key, value] of Object.entries(parsed)) {
-				if (typeof value === 'boolean' && value) acc[key] = true
-			}
-			return acc
-		}
 	} catch (error) {
 		console.warn('[PluginOrganizer] Failed to parse collapse state', error)
 	}

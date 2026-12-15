@@ -13,7 +13,7 @@ import type {
 	PluginDependencyGraphNode,
 } from '@pluxel/services/management/client'
 import type { PluginDependencyGraphProjection } from '../plugins/pluginDependencyGraphModel'
-import { isBlockingAttention, pluginAttention } from '../plugins/pluginOverviewModel'
+import { describePluginStatus } from '../plugins/pluginOverviewModel'
 import type { PluginGraphFocus } from './pluginGraphRoute'
 
 export type PluginGraphView = 'effective' | 'declaration'
@@ -308,63 +308,26 @@ export function describePluginGraphNode(
 	}
 
 	const status = visual.node.status
-	const attention = pluginAttention(status, locale)
-	const hasBlockingIssue = isBlockingAttention(attention)
-	if (status.availability !== 'available') {
-		return Object.freeze({
-			state: 'unavailable',
-			stateLabel: m['graph.unavailable']({}, { locale }),
-			policyLabel: status.autoStart
-				? m['plugin.summaryAutoStartOn']({}, { locale })
-				: m['graph.onDemand']({}, { locale }),
-			priority: 0,
-			hasBlockingIssue: true,
-		})
-	}
-
+	const presentation = describePluginStatus(status, locale)
+	const state = presentation.status === 'pending' ? 'attention' : presentation.status
 	const policyLabel =
-		status.activationReason === 'dependency'
-			? m['graph.byDependency']({}, { locale })
-			: status.activationReason === 'session'
-				? m['graph.sessionStart']({}, { locale })
-				: status.activationReason === 'auto-start' || status.autoStart
-					? m['plugin.autoStart']({}, { locale })
-					: m['graph.onDemand']({}, { locale })
-	if (attention?.tone === 'error') {
-		return Object.freeze({
-			state: 'error',
-			stateLabel: attention.label,
-			policyLabel,
-			priority: 0,
-			hasBlockingIssue: true,
-		})
-	}
-	if (status.lifecycleState === 'running') {
-		return Object.freeze({
-			state: 'running',
-			stateLabel: m['catalog.statusRunning']({}, { locale }),
-			policyLabel,
-			priority: hasBlockingIssue ? 0 : 3,
-			hasBlockingIssue,
-		})
-	}
-	if (status.desiredState === 'running') {
-		return Object.freeze({
-			state: 'attention',
-			stateLabel: m['plugin.deps.waitingRun']({}, { locale }),
-			policyLabel,
-			priority: 0,
-			hasBlockingIssue: true,
-		})
-	}
+		state === 'stopped' || state === 'unavailable'
+			? status.autoStart
+				? m['plugin.summaryAutoStartOn']({}, { locale })
+				: m['graph.onDemand']({}, { locale })
+			: status.activationReason === 'dependency'
+				? m['graph.byDependency']({}, { locale })
+				: status.activationReason === 'session'
+					? m['graph.sessionStart']({}, { locale })
+					: status.activationReason === 'auto-start' || status.autoStart
+						? m['plugin.autoStart']({}, { locale })
+						: m['graph.onDemand']({}, { locale })
 	return Object.freeze({
-		state: 'stopped',
-		stateLabel: m['catalog.statusStopped']({}, { locale }),
-		policyLabel: status.autoStart
-			? m['plugin.summaryAutoStartOn']({}, { locale })
-			: m['graph.onDemand']({}, { locale }),
-		priority: hasBlockingIssue ? 0 : 2,
-		hasBlockingIssue,
+		state,
+		stateLabel: presentation.label,
+		policyLabel,
+		priority: presentation.blocking ? 0 : state === 'running' ? 3 : 2,
+		hasBlockingIssue: presentation.blocking,
 	})
 }
 

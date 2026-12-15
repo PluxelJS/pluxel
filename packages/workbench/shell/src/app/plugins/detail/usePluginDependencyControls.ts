@@ -98,7 +98,10 @@ export function buildConsumerOverrideSelection(row: PluginConsumerRequirementSta
 }
 
 export function usePluginDependencyControls() {
-	const { owner, refetch } = usePluginScope()
+	const {
+		status: { address: owner },
+		refetch,
+	} = usePluginScope()
 	const deploymentPolicy = usePluginOverview().overview?.policy
 	const overridePolicy = useCallback(
 		(requirement: PluginDefinitionAddress) =>

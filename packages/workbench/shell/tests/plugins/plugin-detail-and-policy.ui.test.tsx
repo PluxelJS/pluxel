@@ -34,8 +34,6 @@ import { PluginScopeProvider } from '../../src/app/plugins/detail/context'
 import { ActionBar } from '../../src/app/plugins/detail/controls/ActionBar'
 import { usePluginDetail } from '../../src/app/plugins/detail/usePluginDetail'
 import type { PluginDependencyGraphProjection } from '../../src/app/plugins/pluginDependencyGraphModel'
-import type { PluginStatusEntry } from '../../src/app/plugins/pluginOverview'
-import { buildPluginOverview } from '../../src/app/plugins/pluginOverviewModel'
 import { RuntimeManagementClientProvider } from '../../src/runtime'
 import { controlCatalog } from '../fixtures/plugin-controls'
 import { prepareReactDom } from '../fixtures/react-dom'
@@ -214,7 +212,7 @@ describe('plugin detail refresh', () => {
 			catalog: { snapshot: vi.fn().mockResolvedValue(snapshot) },
 		} as unknown as RuntimeManagementClient
 		const queryClient = createManagementQueryClient()
-		queryClient.setQueryData(managementQueryKeys.pluginOverview(), buildPluginOverview(snapshot))
+		queryClient.setQueryData(managementQueryKeys.pluginOverview(), snapshot)
 		const onBulkAction = vi.fn()
 		const container = document.createElement('div')
 		document.body.appendChild(container)
@@ -227,12 +225,8 @@ describe('plugin detail refresh', () => {
 						<MantineProvider>
 							<PluginScopeProvider
 								value={{
-									owner,
-									pluginRoute: ownerStatus.route,
-									pluginLabel: ownerStatus.displayName,
-									description: '',
 									dependencyGraph: { detail: null, isLoading: false, isStale: false },
-									status: buildPluginOverview(snapshot).status.statuses[0]!,
+									status: snapshot.plugins[0]!,
 									refetch: async () => {},
 								}}
 							>
@@ -322,7 +316,7 @@ describe('plugin detail refresh', () => {
 })
 
 describe('plugin runtime summary', () => {
-	const summaryStatus: PluginStatusEntry = {
+	const summaryStatus: PluginStatusSnapshot = {
 		address: {
 			definition: {
 				entry: { kind: 'package-root', packageName: '@fixture/tools' },
@@ -330,11 +324,10 @@ describe('plugin runtime summary', () => {
 			},
 			variant: 'default',
 		},
-		id: 'v1/package/ToolsPlugin/@fixture/tools',
 		route: 'v1/package/ToolsPlugin/@fixture/tools',
 		reference: 'untrusted display reference',
 		displayName: 'Tools',
-		label: 'Tools',
+		label: { title: 'Tools', text: 'Tools' },
 		rootExportName: 'ToolsPlugin',
 		autoStart: true,
 		sessionIntent: 'inherit',
@@ -359,11 +352,11 @@ describe('plugin runtime summary', () => {
 		Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
 	})
 
-	async function mountSummary(initial: PluginStatusEntry = summaryStatus) {
+	async function mountSummary(initial: PluginStatusSnapshot = summaryStatus) {
 		const container = document.body.appendChild(document.createElement('div'))
 		const root = createRoot(container)
 		mounted.push(root)
-		const render = async (value: PluginStatusEntry) => {
+		const render = async (value: PluginStatusSnapshot) => {
 			await act(async () => {
 				root.render(
 					<MantineProvider env="test">
@@ -446,7 +439,7 @@ describe('plugin runtime summary', () => {
 	)
 
 	it('copies the canonical reference and bounded diagnosis without display text or raw issue messages', async () => {
-		const current: PluginStatusEntry = {
+		const current: PluginStatusSnapshot = {
 			...summaryStatus,
 			recentUpdate: {
 				batch: {

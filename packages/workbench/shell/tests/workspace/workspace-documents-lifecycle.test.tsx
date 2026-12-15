@@ -54,7 +54,6 @@ const fixtures = vi.hoisted(() => ({
 	refreshPluginTitle: () => {},
 }))
 
-vi.mock('../../src/app/log_viewer/LogPreview', () => ({ LogPreview: () => null }))
 vi.mock('../../src/app/home/HomeIntro', () => ({
 	HomeIntro: () => <input aria-label="文档输入" defaultValue="draft" />,
 }))
@@ -91,8 +90,7 @@ vi.mock('../../src/app/plugins/detail/usePluginDetail', async () => {
 			const [, setRevision] = useReactState(0)
 			fixtures.refreshPluginTitle = () => setRevision((value) => value + 1)
 			return {
-				detail: fixtures.pluginLabel ? { label: fixtures.pluginLabel } : undefined,
-				ready: false,
+				status: fixtures.pluginLabel ? { label: { text: fixtures.pluginLabel } } : undefined,
 			}
 		},
 	}

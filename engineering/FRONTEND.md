@@ -140,7 +140,6 @@ ActivityRail 独立于可收起工具区，展示 `navigationItems.ts` 按当前
 | ----------------------------------- | -------------------------------------------------------------------- |
 | `useLogStream` / `logStreamStore`   | 每实例订阅与有界缓存；先订阅后读、epoch 隔离、seq 排序去重和缺口恢复 |
 | `LogRow` / `LogList` / `LogDetails` | 行、虚拟列表、详情与复制，消费记录和回调                             |
-| `LogPreview`                        | 最近 10 条的读取与紧凑呈现                                           |
 | `LogsPage` / `LogFilters`           | 完整阅读、筛选、跟随与按需详情；路由拥有已应用条件，表单拥有草稿     |
 | `LogPolicyPopover`                  | 两处日志标题旁共用策略入口，消费 Management Query cache              |
 

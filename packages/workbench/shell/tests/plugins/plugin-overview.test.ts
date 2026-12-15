@@ -1,7 +1,11 @@
+import type { PluginStatusSnapshot } from '@pluxel/services/management/client'
 import { describe, expect, it } from 'vitest'
-import type { PluginStatusEntry } from '../../src/app/plugins/pluginOverview'
-import { pluginAttention, readPluginPolicyTarget } from '../../src/app/plugins/pluginOverviewModel'
-import { controlCatalog, controlNode } from '../fixtures/plugin-controls'
+import {
+	findPluginByRoute,
+	pluginAttention,
+	readPluginPolicyTarget,
+} from '../../src/app/plugins/pluginOverviewModel'
+import { controlCatalog, controlNode, controlStatus } from '../fixtures/plugin-controls'
 
 const address = {
 	definition: {
@@ -10,6 +14,18 @@ const address = {
 	},
 	variant: 'default',
 } as const
+
+it('resolves the exact fork from the current catalog after a status refresh or withdrawal', () => {
+	const node = controlNode('Storage')
+	const base = controlStatus(node)
+	const fork = controlStatus({ ...node, variant: 'fork', forkId: 'qa' })
+	const first = controlCatalog([base, fork])
+	expect(findPluginByRoute(first, fork.route)).toBe(fork)
+	const stopped = { ...fork, lifecycleState: 'stopped' as const }
+	expect(findPluginByRoute(controlCatalog([base, stopped]), fork.route)).toBe(stopped)
+	expect(findPluginByRoute(controlCatalog([base]), fork.route)).toBeUndefined()
+	expect(findPluginByRoute(first, base.route)).toBe(base)
+})
 
 it('locks only the addressed policy target and applies node modes to absent choices', () => {
 	const other = controlNode('Other')
@@ -60,21 +76,11 @@ it('locks only the addressed policy target and applies node modes to absent choi
 })
 
 describe('pluginAttention', () => {
-	type Entry = Pick<
-		PluginStatusEntry,
-		'route' | 'label' | 'issues' | 'availability' | 'desiredState' | 'lifecycleState' | 'autoStart'
-	>
-	function plugin(route: string, override: Partial<Entry> = {}): Entry {
-		return {
-			route,
-			label: route,
-			issues: [],
-			availability: 'available',
-			desiredState: 'running',
-			lifecycleState: 'running',
-			autoStart: true,
-			...override,
-		}
+	function plugin(
+		name: string,
+		override: Partial<PluginStatusSnapshot> = {},
+	): PluginStatusSnapshot {
+		return { ...controlStatus(controlNode(name)), ...override }
 	}
 
 	it('ranks lifecycle failures, unavailability, binding issues and pending starts', () => {
@@ -96,7 +102,7 @@ describe('pluginAttention', () => {
 			pluginAttention(
 				plugin('a', { issues: [issue('provider_unavailable'), issue('start_failed')] }),
 			),
-		).toMatchObject({ label: '运行异常', message: 'start_failed message' })
+		).toMatchObject({ label: '启动失败', message: 'start_failed message' })
 		expect(pluginAttention(plugin('a', { availability: 'unavailable' }))).toMatchObject({
 			label: '不可用',
 			message: null,

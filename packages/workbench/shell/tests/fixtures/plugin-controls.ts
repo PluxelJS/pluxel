@@ -1,4 +1,8 @@
-import type { PluginNodeAddress } from '@pluxel/core'
+import {
+	formatPluginNodeReference,
+	formatPluginNodeRoute,
+	type PluginNodeAddress,
+} from '@pluxel/core'
 import type {
 	PluginCatalogSnapshot,
 	PluginControlBatchResult,
@@ -129,8 +133,8 @@ export function controlStatus(address = controlNode()): PluginStatusSnapshot {
 	const name = address.definition.exportName
 	return {
 		address,
-		reference: `package:@fixture/plugin-control::${name}`,
-		route: `v1/package/${name}/@fixture/plugin-control`,
+		reference: formatPluginNodeReference(address),
+		route: formatPluginNodeRoute(address),
 		displayName: name,
 		label: { title: name, text: name },
 		rootExportName: name,

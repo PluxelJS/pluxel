@@ -18,14 +18,7 @@ import { notifyAndRecord } from '../../notifications/notifyBridge'
 import { RouterLinkAdapter } from '../../router/RouterLinkAdapter'
 import { useOptionalWorkspaceNavigation } from '../../workbench/context'
 import { isActiveHotkeyScope } from '../../workbench/hotkeyScope'
-import {
-	PLUGIN_SEARCH_EVENT,
-	PLUGIN_SEARCH_KEY,
-	PLUGIN_STATUS_FILTER_EVENT,
-	PLUGIN_STATUS_FILTER_KEY,
-	statusFilterForPreset,
-	type PluginCatalogFilterPreset,
-} from '../../constants'
+import { PLUGIN_SEARCH_KEY, PLUGIN_STATUS_FILTER_KEY } from '../../constants'
 import { setPluginAutoStarts } from '../pluginStatusActions'
 import { executePluginLifecycleCommand } from '../usePluginLifecycle'
 import { describePluginControlBatchFailure } from '../pluginControlBatchPresentation'
@@ -37,8 +30,8 @@ import {
 	EMPTY_OVERVIEW,
 	areGroupsEqual,
 	buildOverview,
+	catalogGroups,
 	cloneGroups,
-	type OverviewSnapshot,
 } from './catalogOverview'
 import {
 	DEFAULT_STATUS_FILTER,
@@ -56,8 +49,6 @@ import { SearchBar } from './components/SearchBar'
 import { CatalogHints } from './components/CatalogTooltip'
 import type { PluginQuickAction } from './organizer/components/SortableRow'
 
-const STATUS_FILTER_KEY = PLUGIN_STATUS_FILTER_KEY
-
 class PluginCatalogLayoutPersistenceUnknownError extends Error {}
 
 export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
@@ -71,7 +62,7 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 			return DEFAULT_STATUS_FILTER
 		}
 		try {
-			const raw = localStorage.getItem(STATUS_FILTER_KEY)
+			const raw = localStorage.getItem(PLUGIN_STATUS_FILTER_KEY)
 			if (!raw) return DEFAULT_STATUS_FILTER
 			const parsed = JSON.parse(raw) as Partial<StatusFilterState>
 			return {
@@ -114,7 +105,7 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 	useEffect(() => {
 		if (typeof window === 'undefined') return
 		try {
-			localStorage.setItem(STATUS_FILTER_KEY, JSON.stringify(statusFilter))
+			localStorage.setItem(PLUGIN_STATUS_FILTER_KEY, JSON.stringify(statusFilter))
 		} catch {}
 	}, [statusFilter])
 
@@ -165,26 +156,6 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 		return () => window.removeEventListener('keydown', onKey)
 	}, [helpOpened, resetFilters, search, selectedIds.length, setSelectedIds, statusFilter])
 
-	useEffect(() => {
-		const handler = (event: Event) => {
-			const detail = (event as CustomEvent<string | undefined>).detail
-			setSearch(detail ?? '')
-			inputRef.current?.focus()
-		}
-		window.addEventListener(PLUGIN_SEARCH_EVENT, handler as EventListener)
-		return () => window.removeEventListener(PLUGIN_SEARCH_EVENT, handler as EventListener)
-	}, [])
-
-	useEffect(() => {
-		const handler = (event: Event) => {
-			const preset = (event as CustomEvent<PluginCatalogFilterPreset | undefined>).detail
-			if (!preset) return
-			setStatusFilter(statusFilterForPreset(preset))
-		}
-		window.addEventListener(PLUGIN_STATUS_FILTER_EVENT, handler as EventListener)
-		return () => window.removeEventListener(PLUGIN_STATUS_FILTER_EVENT, handler as EventListener)
-	}, [])
-
 	// —— 数据源 —— //
 	const [draftGroups, setDraftGroups] = useState<GroupConfig[] | null>(null)
 	const lastSyncedRef = useRef<GroupConfig[]>([])
@@ -197,24 +168,17 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 	const deploymentPolicy = overviewState.overview?.policy
 	const refetchOverview = overviewState.refetch
 
-	const overview = useMemo<OverviewSnapshot>(() => {
+	const { overview, projectionError } = useMemo(() => {
+		const snapshot = overviewState.overview
+		if (!snapshot) return { overview: EMPTY_OVERVIEW }
 		try {
-			return buildOverview({
-				statuses: overviewState.overview?.status?.statuses,
-				sections: overviewState.overview?.sections,
-				summary: overviewState.overview?.status?.summary,
-				locale,
-			})
+			return {
+				overview: buildOverview(snapshot, locale),
+			}
 		} catch (error) {
-			console.error('[PluginCatalog] Failed to build overview snapshot', error)
-			return EMPTY_OVERVIEW
+			return { overview: EMPTY_OVERVIEW, projectionError: runtimeErrorMessage(error) }
 		}
-	}, [
-		locale,
-		overviewState.overview?.sections,
-		overviewState.overview?.status?.statuses,
-		overviewState.overview?.status?.summary,
-	])
+	}, [locale, overviewState.overview])
 	const canChangeAutoStart = selectedIds.every((id) => {
 		const status = overview.statuses[id]
 		return (
@@ -269,20 +233,7 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 					}
 					throw new Error(result.error)
 				}
-				const idsByAddress = new Map(
-					Object.values(overview.statuses).map((status) => [
-						pluginNodeIndexKey(status.address),
-						status.id,
-					]),
-				)
-				lastSyncedRef.current = result.sections.map((section) => ({
-					groupId: section.sectionId,
-					name: section.name,
-					pluginIds: section.nodes.flatMap((node) => {
-						const id = idsByAddress.get(pluginNodeIndexKey(node))
-						return id === undefined ? [] : [id]
-					}),
-				}))
+				lastSyncedRef.current = catalogGroups(result.sections)
 				await refetchOverview()
 				if (!pendingCommitRef.current) {
 					setDraftGroups(null)
@@ -504,7 +455,6 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 						label: pluginLabel,
 						command: action,
 						locale,
-						onErrorRefetch: refetchOverview,
 					})
 				} finally {
 					setQuickBusyIds((prev) => {
@@ -515,7 +465,7 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 				}
 			})()
 		},
-		[locale, management, navigation, overview.statuses, queryClient, refetchOverview],
+		[locale, management, navigation, overview.statuses, queryClient],
 	)
 
 	const handleBulkAction = useCallback(
@@ -531,8 +481,9 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 
 	// —— 视图渲染 —— //
 	const loading = !overviewState.hasSnapshot && overviewState.isLoading
-	const syncing = overviewState.hasSnapshot && overviewState.isLoading
-	const errorMessage = !overviewState.hasSnapshot ? overviewState.error : undefined
+	const syncing = overviewState.isStale
+	const errorMessage =
+		projectionError ?? (!overviewState.hasSnapshot ? overviewState.error : undefined)
 	const filterQuery = deferredSearch
 	const groupsForView = draftGroups ?? overview.groups
 	const searchTokens = useMemo(() => parseSearchTokens(filterQuery), [filterQuery])
@@ -548,8 +499,8 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 			if (group.name && matchesGroupSearch(group.name, searchTokens)) return true
 		}
 
-		for (const [pid, st] of Object.entries(overview.statuses)) {
-			if (matchesPluginSearch(pid, st, searchTokens, statusFilter)) return true
+		for (const st of Object.values(overview.statuses)) {
+			if (matchesPluginSearch(st, searchTokens, statusFilter)) return true
 		}
 		return false
 	}, [groupsForView, hasStatusFilter, overview.statuses, searchTokens, statusFilter])
