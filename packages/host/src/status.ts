@@ -314,7 +314,6 @@ function hostPluginCatalogEntryFromView(
 	const stateIndex = indexHostGraphPolicy(view.graphPolicy.snapshot)
 	const declared =
 		!!definition && (selectedAddress.variant === 'default' || stateIndex.forkNodeKeys.has(key))
-	const matches = (candidate: PluginNodeAddress) => pluginNodeIndexKey(candidate) === key
 	if (
 		!declared &&
 		!view.declaredNodes?.has(key) &&
@@ -323,10 +322,7 @@ function hostPluginCatalogEntryFromView(
 		!view.sessionIntents.has(key) &&
 		!view.desiredControl.has(key) &&
 		!view.applied.nodes.has(key) &&
-		!view.graphPolicy.snapshot.providerDefaults.some((binding) => matches(binding.provider)) &&
-		!view.graphPolicy.snapshot.dependencyOverrides.some(
-			(binding) => matches(binding.consumer) || matches(binding.provider),
-		)
+		!stateIndex.bindingNodes.has(key)
 	)
 		return null
 	return {
@@ -435,11 +431,7 @@ export function hostPluginCatalogEntriesFromView(
 	for (const entry of view.sessionIntents.values()) add(entry.address)
 	for (const entry of view.desiredControl.values()) add(entry.address)
 	for (const { address } of view.applied.nodes.values()) add(address)
-	for (const binding of state.providerDefaults) add(binding.provider)
-	for (const binding of state.dependencyOverrides) {
-		add(binding.consumer)
-		add(binding.provider)
-	}
+	for (const address of stateIndex.bindingNodes.values()) add(address)
 
 	return [...entries.keys()].sort((a, b) => a.localeCompare(b)).map((key) => entries.get(key)!)
 }

@@ -131,6 +131,38 @@ describe('Host exact node status', () => {
 		expect(hostPluginStatusFromView(view, node('unknown'))).toBeNull()
 	})
 
+	it('indexes policy-only consumers and providers once for overview and exact reads', () => {
+		const initial = fixture(0)
+		const consumer = node('missing-consumer')
+		const provider = node('missing-provider')
+		const fallback = {
+			definition: { ...definition, exportName: 'Absent' },
+			variant: 'default',
+		} as const
+		const token = { ...definition, exportName: 'Storage' }
+		const bindings = vi.fn(() => [{ consumer, requirement: token, provider }])
+		const defaults = vi.fn(() => [{ token, provider: fallback }])
+		const snapshot = {
+			...initial.graphPolicy.snapshot,
+			get dependencyOverrides() {
+				return bindings()
+			},
+			get providerDefaults() {
+				return defaults()
+			},
+		}
+		const view = { ...initial, graphPolicy: { revision: 2, snapshot } }
+		const { statuses } = hostPluginStatusOverviewFromView(view)
+		for (const address of [consumer, provider, fallback]) {
+			const status = hostPluginStatusFromView(view, address)
+			expect(status).toMatchObject({ address, availability: 'unavailable' })
+			expect(statuses).toContainEqual(status)
+			expect(hostPluginStatusFromView(initial, address)).toBeNull()
+		}
+		expect(bindings).toHaveBeenCalledOnce()
+		expect(defaults).toHaveBeenCalledOnce()
+	})
+
 	it('reads only the selected runtime status even with thousands of stopped forks', () => {
 		const initial = fixture(2_000)
 		const address = node('fork-1234')

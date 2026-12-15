@@ -96,7 +96,7 @@ Management 拥有认证、状态投影和 RPC session；Workbench 拥有 publica
 
 构造 Host 时接纳初始 catalog 声明，启动时在同一份声明上捕获准备阶段提交的 provenance。Core 按已提交图的身份复用节点地址，依赖边在首次读取时投影。
 
-消费者详情的 `inheritedProvider` 与依赖图按同一顺序读取直接依赖、显式全局默认和已提交的推定绑定。提供方策略编辑器只显示显式选择，推定结果不会写入策略。
+[消费者详情和依赖图](../packages/services/src/management/api/usecases/pluginDependencies.ts)共用依赖选择规则。节点覆盖优先，继承值依次取直接依赖的默认节点、显式全局默认值、已应用图中的推定绑定。最后一个实现退出目录后，Host 仍保留已确认的抽象角色。提供方策略编辑器只显示显式选择，读取不写回推定结果。修改默认提供者时，在同一次排队操作内确认策略所属节点、校验修订号并提交。
 
 [协调计划](../packages/host/src/reconcile.ts)先校验所有显式绑定，再从自动启动和会话指定的节点展开必需依赖。无效的显式绑定会阻断直接或间接需要它的节点，直到绑定恢复或被清除。没有显式选择时才推定提供者。
 
@@ -116,7 +116,7 @@ Host 按最终节点集合向 Core 逐项提交增删，改绑只提交最终提
 
 ### 状态投影测量
 
-精确查询用稳定 `HostGraphPolicySnapshot` 的 WeakMap 索引。新 state 枚举 auto-start/forks 并创建集合。完整 SDK readCommitted 还读取所提交图的节点和当前运行状态。热索引命中与完整调用成本分别测量。
+[`indexHostGraphPolicy()`](../packages/host/src/state-helpers.ts) 按不可变策略快照缓存启动节点、fork、显式绑定及其引用的节点。首次读取建立索引。同一快照上的单节点查询、目录总览和依赖详情复用索引。完整 SDK 调用还需读取已提交图和运行状态，因此单独测量投影和完整调用。
 
 Host 的 `bench/status.bench.mjs` 比较 overview/find 与精确投影；Services 的 `bench/native/management-status.bench.mjs` 测实际 Management DTO。构建所属包后用 `vp exec node <path>` 执行，历史数值与范围见[测量记录](records/host-deployment.md#状态投影测量2026-11-15)。
 

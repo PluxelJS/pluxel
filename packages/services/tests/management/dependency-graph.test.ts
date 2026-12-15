@@ -151,6 +151,32 @@ it('shows declared edges before startup and effective edges only for the active 
 	)
 })
 
+it('keeps an abstract requirement identifiable after its last provider leaves the catalog', async () => {
+	await using host = await createHost({
+		plugins: [],
+		document: false,
+		services: [managementAccess(), management()],
+	})
+	await host.updateCatalog([LocalJournal, ReceiptWriter, Checkout])
+	using remote = new RpcStub(createHostManagementTarget(host.ctx))
+	const client = createRuntimeManagementClient(remote)
+	await host.updateCatalog([ReceiptWriter, Checkout])
+	expect(await client.dependencies.inspectConsumerRequirements(consumer)).toMatchObject({
+		ok: true,
+		items: expect.arrayContaining([
+			expect.objectContaining({
+				requirement,
+				kind: 'abstract',
+				options: [],
+				inheritedProvider: null,
+			}),
+		]),
+	})
+	expect(
+		await client.dependencies.setProviderPolicyDefault({ policyOwner: provider, provider: null }),
+	).toMatchObject({ ok: false, code: 'provider_policy_unavailable', state: 'unchanged' })
+})
+
 it('rejects a dependency cycle and keeps both the saved policy and the committed graph', async () => {
 	await using host = await createHost({
 		plugins: [

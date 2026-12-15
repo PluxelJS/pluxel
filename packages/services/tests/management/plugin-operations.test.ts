@@ -1,6 +1,7 @@
 import { BasePlugin, parsePluginNodeAddress, Plugin } from '@pluxel/core'
 import { requirePluginService } from '@pluxel/core/internal'
 import { plugin, createHost } from '@pluxel/host'
+import { requirePluginHostCoordinator } from '@pluxel/host/internal'
 import { RpcStub } from 'capnweb'
 import * as v from 'valibot'
 import { expect, it, vi } from 'vitest'
@@ -226,6 +227,33 @@ it('uses a batch receipt to undo saved auto-start choices and detects another op
 		ok: true,
 		managedInput: { autoStart: [{ node: primary, autoStart: false }] },
 	})
+})
+
+it('selects the provider and persists its default before the next queued read', async () => {
+	await using host = await application()
+	await host.start()
+	using target = createHostManagementTarget(host.ctx)
+	const coordinator = requirePluginHostCoordinator(host.ctx)
+	const backup = parsePluginNodeAddress(BackupQueue.nodeAddress())
+	const before = await host.policy.get()
+	if (before.ok === false) throw new Error(before.message)
+	using adjacency = vi.spyOn(requirePluginService(host.ctx), 'readCommittedDependencyAdjacency')
+	const change = target.setPluginProviderPolicyDefaultDto(
+		{ policyOwner: primary, provider: backup },
+		{ expectedManagedRevision: before.managedRevision },
+	)
+	const nextRead = coordinator.readCommittedState(
+		({ graphPolicy }) => graphPolicy.snapshot.providerDefaults,
+	)
+	expect(await change).toMatchObject({ ok: true })
+	expect(await nextRead).toContainEqual({ token: Queue.address(), provider: backup })
+	expect(
+		await target.setPluginProviderPolicyDefaultDto(
+			{ policyOwner: primary, provider: null },
+			{ expectedManagedRevision: before.managedRevision },
+		),
+	).toMatchObject(conflict)
+	expect(adjacency).not.toHaveBeenCalled()
 })
 
 it('reads lifecycle and policy receipts without enumerating the whole runtime graph', async () => {

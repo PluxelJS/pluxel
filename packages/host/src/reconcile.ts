@@ -12,6 +12,8 @@ import {
 import type { ConcretePluginDefinitionCandidate } from '@pluxel/core/internal'
 import type { HostDependencyOverride, HostGraphPolicySnapshot, HostProviderDefault } from './policy'
 import type { PluginCatalogSnapshot } from './catalog'
+import { nodePolicyKey } from './policy-input'
+import { indexHostGraphPolicy } from './state-helpers'
 
 export type PluginReconciliationIssue =
 	| Readonly<{
@@ -212,7 +214,6 @@ export function selectPluginGraph(input: {
 		desired.set(key, entry.address)
 		activationReasons.set(key, 'session')
 	}
-	const durableForks = durableForkIndex(input.graphPolicy)
 	const candidates = candidateNodes(
 		input.declarations,
 		input.graphPolicy,
@@ -234,7 +235,6 @@ export function selectPluginGraph(input: {
 	const providerDefaults = resolveProviderDefaults({
 		catalog: input.declarations,
 		state: input.graphPolicy,
-		durableForks,
 		issues,
 		issueKeys,
 	})
@@ -269,7 +269,7 @@ export function selectPluginGraph(input: {
 		}
 		const providerIssue = validateProvider({
 			catalog: input.declarations,
-			durableForks,
+			state: input.graphPolicy,
 			binding: 'dependency-override',
 			consumer: override.consumer,
 			requirement: override.requirement,
@@ -290,7 +290,7 @@ export function selectPluginGraph(input: {
 			}
 			continue
 		}
-		validOverrides.set(overrideKey(override.consumer, override.requirement), resolvedOverride)
+		validOverrides.set(nodePolicyKey(override), resolvedOverride)
 	}
 
 	expandRequiredProviders({
@@ -430,7 +430,9 @@ function expandRequiredProviders(input: {
 		const node = input.candidates.get(consumerKey)
 		if (!node) continue
 		for (const requirement of node.declaration.requires) {
-			const explicit = input.validOverrides.get(overrideKey(node.address, requirement))?.provider
+			const explicit = input.validOverrides.get(
+				nodePolicyKey({ consumer: node.address, requirement }),
+			)?.provider
 			const requirementKey = pluginDefinitionIndexKey(requirement)
 			if (!explicit && !input.catalog.get(requirementKey)) {
 				const invalidDefault = input.invalidProviderDefaults.get(requirementKey)
@@ -538,7 +540,6 @@ function candidateNodes(
 function resolveProviderDefaults(input: {
 	catalog: Declarations
 	state: HostGraphPolicySnapshot
-	durableForks: ReadonlySet<string>
 	issues: PluginReconciliationIssue[]
 	issueKeys: Set<string>
 }): {
@@ -553,7 +554,7 @@ function resolveProviderDefaults(input: {
 		explicit.add(key)
 		const issue = validateProvider({
 			catalog: input.catalog,
-			durableForks: input.durableForks,
+			state: input.state,
 			binding: 'provider-default',
 			requirement: binding.token,
 			provider: binding.provider,
@@ -584,7 +585,7 @@ function resolveProviderDefaults(input: {
 
 function validateProvider(input: {
 	catalog: Declarations
-	durableForks: ReadonlySet<string>
+	state: HostGraphPolicySnapshot
 	binding: 'provider-default' | 'dependency-override'
 	consumer?: PluginNodeAddress
 	requirement: PluginDefinitionAddress
@@ -602,7 +603,7 @@ function validateProvider(input: {
 	if (
 		!declaration ||
 		(input.provider.variant === 'fork' &&
-			!input.durableForks.has(pluginNodeIndexKey(input.provider)))
+			!indexHostGraphPolicy(input.state).forkNodeKeys.has(pluginNodeIndexKey(input.provider)))
 	) {
 		return bindingIssue(
 			'provider_unavailable',
@@ -693,7 +694,7 @@ export function selectedRequiredBindings(
 	for (const { address: consumer } of graph.nodes.values()) {
 		const declaration = catalog.get(pluginDefinitionIndexKey(consumer.definition))!
 		for (const requirement of declaration.requires) {
-			const key = overrideKey(consumer, requirement)
+			const key = nodePolicyKey({ consumer, requirement })
 			const provider =
 				graph.dependencyOverrides.get(key)?.provider ??
 				resolveImplicitProvider(requirement, catalog, graph.providerDefaults)
@@ -701,10 +702,6 @@ export function selectedRequiredBindings(
 		}
 	}
 	return bindings
-}
-
-function durableForkIndex(state: HostGraphPolicySnapshot): Set<string> {
-	return new Set(state.forks.map(pluginNodeIndexKey))
 }
 
 function diffAppliedGraph(
@@ -773,10 +770,6 @@ function nodesByDefinition(nodes: ReadonlyMap<string, AppliedNode>): Map<string,
 		if (!out.has(key)) out.set(key, node)
 	}
 	return out
-}
-
-function overrideKey(consumer: PluginNodeAddress, requirement: PluginDefinitionAddress): string {
-	return `${pluginNodeIndexKey(consumer)}:${pluginDefinitionIndexKey(requirement)}`
 }
 
 function addIssue(
