@@ -58,13 +58,14 @@ definition/node slots 在 Host 内稳定。replacement 原子创建新 definitio
 
 numeric slot identity 在 Host 内 append-only。remove 后保留 tombstone 到 Host dispose，active record、generation、Context、effects 与 caller cache 随资源释放。
 
-immutable snapshot 的 slot table 使用四层、每层 64 路的 radix sharing。draft 是 immutable base 加 sparse delta；commit 只复制变化的 radix path、dependency adjacency 和 token index overlay。cycle/closure/dependent traversal 使用 epoch marks 和 sparse queue，固定 k replacement 的成本由变化 nodes、影响 edges 与触及页决定，不复制全图或按 slotCount 分配临时数组。
+[内部 DI 图](../packages/core/src/internal/di/DESIGN.md)按稳定 slot 对比前后声明。不同 slot 分别记为增删，同一 slot 的实现换代记为替换。默认提供者或 override 改绑后，Core 对比构造参数最终解析到的 slot，并沿运行中的依赖链安排停启。仅改变 token 指向时也要发布新图，供 watcher 读取。
 
-`GraphSnapshot` 和 radix/tombstone layout 是内部表示。公共 `CommitSummary` 投影 `pluginChanges`、`lifecycleReport` 与 `runtimeUpdate.reason`；只有内部 watcher 接收 committed graph。
+`GraphSnapshot` 的四层 radix 表和 token 索引在提交间共享未变部分。增量构图只为编辑过的声明和改绑 token 的直接消费者重算输入。Workbench 验证附件绑定时直接检查两个节点槽位之间的必需边。环检测使用显式栈。公共 `CommitSummary` 投影 `pluginChanges`、`lifecycleReport` 与 `runtimeUpdate.reason`。
 
-Internal DI 回归验证提交后的图快照和深链行为。扩展成本通过以下基准测量。
+用以下基准分别测量增量构图、caller facade、fork 和 Context 成本。
 
 ```sh
+vp run @pluxel/core#bench:di
 vp run @pluxel/core#bench:caller-view
 vp run @pluxel/core#bench:fork-cost
 vp run @pluxel/context#bench
@@ -72,7 +73,7 @@ vp run @pluxel/context#bench
 
 保持 absent read 零物化、family 枚举 O(k)、固定 k update 不扫描无关 graph、remove 只保留 identity tombstone。绝对延迟随环境变化。
 
-`prepare()` 校验 candidate/address、forkability、binding、combined graph 和 affected closure，拒绝时可丢弃 draft。进入 lifecycle stop/start 后，config/init/drain 失败进入 report，已关闭的旧 generation 保持退役。
+`prepare()` 校验 candidate/address、forkability、binding 和包含必需边与可选边的完整依赖图，拒绝时可丢弃 draft。进入 lifecycle stop/start 后，config/init/drain 失败进入 report，已关闭的旧 generation 保持退役。
 
 ## 生命周期与 caller facade
 

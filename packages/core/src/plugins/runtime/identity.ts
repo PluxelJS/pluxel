@@ -449,14 +449,6 @@ export class PluginSlotRegistry {
 	}
 }
 
-export function isPluginDefinitionSlot(value: unknown): value is PluginDefinitionSlot {
-	return (
-		!!value &&
-		typeof value === 'object' &&
-		(value as Partial<PluginDefinitionSlot>)[DEFINITION_SLOT] === true
-	)
-}
-
 export function isPluginNodeSlot(value: unknown): value is PluginNodeSlot {
 	return (
 		!!value && typeof value === 'object' && (value as Partial<PluginNodeSlot>)[NODE_SLOT] === true

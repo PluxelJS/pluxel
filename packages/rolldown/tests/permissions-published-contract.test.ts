@@ -207,6 +207,8 @@ it('verifies Permissions published ESM isolation, tree-shaking, NodeNext declara
 				compilerOptions: {
 					target: 'ESNext',
 					module: 'NodeNext',
+					// Published declarations must bring their own platform types into scope.
+					types: [],
 					noEmit: false,
 					declaration: true,
 					emitDeclarationOnly: true,

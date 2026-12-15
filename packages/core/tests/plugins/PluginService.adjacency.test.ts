@@ -64,6 +64,19 @@ describe('PluginService committed dependency adjacency', () => {
 		})
 	})
 
+	it('reports removing and adding unrelated plugins as distinct changes', async () => {
+		await withCoreInternalTestHost(async (host) => {
+			const before = await host.start(AdjacencyProvider)
+			const removed = before.ctx.pluginInfo.nodeSlot
+			host.remove(AdjacencyProvider)
+			host.add(AdjacencyIsolated)
+			const { pluginChanges } = await host.commit()
+			expect(pluginChanges.removed).toEqual([removed])
+			expect(pluginChanges.added).toEqual([host.require(AdjacencyIsolated).ctx.pluginInfo.nodeSlot])
+			expect(pluginChanges.replaced).toEqual([])
+		})
+	})
+
 	it('reuses the committed projection and resolves its edges against that publication', async () => {
 		await withCoreInternalTestHost(async (host) => {
 			const registry = requirePluginService(host.ctx)
@@ -81,7 +94,7 @@ describe('PluginService committed dependency adjacency', () => {
 			expect(after.nodes).toEqual([provider])
 			expect(after.optional).toEqual([])
 			expect(before.optional).toEqual([{ consumer, provider }])
-			expect(before.optional).toBe(before.optional)
+			expect(after).not.toBe(before)
 		})
 	})
 })
@@ -124,5 +137,49 @@ it('tracks the optional default separately when a required input uses another fo
 		expect(next === client).toBe(false)
 		expect(next.snapshot?.identity()).toEqual(parsePluginNodeAddress(SharedProvider.nodeAddress()))
 		expect(host.require(fork)).toBe(secondary)
+	})
+})
+
+@Plugin()
+class DownstreamClient extends BasePlugin {
+	constructor(readonly client: ReroutedClient) {
+		super()
+	}
+	sources() {
+		return [this.client.selected.identity(), this.client.snapshot?.identity()]
+	}
+}
+
+it('refreshes the live downstream chain on rebind and optional withdrawal, then cascades required removal', async () => {
+	await withCoreInternalTestHost(async (host) => {
+		const primary = parsePluginNodeAddress(SharedProvider.nodeAddress())
+		const fork = host.fork(SharedProvider, 'secondary')
+		host.add([SharedProvider, ReroutedClient, DownstreamClient, AdjacencyIsolated])
+		await host.commit()
+		const first = host.require(DownstreamClient)
+		const isolated = host.require(AdjacencyIsolated)
+		const secondary = host.require(fork)
+		expect(first.sources()).toEqual([primary, primary])
+
+		host.override(ReroutedClient, SharedProvider, fork)
+		const { pluginChanges } = await host.commit()
+		const rerouted = host.require(DownstreamClient)
+		expect(pluginChanges.replaced).toEqual([])
+		expect(rerouted === first).toBe(false)
+		expect(rerouted.sources()).toEqual([fork, primary])
+		expect(() => first.sources()).toThrow(/stopped|withdrawn/i)
+
+		host.remove(SharedProvider)
+		await host.commit()
+		const optionalGone = host.require(DownstreamClient)
+		expect(optionalGone === rerouted).toBe(false)
+		expect(optionalGone.sources()).toEqual([fork, undefined])
+		expect(host.require(fork)).toBe(secondary)
+
+		host.remove(fork)
+		await host.commit()
+		expect(host.has(ReroutedClient)).toBe(false)
+		expect(host.has(DownstreamClient)).toBe(false)
+		expect(host.require(AdjacencyIsolated)).toBe(isolated)
 	})
 })
