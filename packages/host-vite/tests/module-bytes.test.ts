@@ -154,6 +154,18 @@ it('detects same-size edits with restored timestamps and reports changes in inpu
 		expect(await bytes.changed([fileC, fileB, fileA])).toEqual([fileC, fileA])
 		expect(await bytes.changed([fileB, fileA, entry], snapshot)).toEqual([fileA, entry])
 		expect(await bytes.changed([entry, fileB])).toEqual([])
+		// onlyLoaded skips never-loaded files (e.g. unexecuted dynamic imports) even when a snapshot is passed,
+		// while still checking both snapshotted files and files loaded after the snapshot.
+		const unloaded = fixture.getPath('unloaded.ts')
+		await writeFile(unloaded, 'export const unloaded = 1\n')
+		expect(await bytes.changed([fileB, unloaded, entry, fileA], snapshot)).toEqual([
+			unloaded,
+			entry,
+			fileA,
+		])
+		expect(
+			await bytes.changed([fileB, unloaded, entry, fileA], snapshot, { onlyLoaded: true }),
+		).toEqual([fileA])
 	} finally {
 		await server.close()
 	}

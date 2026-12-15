@@ -134,14 +134,24 @@ export function createHostModuleBytes() {
 		async changed(
 			files: Iterable<string>,
 			snapshot?: ReadonlyMap<string, string>,
+			options?: Readonly<{ onlyLoaded?: boolean }>,
 		): Promise<string[]> {
-			const candidates = Array.from(files).filter(
-				(file) => snapshot !== undefined || loadedState(normalizePath(file)).present,
-			)
+			const onlyLoaded = options?.onlyLoaded ?? snapshot === undefined
+			const candidates = Array.from(files).filter((file) => {
+				if (!onlyLoaded) return true
+				const normalized = normalizePath(file)
+				return snapshot?.has(normalized) || loadedState(normalized).present
+			})
 			const changed: string[] = []
 			for (let i = 0; i < candidates.length; i += READ_CONCURRENCY) {
 				const batch = candidates.slice(i, i + READ_CONCURRENCY)
-				const matches = await Promise.all(batch.map((file) => unchanged(file, snapshot)))
+				const matches = await Promise.all(
+					batch.map((file) => {
+						const normalized = normalizePath(file)
+						const baseline = onlyLoaded && !snapshot?.has(normalized) ? undefined : snapshot
+						return unchanged(file, baseline)
+					}),
+				)
 				for (const [index, file] of batch.entries()) {
 					if (!matches[index]) changed.push(file)
 				}

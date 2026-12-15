@@ -414,6 +414,7 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 					changedDependencies: await moduleBytes.changed(
 						dependenciesToCheck,
 						sourceSnapshot?.bytes,
+						{ onlyLoaded: true },
 					),
 					recovering: sourceChanges.some(({ file }) => recovery.matches(file)),
 					recoverMissingImports:
@@ -469,6 +470,9 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 			for (const file of observed) {
 				if (files.has(file)) continue
 				moduleBytes.forget(server, file)
+				// Lazily externalized native/third-party modules leave Vite's graph once first
+				// fetched, without leaving the application; invalidating them would evict importers.
+				if (isHostNativeModule(server, file)) continue
 				changes.push({ file, allowMissing: true })
 			}
 			if (changes.length > 0)

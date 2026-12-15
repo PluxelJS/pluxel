@@ -2,7 +2,7 @@ import { resolve } from 'node:path'
 import { resolveSourceRegistryPath } from './source/config'
 import { diagnoseSourceWorkspacePlan } from './source/execution'
 import { createSourceWorkspacePlan, type SourceWorkspacePlan } from './source/plan'
-import { diagnoseWorkspaceDependencies } from './workspace/dependencies'
+import { diagnoseWorkspaceDependencies, readDependencyPolicy } from './workspace/dependencies'
 import { diagnoseWorkspaceGovernance } from './workspace/governance'
 import {
 	assertDevelopmentBinding,
@@ -58,11 +58,13 @@ export async function diagnoseSourceDoctor(
 	})
 	const diagnostics = await diagnoseSourceWorkspacePlan(plan)
 	diagnostics.errors.push(...diagnoseDevelopmentWorkspace(plan.root))
-	for (const targetRoot of new Set([
-		plan.root,
-		...plan.checkouts.map((checkout) => checkout.root),
-	])) {
-		diagnostics.errors.push(...(await diagnoseWorkspaceDependencies(targetRoot)))
-	}
+	const targetRoots = [...new Set([plan.root, ...plan.checkouts.map((checkout) => checkout.root)])]
+	const policy = readDependencyPolicy(source)
+	const depDiagnostics = await Promise.all(
+		targetRoots.map((targetRoot) =>
+			diagnoseWorkspaceDependencies(targetRoot, source, false, policy),
+		),
+	)
+	for (const errors of depDiagnostics) diagnostics.errors.push(...errors)
 	return { plan, errors: diagnostics.errors, warnings: diagnostics.warnings }
 }

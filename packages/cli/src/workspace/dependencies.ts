@@ -25,12 +25,13 @@ export async function planWorkspaceDependencies(
 	root: string,
 	source = developmentSource(),
 	switchCheckout = false,
+	versions?: Record<string, string>,
 ) {
 	assertDevelopmentBinding(root, source, undefined, switchCheckout)
 	return planCatalogSync({
 		root,
 		command: 'vp exec pluxel pncat',
-		versions: readDependencyPolicy(source),
+		versions: versions ?? readDependencyPolicy(source),
 		configModule: resolve(
 			source.root,
 			source.kind === 'git' ? 'packages/cli/dist/pncat-config.mjs' : 'dist/pncat-config.mjs',
@@ -42,8 +43,9 @@ export async function diagnoseWorkspaceDependencies(
 	root: string,
 	source = developmentSource(),
 	switchCheckout = false,
+	versions?: Record<string, string>,
 ) {
-	const plan = await planWorkspaceDependencies(root, source, switchCheckout)
+	const plan = await planWorkspaceDependencies(root, source, switchCheckout, versions)
 	return [
 		...plan.conflicts,
 		...plan.changes.map(
