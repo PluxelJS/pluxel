@@ -6,6 +6,8 @@ import {
 	Plugin,
 } from '@pluxel/core'
 import { plugin, createHost } from '@pluxel/host'
+import { requirePluginHostCoordinator } from '@pluxel/host/internal'
+import { projectPluginDependencyGraph } from '../../src/management/api/usecases/pluginDependencyGraph'
 import { RpcStub } from 'capnweb'
 import { expect, it } from 'vitest'
 import { managementAccess } from '../../src/management/access'
@@ -17,6 +19,16 @@ abstract class Journal extends BasePlugin {}
 
 @Plugin(Journal)
 class LocalJournal extends Journal {}
+
+@Plugin()
+class JournalReader extends BasePlugin {
+	constructor(
+		readonly journal: Journal,
+		readonly local: LocalJournal,
+	) {
+		super()
+	}
+}
 
 @Plugin()
 class ReceiptWriter extends BasePlugin {}
@@ -149,6 +161,35 @@ it('shows declared edges before startup and effective edges only for the active 
 			effective: false,
 		}),
 	)
+})
+
+it('projects two requirements backed by one Core link and rejects unaccounted Core links', async () => {
+	await using host = await createHost({
+		plugins: [plugin(LocalJournal), plugin(JournalReader, { autoStart: true })],
+		document: false,
+		services: [managementAccess(), management()],
+	})
+	await host.start()
+	await requirePluginHostCoordinator(host.ctx).readCommitted((view) => {
+		const { edges } = projectPluginDependencyGraph(host.ctx, view)
+		expect(edges).toHaveLength(2)
+		for (const edge of edges)
+			expect(edge).toMatchObject({ effective: true, resolution: { provider } })
+		const extra = {
+			consumer: provider,
+			provider: parsePluginNodeAddress(JournalReader.nodeAddress()),
+		}
+		for (const mode of ['required', 'optional'] as const) {
+			const coreAdjacency = { ...view.coreAdjacency, [mode]: [...view.coreAdjacency[mode], extra] }
+			expect(() => projectPluginDependencyGraph(host.ctx, { ...view, coreAdjacency })).toThrow(
+				`projected ${mode} adjacency diverged`,
+			)
+		}
+		const coreAdjacency = { ...view.coreAdjacency, nodes: [provider, provider] }
+		expect(() => projectPluginDependencyGraph(host.ctx, { ...view, coreAdjacency })).toThrow(
+			/node membership diverged/,
+		)
+	})
 })
 
 it('keeps an abstract requirement identifiable after its last provider leaves the catalog', async () => {

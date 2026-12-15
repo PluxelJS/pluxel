@@ -325,6 +325,17 @@ describe('Plugin dependency graph browser validation', () => {
 		).toThrow(/resolution.via must be one of direct/)
 	})
 
+	it('requires a direct edge to point to the default node of its requirement', () => {
+		for (const mode of ['required', 'optional'] as const) {
+			expect(() =>
+				parsePluginDependencyGraphSnapshot({
+					nodes: sortNodes([graphNode(consumer, false), graphNode(directProvider, false)]),
+					edges: [resolvedEdge(consumer, optionalProvider.definition, directProvider, { mode })],
+				}),
+			).toThrow(/direct edge.*default node/)
+		}
+	})
+
 	it('rejects a cycle in the effective subset while allowing inactive relations', () => {
 		const left = node(definition('CycleLeft'))
 		const right = node(definition('CycleRight'))

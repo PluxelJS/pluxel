@@ -98,6 +98,8 @@ Management 拥有认证、状态投影和 RPC session；Workbench 拥有 publica
 
 [消费者详情和依赖图](../packages/services/src/management/api/usecases/pluginDependencies.ts)共用依赖选择规则。节点覆盖优先，继承值依次取直接依赖的默认节点、显式全局默认值、已应用图中的推定绑定。最后一个实现退出目录后，Host 仍保留已确认的抽象角色。提供方策略编辑器只显示显式选择，读取不写回推定结果。修改默认提供者时，在同一次排队操作内确认策略所属节点、校验修订号并提交。
 
+[依赖图投影](../packages/services/src/management/api/usecases/pluginDependencyGraph.ts)逐项展示声明的需求。同一条 Core 连接可以满足多项需求。服务端核对已应用节点集合，并分别核对必需和可选连接。客户端先检查消息大小和字段，再与服务端[共用图校验](../packages/services/src/management/web/dependency-graph.ts)，检查规范顺序、端点、直接依赖目标和生效子图的无环性。
+
 [协调计划](../packages/host/src/reconcile.ts)先校验所有显式绑定，再从自动启动和会话指定的节点展开必需依赖。无效的显式绑定会阻断直接或间接需要它的节点，直到绑定恢复或被清除。没有显式选择时才推定提供者。
 
 Host 按最终节点集合向 Core 逐项提交增删，改绑只提交最终提供者。关闭时也按完整节点清单撤回。Core 在准备阶段检查最终图，按旧图先排空消费者，再停止提供者。单节点级联删除留给未提供完整撤回清单的 Core 调用方。

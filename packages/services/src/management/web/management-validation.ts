@@ -10,9 +10,8 @@ import type {
 	HostPolicySnapshot,
 } from '@pluxel/host'
 import { summarizePluginControlBatch } from './control-batch'
+import { finalizePluginDependencyGraph } from './dependency-graph'
 import {
-	comparePluginDefinitionAddress,
-	comparePluginNodeAddress,
 	formatPluginNodeReference,
 	formatPluginNodeRoute,
 	OutboundHttpError,
@@ -210,48 +209,10 @@ export function parsePluginDependencyGraphSnapshot(input: unknown): PluginDepend
 	const nodes = array(value.nodes, 'plugin dependency graph.nodes').map((item, index) =>
 		pluginDependencyGraphNode(item, `plugin dependency graph.nodes[${index}]`),
 	)
-	const nodesByKey = new Map<string, PluginDependencyGraphNode>()
-	let previousNode: PluginDependencyGraphNode | undefined
-	for (const node of nodes) {
-		const key = pluginNodeIndexKey(node.status.address)
-		if (nodesByKey.has(key)) {
-			fail('plugin dependency graph.nodes contains a duplicate node address')
-		}
-		if (
-			previousNode &&
-			comparePluginNodeAddress(previousNode.status.address, node.status.address) > 0
-		) {
-			fail('plugin dependency graph.nodes must be sorted by canonical node identity')
-		}
-		nodesByKey.set(key, node)
-		previousNode = node
-	}
-
 	const edges = array(value.edges, 'plugin dependency graph.edges').map((item, index) =>
 		pluginDependencyGraphEdge(item, `plugin dependency graph.edges[${index}]`),
 	)
-	const edgeKeys = new Set<string>()
-	let previousEdge: PluginDependencyGraphEdge | undefined
-	for (const edge of edges) {
-		const key = pluginDependencyGraphEdgeKey(edge)
-		if (edgeKeys.has(key)) {
-			fail('plugin dependency graph.edges contains a duplicate consumer and requirement')
-		}
-		if (previousEdge && comparePluginDependencyGraphEdge(previousEdge, edge) > 0) {
-			fail(
-				'plugin dependency graph.edges must be sorted by canonical consumer and requirement identity',
-			)
-		}
-		edgeKeys.add(key)
-		previousEdge = edge
-		validatePluginDependencyGraphEdgeMembership(edge, nodesByKey)
-	}
-
-	validatePluginDependencyGraphDag(nodes, edges)
-	return Object.freeze({
-		nodes: Object.freeze(nodes),
-		edges: Object.freeze(edges),
-	})
+	return finalizePluginDependencyGraph(nodes, edges)
 }
 
 /** Validate and deep-freeze a Plugin catalog layout mutation result. */
@@ -1045,9 +1006,6 @@ function pluginDependencyGraphNode(input: unknown, label: string): PluginDepende
 	shape(value, ['status', 'effective'], [], label)
 	const status = pluginStatusSnapshot(value.status, `${label}.status`)
 	const effective = boolean(value.effective, `${label}.effective`)
-	if (effective && (status.desiredState !== 'running' || status.availability !== 'available')) {
-		fail(`${label} effective node must be desired running and available`)
-	}
 	return Object.freeze({ status, effective })
 }
 
@@ -1099,78 +1057,6 @@ function pluginDependencyGraphEdge(input: unknown, label: string): PluginDepende
 		resolution: Object.freeze({ state, provider, via }),
 		effective,
 	})
-}
-
-function validatePluginDependencyGraphEdgeMembership(
-	edge: PluginDependencyGraphEdge,
-	nodesByKey: ReadonlyMap<string, PluginDependencyGraphNode>,
-): void {
-	const consumer = nodesByKey.get(pluginNodeIndexKey(edge.consumer))
-	if (!consumer) fail('plugin dependency graph edge consumer must exist in nodes')
-	if (edge.resolution.state === 'unresolved') return
-
-	const provider = nodesByKey.get(pluginNodeIndexKey(edge.resolution.provider))
-	if (edge.mode === 'required' && !provider) {
-		fail('plugin dependency graph resolved required edge provider must exist in nodes')
-	}
-	if (!edge.effective) return
-	if (!consumer.effective) {
-		fail('plugin dependency graph effective edge consumer must be an effective node')
-	}
-	if (!provider?.effective) {
-		fail('plugin dependency graph effective edge provider must be an effective node')
-	}
-}
-
-function validatePluginDependencyGraphDag(
-	nodes: readonly PluginDependencyGraphNode[],
-	edges: readonly PluginDependencyGraphEdge[],
-): void {
-	const incomingCount = new Map<string, number>()
-	const outgoing = new Map<string, string[]>()
-	for (const node of nodes) {
-		if (!node.effective) continue
-		const key = pluginNodeIndexKey(node.status.address)
-		incomingCount.set(key, 0)
-		outgoing.set(key, [])
-	}
-	for (const edge of edges) {
-		if (!edge.effective || edge.resolution.state !== 'resolved') continue
-		const consumerKey = pluginNodeIndexKey(edge.consumer)
-		const providerKey = pluginNodeIndexKey(edge.resolution.provider)
-		outgoing.get(consumerKey)!.push(providerKey)
-		incomingCount.set(providerKey, incomingCount.get(providerKey)! + 1)
-	}
-
-	const ready: string[] = []
-	for (const [key, count] of incomingCount) {
-		if (count === 0) ready.push(key)
-	}
-	let visited = 0
-	for (let index = 0; index < ready.length; index += 1) {
-		const key = ready[index]!
-		visited += 1
-		for (const target of outgoing.get(key)!) {
-			const next = incomingCount.get(target)! - 1
-			incomingCount.set(target, next)
-			if (next === 0) ready.push(target)
-		}
-	}
-	if (visited !== incomingCount.size) {
-		fail('plugin dependency graph effective node and edge subset must be a DAG')
-	}
-}
-
-function pluginDependencyGraphEdgeKey(edge: PluginDependencyGraphEdge): string {
-	return `${pluginNodeIndexKey(edge.consumer)}:${pluginDefinitionIndexKey(edge.requirement)}`
-}
-
-function comparePluginDependencyGraphEdge(
-	left: PluginDependencyGraphEdge,
-	right: PluginDependencyGraphEdge,
-): number {
-	const consumerOrder = comparePluginNodeAddress(left.consumer, right.consumer)
-	return consumerOrder || comparePluginDefinitionAddress(left.requirement, right.requirement)
 }
 
 function pluginStatusSnapshot(input: unknown, label: string): PluginStatusSnapshot {
