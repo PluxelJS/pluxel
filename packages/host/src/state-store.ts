@@ -2,12 +2,9 @@ import type { PluginConfigRecordSnapshot } from '@pluxel/core/services'
 import { pluginNodeIndexKey, type Context, type PluginNodeAddress } from '@pluxel/core'
 import { DEFAULT_PLUGIN_EXECUTION } from '@pluxel/core/internal'
 import { DeploymentFile } from './deployment-document'
-import { HostPolicyMutationRejectedError } from './mutation'
-import {
-	applyHostGraphPolicyPatch,
-	freezeTrustedHostGraphPolicy,
-	type HostGraphPolicyPatch,
-} from './state'
+import type { PluginCatalogSnapshot } from './catalog'
+import { applyHostPolicyMutation, HostPolicyMutationRejectedError } from './mutation'
+import { freezeTrustedHostGraphPolicy, type HostGraphPolicyPatch } from './state'
 import { hostGraphPolicyEqual, hostPolicyInputEqual } from './policy-equality'
 import {
 	HostGraphPolicyRevisionConflictError,
@@ -203,9 +200,12 @@ export class HostPolicyStore {
 	}
 
 	/** Apply a command to its raw choice keys and admit the intended effective graph. */
-	prepareAction(patch: HostGraphPolicyPatch | undefined): HostPolicyInput {
+	prepareAction(
+		catalog: PluginCatalogSnapshot,
+		patch: HostGraphPolicyPatch | undefined,
+	): HostPolicyInput {
 		if (!patch || patch.operations.length === 0) return this.managed
-		const target = applyHostGraphPolicyPatch(this.graph, patch)
+		const target = applyHostPolicyMutation(catalog, this.graph, patch)
 		const input = applyManagedPolicyAction(
 			this.managed,
 			this.options.declared,
@@ -227,9 +227,6 @@ export class HostPolicyStore {
 			)
 		if (!hostPolicyInputEqual(input, this.managed)) this.assertMutable()
 		return input
-	}
-	assertPatchMutable(patch: HostGraphPolicyPatch | undefined): void {
-		this.prepareAction(patch)
 	}
 	assertMutable(): void {
 		if (!this.isReady) throw new Error('[HostPolicyStore] Policy is not ready')

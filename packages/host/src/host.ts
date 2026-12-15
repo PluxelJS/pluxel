@@ -346,7 +346,7 @@ async function createPreparedHost(
 			try {
 				// Pin the final applied policy after queued updates, then close admission immediately.
 				const [defaults] = await Promise.all([
-					coordinator.readCommitted(({ applied }) =>
+					coordinator.readCommittedState(({ applied }) =>
 						[...applied.providerDefaults.values()].map(({ token }) => token),
 					),
 					coordinator.dispose(),
@@ -361,7 +361,7 @@ async function createPreparedHost(
 				if (nodes.length > 0) {
 					const update = registry.beginUpdate({ reason: 'host-close' })
 					for (const token of providerDefaults) update.setProviderDefault(token, null)
-					for (const node of nodes) update.dematerializeNode(node, { cascadeDependents: true })
+					for (const node of nodes) update.dematerializeNode(node, { cascadeDependents: false })
 					const result = await update.commit()
 					if (result.ok === false) failures.push(result.err)
 					for (const issue of registry.lastCommit?.lifecycleReport.issues ?? [])

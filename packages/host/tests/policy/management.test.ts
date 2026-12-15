@@ -4,6 +4,7 @@ import {
 	hostGraphPolicyPatch,
 	lookupPluginConfig,
 	requireHostPolicyStore,
+	requirePluginHostCoordinator,
 } from '@pluxel/host/internal'
 import { describe, expect, it, vi } from 'vitest'
 import { plugin, createHost, defineHostService, HostPolicyPersistenceError } from '../../src/index'
@@ -460,20 +461,22 @@ it('applies only the choices after the last consumer reset when preparing a batc
 		],
 		document: false,
 	})
+	await host.start()
+	const catalog = requirePluginHostCoordinator(host.ctx).catalogSnapshot()
 	const store = requireHostPolicyStore(host.ctx)
 	const reset = { type: 'remove-node-policy', node: consumer } as const
 	const replace = { type: 'set-dependency-override', consumer, requirement, provider } as const
 	const enable = { type: 'set-auto-start', node: consumer, autoStart: true } as const
-	expect(store.prepareAction(hostGraphPolicyPatch(replace, reset, enable))).toEqual({
+	expect(store.prepareAction(catalog, hostGraphPolicyPatch(replace, reset, enable))).toEqual({
 		autoStart: [{ node: consumer, autoStart: true }],
 		dependencyOverrides: [{ consumer, requirement, provider: null }],
 	})
-	expect(store.prepareAction(hostGraphPolicyPatch(reset, replace, reset, enable, replace))).toEqual(
-		{
-			autoStart: [{ node: consumer, autoStart: true }],
-			dependencyOverrides: [{ consumer, requirement, provider }],
-		},
-	)
+	expect(
+		store.prepareAction(catalog, hostGraphPolicyPatch(reset, replace, reset, enable, replace)),
+	).toEqual({
+		autoStart: [{ node: consumer, autoStart: true }],
+		dependencyOverrides: [{ consumer, requirement, provider }],
+	})
 	expect(store.managedSnapshot()).toEqual({})
 })
 

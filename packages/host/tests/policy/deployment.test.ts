@@ -1,4 +1,5 @@
 import { BasePlugin, Plugin, parsePluginNodeAddress } from '@pluxel/core'
+import { requirePluginService } from '@pluxel/core/internal'
 import { lowerTestReplacement } from '@pluxel/test/unsafe'
 import { expect, it } from 'vitest'
 import { plugin, createHost, defineHostService } from '../../src/index'
@@ -118,6 +119,13 @@ it('allows saving a shadowed choice but rejects an action that promises to chang
 	})
 })
 
+@Plugin()
+class RegionalReports extends BasePlugin {
+	constructor(readonly archive: Archive) {
+		super()
+	}
+}
+
 it('keeps a stored fork selection through removal and reappearance of its provider definition', async () => {
 	const consumer = parsePluginNodeAddress(Reports.nodeAddress())
 	const provider = parsePluginNodeAddress(Archive.nodeAddress('regional'))
@@ -125,17 +133,36 @@ it('keeps a stored fork selection through removal and reappearance of its provid
 	const disk = createDocumentStorage()
 	destinations.length = 0
 	await using host = await createHost({
-		plugins: [plugin(Reports, { autoStart: true }), plugin(Archive, { forks: { regional: {} } })],
+		plugins: [
+			plugin(Reports, { autoStart: true }),
+			plugin(Archive, { forks: { regional: {} } }),
+			plugin(RegionalReports, {
+				autoStart: true,
+				dependencyOverrides: [{ requirement, provider }],
+			}),
+		],
 		document: { storage: () => disk },
 	})
 	await host.start()
+	const registry = requirePluginService(host.ctx)
+	const pinned = registry.getInstance(RegionalReports)!
+	const regional = registry.getInstance(provider)!
+	const before = registry.getInstance(Reports)!
+	expect(regional).toBeDefined()
+	expect(pinned.archive.location()).toBe('regional')
+	expect(registry.isRunning(Archive.nodeAddress())).toBe(true)
 	expect(await disk.getText('pluxel.yaml')).toBeUndefined()
 	await expect(host.setDependencyOverride(consumer, requirement, provider)).resolves.toMatchObject({
 		writtenFields: ['dependencyOverrides'],
 	})
 	const saved = await disk.getText('pluxel.yaml')
 	expect(destinations).toEqual(['default', 'regional'])
-	await host.updateCatalog([Reports])
+	expect(registry.isMaterialized(Archive.nodeAddress())).toBe(false)
+	expect(registry.getInstance(provider)).toBe(regional)
+	expect(registry.getInstance(RegionalReports)).toBe(pinned)
+	expect(registry.getInstance(Reports) === before).toBe(false)
+	expect(registry.resolvedDependencies(consumer)).toEqual([provider])
+	await host.updateCatalog([Reports, RegionalReports])
 	await expect(host.status()).resolves.toMatchObject({
 		statuses: expect.arrayContaining([
 			expect.objectContaining({
@@ -150,7 +177,7 @@ it('keeps a stored fork selection through removal and reappearance of its provid
 			dependencyOverrides: [{ consumer: consumer, requirement: requirement, provider: provider }],
 		},
 	})
-	await host.updateCatalog([Reports, Archive])
+	await host.updateCatalog([Reports, RegionalReports, Archive])
 	expect(destinations).toEqual(['default', 'regional', 'regional'])
 	expect(await disk.getText('pluxel.yaml')).toBe(saved)
 })
@@ -184,6 +211,54 @@ class Digest extends BasePlugin {
 		mailboxUsed.push(this.mailbox.addressLabel())
 	}
 }
+
+@Plugin()
+class DigestSchedule extends BasePlugin {
+	constructor(readonly digest: Digest) {
+		super()
+	}
+}
+
+it('keeps a transitive explicit selection blocked until its provider returns', async () => {
+	const consumer = parsePluginNodeAddress(Digest.nodeAddress())
+	const provider = parsePluginNodeAddress(EastMailbox.nodeAddress())
+	const requirement = Mailbox.address()
+	mailboxUsed.length = 0
+	await using host = await createHost({
+		plugins: [
+			plugin(DigestSchedule, { autoStart: true }),
+			plugin(Digest, { dependencyOverrides: [{ requirement, provider }] }),
+			plugin(EastMailbox),
+			plugin(WestMailbox, { autoStart: true }),
+		],
+		document: false,
+	})
+	await host.start()
+	const registry = requirePluginService(host.ctx)
+	const alternate = registry.getInstance(WestMailbox)
+	expect(alternate).toBeDefined()
+	expect(mailboxUsed).toEqual(['east'])
+
+	const report = await host.updateCatalog([DigestSchedule, Digest, WestMailbox])
+	expect(mailboxUsed).toEqual(['east'])
+	expect(report.reconciliation).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({ kind: 'provider_unavailable', consumer, provider }),
+			expect.objectContaining({
+				kind: 'missing_required_provider',
+				consumer: parsePluginNodeAddress(DigestSchedule.nodeAddress()),
+			}),
+		]),
+	)
+	expect(registry.isMaterialized(consumer)).toBe(false)
+	expect(registry.isMaterialized(DigestSchedule.nodeAddress())).toBe(false)
+	expect(registry.getInstance(WestMailbox)).toBe(alternate)
+
+	await host.updateCatalog([DigestSchedule, Digest, EastMailbox, WestMailbox])
+	expect(mailboxUsed).toEqual(['east', 'east'])
+	expect(registry.isRunning(DigestSchedule)).toBe(true)
+	expect(registry.getInstance(WestMailbox)).toBe(alternate)
+})
 
 it.each([false, true])(
 	'infers a provider and uses the remaining implementation without saving a selection (readOnly=%s)',

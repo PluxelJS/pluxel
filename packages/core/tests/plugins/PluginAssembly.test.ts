@@ -3,6 +3,7 @@ import * as v from 'valibot'
 import { BasePlugin, definePluginRef, Plugin, PluginPart, type Context } from '@pluxel/core'
 import { consumePluginDefinitionCandidate, requirePluginService } from '@pluxel/core/internal'
 import { createCoreTestHost, getCoreTestHostContext } from '@pluxel/core/internal/test'
+import { lowerTestReplacement } from '@pluxel/test/unsafe'
 import { validateConfigRecord } from '../../src/services/config/ops'
 
 export abstract class Counter extends BasePlugin {
@@ -199,6 +200,79 @@ class AlternateStore extends Counter {
 		return ['alternate', 1]
 	}
 }
+
+it('does not let a remaining fork mask removal of the selected default node', async () => {
+	await using host = createCoreTestHost()
+	const primary = CounterStore.nodeAddress()
+	const spare = CounterStore.nodeAddress('spare')
+	await host.commit((change) => {
+		change.add(primary, { initialConfig: { source: 'primary' } })
+		change.add(spare, { initialConfig: { source: 'spare' } })
+		return change.dependencies.setDefault({ requirement: Counter, provider: CounterStore })
+	})
+	const registry = requirePluginService(getCoreTestHostContext(host))
+	const provider = host.require(primary)
+	const update = registry.beginUpdate()
+	try {
+		update.dematerializeNode(primary, { cascadeDependents: false })
+		expect(() => update.prepare()).toThrow(/Provider default target is absent/)
+	} finally {
+		update.rollback()
+	}
+	expect(registry.getInstance(Counter)).toBe(provider)
+})
+
+it('rolls back staged rebindings before validating a later provider replacement', async () => {
+	await using host = createCoreTestHost()
+	const primary = CounterStore.nodeAddress()
+	const other = AlternateStore.nodeAddress()
+	const clients = [Dashboard.nodeAddress('east'), Dashboard.nodeAddress('west')]
+	await host.commit((change) => {
+		change.add(primary, { initialConfig: { source: 'primary' } })
+		change.add(other)
+		for (const consumer of clients) {
+			change.add(consumer, { initialConfig: dashboardConfig('Auto') })
+			change.dependencies.setOverride({ consumer, requirement: Counter, provider: other })
+		}
+		return undefined
+	})
+	const registry = requirePluginService(getCoreTestHostContext(host))
+	const before = registry.readCommittedDependencyAdjacency()
+	const update = registry.beginUpdate()
+	for (const consumer of clients) update.setDependencyOverride(consumer, Counter.address(), primary)
+	const prepared = update.prepare()
+	expect(registry.readCommittedDependencyAdjacency()).toBe(before)
+	prepared.rollback()
+
+	const incompatible = lowerTestReplacement(AlternateStore, class extends BasePlugin {})
+	const replacing = registry.beginUpdate()
+	try {
+		replacing.replaceDefinition(
+			AlternateStore.address(),
+			consumePluginDefinitionCandidate(incompatible),
+		)
+		expect(() => replacing.prepare()).toThrow(/override provider is incompatible/)
+	} finally {
+		replacing.rollback()
+	}
+	for (const consumer of clients) expect(host.require(consumer).read()[0]?.source).toBe('alternate')
+	expect(registry.readCommittedDependencyAdjacency()).toBe(before)
+
+	const accepted = registry.beginUpdate()
+	for (const consumer of clients)
+		accepted.setDependencyOverride(consumer, Counter.address(), primary)
+	accepted.replaceDefinition(
+		AlternateStore.address(),
+		consumePluginDefinitionCandidate(incompatible),
+	)
+	const result = await accepted.commit()
+	if (result.ok === false) throw result.err
+	for (const consumer of clients) expect(host.require(consumer).read()[0]?.source).toBe('primary')
+	expect(before.required.map((edge) => edge.provider.definition)).toEqual([
+		other.definition,
+		other.definition,
+	])
+})
 
 it('preserves both stores and an explicitly bound fork when the default changes', async () => {
 	await using host = createCoreTestHost()

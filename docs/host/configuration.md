@@ -146,7 +146,7 @@ standalone 和 modules 构建从源码静态解析 `plugins` 和 `pluginNodes`�
 
 `autoStart: true` 请求宿主启动时主动拉起节点。`false` 只关闭主动启动，依赖仍可拉起它。启动顺序由依赖图决定。
 
-插件类和生成控制引用使用 `address()` 得到定义地址，使用 `nodeAddress()` 或 `nodeAddress('east')` 选择具体节点。应用的 `policy.providerDefaults` 接收 `{ token, provider }`，token 使用抽象插件的定义地址。节点的 consumer override 使用 `{ requirement, provider }`。传入 `null` 恢复正常的 provider 选择。
+插件类和生成控制引用使用 `address()` 得到定义地址，使用 `nodeAddress()` 或 `nodeAddress('east')` 选择具体节点。应用的 `policy.providerDefaults` 接收 `{ token, provider }`，token 使用抽象插件的定义地址。节点的 consumer override 使用 `{ requirement, provider }`。传入 `null` 恢复正常的 provider 选择。显式选择的提供者不可用时，直接或间接需要它的节点都会保持阻断。恢复该提供者或清除选择后，Host 会按当前策略重新决定启动哪些节点。
 
 脚本通过 `sdk.plugins.list({ packageName })` 或 `{ definition }` 定向分页，并把返回的节点地址交给 `sdk.plugin(address)`。详见[插件发现与控制](../development/plugin-control.md#动态安装后的发现与操作)。
 

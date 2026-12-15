@@ -1,7 +1,7 @@
 import type { PluginDefinitionAddress } from '@pluxel/core'
 import type { ConcretePluginDefinitionCandidate } from '@pluxel/core/internal'
 import {
-	applyHostGraphPolicyPatch,
+	applyHostPolicyMutation,
 	type HostPolicyCoordinatorStore,
 	type HostGraphPolicySnapshot,
 } from '@pluxel/host/internal'
@@ -73,13 +73,12 @@ export function memoryStateStore(
 		ready: Promise.resolve(),
 		versionedSnapshot: () => current,
 		managedSnapshot: () => positivePolicyInput(current.snapshot),
-		prepareAction: (patch) =>
-			positivePolicyInput(applyHostGraphPolicyPatch(current.snapshot, patch)),
+		prepareAction: (catalog, patch) =>
+			positivePolicyInput(applyHostPolicyMutation(catalog, current.snapshot, patch)),
 		assertManagedRevision() {},
 		persistence: (changed) =>
 			changed ? { status: 'confirmed', retention: 'session' } : { status: 'unchanged' },
 		effectiveSnapshot: (saved) => graphFromPolicyInput(saved),
-		assertPatchMutable() {},
 		commitVersioned: async (expectedRevision, next) => {
 			if (expectedRevision !== current.revision) throw new Error('unexpected revision conflict')
 			if (beforeCommit) await beforeCommit()

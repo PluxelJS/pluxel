@@ -11,8 +11,9 @@ export function corePluginGraphDriver(ctx: Context): CorePluginGraphDriver<Commi
 			const update = registry.beginUpdate(options)
 			return {
 				materializeNode: (address, candidate) => update.materializeNode(address, candidate),
-				dematerializeNode: (address, operationOptions) =>
-					update.dematerializeNode(address, operationOptions),
+				// Reconciliation already enumerated every removal against the final bindings.
+				dematerializeNode: (address) =>
+					update.dematerializeNode(address, { cascadeDependents: false }),
 				restartNode: (address) => update.restartNode(address),
 				replaceDefinition: (address, candidate) => update.replaceDefinition(address, candidate),
 				setProviderDefault: (token, provider) => update.setProviderDefault(token, provider),

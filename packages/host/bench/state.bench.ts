@@ -6,12 +6,8 @@ import type {
 import type { ConcretePluginDefinitionCandidate } from '@pluxel/core/internal'
 import { test } from 'vitest'
 import { createPluginCatalogSnapshot, reconcilePluginGraph } from '../src/internal'
-import { validateHostPolicyChange } from '../src/mutation'
-import {
-	applyHostGraphPolicyPatch,
-	freezeTrustedHostGraphPolicy,
-	hostGraphPolicyPatch,
-} from '../src/state'
+import { applyHostPolicyMutation, validateHostPolicyChange } from '../src/mutation'
+import { freezeTrustedHostGraphPolicy, hostGraphPolicyPatch } from '../src/state'
 import type { HostGraphPolicySnapshot } from '../src/policy'
 
 const definition = (name: string): PluginDefinitionAddress => ({
@@ -76,7 +72,7 @@ test('Host graph policy indexed mutation', async ({ bench }) => {
 	const reread = freezeTrustedHostGraphPolicy(structuredClone(snapshot))
 	const catalog = createPluginCatalogSnapshot(1, [])
 	const removeConsumers = (input: HostGraphPolicySnapshot) => {
-		const next = applyHostGraphPolicyPatch(input, removal)
+		const next = applyHostPolicyMutation(catalog, input, removal)
 		if (next.dependencyOverrides.length !== consumerCount - removalCount) {
 			throw new Error('Host graph policy benchmark produced an invalid result')
 		}
