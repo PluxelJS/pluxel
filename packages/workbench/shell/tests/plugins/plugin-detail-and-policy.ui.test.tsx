@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 
 import { MantineProvider } from '@mantine/core'
-import type { PluginNodeAddress } from '@pluxel/core'
 import type { HostExecutionPolicy, HostPolicyInput } from '@pluxel/host'
 import { HOST_POLICY_FIELDS } from '@pluxel/host/internal/protocol'
 import type {
@@ -23,19 +22,18 @@ import {
 	ManagementQueryProvider,
 } from '../../src/app/managementQuery'
 import { PluginGraphRenderer } from '../../src/app/plugin-graph/PluginGraphRenderer'
-import type {
-	PluginGraphVisualEdge,
-	PluginGraphVisualModel,
-	PluginGraphVisualNode,
-} from '../../src/app/plugin-graph/pluginGraphModel'
+import { buildPluginGraphVisualModel } from '../../src/app/plugin-graph/pluginGraphModel'
 import { BulkActionsBar } from '../../src/app/plugins/catalog/components/BulkActionsBar'
 import { PluginRuntimeSummaryCard } from '../../src/app/plugins/detail/cards/PluginRuntimeSummaryCard'
 import { PluginScopeProvider } from '../../src/app/plugins/detail/context'
 import { ActionBar } from '../../src/app/plugins/detail/controls/ActionBar'
 import { usePluginDetail } from '../../src/app/plugins/detail/usePluginDetail'
-import type { PluginDependencyGraphProjection } from '../../src/app/plugins/pluginDependencyGraphModel'
+import {
+	buildPluginDependencyGraphProjection,
+	type PluginDependencyGraphProjection,
+} from '../../src/app/plugins/pluginDependencyGraphModel'
 import { RuntimeManagementClientProvider } from '../../src/runtime'
-import { controlCatalog } from '../fixtures/plugin-controls'
+import { controlCatalog, controlNode, controlStatus } from '../fixtures/plugin-controls'
 import { prepareReactDom } from '../fixtures/react-dom'
 
 const mounted: Root[] = []
@@ -182,8 +180,8 @@ describe('HostExecutionPolicy', () => {
 })
 
 describe('plugin detail refresh', () => {
-	const owner = refreshNode('OwnerPlugin')
-	const ownerStatus = refreshStatus(owner)
+	const owner = controlNode('OwnerPlugin')
+	const ownerStatus = controlStatus(owner)
 	const oldGraph = refreshGraph(ownerStatus)
 	const committedAfterMutation = refreshGraph({
 		...ownerStatus,
@@ -195,7 +193,7 @@ describe('plugin detail refresh', () => {
 
 	it('disables declared auto-start controls while keeping session controls and selection usable', async () => {
 		const snapshot: PluginCatalogSnapshot = {
-			...pluginCatalog(ownerStatus),
+			...controlCatalog([ownerStatus]),
 			policy: {
 				...controlCatalog().policy,
 				selections: [
@@ -274,7 +272,7 @@ describe('plugin detail refresh', () => {
 			.mockReturnValueOnce(oldRead.promise)
 			.mockResolvedValueOnce(committedAfterMutation)
 		const client = {
-			catalog: { snapshot: vi.fn().mockResolvedValue(pluginCatalog(ownerStatus)) },
+			catalog: { snapshot: vi.fn().mockResolvedValue(controlCatalog([ownerStatus])) },
 			dependencies: { graph: graphRead },
 		} as unknown as RuntimeManagementClient
 		let detail: ReturnType<typeof usePluginDetail> | undefined
@@ -531,22 +529,14 @@ describe('plugin graph renderer interaction', () => {
 	})
 
 	it('opens relation-free nodes on demand without permanently shrinking the relation canvas', async () => {
-		const visual = visualNode()
-		const model = Object.freeze({
-			view: 'effective' as const,
-			mode: 'all' as const,
-			nodes: Object.freeze([visual]),
-			edges: Object.freeze([]),
-			connectedNodes: Object.freeze([]),
-			isolatedNodes: Object.freeze([visual]),
-			components: Object.freeze([]),
-			byId: new Map([[visual.id, visual]]),
-			edgeById: new Map(),
-			incomingById: new Map(),
-			outgoingById: new Map(),
-			searchTextById: new Map([[visual.id, `${visual.label} ${visual.reference}`]]),
-			topologyKey: `effective|all|n:${visual.id}:1`,
-		}) satisfies PluginGraphVisualModel
+		const model = buildPluginGraphVisualModel(
+			buildPluginDependencyGraphProjection(
+				refreshGraph(controlStatus(controlNode('KeyboardPlugin'))),
+			),
+			'effective',
+			'all',
+		)
+		const visual = model.isolatedNodes[0]!
 		const onSelect = vi.fn()
 		const container = document.createElement('div')
 		container.style.width = '800px'
@@ -597,52 +587,22 @@ describe('plugin graph renderer interaction', () => {
 	})
 
 	it('renders routed read-only edges with keyboard selection and no editor controls', async () => {
-		const provider = visualNode('ProviderPlugin', 'Provider Plugin')
-		const consumer = visualNode('ConsumerPlugin', 'Consumer Plugin')
-		const unrelatedProvider = visualNode('OtherProvider', 'Other Provider')
-		const unrelatedConsumer = visualNode('OtherConsumer', 'Other Consumer')
-		const edge = visualEdge(provider, consumer, 'edge:provider-consumer')
-		const unrelatedEdge = visualEdge(
-			unrelatedProvider,
-			unrelatedConsumer,
-			'edge:other-provider-consumer',
+		const provider = graphNode('ProviderPlugin', 'Provider Plugin')
+		const consumer = graphNode('ConsumerPlugin', 'Consumer Plugin')
+		const unrelatedProvider = graphNode('OtherProvider', 'Other Provider')
+		const unrelatedConsumer = graphNode('OtherConsumer', 'Other Consumer')
+		const model = buildPluginGraphVisualModel(
+			buildPluginDependencyGraphProjection({
+				nodes: [provider, consumer, unrelatedProvider, unrelatedConsumer],
+				edges: [
+					requiredEdge(provider, consumer),
+					requiredEdge(unrelatedProvider, unrelatedConsumer),
+				],
+			}),
+			'effective',
+			'all',
 		)
-		const nodes = Object.freeze([provider, consumer, unrelatedProvider, unrelatedConsumer])
-		const edges = Object.freeze([edge, unrelatedEdge])
-		const model = Object.freeze({
-			view: 'effective' as const,
-			mode: 'all' as const,
-			nodes,
-			edges,
-			connectedNodes: nodes,
-			isolatedNodes: Object.freeze([]),
-			components: Object.freeze([
-				Object.freeze({
-					id: 'component:fixture',
-					nodes: Object.freeze([provider, consumer]),
-					edges: Object.freeze([edge]),
-				}),
-				Object.freeze({
-					id: 'component:unrelated',
-					nodes: Object.freeze([unrelatedProvider, unrelatedConsumer]),
-					edges: Object.freeze([unrelatedEdge]),
-				}),
-			]),
-			byId: new Map(nodes.map((node) => [node.id, node] as const)),
-			edgeById: new Map(edges.map((item) => [item.id, item] as const)),
-			incomingById: new Map([
-				[consumer.id, Object.freeze([edge])],
-				[unrelatedConsumer.id, Object.freeze([unrelatedEdge])],
-			]),
-			outgoingById: new Map([
-				[provider.id, Object.freeze([edge])],
-				[unrelatedProvider.id, Object.freeze([unrelatedEdge])],
-			]),
-			searchTextById: new Map(
-				nodes.map((node) => [node.id, `${node.label} ${node.reference}`] as const),
-			),
-			topologyKey: 'effective|all|two-components',
-		}) satisfies PluginGraphVisualModel
+		const edge = model.edges[0]!
 		const onSelect = vi.fn()
 		const container = document.createElement('div')
 		container.style.width = '800px'
@@ -656,6 +616,8 @@ describe('plugin graph renderer interaction', () => {
 			await new Promise<void>((resolve) => setTimeout(resolve, 0))
 		})
 
+		const stage = container.querySelector<HTMLElement>('.plx-pluginGraphStage')
+		const fittedTransform = stage?.style.transform
 		const edgeElement = container.querySelector<SVGGElement>('.plx-pluginGraphEdge')
 		expect(edgeElement?.getAttribute('role')).toBe('button')
 		expect(edgeElement?.getAttribute('aria-label')).toContain('Provider Plugin 到 Consumer Plugin')
@@ -690,8 +652,7 @@ describe('plugin graph renderer interaction', () => {
 				?.getAttribute('data-muted'),
 		).toBe('false')
 
-		const stage = container.querySelector<HTMLElement>('.plx-pluginGraphStage')
-		const fittedTransform = stage?.style.transform
+		const selectedTransform = stage?.style.transform
 		await act(async () => {
 			viewport?.dispatchEvent(
 				new WheelEvent('wheel', {
@@ -704,7 +665,7 @@ describe('plugin graph renderer interaction', () => {
 			)
 			await Promise.resolve()
 		})
-		expect(stage?.style.transform).not.toBe(fittedTransform)
+		expect(stage?.style.transform).not.toBe(selectedTransform)
 
 		await act(async () => {
 			viewport?.focus()
@@ -723,41 +684,6 @@ describe('plugin graph renderer interaction', () => {
 	})
 })
 
-function refreshNode(exportName: string): PluginNodeAddress {
-	return {
-		definition: {
-			entry: { kind: 'package-root', packageName: '@fixture/plugin-detail-refresh' },
-			exportName,
-		},
-		variant: 'default',
-	}
-}
-
-function refreshStatus(address: PluginNodeAddress): PluginStatusSnapshot {
-	const name = address.definition.exportName
-	return {
-		address,
-		reference: `package:@fixture/plugin-detail-refresh::${name}`,
-		route: `v1/package/${name}/@fixture/plugin-detail-refresh`,
-		displayName: name,
-		label: { title: name, text: name },
-		rootExportName: name,
-		autoStart: true,
-		sessionIntent: 'inherit',
-		desiredState: 'running',
-		activationReason: 'auto-start',
-		lifecycleState: 'running',
-		availability: 'available',
-		issues: [],
-		execution: {
-			kind: 'unreported',
-			artifact: { kind: 'unreported' },
-			update: { kind: 'unreported' },
-		},
-		recentUpdate: null,
-	}
-}
-
 function refreshGraph(nodeStatus: PluginStatusSnapshot): PluginDependencyGraphSnapshot {
 	return Object.freeze({
 		nodes: Object.freeze([Object.freeze({ status: nodeStatus, effective: true })]),
@@ -765,38 +691,21 @@ function refreshGraph(nodeStatus: PluginStatusSnapshot): PluginDependencyGraphSn
 	})
 }
 
-function pluginCatalog(nodeStatus: PluginStatusSnapshot): PluginCatalogSnapshot {
+function graphNode(exportName: string, label: string): PluginDependencyGraphNode {
 	return {
-		plugins: [nodeStatus],
-		sections: [],
-		policy: controlCatalog().policy,
-		summary: { total: 1, running: 1, stopped: 0, autoStart: 1 },
+		status: { ...controlStatus(controlNode(exportName)), label: { title: label, text: label } },
+		effective: true,
 	}
 }
 
-function visualEdge(
-	provider: Extract<PluginGraphVisualNode, { kind: 'plugin' }>,
-	consumer: Extract<PluginGraphVisualNode, { kind: 'plugin' }>,
-	id: string,
-): PluginGraphVisualEdge {
-	return Object.freeze({
-		id,
-		source: provider.id,
-		target: consumer.id,
-		mode: 'required' as const,
+function requiredEdge(provider: PluginDependencyGraphNode, consumer: PluginDependencyGraphNode) {
+	return {
+		consumer: consumer.status.address,
+		requirement: provider.status.address.definition,
+		mode: 'required',
+		resolution: { state: 'resolved', provider: provider.status.address, via: 'direct' },
 		effective: true,
-		edge: Object.freeze({
-			consumer: consumer.address,
-			requirement: provider.address.definition,
-			mode: 'required' as const,
-			resolution: Object.freeze({
-				state: 'resolved' as const,
-				provider: provider.address,
-				via: 'direct' as const,
-			}),
-			effective: true,
-		}),
-	})
+	} as const
 }
 
 function pointerEvent(type: string, clientX: number, clientY: number): MouseEvent {
@@ -812,55 +721,4 @@ function pointerEvent(type: string, clientX: number, clientY: number): MouseEven
 		pointerType: { value: 'mouse' },
 	})
 	return event
-}
-
-function visualNode(
-	exportName = 'KeyboardPlugin',
-	label = 'Keyboard Plugin',
-): Extract<PluginGraphVisualNode, { kind: 'plugin' }> {
-	const address = {
-		definition: {
-			entry: { kind: 'package-root', packageName: '@fixture/renderer-interaction' },
-			exportName,
-		},
-		variant: 'default',
-	} as const satisfies PluginNodeAddress
-	const graphNode = Object.freeze({
-		status: graphStatus(address, label),
-		effective: true,
-	}) satisfies PluginDependencyGraphNode
-	return Object.freeze({
-		id: `plugin:${exportName}`,
-		kind: 'plugin',
-		address,
-		label,
-		reference: graphNode.status.reference,
-		effective: true,
-		node: graphNode,
-	})
-}
-
-function graphStatus(address: PluginNodeAddress, label: string): PluginStatusSnapshot {
-	const exportName = address.definition.exportName
-	return {
-		address,
-		reference: `package:@fixture/renderer-interaction::${exportName}`,
-		route: `v1/package/${exportName}/@fixture/renderer-interaction`,
-		displayName: exportName,
-		label: { title: label, text: label },
-		rootExportName: exportName,
-		autoStart: true,
-		sessionIntent: 'inherit',
-		desiredState: 'running',
-		activationReason: 'auto-start',
-		lifecycleState: 'running',
-		availability: 'available',
-		issues: [],
-		execution: {
-			kind: 'unreported',
-			artifact: { kind: 'unreported' },
-			update: { kind: 'unreported' },
-		},
-		recentUpdate: null,
-	}
 }
