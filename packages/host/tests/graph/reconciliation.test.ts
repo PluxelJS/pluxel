@@ -172,6 +172,41 @@ describe('Host Plugin reconciliation', () => {
 		).toBe(false)
 	})
 
+	it('rebinds a default and an override once each before withdrawing the old provider', () => {
+		const token = definition('Mailbox')
+		const old = definition('East')
+		const next = definition('West')
+		const client = definition('Client')
+		const consumer = node(client)
+		const catalog = createPluginCatalogSnapshot(1, [
+			{ candidate: candidate(old, { provides: token }) },
+			{ candidate: candidate(next, { provides: token }) },
+			{ candidate: candidate(client, { requires: [token] }) },
+		])
+		const policy = (provider: PluginNodeAddress) =>
+			state({
+				autoStart: [consumer, node(next)],
+				providerDefaults: [{ token, provider }],
+				dependencyOverrides: [{ consumer, requirement: token, provider }],
+			})
+		const before = reconcilePluginGraph({
+			catalog,
+			policyRevision: 1,
+			graphPolicy: policy(node(old)),
+		})
+		const after = reconcilePluginGraph({
+			catalog,
+			policyRevision: 2,
+			graphPolicy: policy(node(next)),
+			applied: before.applied,
+		})
+		expect(after.coreOperations).toEqual([
+			{ type: 'set-dependency-override', consumer, requirement: token, provider: node(next) },
+			{ type: 'set-provider-default', token, provider: node(next) },
+			{ type: 'dematerialize-node', address: node(old) },
+		])
+	})
+
 	it('sends only the changed definition when a retained consumer uses a new provider generation', () => {
 		const provider = definition('Provider')
 		const consumer = definition('Consumer')
@@ -355,6 +390,35 @@ describe('Host Plugin reconciliation', () => {
 		expect(plan.coreOperations.some((operation) => operation.type === 'set-provider-default')).toBe(
 			false,
 		)
+	})
+
+	it('tracks each unavailable explicit provider only when its consumer is needed', () => {
+		const root = definition('Root')
+		const adapter = definition('Adapter')
+		const requirements = [definition('Orders'), definition('Invoices')]
+		const overrides = requirements.map((requirement) => ({
+			consumer: node(adapter),
+			requirement,
+			provider: node(definition(requirement.exportName + 'Store')),
+		}))
+		const catalog = createPluginCatalogSnapshot(1, [
+			{ candidate: candidate(root, { requires: [adapter] }) },
+			{ candidate: candidate(adapter, { requires: requirements }) },
+		])
+		const planFor = (autoStart: PluginNodeAddress[]) =>
+			reconcilePluginGraph({
+				catalog,
+				graphPolicy: state({ autoStart, dependencyOverrides: overrides }),
+				policyRevision: 1,
+			})
+		expect(planFor([]).desiredControl.size).toBe(0)
+		const plan = planFor([node(root)])
+		expect(plan.applied.nodes.size).toBe(0)
+		for (const { provider } of overrides) {
+			expect(plan.desiredControl.get(pluginNodeIndexKey(provider))?.activationReason).toBe(
+				'dependency',
+			)
+		}
 	})
 
 	it('blocks the dependent chain of a missing provider while admitting unrelated nodes', () => {

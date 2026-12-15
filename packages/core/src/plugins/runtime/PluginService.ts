@@ -437,12 +437,16 @@ export class PluginService {
 	private dematerializeNode(address: PluginNodeAddress, options?: CascadeOptions): void {
 		const node = this.definitions.resolvePlanningNode(address)
 		if (!node) return
-		const targets =
-			options?.cascadeDependents === false
-				? new Set([node])
-				: this.definitions.collectPlanningCascadeTargets(node)
-		for (const target of targets) this.definitions.dematerializeNode(target)
-		this.clearPendingOperations(targets)
+		if (options?.cascadeDependents === false) return this.dematerializeSlot(node)
+		for (const target of this.definitions.collectPlanningCascadeTargets(node)) {
+			this.dematerializeSlot(target)
+		}
+	}
+
+	private dematerializeSlot(node: PluginNodeSlot): void {
+		this.definitions.dematerializeNode(node)
+		this._pendingStart.delete(node)
+		this._pendingRestart.delete(node)
 	}
 
 	private prepareRuntimeUpdate(
@@ -569,13 +573,6 @@ export class PluginService {
 		const node = isPluginNodeSlot(input) ? input : this.definitions.slots.lookupNode(input)
 		if (!node) return undefined
 		return !graph || graph.has(node) ? node : undefined
-	}
-
-	private clearPendingOperations(nodes: Iterable<PluginNodeSlot>): void {
-		for (const node of nodes) {
-			this._pendingStart.delete(node)
-			this._pendingRestart.delete(node)
-		}
 	}
 
 	private createLifecycleOperation(meta: RuntimeUpdateCommitMeta): CorePluginLifecycleOperation {

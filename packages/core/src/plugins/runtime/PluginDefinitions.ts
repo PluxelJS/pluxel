@@ -125,6 +125,45 @@ export class PluginGenerationConstructionError extends Error {
 	}
 }
 
+/** Clone each definition's membership once per draft. Committed sets are never edited in place. */
+class DefinitionMembers<T> {
+	private readonly committed = new Map<PluginDefinitionSlot, ReadonlySet<T>>()
+	private readonly pending = new Map<PluginDefinitionSlot, Set<T>>()
+
+	get(definition: PluginDefinitionSlot): ReadonlySet<T> | undefined {
+		return this.pending.get(definition) ?? this.committed.get(definition)
+	}
+
+	add(definition: PluginDefinitionSlot, member: T): void {
+		this.edit(definition).add(member)
+	}
+
+	delete(definition: PluginDefinitionSlot, member: T): void {
+		this.edit(definition).delete(member)
+	}
+
+	private edit(definition: PluginDefinitionSlot): Set<T> {
+		let members = this.pending.get(definition)
+		if (!members) {
+			members = new Set(this.committed.get(definition))
+			this.pending.set(definition, members)
+		}
+		return members
+	}
+
+	commit(): void {
+		for (const [definition, members] of this.pending) {
+			if (members.size === 0) this.committed.delete(definition)
+			else this.committed.set(definition, members)
+		}
+		this.pending.clear()
+	}
+
+	reset(): void {
+		this.pending.clear()
+	}
+}
+
 export class PluginDefinitions {
 	private readonly draft = new DraftGraph<PluginNodeRecord>()
 	private committedRuntime?: PluginRuntime
@@ -138,11 +177,8 @@ export class PluginDefinitions {
 		PluginNodeSlot,
 		ReadonlyMap<PluginDefinitionSlot, DependencyBinding>
 	>()
-	private readonly inboundBindings = new Map<PluginDefinitionSlot, ReadonlySet<DependencyBinding>>()
-	private readonly providersByAbstract = new Map<
-		PluginDefinitionSlot,
-		ReadonlySet<PluginDefinitionSlot>
-	>()
+	private readonly inboundBindings = new DefinitionMembers<DependencyBinding>()
+	private readonly providersByAbstract = new DefinitionMembers<PluginDefinitionSlot>()
 
 	private readonly pendingDefinitions = new Map<
 		PluginDefinitionSlot,
@@ -155,15 +191,6 @@ export class PluginDefinitions {
 		PluginNodeSlot,
 		ReadonlyMap<PluginDefinitionSlot, DependencyBinding> | null
 	>()
-	private readonly pendingInboundBindings = new Map<
-		PluginDefinitionSlot,
-		ReadonlySet<DependencyBinding> | null
-	>()
-	private readonly pendingProvidersByAbstract = new Map<
-		PluginDefinitionSlot,
-		ReadonlySet<PluginDefinitionSlot> | null
-	>()
-
 	private readonly candidateByRecord = new WeakMap<
 		ConcretePluginDefinitionRecord,
 		ConcretePluginDefinitionCandidate
@@ -267,6 +294,9 @@ export class PluginDefinitions {
 		if (!current) return
 
 		this.deleteOutgoingBindings(node)
+		// A sibling fork can keep the definition alive after its selected default disappears.
+		const token = current.definition.provides
+		if (token && this.providerDefault(token) === node) this.dirtyProviderTokens.add(token)
 		this.setNodeRecord(node, undefined)
 		const definition = current.definition.slot
 		this.removeDefinitionNode(definition, node)
@@ -357,17 +387,17 @@ export class PluginDefinitions {
 		if (inputProvider === null) {
 			if (!previous) return
 			current.delete(requirement)
-			this.removeInboundBinding(previous)
+			this.inboundBindings.delete(previous.provider.definition, previous)
 		} else {
 			const provider = this.slots.lookupNode(inputProvider)
 			if (!provider || !this.nodeRecord(provider)) {
 				throw new Error('[pluxel/core] Dependency override provider is absent')
 			}
 			if (previous?.provider === provider) return
-			if (previous) this.removeInboundBinding(previous)
+			if (previous) this.inboundBindings.delete(previous.provider.definition, previous)
 			const binding = Object.freeze({ consumer, requirement, provider })
 			current.set(requirement, binding)
-			this.addInboundBinding(binding)
+			this.inboundBindings.add(provider.definition, binding)
 		}
 		this.pendingBindingsByConsumer.set(consumer, current.size === 0 ? null : current)
 		this.dirtyConsumers.add(consumer)
@@ -377,6 +407,8 @@ export class PluginDefinitions {
 
 	resetDraft(): void {
 		this.draft.reset()
+		this.inboundBindings.reset()
+		this.providersByAbstract.reset()
 		this.clearPendingState()
 	}
 
@@ -531,7 +563,7 @@ export class PluginDefinitions {
 		for (const definition of this.dirtyDefinitions) {
 			const record = this.definitionRecord(definition)
 			if (!record) continue
-			if (this.abstractProviders(definition).size > 0) {
+			if (this.providersByAbstract.get(definition)?.size) {
 				return invalidDeclaration(
 					this.definitionNodes(definition).values().next().value ?? definition,
 					'A Plugin definition address cannot be both concrete and abstract',
@@ -548,7 +580,7 @@ export class PluginDefinitions {
 					return invalidDeclaration(node, 'Plugin definition does not allow fork nodes')
 				}
 			}
-			for (const binding of this.inboundFor(definition)) {
+			for (const binding of this.inboundBindings.get(definition) ?? []) {
 				const issue = this.validateBinding(binding)
 				if (issue) return issue
 			}
@@ -717,28 +749,14 @@ export class PluginDefinitions {
 		return this.bindingsByConsumer.get(consumer) ?? EMPTY_BINDINGS
 	}
 
-	private inboundFor(definition: PluginDefinitionSlot): ReadonlySet<DependencyBinding> {
-		if (this.pendingInboundBindings.has(definition)) {
-			return this.pendingInboundBindings.get(definition) ?? EMPTY_INBOUND
-		}
-		return this.inboundBindings.get(definition) ?? EMPTY_INBOUND
-	}
-
-	private abstractProviders(token: PluginDefinitionSlot): ReadonlySet<PluginDefinitionSlot> {
-		if (this.pendingProvidersByAbstract.has(token)) {
-			return this.pendingProvidersByAbstract.get(token) ?? EMPTY_DEFINITION_SET
-		}
-		return this.providersByAbstract.get(token) ?? EMPTY_DEFINITION_SET
-	}
-
 	private setDefinitionRecord(
 		definition: PluginDefinitionSlot,
 		record: ConcretePluginDefinitionRecord | undefined,
 	): void {
 		const previous = this.definitionRecord(definition)
 		if (previous?.provides !== record?.provides) {
-			if (previous?.provides) this.removeAbstractProvider(previous.provides, definition)
-			if (record?.provides) this.addAbstractProvider(record.provides, definition)
+			if (previous?.provides) this.providersByAbstract.delete(previous.provides, definition)
+			if (record?.provides) this.providersByAbstract.add(record.provides, definition)
 			if (previous?.provides) this.dirtyProviderTokens.add(previous.provides)
 			if (record?.provides) this.dirtyProviderTokens.add(record.provides)
 		}
@@ -775,39 +793,12 @@ export class PluginDefinitions {
 		return delta ? committed + delta.added.size - delta.removed.size : committed
 	}
 
-	private addAbstractProvider(token: PluginDefinitionSlot, provider: PluginDefinitionSlot): void {
-		const providers = new Set([...this.abstractProviders(token), provider])
-		this.pendingProvidersByAbstract.set(token, providers)
-	}
-
-	private removeAbstractProvider(
-		token: PluginDefinitionSlot,
-		provider: PluginDefinitionSlot,
-	): void {
-		const providers = new Set(this.abstractProviders(token))
-		providers.delete(provider)
-		this.pendingProvidersByAbstract.set(token, providers.size === 0 ? null : providers)
-	}
-
-	private addInboundBinding(binding: DependencyBinding): void {
-		const definition = binding.provider.definition
-		const inbound = new Set([...this.inboundFor(definition), binding])
-		this.pendingInboundBindings.set(definition, inbound)
-		this.dirtyDefinitions.add(definition)
-	}
-
-	private removeInboundBinding(binding: DependencyBinding): void {
-		const definition = binding.provider.definition
-		const inbound = new Set(this.inboundFor(definition))
-		inbound.delete(binding)
-		this.pendingInboundBindings.set(definition, inbound.size === 0 ? null : inbound)
-		this.dirtyDefinitions.add(definition)
-	}
-
 	private deleteOutgoingBindings(consumer: PluginNodeSlot): void {
 		const bindings = this.consumerBindings(consumer)
 		if (bindings.size === 0) return
-		for (const binding of bindings.values()) this.removeInboundBinding(binding)
+		for (const binding of bindings.values()) {
+			this.inboundBindings.delete(binding.provider.definition, binding)
+		}
 		this.pendingBindingsByConsumer.set(consumer, null)
 	}
 
@@ -823,8 +814,8 @@ export class PluginDefinitions {
 		}
 		applyOverlay(this.providerDefaults, this.pendingProviderDefaults)
 		applyOverlay(this.bindingsByConsumer, this.pendingBindingsByConsumer)
-		applyOverlay(this.inboundBindings, this.pendingInboundBindings)
-		applyOverlay(this.providersByAbstract, this.pendingProvidersByAbstract)
+		this.inboundBindings.commit()
+		this.providersByAbstract.commit()
 		this.clearPendingState()
 	}
 
@@ -834,8 +825,6 @@ export class PluginDefinitions {
 		this.pendingNodeFamilyDeltas.clear()
 		this.pendingProviderDefaults.clear()
 		this.pendingBindingsByConsumer.clear()
-		this.pendingInboundBindings.clear()
-		this.pendingProvidersByAbstract.clear()
 		this.dirtyDefinitions.clear()
 		this.dirtyConsumers.clear()
 		this.dirtyProviderTokens.clear()
@@ -844,8 +833,6 @@ export class PluginDefinitions {
 
 const EMPTY_NODE_SET: ReadonlySet<PluginNodeSlot> = new Set()
 const EMPTY_BINDINGS: ReadonlyMap<PluginDefinitionSlot, DependencyBinding> = new Map()
-const EMPTY_INBOUND: ReadonlySet<DependencyBinding> = new Set()
-const EMPTY_DEFINITION_SET: ReadonlySet<PluginDefinitionSlot> = new Set()
 
 function installPluginGenerationInfo(
 	ctx: Context,

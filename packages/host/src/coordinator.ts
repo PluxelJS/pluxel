@@ -54,7 +54,7 @@ export interface CorePluginPreparedUpdate<TSummary = unknown> {
 
 export interface CorePluginUpdateDraft<TSummary = unknown> {
 	materializeNode(address: PluginNodeAddress, candidate: ConcretePluginDefinitionCandidate): void
-	dematerializeNode(address: PluginNodeAddress, options: { cascadeDependents: true }): void
+	dematerializeNode(address: PluginNodeAddress): void
 	restartNode(address: PluginNodeAddress): void
 	replaceDefinition(
 		address: PluginDefinitionAddress,
@@ -990,9 +990,7 @@ function applyCoreOperation<TSummary>(
 			draft.materializeNode(operation.address, operation.candidate)
 			return
 		case 'dematerialize-node':
-			draft.dematerializeNode(operation.address, {
-				cascadeDependents: operation.cascadeDependents,
-			})
+			draft.dematerializeNode(operation.address)
 			return
 		case 'restart-node':
 			draft.restartNode(operation.address)

@@ -98,6 +98,10 @@ Management 拥有认证、状态投影和 RPC session；Workbench 拥有 publica
 
 消费者详情的 `inheritedProvider` 与依赖图按同一顺序读取直接依赖、显式全局默认和已提交的推定绑定。提供方策略编辑器只显示显式选择，推定结果不会写入策略。
 
+[协调计划](../packages/host/src/reconcile.ts)先校验所有显式绑定，再从自动启动和会话指定的节点展开必需依赖。无效的显式绑定会阻断直接或间接需要它的节点，直到绑定恢复或被清除。没有显式选择时才推定提供者。
+
+Host 按最终节点集合向 Core 逐项提交增删，改绑只提交最终提供者。关闭时也按完整节点清单撤回。Core 在准备阶段检查最终图，按旧图先排空消费者，再停止提供者。单节点级联删除留给未提供完整撤回清单的 Core 调用方。
+
 策略补丁按字段复用已校验的冻结选择，外部输入仍逐项校验。文件观察、预览和提交按规范顺序比较保存值，区分缺省、显式 `false`、清除覆盖的 `null` 与清空默认提供方的 `[]`。协调器用同一份字段差异决定是否持久化并填充回执的 `writtenFields`。[策略比较](../packages/host/src/policy-equality.ts) · [管理回归](../packages/host/tests/policy/management.test.ts)
 
 构造 Host 时接纳初始 catalog 声明，启动时在同一份声明上捕获准备阶段提交的 provenance。Core 按已提交图的身份复用节点地址，依赖边在首次读取时投影。`readCommitted()` 在每次读取时采集运行节点键。Host、脚本和 Management 的状态与依赖图共用 `committedHostPluginStatusView()`，保留同一组生命周期诊断。
