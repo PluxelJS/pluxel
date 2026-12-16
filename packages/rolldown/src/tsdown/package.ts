@@ -181,7 +181,6 @@ export async function applyPluginPackage(
 				resolved,
 				ownedPlugins,
 				rawDeps: rawDepsSnapshot,
-				...(pipelineOptions.commandSdk ? { excludedDtsFiles: ['commands.d.mts'] } : {}),
 			})
 			if (dtsCache) dtsCacheByConfig.set(resolved, dtsCache)
 		},

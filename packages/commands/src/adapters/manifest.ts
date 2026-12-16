@@ -1,6 +1,8 @@
 import type { PublishedCommandDescriptor } from '../types'
-import { commandApiMembers, type CommandApi } from '../static-api'
-import { assertCommandRpcSchemas, assertRpcMethodName } from './rpc-schema'
+import { assertErrorReasons } from '../failures'
+import { commandApiMembers, type CommandApi } from '../internal/command-api'
+import { assertCommandPath, splitCommandPath } from '../internal/path'
+import { assertCommandRpcSchemas } from './rpc-schema'
 import { compareStrings } from '../internal/compare'
 import { deepFreeze } from '../internal/freeze'
 import { canonicalJson, cloneJsonValue, isStrictJsonSnapshot, sameJsonFact } from '../internal/json'
@@ -10,15 +12,19 @@ import { commandAnnotations } from '../internal/annotations'
 import { assertRequiredContexts } from '../internal/required-contexts'
 
 export type CommandManifestEntry = Omit<PublishedCommandDescriptor, 'name'> & {
-	readonly path: readonly string[]
+	readonly path: string
 }
 
-const manifestSchemaVersion = 4
+export type CommandManifestMember = CommandManifestEntry & {
+	readonly contractHash: string
+}
+
+const manifestSchemaVersion = 5
 
 export type CommandManifest = {
 	readonly schemaVersion: typeof manifestSchemaVersion
 	readonly digest: string
-	readonly commands: readonly (CommandManifestEntry & { readonly contractHash: string })[]
+	readonly commands: readonly CommandManifestMember[]
 }
 
 const cachedSchemas = new WeakMap<Readonly<Record<string, unknown>>, string>()
@@ -53,6 +59,16 @@ async function sha256(data: string): Promise<string> {
 	return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
+function comparePaths(a: string, b: string): number {
+	const left = a.split('.')
+	const right = b.split('.')
+	for (let i = 0; i < Math.min(left.length, right.length); i++) {
+		const order = compareStrings(left[i]!, right[i]!)
+		if (order !== 0) return order
+	}
+	return left.length - right.length
+}
+
 async function commandManifestFromEntries(
 	entries: readonly CommandManifestEntry[],
 ): Promise<CommandManifest> {
@@ -65,6 +81,7 @@ async function commandManifestFromEntries(
 					schemaFingerprint(entry.inputSchema),
 					schemaFingerprint(entry.outputSchema),
 					entry.requiredContexts ?? null,
+					entry.errorReasons ?? null,
 				]),
 			)
 			return Object.assign({}, entry, { contractHash })
@@ -82,23 +99,6 @@ export async function manifestFromHashedEntries(
 	return deepFreeze({ schemaVersion: manifestSchemaVersion, digest, commands })
 }
 
-function comparePaths(a: readonly string[], b: readonly string[]): number {
-	for (let i = 0; i < Math.min(a.length, b.length); i++) {
-		const order = compareStrings(a[i]!, b[i]!)
-		if (order !== 0) return order
-	}
-	return a.length - b.length
-}
-
-export function assertCommandPath(path: readonly string[]): void {
-	if (!Array.isArray(path) || path.length === 0)
-		throw new TypeError('Expected a nonempty command path')
-	const label = JSON.stringify(path)
-	for (const segment of path) assertRpcMethodName(segment, label)
-	if (path[0] === 'describeCommands')
-		throw new TypeError('describeCommands is reserved for discovery')
-}
-
 export function checkCommandEntries(entries: readonly CommandManifestEntry[]): void {
 	const paths = new Set<string>()
 	for (const entry of entries) {
@@ -110,24 +110,26 @@ export function checkCommandEntries(entries: readonly CommandManifestEntry[]): v
 			'cli',
 			'annotations',
 			'requiredContexts',
+			'errorReasons',
 			'contractHash',
 		])
 		const { path, description } = entry
 		assertCommandPath(path)
-		const key = JSON.stringify(path)
-		if (paths.has(key)) throw new TypeError('Duplicate command member ' + key)
-		paths.add(key)
-		const label = path.join('.')
+		if (paths.has(path)) throw new TypeError('Duplicate command member ' + JSON.stringify(path))
+		paths.add(path)
 		if (typeof description !== 'string' || !description.trim() || description.length > 4000)
-			throw new TypeError('Invalid command description at ' + label)
-		assertCommandRpcSchemas(entry.inputSchema, entry.outputSchema, label)
-		assertRequiredContexts(entry.requiredContexts, label)
+			throw new TypeError('Invalid command description at ' + path)
+		assertCommandRpcSchemas(entry.inputSchema, entry.outputSchema, path)
+		assertRequiredContexts(entry.requiredContexts, path)
+		assertErrorReasons(entry.errorReasons, path)
 		if (entry.annotations !== undefined) commandAnnotations(entry.annotations)
 	}
 	for (const { path } of entries) {
-		for (let length = 1; length < path.length; length++) {
-			const prefix = JSON.stringify(path.slice(0, length))
-			if (paths.has(prefix)) throw new TypeError('Command path also names a group ' + prefix)
+		const segments = path.split('.')
+		for (let length = 1; length < segments.length; length++) {
+			const prefix = segments.slice(0, length).join('.')
+			if (paths.has(prefix))
+				throw new TypeError('Command path also names a group ' + JSON.stringify(prefix))
 		}
 	}
 }
@@ -148,8 +150,10 @@ export async function createCommandManifest(api: CommandApi): Promise<CommandMan
 
 function checkLayouts(entries: readonly CommandManifestEntry[]): void {
 	for (const entry of entries) {
-		if (entry.cli !== undefined)
-			compileMount({ ...entry, name: entry.path.at(-1)! }, undefined, entry.path)
+		if (entry.cli !== undefined) {
+			const segments = splitCommandPath(entry.path)
+			compileMount({ ...entry, name: segments.at(-1)! }, undefined, segments)
+		}
 	}
 }
 
@@ -161,20 +165,18 @@ export async function readCommandManifest(value: unknown): Promise<CommandManife
 		throw new TypeError('Expected a version ' + manifestSchemaVersion + ' command manifest')
 	checkCommandEntries(input.commands)
 	checkLayouts(input.commands)
-	const hashes = new Map(
-		input.commands.map(({ path, contractHash }) => [JSON.stringify(path), contractHash]),
-	)
+	const hashes = new Map(input.commands.map(({ path, contractHash }) => [path, contractHash]))
 	const manifest = await commandManifestFromEntries(input.commands)
 	if (
 		manifest.digest !== input.digest ||
-		manifest.commands.some((entry) => hashes.get(JSON.stringify(entry.path)) !== entry.contractHash)
+		manifest.commands.some((entry) => hashes.get(entry.path) !== entry.contractHash)
 	)
 		throw new TypeError('Command manifest does not match its digest or method hashes')
 	return manifest
 }
 
 export type CommandManifestChange = {
-	readonly path: readonly string[]
+	readonly path: string
 	readonly kind: 'added' | 'metadata' | 'removed' | 'contract-changed'
 }
 
@@ -186,16 +188,15 @@ export function diffCommandManifests(
 	readonly compatible: boolean
 	readonly changes: readonly CommandManifestChange[]
 } {
-	const id = ({ path }: CommandManifestEntry) => JSON.stringify(path)
-	const before = new Map(previous.commands.map((member) => [id(member), member]))
-	const after = new Map(next.commands.map((member) => [id(member), member]))
+	const before = new Map(previous.commands.map((member) => [member.path, member]))
+	const after = new Map(next.commands.map((member) => [member.path, member]))
 	const changes: CommandManifestChange[] = []
-	for (const key of [...new Set([...before.keys(), ...after.keys()])].sort()) {
-		const left = before.get(key)
-		const right = after.get(key)
+	for (const path of [...new Set([...before.keys(), ...after.keys()])].sort(comparePaths)) {
+		const left = before.get(path)
+		const right = after.get(path)
 		if (sameJsonFact(left, right)) continue
 		changes.push({
-			path: [...(right ?? left)!.path],
+			path,
 			kind: !left
 				? 'added'
 				: !right
@@ -210,3 +211,5 @@ export function diffCommandManifests(
 		changes,
 	})
 }
+
+export { assertCommandPath }

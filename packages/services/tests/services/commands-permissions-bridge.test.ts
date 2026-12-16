@@ -11,11 +11,11 @@ import { Result } from '@pluxel/core/better-result'
 import { BasePlugin, Plugin } from '@pluxel/core/internal/test'
 import { createServiceInternalTestHarness } from '@pluxel/services/internal/test'
 import { createPermContext, permContext, PermissionEngineError } from '@pluxel/services/permissions'
-import { describe, expect, it, vi } from 'vitest'
-import { lowerTestPlugin } from '../helpers/lowered-plugin'
+import { describe, expect, it } from 'vitest'
+import { lowerTestPluginRef } from '../helpers/lowered-plugin'
 
 describe('Commands + Permissions permContext bridge', () => {
-	it('composes the original identity signal, caller cancellation and deadline for the handler', async () => {
+	it('composes the original identity signal, caller cancellation and timeout for the handler', async () => {
 		await using host = await createServiceInternalTestHarness({ services: [commands()] })
 		let entered = 0
 		let handlerSignal: AbortSignal | undefined
@@ -36,7 +36,7 @@ describe('Commands + Permissions permContext bridge', () => {
 					})
 			}
 		}
-		const defs = definePluginCommands(WaitingCommand, {
+		const defs = definePluginCommands(lowerTestPluginRef(WaitingCommand), {
 			permission: {
 				wait: defineCommandSpec({
 					description: 'Hold an admitted call until its permission context is cancelled.',
@@ -47,7 +47,6 @@ describe('Commands + Permissions permContext bridge', () => {
 			},
 		})
 
-		lowerTestPlugin(WaitingCommand)
 		host.add(WaitingCommand)
 		host.start(WaitingCommand)
 		await host.commit()
@@ -94,23 +93,17 @@ describe('Commands + Permissions permContext bridge', () => {
 		expect(nanResult.isErr() && nanResult.error._tag).toBe('AbortedError')
 		expect(nanResult.isErr() && Object.is(nanResult.error.cause, Number.NaN)).toBe(true)
 
-		vi.useFakeTimers()
-		try {
-			const expired = forSignal(undefined, { deadlineMs: Date.now() + 30 })
-			expect(entered).toBe(3)
+		const expired = forSignal(undefined, { signal: AbortSignal.timeout(30) })
+		expect(entered).toBe(3)
 
-			await vi.advanceTimersByTimeAsync(30)
-			await expect(expired).resolves.toMatchObject({
-				status: 'error',
-				error: { _tag: 'TimeoutError', cause: expect.any(Error) },
-			})
-			const expiredSignal = handlerSignal!
-			const inherited = await forSignal(expiredSignal)
-			expect(inherited).toMatchObject({ status: 'error', error: { _tag: 'TimeoutError' } })
-			expect(inherited.isErr() && inherited.error.cause).toBe(expiredSignal.reason)
-			expect(entered).toBe(3)
-		} finally {
-			vi.useRealTimers()
-		}
+		await expect(expired).resolves.toMatchObject({
+			status: 'error',
+			error: { _tag: 'TimeoutError', cause: expect.any(Error) },
+		})
+		const expiredSignal = handlerSignal!
+		const inherited = await forSignal(expiredSignal)
+		expect(inherited).toMatchObject({ status: 'error', error: { _tag: 'TimeoutError' } })
+		expect(inherited.isErr() && inherited.error.cause).toBe(expiredSignal.reason)
+		expect(entered).toBe(3)
 	})
 })

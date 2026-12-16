@@ -2,7 +2,7 @@ import { ElysiaApp } from '@pluxel/services/elysia'
 import { Commands, defineCommandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
 import { Result } from '@pluxel/core/better-result'
 import { Type } from '@pluxel/commands/typebox'
-import { pluginDefinitionIndexKey } from '@pluxel/core'
+import { definePluginRef, pluginDefinitionIndexKey } from '@pluxel/core'
 import { createServiceInternalTestHost } from '@pluxel/services/internal/test'
 import { BasePlugin, Plugin, PluginPart } from '@pluxel/core/internal/test'
 import * as v from 'valibot'
@@ -61,7 +61,8 @@ const partSpecs = {
 		output: Type.Null(),
 	}),
 }
-const capabilityCommands = definePluginCommands(CapabilityOwner, {
+const capabilityOwnerRef = definePluginRef<CapabilityOwner>()
+const capabilityCommands = definePluginCommands(capabilityOwnerRef, {
 	part: {
 		capability: partSpecs,
 		owned: {
@@ -108,6 +109,9 @@ describe('PluginPart runtime capabilities', () => {
 			expect(() => {
 				;(partCommands as { ctx: unknown }).ctx = host.ctx
 			}).toThrow(TypeError)
+			const captured = host.commands.capture(capabilityCommands.part.capability.read).unwrap()
+			expect(captured.current).toBe(true)
+			await expect(captured.execute({})).resolves.toEqual(Result.ok({ value: 'part' }))
 			await expect(
 				host.commands.execute(capabilityCommands.part.capability.read, {}),
 			).resolves.toEqual(Result.ok({ value: 'part' }))

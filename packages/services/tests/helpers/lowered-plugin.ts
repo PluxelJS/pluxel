@@ -1,5 +1,6 @@
-import { type PluginConstructor } from '@pluxel/core'
+import { type BasePlugin, type PluginConstructor, type PluginRef } from '@pluxel/core'
 import {
+	__definePluginRef,
 	__setPluginDefinition,
 	PLUGIN_LOWERING_ABI_VERSION,
 	PluginLoweringError,
@@ -37,4 +38,15 @@ export function lowerTestPlugin(
 		constructorRequires: options.requires?.map((plugin) => plugin.address()),
 	})
 	return Plugin
+}
+
+export function lowerTestPluginRef<T extends BasePlugin>(
+	Plugin: PluginConstructor & (new (...args: any[]) => T),
+	options: LowerTestPluginOptions = {},
+): PluginRef<T> {
+	lowerTestPlugin(Plugin, options)
+	return __definePluginRef<T>({
+		abiVersion: PLUGIN_LOWERING_ABI_VERSION,
+		definition: Plugin.address(),
+	})
 }

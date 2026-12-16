@@ -14,7 +14,6 @@ const INTEGRATION_WORKBENCH_TESTS = [
 // without depending on @pluxel/workbench#compile.
 const INTEGRATION_CORE_TESTS = [
 	'tests/application-plugin.test.ts',
-	'tests/command-sdk.test.ts',
 	'tests/control.test.ts',
 	'tests/dts-cache.test.ts',
 	'tests/elysia-singleton.test.ts',

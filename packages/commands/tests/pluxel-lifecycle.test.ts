@@ -3,26 +3,30 @@ import { RpcStub } from 'capnweb'
 import {
 	formatPluginDefinitionReference,
 	type PluginConstructor,
+	type PluginRef,
 	type RootContext,
 } from '@pluxel/core'
-import { Result } from '@pluxel/core/better-result'
+import { Result, TaggedError } from '@pluxel/core/better-result'
 import { createCoreContextHost, type CorePluginLifecycleHooks } from '@pluxel/core/host'
 import { BasePlugin, createCoreInternalTestHost, Plugin } from '@pluxel/core/internal/test'
 import {
+	__definePluginRef,
 	__setPluginDefinition,
 	PLUGIN_LOWERING_ABI_VERSION,
 	PluginLoweringError,
 } from '@pluxel/test/unsafe'
-import { describe, expect, it, vi } from 'vitest'
-import { createCommandEndpoint } from '../src/capnweb'
+import { describe, expect, expectTypeOf, it, vi } from 'vitest'
+import { createCommandClient, openCapnwebSession } from '../src/capnweb'
 import {
 	Commands,
 	commands,
+	createCommandGateway,
 	defineCallContext,
 	defineCommandApi,
 	defineCommandSpec,
 	describeCommand,
 	definePluginCommands,
+	type CommandFailure,
 	type CommandsOptions,
 } from '../src/pluxel'
 import { Type } from '../src/typebox'
@@ -51,6 +55,17 @@ function lowerLocalPlugin(Target: PluginConstructor, id = Target.name): PluginCo
 		},
 	})
 	return Target
+}
+
+function localPluginRef<T extends BasePlugin>(
+	Target: PluginConstructor & (new (...args: any[]) => T),
+	id = Target.name,
+): PluginRef<T> {
+	lowerLocalPlugin(Target, id)
+	return __definePluginRef<T>({
+		abiVersion: PLUGIN_LOWERING_ABI_VERSION,
+		definition: Target.address(),
+	})
 }
 
 function createCommandsHost(
@@ -83,7 +98,31 @@ function createCommandsHost(
 }
 
 describe('Commands Pluxel lifecycle', () => {
-	it('classifies unreadable trusted context and execution faults as InternalCommandError', async () => {
+	it('definePluginCommands rejects class constructors and forged objects, accepting only PluginRef with eager frozen definition', () => {
+		@Plugin()
+		class Owner extends BasePlugin {}
+		const ref = localPluginRef(Owner)
+		const forged = { definition: Owner.address() }
+
+		for (const invalid of [Owner, forged, Object.freeze({ ...forged }), null, undefined, {}]) {
+			expect(() => definePluginCommands(invalid as never, { read: valueSpec })).toThrow(
+				expect.objectContaining({
+					_tag: 'CommandConfigError',
+					message: expect.stringContaining('PluginRef'),
+				}),
+			)
+		}
+
+		const defs = definePluginCommands(ref, { nested: { read: valueSpec } })
+		expect(defs.nested.read.definition).toEqual(Owner.address())
+		expect(defs.nested.read.name).toBe('nested.read')
+		expect(Object.isFrozen(defs)).toBe(true)
+		expect(Object.isFrozen(defs.nested)).toBe(true)
+		expect(Object.isFrozen(defs.nested.read)).toBe(true)
+		expect(Object.isFrozen(defs.nested.read.definition)).toBe(true)
+	})
+
+	it('classifies unreadable trusted context, removed deadlineMs, and execution faults as InternalCommandError', async () => {
 		await using host = createCommandsHost()
 		@Plugin()
 		class ValueOwner extends BasePlugin {
@@ -91,12 +130,11 @@ describe('Commands Pluxel lifecycle', () => {
 				this.ctx.service(Commands).register(valueDefs.read, () => Result.ok({ value: 'ready' }))
 			}
 		}
-		const valueDefs = definePluginCommands(ValueOwner, { read: valueSpec })
+		const valueDefs = definePluginCommands(localPluginRef(ValueOwner), { read: valueSpec })
 		const descriptor = describeCommand(valueDefs.read)
 		expect(descriptor.name).toBe('read')
 		expect(Object.isFrozen(descriptor.inputSchema)).toBe(true)
 		expect(describeCommand(valueDefs.read)).toBe(descriptor)
-		lowerLocalPlugin(ValueOwner)
 		await host.start(ValueOwner)
 		const signalError = new Error('signal getter failed')
 		const unreadableSignal = Object.defineProperty({}, 'signal', {
@@ -112,6 +150,15 @@ describe('Commands Pluxel lifecycle', () => {
 		})
 		await expect(
 			host.ctx.service(Commands).execute(valueDefs.read, {}, { signal: {} } as never),
+		).resolves.toMatchObject({
+			status: 'error',
+			error: { _tag: 'InternalCommandError', cause: expect.any(TypeError) },
+		})
+		await expect(
+			host.ctx
+				.service(Commands)
+				// @ts-expect-error deadlineMs is removed from HostCommandCallOptions.
+				.execute(valueDefs.read, {}, { deadlineMs: Date.now() + 1000 }),
 		).resolves.toMatchObject({
 			status: 'error',
 			error: { _tag: 'InternalCommandError', cause: expect.any(TypeError) },
@@ -162,7 +209,7 @@ describe('Commands Pluxel lifecycle', () => {
 				})
 			}
 		}
-		const defs = definePluginCommands(CallerCommands, {
+		const defs = definePluginCommands(localPluginRef(CallerCommands), {
 			report: {
 				read: defineCommandSpec({
 					description: 'Identify the reader',
@@ -172,7 +219,6 @@ describe('Commands Pluxel lifecycle', () => {
 				}),
 			},
 		})
-		lowerLocalPlugin(CallerCommands)
 		await host.start(CallerCommands)
 		const catalog = host.ctx.service(Commands)
 		const target = { definition: CallerCommands.address(), name: 'report.read' }
@@ -244,7 +290,7 @@ describe('Commands Pluxel lifecycle', () => {
 				}
 			}
 		}
-		const defs = definePluginCommands(LongCommandOwner, {
+		const defs = definePluginCommands(localPluginRef(LongCommandOwner), {
 			owner: {
 				long: {
 					run: defineCommandSpec({
@@ -256,7 +302,6 @@ describe('Commands Pluxel lifecycle', () => {
 			},
 		})
 
-		lowerLocalPlugin(LongCommandOwner)
 		await host.start(LongCommandOwner)
 		const pending = host.ctx
 			.service(Commands)
@@ -299,11 +344,10 @@ describe('Commands Pluxel lifecycle', () => {
 					.register(defs.owner.observed.get, () => Result.ok({ value: 'observed' }))
 			}
 		}
-		const defs = definePluginCommands(ObservedCommandOwner, {
+		const defs = definePluginCommands(localPluginRef(ObservedCommandOwner), {
 			owner: { observed: { get: valueSpec } },
 		})
 
-		lowerLocalPlugin(ObservedCommandOwner)
 		await host.start(ObservedCommandOwner)
 		expect(catalog.snapshot().descriptors.map(({ name }) => name)).toEqual(['owner.observed.get'])
 		await expect(
@@ -350,8 +394,10 @@ describe('Commands Pluxel lifecycle', () => {
 				withdrawn = owned.register(defs.withdrawn, () => Result.ok({ value: 'rain' }))
 			}
 		}
-		const defs = definePluginCommands(Forecast, { forecast: valueSpec, withdrawn: valueSpec })
-		lowerLocalPlugin(Forecast)
+		const defs = definePluginCommands(localPluginRef(Forecast), {
+			forecast: valueSpec,
+			withdrawn: valueSpec,
+		})
 		host.add(Forecast)
 		const commit = host.commit()
 		const target = { definition: Forecast.address(), name: 'forecast' }
@@ -408,7 +454,9 @@ describe('Commands Pluxel lifecycle', () => {
 				}
 			}
 		}
-		const regionalDefs = definePluginCommands(RegionalForecast, { forecast: valueSpec })
+		const regionalDefs = definePluginCommands(localPluginRef(RegionalForecast), {
+			forecast: valueSpec,
+		})
 		@Plugin()
 		class Duplicate extends BasePlugin {
 			override init() {
@@ -417,9 +465,7 @@ describe('Commands Pluxel lifecycle', () => {
 				owned.register(duplicateDefs.forecast, () => Result.ok({ value: 'duplicate' }))
 			}
 		}
-		const duplicateDefs = definePluginCommands(Duplicate, { forecast: valueSpec })
-		lowerLocalPlugin(RegionalForecast)
-		lowerLocalPlugin(Duplicate)
+		const duplicateDefs = definePluginCommands(localPluginRef(Duplicate), { forecast: valueSpec })
 		host.add([RegionalForecast, Duplicate])
 		host.fork(RegionalForecast, 'east')
 		await host.commitAllowFail()
@@ -452,9 +498,12 @@ describe('Commands Pluxel lifecycle', () => {
 					)
 			}
 		}
-		const firstDefs = definePluginCommands(CommandOwnerV1, {
-			example: { value: { get: valueSpec } },
-		})
+		const firstDefs = definePluginCommands(
+			localPluginRef(CommandOwnerV1, 'command-owner-generation'),
+			{
+				example: { value: { get: valueSpec } },
+			},
+		)
 
 		@Plugin({ displayName: 'CommandOwner' })
 		class CommandOwnerV2 extends BasePlugin {
@@ -464,30 +513,35 @@ describe('Commands Pluxel lifecycle', () => {
 					.register(secondDefs.example.value.get, () => Result.ok({ value: 'v2' }))
 			}
 		}
-		const secondDefs = definePluginCommands(CommandOwnerV2, {
-			example: {
-				value: {
-					get: defineCommandSpec({
-						description: valueSpec.description,
-						input: valueSpec.input,
-						output: valueSpec.output,
-					}),
+		const secondDefs = definePluginCommands(
+			localPluginRef(CommandOwnerV2, 'command-owner-generation'),
+			{
+				example: {
+					value: {
+						get: defineCommandSpec({
+							description: valueSpec.description,
+							input: valueSpec.input,
+							output: valueSpec.output,
+						}),
+					},
 				},
 			},
-		})
-
-		lowerLocalPlugin(CommandOwnerV1, 'command-owner-generation')
-		lowerLocalPlugin(CommandOwnerV2, 'command-owner-generation')
-		const endpoint = await createCommandEndpoint(
-			defineCommandApi({ owner: { get: firstDefs.example.value.get } }),
 		)
-		using rpc = new RpcStub(endpoint.openSession(host.ctx.service(Commands)))
+
+		const api = defineCommandApi({ owner: { get: firstDefs.example.value.get } })
+		const gateway = await createCommandGateway(api)
+		using rpc = createCommandClient<typeof api>(
+			new RpcStub(openCapnwebSession(gateway, host.ctx.service(Commands))),
+		)
 		const catalog = host.ctx.service(Commands)
 		const target = { definition: CommandOwnerV1.address(), name: 'example.value.get' }
-		expect(catalog.capture(target)).toBeUndefined()
+		expect(catalog.capture(target)).toMatchObject({
+			status: 'error',
+			error: { _tag: 'CommandNotFoundError' },
+		})
 		await host.start(CommandOwnerV1)
 		const before = catalog.snapshot()
-		const original = catalog.capture(target)!
+		const original = catalog.capture(target).unwrap()
 		expect(original.current).toBe(true)
 		expect(Object.isFrozen(original)).toBe(true)
 		await expect(original.execute({})).resolves.toEqual(Result.ok({ value: 'v1' }))
@@ -500,8 +554,7 @@ describe('Commands Pluxel lifecycle', () => {
 			value: { value: 'v1' },
 		})
 
-		using owner = await rpc.owner
-		await expect(owner.get({})).resolves.toMatchObject({ value: 'v1' })
+		await expect(rpc.invoke('owner.get', {})).resolves.toMatchObject({ value: 'v1' })
 
 		await host.replace(CommandOwnerV1, CommandOwnerV2).commit()
 		// Identical schemas deliberately don't invalidate the discovery cache.
@@ -510,11 +563,15 @@ describe('Commands Pluxel lifecycle', () => {
 		await expect(original.execute({})).resolves.toMatchObject({
 			error: { _tag: 'PublicationGoneError' },
 		})
-		const fresh = catalog.capture(before.descriptors[0]!)!
+		const fresh = catalog.capture(before.descriptors[0]!).unwrap()
 		expect(fresh.current).toBe(true)
 		await expect(fresh.execute({})).resolves.toEqual(Result.ok({ value: 'v2' }))
-		await expect(owner.get({})).rejects.toMatchObject({
+		await expect(rpc.invoke('owner.get', {})).rejects.toMatchObject({
 			commandFailure: { _tag: 'PublicationGoneError' },
+		})
+		expect(catalog.capture(firstDefs.example.value.get)).toMatchObject({
+			status: 'error',
+			error: { _tag: 'PublicationGoneError' },
 		})
 		await expect(catalog.execute(firstDefs.example.value.get, {})).resolves.toMatchObject({
 			error: { _tag: 'PublicationGoneError' },
@@ -549,6 +606,151 @@ describe('Commands Pluxel lifecycle', () => {
 		).toBe(false)
 	})
 
+	it('capture(def) distinguishes CommandNotFoundError vs PublicationGoneError, enforces static types, and invalidates on same-schema re-registration and explicit dispose', async () => {
+		await using host = createCommandsHost()
+
+		class ResourceLocked extends TaggedError('resource_locked')<{
+			readonly message: string
+			readonly until: number
+		}> {
+			override readonly name = 'ResourceLocked'
+			readonly code = 'resource_locked'
+		}
+
+		const actorKey = defineCallContext<string>('capture.actor')
+		const sharedSpec = defineCommandSpec({
+			description: 'Read a protected item.',
+			input: Type.Object({ id: Type.String() }),
+			output: Type.Object({ text: Type.String() }),
+			context: { actor: actorKey },
+			errors: [ResourceLocked],
+		})
+		const altSpec = defineCommandSpec({
+			description: 'Read a protected item.',
+			input: Type.Object({ id: Type.String() }),
+			output: Type.Object({ text: Type.String() }),
+			context: { actor: actorKey },
+			errors: [ResourceLocked],
+		})
+		const ephemeralSpec = defineCommandSpec({
+			description: 'Ephemeral probe.',
+			input: Type.Object({}),
+			output: Type.String(),
+		})
+
+		let disposeEphemeral!: () => void
+
+		@Plugin({ displayName: 'CaptureOwner' })
+		class CaptureOwnerV1 extends BasePlugin {
+			override init() {
+				const svc = this.ctx.service(Commands)
+				svc.register(sharedDefs.read, ({ id }, { actor }) =>
+					id === 'locked'
+						? Result.err(new ResourceLocked({ message: 'Locked', until: 60 }))
+						: Result.ok({ text: `v1:${actor}:${id}` }),
+				)
+				const ephemeralReg = svc.register(sharedDefs.ephemeral, () => Result.ok('alive'))
+				disposeEphemeral = () => ephemeralReg[Symbol.dispose]()
+			}
+		}
+		const refV1 = localPluginRef(CaptureOwnerV1, 'capture-owner-same-spec')
+		const sharedDefs = definePluginCommands(refV1, {
+			read: sharedSpec,
+			ephemeral: ephemeralSpec,
+		})
+		const altDefs = definePluginCommands(refV1, {
+			read: altSpec,
+		})
+
+		@Plugin({ displayName: 'CaptureOwner' })
+		class CaptureOwnerV2 extends BasePlugin {
+			override init() {
+				// Re-registers the exact same CommandDef / sharedSpec on the replacement generation.
+				this.ctx
+					.service(Commands)
+					.register(sharedDefs.read, ({ id }, { actor }) =>
+						Result.ok({ text: `v2:${actor}:${id}` }),
+					)
+			}
+		}
+		lowerLocalPlugin(CaptureOwnerV2, 'capture-owner-same-spec')
+
+		const catalog = host.ctx.service(Commands)
+
+		// Before start -> CommandNotFoundError
+		expect(catalog.capture(sharedDefs.read)).toMatchObject({
+			status: 'error',
+			error: { _tag: 'CommandNotFoundError' },
+		})
+
+		await host.start(CaptureOwnerV1)
+
+		// Different spec at same definition + name -> PublicationGoneError (not CommandNotFoundError)
+		expect(catalog.capture(altDefs.read)).toMatchObject({
+			status: 'error',
+			error: { _tag: 'PublicationGoneError' },
+		})
+
+		const captured = catalog.capture(sharedDefs.read).unwrap()
+		expect(captured.current).toBe(true)
+		expect(captured.descriptor.errorReasons).toEqual(['resource_locked'])
+
+		const callCtx = { context: [actorKey.of('alice')] } as const
+		const ok = await captured.execute({ id: 'item-1' }, callCtx)
+		expect(ok).toEqual(Result.ok({ text: 'v1:alice:item-1' }))
+		if (ok.isOk()) {
+			expectTypeOf(ok.value).toEqualTypeOf<{ readonly text: string }>()
+		} else {
+			expectTypeOf(ok.error).toEqualTypeOf<CommandFailure | ResourceLocked>()
+		}
+
+		const locked = await captured.execute({ id: 'locked' }, callCtx)
+		expect(locked.isErr() && locked.error).toBeInstanceOf(ResourceLocked)
+		expect(locked).toMatchObject({
+			status: 'error',
+			error: { _tag: 'resource_locked', until: 60 },
+		})
+
+		// Static type enforcement on StaticCommandPublication.execute
+		if (false as boolean) {
+			// @ts-expect-error Wrong input property type.
+			void captured.execute({ id: 123 }, callCtx)
+			// @ts-expect-error Missing required context entry.
+			void captured.execute({ id: 'item-1' })
+		}
+
+		// Explicit disposal invalidates captured StaticCommandPublication immediately
+		const ephemeral = catalog.capture(sharedDefs.ephemeral).unwrap()
+		expect(ephemeral.current).toBe(true)
+		await expect(ephemeral.execute({})).resolves.toEqual(Result.ok('alive'))
+		disposeEphemeral()
+		expect(ephemeral.current).toBe(false)
+		await expect(ephemeral.execute({})).resolves.toMatchObject({
+			status: 'error',
+			error: { _tag: 'PublicationGoneError' },
+		})
+		expect(catalog.capture(sharedDefs.ephemeral)).toMatchObject({
+			status: 'error',
+			error: { _tag: 'CommandNotFoundError' },
+		})
+
+		// Same-schema & same-spec re-registration invalidates prior Member identity
+		const beforeSnapshot = catalog.snapshot()
+		await host.replace(CaptureOwnerV1, CaptureOwnerV2).commit()
+		expect(catalog.snapshot()).toBe(beforeSnapshot)
+		expect(captured.current).toBe(false)
+		await expect(captured.execute({ id: 'item-1' }, callCtx)).resolves.toMatchObject({
+			status: 'error',
+			error: { _tag: 'PublicationGoneError' },
+		})
+
+		const recaptured = catalog.capture(sharedDefs.read).unwrap()
+		expect(recaptured.current).toBe(true)
+		await expect(recaptured.execute({ id: 'item-1' }, callCtx)).resolves.toEqual(
+			Result.ok({ text: 'v2:alice:item-1' }),
+		)
+	})
+
 	it('manual disposal withdraws a command without cancelling entered work', async () => {
 		await using host = createCommandsHost()
 
@@ -574,7 +776,7 @@ describe('Commands Pluxel lifecycle', () => {
 					.register(defs.owner.manual.sibling, () => Result.ok({ value: 'live' }))
 			}
 		}
-		const defs = definePluginCommands(ManualCommandOwner, {
+		const defs = definePluginCommands(localPluginRef(ManualCommandOwner), {
 			owner: {
 				manual: {
 					dispose: defineCommandSpec({
@@ -587,13 +789,14 @@ describe('Commands Pluxel lifecycle', () => {
 			},
 		})
 
-		lowerLocalPlugin(ManualCommandOwner)
 		await host.start(ManualCommandOwner)
 		const catalog = host.ctx.service(Commands)
-		const ref = catalog.capture({
-			definition: ManualCommandOwner.address(),
-			name: 'owner.manual.dispose',
-		})!
+		const ref = catalog
+			.capture({
+				definition: ManualCommandOwner.address(),
+				name: 'owner.manual.dispose',
+			})
+			.unwrap()
 		const pending = ref.execute({})
 		await didStart
 
@@ -643,14 +846,13 @@ describe('Commands Pluxel lifecycle', () => {
 				}
 			}
 		}
-		const defs = definePluginCommands(Broken, {
+		const defs = definePluginCommands(localPluginRef(Broken), {
 			forecast: defineCommandSpec({
 				description: 'Invalid forecast.',
 				input: Type.Object({}),
 				output: Type.Object({ city: Type.String({ customKeyword: true }) }),
 			}),
 		})
-		lowerLocalPlugin(Broken)
 		host.add(Broken)
 		await host.commitAllowFail()
 		expect(failure).toMatchObject({
@@ -677,11 +879,10 @@ describe('Commands Pluxel lifecycle', () => {
 				throw new Error('startup failed')
 			}
 		}
-		const defs = definePluginCommands(BrokenCommandOwner, {
+		const defs = definePluginCommands(localPluginRef(BrokenCommandOwner), {
 			example: { value: { get: valueSpec } },
 		})
 
-		lowerLocalPlugin(BrokenCommandOwner)
 		host.add(BrokenCommandOwner)
 		await host.commitAllowFail()
 
@@ -722,11 +923,12 @@ describe('Commands Pluxel lifecycle', () => {
 				}
 			}
 		}
-		const conflicting = definePluginCommands(BatchOwner, {
+		const batchRef = localPluginRef(BatchOwner)
+		const conflicting = definePluginCommands(batchRef, {
 			partial: valueSpec,
 			existing: valueSpec,
 		})
-		const group = definePluginCommands(BatchOwner, {
+		const group = definePluginCommands(batchRef, {
 			partial: defineCommandSpec({
 				description: 'Increment a count.',
 				input: Type.Object({ count: Type.Integer() }),
@@ -734,7 +936,6 @@ describe('Commands Pluxel lifecycle', () => {
 			}),
 			other: valueSpec,
 		})
-		lowerLocalPlugin(BatchOwner)
 		await host.start(BatchOwner)
 
 		const catalog = host.ctx.service(Commands)
@@ -771,7 +972,9 @@ describe('Commands Pluxel lifecycle', () => {
 				commandService.register(aDefs.owner.a.get, () => Result.ok({ value: 'a' }))
 			}
 		}
-		const aDefs = definePluginCommands(CommandOwnerA, { owner: { a: { get: valueSpec } } })
+		const aDefs = definePluginCommands(localPluginRef(CommandOwnerA), {
+			owner: { a: { get: valueSpec } },
+		})
 
 		@Plugin({ displayName: 'CommandOwnerB' })
 		class CommandOwnerB extends BasePlugin {
@@ -781,10 +984,10 @@ describe('Commands Pluxel lifecycle', () => {
 				commandService.register(bDefs.owner.b.get, () => Result.ok({ value: 'b' }))
 			}
 		}
-		const bDefs = definePluginCommands(CommandOwnerB, { owner: { b: { get: valueSpec } } })
+		const bDefs = definePluginCommands(localPluginRef(CommandOwnerB), {
+			owner: { b: { get: valueSpec } },
+		})
 
-		lowerLocalPlugin(CommandOwnerA)
-		lowerLocalPlugin(CommandOwnerB)
 		await host.add([CommandOwnerA, CommandOwnerB]).commit()
 
 		expect(host.require(CommandOwnerA).ctx.service(Commands)).not.toBe(
@@ -835,8 +1038,7 @@ describe('Commands Pluxel lifecycle', () => {
 					.register(defs.value, () => Result.ok({ value: 'present' }))
 			}
 		}
-		const defs = definePluginCommands(Volatile, { value: valueSpec })
-		lowerLocalPlugin(Volatile)
+		const defs = definePluginCommands(localPluginRef(Volatile), { value: valueSpec })
 		host.add(Volatile)
 		const committing = host.commit()
 		await prepared.promise

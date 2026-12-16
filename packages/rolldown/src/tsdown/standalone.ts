@@ -50,7 +50,6 @@ export type StaticApplicationBuildOptions = {
 	sourcemap?: boolean
 	/** Keep mappings and source paths without embedding full source text. @default false */
 	sourcemapExcludeSources?: boolean
-	commandSdk?: PluginBuildPipelineOptions['commandSdk']
 	lint?: PluginBuildPipelineOptions['lint']
 	/** @internal */
 	tsconfigDecorators?: PluginBuildPipelineOptions['tsconfigDecorators']
@@ -137,7 +136,6 @@ export function createStaticApplicationConfig(
 	const sourcePipeline = createPluginBuildPipeline(
 		{
 			root: cwd,
-			commandSdk: options.commandSdk,
 			lint,
 			tsconfigDecorators: options.tsconfigDecorators,
 			artifactBuildDir: buildDir,

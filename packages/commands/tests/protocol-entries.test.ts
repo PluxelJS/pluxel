@@ -6,10 +6,14 @@ vi.mock('capnweb', () => {
 	throw new Error('Cap’n Web is not installed')
 })
 
-it('loads the standalone kernel and argv without a protocol runtime', async () => {
+it('loads root, /pluxel, /manifest, /mcp, /argv and /typebox without importing capnweb at runtime', async () => {
 	const { defineCommand, Result } = await import('../src/index')
 	const { createArgvRouter } = await import('../src/argv')
 	const { Type } = await import('../src/typebox')
+	await import('../src/pluxel')
+	await import('../src/manifest')
+	await import('../src/mcp')
+
 	const command = defineCommand({
 		name: 'echo',
 		description: 'Echo',
@@ -20,6 +24,54 @@ it('loads the standalone kernel and argv without a protocol runtime', async () =
 	using _binding = router.bind(command)
 	const call = router.resolve('echo --text hello')
 	expect(await call?.command.execute(call.candidate)).toMatchObject({ value: 'hello' })
+})
+
+it('enforces runtime entry isolation for published builds (no capnweb outside /capnweb; no @pluxel/core runtime in /capnweb, /manifest, /mcp)', () => {
+	const noCapnwebEntries = ['', '/pluxel', '/manifest', '/mcp', '/argv', '/typebox']
+	for (const entry of noCapnwebEntries) {
+		const source = [
+			"import { registerHooks } from 'node:module'",
+			'registerHooks({',
+			'  resolve(specifier, context, nextResolve) {',
+			"    if (specifier === 'capnweb' || specifier.startsWith('capnweb/')) {",
+			`      throw new Error('Unexpected capnweb import from @pluxel/commands${entry}: ' + specifier)`,
+			'    }',
+			'    return nextResolve(specifier, context)',
+			'  },',
+			'})',
+			`await import('@pluxel/commands${entry}')`,
+		].join('\n')
+		expect(() =>
+			execFileSync(process.execPath, ['--input-type=module', '--eval', source], {
+				cwd: new URL('..', import.meta.url),
+				stdio: 'pipe',
+			}),
+		).not.toThrow()
+	}
+
+	const noCoreRuntimeEntries = ['/capnweb', '/manifest', '/mcp']
+	for (const entry of noCoreRuntimeEntries) {
+		const allowBetterResult = entry !== '/mcp'
+		const source = [
+			"import { registerHooks } from 'node:module'",
+			'registerHooks({',
+			'  resolve(specifier, context, nextResolve) {',
+			`    const isForbiddenCore = specifier === '@pluxel/core' || (specifier.startsWith('@pluxel/core/')${allowBetterResult ? " && specifier !== '@pluxel/core/better-result'" : ''})`,
+			'    if (isForbiddenCore) {',
+			`      throw new Error('Unexpected @pluxel/core import from @pluxel/commands${entry}: ' + specifier)`,
+			'    }',
+			'    return nextResolve(specifier, context)',
+			'  },',
+			'})',
+			`await import('@pluxel/commands${entry}')`,
+		].join('\n')
+		expect(() =>
+			execFileSync(process.execPath, ['--input-type=module', '--eval', source], {
+				cwd: new URL('..', import.meta.url),
+				stdio: 'pipe',
+			}),
+		).not.toThrow()
+	}
 })
 
 it('loads published entries and shares ForbiddenError with the Core peer', () => {

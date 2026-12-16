@@ -52,9 +52,7 @@
 	"dependencies": {
 		"@clack/prompts": "catalog:prod",
 		"@pluxel/agent-sdk": "workspace:^",
-		"@pluxel/commands": "workspace:^",
 		"@pluxel/core": "workspace:^",
-		"capnweb": "catalog:prod",
 		"gunshi": "catalog:prod",
 		"jsonc-parser": "catalog:prod",
 		"modern-tar": "catalog:prod",

@@ -3,7 +3,6 @@ import Macros from 'unplugin-macros/rolldown'
 import PreprocessorDirectives from 'unplugin-preprocessor-directives/rollup'
 import type { InlineConfig, TsdownPluginOption } from 'vite-plus/pack'
 import { artifactBuildPlugin } from '../artifacts/build-plugin'
-import { createCommandSdkPlugin, type CommandSdkOptions } from '../commands/sdk'
 import { parseStandaloneWithLang } from '../compiler/ast'
 import { configSchemaPlugin } from '../compiler/config-schema'
 import { createSemanticsPlugin } from '../compiler/semantics'
@@ -24,7 +23,6 @@ export type PluginBuildPipelineOptions = {
 	/** @internal Resolved tsconfig decorator facts used to inherit metadata emission and silence redundant conflict logs. */
 	tsconfigDecorators?: TsconfigDecoratorOptions
 	artifactBuildDir?: string
-	commandSdk?: CommandSdkOptions
 	node?: {
 		minify?: boolean
 		/** @internal Standalone deployment root owning traced native dependencies. */
@@ -87,9 +85,6 @@ export function createPipeline(
 			}),
 			semantics.plugin,
 			configSchemaPlugin(),
-			options.commandSdk === undefined
-				? undefined
-				: createCommandSdkPlugin({ ...options.commandSdk, root: options.root }),
 			controlPlugin({
 				root: options.root,
 				semantics,

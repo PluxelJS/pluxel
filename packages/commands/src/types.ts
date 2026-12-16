@@ -48,8 +48,6 @@ export function issue(
  */
 export interface CommandContext {
 	readonly signal?: AbortSignal
-	/** Absolute Unix timestamp. */
-	readonly deadlineMs?: number
 }
 
 export type CommandContextArgs<Ctx extends CommandContext> = CommandContext extends Ctx
@@ -88,6 +86,8 @@ export type PublishedCommandDescriptor = CommandDescriptor & {
 	readonly outputSchema: Readonly<Record<string, unknown>>
 	/** Canonical names of the trusted contexts required by the server. */
 	readonly requiredContexts?: readonly string[]
+	/** Canonical snake_case tags of declared domain failures. */
+	readonly errorReasons?: readonly string[]
 }
 
 export type ReadonlyWire<T> = T extends readonly (infer Item)[]

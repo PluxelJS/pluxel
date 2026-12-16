@@ -2,10 +2,12 @@ import { BasePlugin, Plugin } from '@pluxel/core/internal/test'
 import { Result, TaggedError } from '@pluxel/core/better-result'
 import { createArgvRouter } from '@pluxel/commands/argv'
 import {
-	createCommandEndpoint,
+	createCommandClient,
+	openCapnwebSession,
 	readCommandFailure,
-	type CapnwebCommandApi,
-	type CapnwebCommandErrors,
+	type CommandApiErrors,
+	type CommandGatewayCatalogRpc,
+	type CommandGatewayRpc,
 } from '@pluxel/commands/capnweb'
 import { Type, type Static } from '@pluxel/commands/typebox'
 import {
@@ -13,6 +15,7 @@ import {
 	DependencyError,
 	ForbiddenError as CommandForbiddenError,
 	commands,
+	createCommandGateway,
 	defineCommandSpec,
 	definePluginCommands,
 	defineCallContext,
@@ -34,7 +37,7 @@ import {
 import { createServiceInternalTestHost } from '@pluxel/services/internal/test'
 import { newMessagePortRpcSession } from 'capnweb'
 import { expect, expectTypeOf, it, vi } from 'vitest'
-import { lowerTestPlugin } from '../helpers/lowered-plugin'
+import { lowerTestPlugin, lowerTestPluginRef } from '../helpers/lowered-plugin'
 
 const input = Type.Object({ project: Type.String() })
 const output = Type.String()
@@ -102,7 +105,7 @@ it('admits each call against a live policy and generation, preserving CLI source
 				)
 		}
 	}
-	const reportCommands = definePluginCommands(Reports, {
+	const reportCommands = definePluginCommands(lowerTestPluginRef(Reports), {
 		read: defineCommandSpec({
 			description: 'Read the project',
 			input,
@@ -149,7 +152,6 @@ it('admits each call against a live policy and generation, preserving CLI source
 		}
 	}
 	lowerTestPlugin(Policy)
-	lowerTestPlugin(Reports)
 	const [, reports] = await host.start([Policy.nodeAddress(), Reports.nodeAddress()] as const)
 	const catalog = host.ctx.service(Commands)
 	const target = { definition: Reports.address(), name: 'read' }
@@ -206,20 +208,22 @@ it('admits each call against a live policy and generation, preserving CLI source
 	expect(finished?.[0].get(permContext)).toBe(alice)
 
 	const api = defineCommandApi({ reports: { read: readReport } })
-	const endpoint = await createCommandEndpoint(api, { discovery: true })
-	expect(endpoint.manifest.commands[0]?.requiredContexts).toEqual(descriptor.requiredContexts)
+	const gateway = await createCommandGateway(api, { catalog: true })
+	expect(gateway.manifest.commands[0]?.requiredContexts).toEqual(descriptor.requiredContexts)
 	const { port1, port2 } = new MessageChannel()
 	try {
-		using root = endpoint.openSession(catalog, { context: aliceEntries })
+		using root = openCapnwebSession(gateway, catalog, { context: aliceEntries })
 		using _server = newMessagePortRpcSession(port1, root)
-		using rpc = newMessagePortRpcSession<CapnwebCommandApi<typeof api>>(port2)
-		using retained = await rpc.reports
-		const sibling = await rpc.reports
+		using rpc = createCommandClient<typeof api, true>(
+			newMessagePortRpcSession<CommandGatewayCatalogRpc>(port2),
+		)
+		using retained = rpc.dup()
+		const sibling = rpc.dup()
 		sibling[Symbol.dispose]()
-		expect(await retained.read({ project: 'A' })).toBe('1/A')
+		expect(await retained.invoke('reports.read', { project: 'A' })).toBe('1/A')
 		const count = reads.length
 		const revoking = pauseNextCheck()
-		const pending = retained.read({ project: 'A' }).then(
+		const pending = retained.invoke('reports.read', { project: 'A' }).then(
 			(value) => value,
 			(error) => readCommandFailure(error)?._tag,
 		)
@@ -271,18 +275,17 @@ it('admits each call against a live policy and generation, preserving CLI source
 		expect(await cancelledByCaller).toMatchObject({ error: { _tag: 'AbortedError' } })
 		expect(reads).toHaveLength(count)
 
-		vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
-		try {
-			const timing = pauseNextCheck()
-			const timed = invokeAsAlice({ project: 'A' }, { deadlineMs: Date.now() + 1_000 })
-			const timedSignal = await timing.entered.promise
-			await vi.advanceTimersByTimeAsync(1_000)
-			timing.release.resolve()
-			expect(timedSignal.aborted).toBe(true)
-			expect(await timed).toMatchObject({ error: { _tag: 'TimeoutError' } })
-		} finally {
-			vi.useRealTimers()
-		}
+		const timing = pauseNextCheck()
+		const timed = invokeAsAlice({ project: 'A' }, { signal: AbortSignal.timeout(20) })
+		const timedSignal = await timing.entered.promise
+		await new Promise<void>((resolve) =>
+			timedSignal.aborted
+				? resolve()
+				: timedSignal.addEventListener('abort', () => resolve(), { once: true }),
+		)
+		timing.release.resolve()
+		expect(timedSignal.aborted).toBe(true)
+		expect(await timed).toMatchObject({ error: { _tag: 'TimeoutError' } })
 		expect(reads).toHaveLength(count)
 
 		const changing = pauseNextCheck()
@@ -310,7 +313,7 @@ it('admits each call against a live policy and generation, preserving CLI source
 		await expect(reports.read('A', alice)).rejects.toMatchObject({ reason: 'not_ready' })
 		await host.start(Reports.nodeAddress())
 		expect(await invokeAsAlice({ project: 'A' })).toMatchObject({ status: 'ok', value: '2/A' })
-		expect(await retained.read({ project: 'A' })).toBe('2/A')
+		expect(await retained.invoke('reports.read', { project: 'A' })).toBe('2/A')
 		await host.stop(Policy.nodeAddress())
 		expect(await invokeAsAlice({ project: 'A' })).toMatchObject({
 			error: { _tag: 'DependencyError', cause: { reason: 'not_ready' } },
@@ -325,10 +328,9 @@ it('keeps static command registration with the declaring plugin', async () => {
 	await using host = await createServiceInternalTestHost({ services: [commands()] })
 	@Plugin()
 	class Issuer extends BasePlugin {}
-	const issued = definePluginCommands(Issuer, {
+	const issued = definePluginCommands(lowerTestPluginRef(Issuer), {
 		read: defineCommandSpec({ description: 'Read', input, output }),
 	})
-	lowerTestPlugin(Issuer)
 	await host.start(Issuer.nodeAddress())
 	@Plugin()
 	class Republisher extends BasePlugin {
@@ -394,7 +396,7 @@ it('shares a scoped business method and its domain errors across direct and comm
 			})
 		}
 	}
-	const multiCommands = definePluginCommands(MultiScopeReports, {
+	const multiCommands = definePluginCommands(lowerTestPluginRef(MultiScopeReports), {
 		read: defineCommandSpec({
 			description: 'Read report with two scopes',
 			input: multiInput,
@@ -422,7 +424,6 @@ it('shares a scoped business method and its domain errors across direct and comm
 	}
 
 	lowerTestPlugin(MultiPolicy)
-	lowerTestPlugin(MultiScopeReports)
 	const [, reports] = await host.start([
 		MultiPolicy.nodeAddress(),
 		MultiScopeReports.nodeAddress(),
@@ -454,24 +455,24 @@ it('shares a scoped business method and its domain errors across direct and comm
 	)
 	expect(absent.isErr() && absent.error).toBe(missing)
 	const api = defineCommandApi({ reports: { read: definition } })
-	const endpoint = await createCommandEndpoint(api)
+	const gateway = await createCommandGateway(api)
 	const { port1, port2 } = new MessageChannel()
 	try {
-		using root = endpoint.openSession(host.ctx.service(Commands), { context })
+		using root = openCapnwebSession(gateway, host.ctx.service(Commands), { context })
 		using _server = newMessagePortRpcSession(port1, root)
-		using rpc = newMessagePortRpcSession<CapnwebCommandApi<typeof api>>(port2)
-		type Failures = CapnwebCommandErrors<typeof api>['reports']['read']
-		const error = await rpc.reports
-			.read({ workspace: 'hq', report: { project: 'absent' } })
+		using rpc = createCommandClient<typeof api>(newMessagePortRpcSession<CommandGatewayRpc>(port2))
+		type Failures = CommandApiErrors<typeof api>['reports.read']
+		const error = await rpc
+			.invoke('reports.read', { workspace: 'hq', report: { project: 'absent' } })
 			.catch((caught: unknown): unknown => caught)
 		const failure = readCommandFailure<Failures>(error)
 		expect(failure).toEqual({
-			_tag: 'CommandDomainError',
+			_tag: 'CommandRejectedError',
 			reason: 'project_not_found',
 			message: missing.message,
 			details: { project: 'absent' },
 		})
-		if (failure?._tag !== 'CommandDomainError' || failure.reason !== 'project_not_found')
+		if (failure?._tag !== 'CommandRejectedError' || failure.reason !== 'project_not_found')
 			throw new Error('Expected a declared ProjectNotFound failure')
 		expectTypeOf(failure.details.project).toEqualTypeOf<string>()
 	} finally {

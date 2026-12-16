@@ -1257,15 +1257,9 @@ importers:
       '@pluxel/agent-sdk':
         specifier: workspace:^
         version: link:../agent-sdk
-      '@pluxel/commands':
-        specifier: workspace:^
-        version: link:../commands
       '@pluxel/core':
         specifier: workspace:^
         version: link:../core
-      capnweb:
-        specifier: catalog:prod
-        version: 0.13.1
       gunshi:
         specifier: catalog:prod
         version: 0.37.3
@@ -1922,6 +1916,9 @@ importers:
       '@platformatic/vfs':
         specifier: catalog:dev
         version: 0.5.0
+      '@pluxel/commands':
+        specifier: workspace:*
+        version: link:../commands
       '@pluxel/core':
         specifier: workspace:*
         version: link:../core

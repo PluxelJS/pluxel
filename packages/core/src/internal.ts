@@ -84,6 +84,7 @@ export { clearOutboundHttpNode } from './http/host'
 export {
 	checkPluginDecorator,
 	consumePluginDefinitionCandidate,
+	isPluginRef,
 	type ConcretePluginDefinitionCandidate,
 	type ConcretePluginDefinitionDeclaration,
 	type PluginConfigDefinition,

@@ -17,7 +17,6 @@ Pluxel CLI（`@pluxel/cli`）是贯穿工作区初始化、代码生成、构建
 - **应用发行物打包与校验**：`pluxel distribution create/inspect/verify`
 - **发布 npm 包并同步市场**：`pluxel publish --webhook`
 - **Agent 终端操作**　`vp exec pluxel agent --help` 按名称列出源码发现、配置预检、开发实例、HMR 与脚本操作。 [命令与 SDK 对照](./agent-sdk.md#终端命令)
-- **调用已导出的业务命令**　`vp exec pluxel cmd --contract @my-app/commands/commands.json --help` 离线查看方法和参数，调用时用 `--endpoint` 指向业务端点。[契约包与调用示例](../plugin-development/commands.md#调用已导出的方法)
 - **本地多仓联调管理**：`pluxel source register/list/unregister/doctor/build/install`
 - **工作区依赖治理与 Catalog 同步**：`pluxel pncat add/remove/migrate/clean` 与 `pluxel workspace sync`
 

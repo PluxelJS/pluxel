@@ -7,7 +7,11 @@ import {
 import { Commands, type CommandInvocationEvent } from './pluxel/service'
 import { CommandDirectory } from './pluxel/directory'
 
-export { Commands, type CommandInvocationEvent } from './pluxel/service'
+export {
+	Commands,
+	type CommandInvocationEvent,
+	type StaticCommandPublication,
+} from './pluxel/service'
 export {
 	defineCommandSpec,
 	describeCommand,
@@ -17,7 +21,29 @@ export {
 	type CommandSpec,
 } from './pluxel/definition'
 export { defineCommandApi } from './pluxel/api'
-export type { CommandApi } from './static-api'
+export {
+	createCommandGateway,
+	type CommandGatewayOptions,
+	type HostCommandGateway,
+} from './pluxel/gateway'
+export type { CommandApi } from './internal/command-api'
+export type { CommandGateway, CommandGatewayCallOptions } from './internal/gateway'
+export type {
+	CommandCatalog,
+	CommandCatalogDeclarationsOptions,
+	CommandCatalogDeclarationsResult,
+	CommandCatalogGetItem,
+	CommandCatalogGetOptions,
+	CommandCatalogOptions,
+	CommandCatalogSearchItem,
+	CommandCatalogSearchOptions,
+	CommandCatalogSearchResult,
+} from './adapters/catalog'
+export type {
+	CommandManifest,
+	CommandManifestEntry,
+	CommandManifestMember,
+} from './adapters/manifest'
 export type { PublishedCommandDescriptor } from './types'
 export { defineCallContext, type CallContextKey, type CallContextEntry } from '@pluxel/core'
 export type { HostCommandCallOptions, HostCommandContext } from './pluxel/context'

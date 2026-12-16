@@ -1,18 +1,22 @@
-import { DEFAULT_MAX_DEPTH } from 'capnweb'
 import type { AnyTaggedError } from 'better-result'
 import { isCommandReason, type CommandErrorClass } from '../failures'
 import { cloneJsonValue } from '../internal/json'
 import { isCommandFailureData, type CommandFailureData } from '../internal/result'
 import type { CommandJsonValue, ReadonlyWire } from '../types'
-import { assertDataField } from './rpc-schema'
+import { wireJsonChecks } from './rpc-schema'
 
-type DomainDetails = { readonly [key: string]: CommandJsonValue }
+type RejectionDetails = { readonly [key: string]: CommandJsonValue }
 
-type DomainFailure = {
-	readonly _tag: 'CommandDomainError'
+export type GenericCommandRejection = Extract<
+	CommandFailureData,
+	{ readonly _tag: 'CommandRejectedError' }
+>
+
+export type CommandRejectionData = {
+	readonly _tag: 'CommandRejectedError'
 	readonly reason: string
 	readonly message: string
-	readonly details?: DomainDetails
+	readonly details?: CommandJsonValue
 }
 
 const errorInternals = [
@@ -28,35 +32,41 @@ const errorInternals = [
 const privateErrorFields = new Set<string>(errorInternals)
 type DomainFields<E> = ReadonlyWire<Omit<E, (typeof errorInternals)[number] | symbol>>
 
-type DomainProjection<E> = E extends { readonly _tag: infer Reason extends string }
-	? ProjectFailure<Reason, DomainFields<E>>
+type RejectionProjection<E> = E extends { readonly _tag: infer Reason extends string }
+	? ProjectRejection<Reason, DomainFields<E>>
 	: never
 
-type ProjectFailure<Reason extends string, Detail> = Omit<DomainFailure, 'reason' | 'details'> & {
+type ProjectRejection<Reason extends string, Detail> = Omit<
+	CommandRejectionData,
+	'reason' | 'details'
+> & {
 	readonly reason: Reason
-} & (Detail extends DomainDetails
+} & (Detail extends RejectionDetails
 		? keyof Detail extends never
 			? {}
 			: {} extends Detail
 				? { readonly details?: Detail }
 				: { readonly details: Detail }
-		: { readonly details?: DomainDetails })
+		: { readonly details?: RejectionDetails })
 
-/** Public wire failures declared by this command. Standard command failures are implicit. */
-export type CommandDomainFailure<Definition> = 'errors' extends keyof Definition
+/** Public wire rejections declared by this command. All business rejections share CommandRejectedError. */
+export type CommandRejectionFailure<Definition> = 'errors' extends keyof Definition
 	? Definition extends { readonly errors?: readonly CommandErrorClass<infer E>[] }
-		? DomainProjection<E>
+		? RejectionProjection<E>
 		: never
 	: never
 
-export type CapnwebCommandFailure<Failures extends DomainFailure = DomainFailure> =
-	| CommandFailureData
-	| Failures
-
-const wireChecks = {
-	maxDepth: DEFAULT_MAX_DEPTH,
-	onKey: (key: string) => assertDataField(key, 'output', true),
-}
+/**
+ * Public command failure union returned by `readCommandFailure`.
+ * Passing a command's `CommandApiErrors<typeof appApi>['path']` narrows `CommandRejectedError` to
+ * the command's declared `errors: [...]` contract; omitting the type argument (or when a command
+ * declares no `errors`) returns open `GenericCommandRejection` for ad-hoc business rejections.
+ */
+export type CommandPublicFailure<
+	Rejections extends CommandRejectionData = GenericCommandRejection,
+> =
+	| Exclude<CommandFailureData, { readonly _tag: 'CommandRejectedError' }>
+	| ([Rejections] extends [never] ? GenericCommandRejection : Rejections)
 
 function projectFailure(failure: CommandFailureData): CommandFailureData {
 	const { _tag, message } = failure
@@ -78,7 +88,7 @@ function projectFailure(failure: CommandFailureData): CommandFailureData {
 				reason: failure.reason,
 				...(failure.details === undefined
 					? {}
-					: { details: cloneJsonValue(failure.details, wireChecks) as CommandJsonValue }),
+					: { details: cloneJsonValue(failure.details, wireJsonChecks) as CommandJsonValue }),
 			}
 		case 'InternalCommandError':
 			return { _tag, message: 'Command failed' }
@@ -103,22 +113,7 @@ function projectFailure(failure: CommandFailureData): CommandFailureData {
 	}
 }
 
-function domainFailure(
-	reason: string,
-	message: string,
-	details: DomainDetails | undefined,
-): DomainFailure {
-	return {
-		_tag: 'CommandDomainError',
-		reason,
-		message,
-		...(details === undefined
-			? {}
-			: { details: cloneJsonValue(details, wireChecks) as DomainDetails }),
-	}
-}
-
-function projectDomainFailure(failure: AnyTaggedError): DomainFailure {
+function projectDomainFailure(failure: AnyTaggedError): CommandFailureData {
 	if (!isCommandReason(failure._tag)) throw new TypeError('Expected a snake_case domain error tag')
 	const details = Object.create(null) as Record<string, CommandJsonValue>
 	for (const key of Reflect.ownKeys(failure)) {
@@ -129,54 +124,45 @@ function projectDomainFailure(failure: AnyTaggedError): DomainFailure {
 			throw new TypeError('Command failure details must be enumerable JSON data properties')
 		details[key] = field.value
 	}
-	return domainFailure(
-		failure._tag,
-		failure.message,
-		Object.keys(details).length > 0 ? details : undefined,
-	)
+	return projectFailure({
+		_tag: 'CommandRejectedError',
+		reason: failure._tag,
+		message: failure.message,
+		...(Object.keys(details).length > 0 ? { details } : {}),
+	})
 }
 
-function isDomainFailure(value: unknown): value is DomainFailure {
-	if (!value || typeof value !== 'object' || Array.isArray(value)) return false
-	const record = value as Record<string, unknown>
-	return (
-		record._tag === 'CommandDomainError' &&
-		isCommandReason(record.reason) &&
-		typeof record.message === 'string' &&
-		(record.details === undefined ||
-			(record.details !== null &&
-				typeof record.details === 'object' &&
-				!Array.isArray(record.details)))
-	)
+/** Project any command failure into its sanitized public wire representation. */
+export function projectPublicFailure(
+	failure: AnyTaggedError | CommandFailureData,
+): CommandFailureData {
+	return isCommandFailureData(failure) ? projectFailure(failure) : projectDomainFailure(failure)
 }
 
-function wireError(failure: CapnwebCommandFailure): Error {
+export function wireError(failure: CommandFailureData): Error {
 	const error = Object.assign(new Error(failure.message), { commandFailure: failure })
 	error.stack = undefined
 	return error
 }
 
-export function rejected(failure: AnyTaggedError): Error {
-	return wireError(
-		isCommandFailureData(failure) ? projectFailure(failure) : projectDomainFailure(failure),
-	)
+export function rejected(failure: AnyTaggedError | CommandFailureData): Error {
+	return wireError(projectPublicFailure(failure))
 }
 
 /**
  * Read the public JSON failure carried by an RPC rejection. Supply the issuing method's declared
- * failure type to narrow its domain details. The decoder validates the envelope and JSON data.
+ * rejection type to narrow `CommandRejectedError` reasons and details.
  */
-export function readCommandFailure<Failures extends DomainFailure = DomainFailure>(
-	error: unknown,
-): CapnwebCommandFailure<Failures> | undefined
-export function readCommandFailure(error: unknown): CapnwebCommandFailure | undefined {
+export function readCommandFailure<
+	Rejections extends GenericCommandRejection = GenericCommandRejection,
+>(error: unknown): CommandPublicFailure<Rejections> | undefined
+export function readCommandFailure(error: unknown): CommandFailureData | undefined {
 	if (!error || typeof error !== 'object') return undefined
 	try {
 		const dto = Object.getOwnPropertyDescriptor(error, 'commandFailure')?.value
 		if (dto === undefined) return undefined
 		const value = cloneJsonValue(dto)
 		if (isCommandFailureData(value)) return projectFailure(value)
-		if (isDomainFailure(value)) return domainFailure(value.reason, value.message, value.details)
 		return undefined
 	} catch {
 		return undefined

@@ -3,7 +3,9 @@ export {
 	diffCommandManifests,
 	readCommandManifest,
 	type CommandManifest,
-	type CommandManifestEntry,
 	type CommandManifestChange,
+	type CommandManifestEntry,
+	type CommandManifestMember,
 } from './adapters/manifest'
-export type { CommandApi } from './static-api'
+export { renderCommandDeclarations } from './adapters/declarations'
+export type { CommandApi } from './internal/command-api'

@@ -15,7 +15,13 @@ import { Type } from '@pluxel/commands/typebox'
 import { EChartsPlugin } from '@pluxel/plugin-echarts'
 import { Otel } from '@pluxel/plugin-otel'
 import { Rates, type RateDecision, type RateLimiter } from '@pluxel/plugin-rates'
-import { BasePlugin, formatPluginNodeReference, Plugin, defineServiceRef } from '@pluxel/core'
+import {
+	BasePlugin,
+	definePluginRef,
+	defineServiceRef,
+	formatPluginNodeReference,
+	Plugin,
+} from '@pluxel/core'
 import * as f from 'valibot-form'
 import * as v from 'valibot'
 import { RpcTarget } from 'capnweb'
@@ -464,7 +470,9 @@ $$
 	}
 }
 
-export const reportStudioCommands = definePluginCommands(ReportStudioPlugin, {
+const ReportStudioRef = definePluginRef<ReportStudioPlugin>()
+
+export const reportStudioCommands = definePluginCommands(ReportStudioRef, {
 	generate: defineCommandSpec({
 		description: 'Render, cache and publish one Report Studio preview.',
 		input: Type.Object({

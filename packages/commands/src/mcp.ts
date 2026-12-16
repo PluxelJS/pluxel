@@ -1,4 +1,6 @@
 import type { CommandManifest } from './adapters/manifest'
+import type { CommandGateway, CommandGatewayCallOptions } from './internal/gateway'
+import type { CommandFailureData } from './internal/result'
 import { cloneJsonValue } from './internal/json'
 import { deepFreeze } from './internal/freeze'
 import { schemaPointer, schemaReferences, visitSchema, type JsonSchema } from './schema-references'
@@ -36,9 +38,10 @@ function objectToolSchema(schema: Readonly<JsonSchema>): ObjectToolSchema {
 }
 
 export interface McpCommandTool {
-	readonly path: readonly string[]
+	readonly path: string
 	readonly wrapOutput: boolean
 	readonly requiredContexts?: readonly string[]
+	readonly errorReasons?: readonly string[]
 	readonly tool: {
 		readonly name: string
 		readonly description: string
@@ -53,14 +56,33 @@ export interface McpCommandTool {
 	}
 }
 
-/** Project an authorized publication manifest to MCP tools. The application owns transport and dispatch. */
+export type McpCommandCallResult =
+	| {
+			readonly isError: false
+			readonly structuredContent: Readonly<Record<string, unknown>>
+	  }
+	| {
+			readonly isError: true
+			readonly failure: CommandFailureData
+	  }
+
+export interface McpCommandHandler<ContextEntry = unknown> {
+	readonly tools: readonly McpCommandTool[]
+	callTool(
+		name: string,
+		args: unknown,
+		options?: CommandGatewayCallOptions<ContextEntry>,
+	): Promise<McpCommandCallResult>
+}
+
+/** Project a compiled command manifest to MCP tool definitions. */
 export function projectCommandTools(manifest: CommandManifest): readonly McpCommandTool[] {
 	const names = new Set<string>()
 	return deepFreeze(
 		manifest.commands.map((member) => {
-			const { path, description, annotations, requiredContexts } = member
+			const { path, description, annotations, requiredContexts, errorReasons } = member
 			const name = path
-				.join('_')
+				.replaceAll('.', '_')
 				.replaceAll(/[^a-zA-Z0-9_-]/g, '_')
 				.slice(0, 64)
 			if (names.has(name))
@@ -68,9 +90,10 @@ export function projectCommandTools(manifest: CommandManifest): readonly McpComm
 			names.add(name)
 			const output = schemaReferences(member.outputSchema).chain(member.outputSchema).at(-1)!
 			return {
-				path: [...path],
+				path,
 				wrapOutput: output.type !== 'object',
 				...(requiredContexts ? { requiredContexts: [...requiredContexts] } : {}),
+				...(errorReasons ? { errorReasons: [...errorReasons] } : {}),
 				tool: {
 					name,
 					description,
@@ -96,4 +119,46 @@ export function projectCommandTools(manifest: CommandManifest): readonly McpComm
 			}
 		}),
 	)
+}
+
+/**
+ * Bind an MCP tool catalog and dispatcher directly to a transport-agnostic `CommandGateway`.
+ * Handles non-object `wrapOutput` projection and sanitized public failures at the MCP boundary.
+ */
+export function createMcpCommandHandler<Directory, ContextEntry>(
+	gateway: CommandGateway<any, boolean, Directory, ContextEntry>,
+	directory: Directory,
+): McpCommandHandler<ContextEntry> {
+	const tools = projectCommandTools(gateway.manifest)
+	const byToolName = new Map(tools.map((entry) => [entry.tool.name, entry]))
+
+	return Object.freeze({
+		tools,
+		async callTool(
+			name: string,
+			args: unknown,
+			options?: CommandGatewayCallOptions<ContextEntry>,
+		): Promise<McpCommandCallResult> {
+			const entry = byToolName.get(name)
+			if (!entry) {
+				return {
+					isError: true,
+					failure: { _tag: 'CommandNotFoundError', message: `Unknown MCP tool "${name}"` },
+				}
+			}
+			const result = await gateway.invoke(
+				directory,
+				entry.path,
+				args === undefined ? {} : args,
+				options,
+			)
+			if (result.isErr()) {
+				return { isError: true, failure: result.error }
+			}
+			const structuredContent = entry.wrapOutput
+				? { value: result.value }
+				: (result.value as Readonly<Record<string, unknown>>)
+			return { isError: false, structuredContent }
+		},
+	})
 }

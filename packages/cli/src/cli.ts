@@ -24,10 +24,6 @@ const commands = new Map<string, SubCommandable>([
 	[agentCommandDefinition.name, define(agentCommandDefinition)],
 	['vault', define(vaultCommandDefinition)],
 	[
-		'cmd',
-		define({ name: 'cmd', description: 'Call an exported command at a business RPC endpoint' }),
-	],
-	[
 		'pncat',
 		define({ name: 'pncat', description: 'Run the bundled pncat CLI with its native arguments' }),
 	],
@@ -120,11 +116,6 @@ async function main() {
 	let failureReported = false
 	try {
 		const argv = process.argv.slice(2)
-		if (argv[0] === 'cmd') {
-			const { runCommandCli } = await import('./commands/cmd')
-			await runCommandCli(argv.slice(1))
-			return
-		}
 		if (argv[0] === 'pncat') {
 			const { runPncat } = await import('./commands/pncat')
 			await runPncat(argv.slice(1))

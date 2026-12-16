@@ -10,7 +10,7 @@ description: 声明业务动作，从可信入口传递身份，在读取或修�
 下面的报表插件用 `definePluginPermissions(Reports, ...)` 声明作用域和动作。业务方法收到可信调用者后，追加本次读取的项目维度，用 `perm.can` 裁决。插件直接调用与 Host 命令共用 `exportDetails`，接收同一个业务结果。
 
 ```ts
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
 import { Result, TaggedError } from '@pluxel/core/better-result'
 import {
 	definePluginPermissions,
@@ -78,7 +78,9 @@ export class Reports extends BasePlugin {
 	}
 }
 
-export const reportCommands = definePluginCommands(Reports, {
+const ReportsRef = definePluginRef<Reports>()
+
+export const reportCommands = definePluginCommands(ReportsRef, {
 	export: defineCommandSpec({
 		description: '导出一个项目的明细',
 		input: Type.Object({ project: Type.String() }),

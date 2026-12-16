@@ -45,7 +45,7 @@ export function pluxelApplication(options: PluxelApplicationOptions): TsdownPlug
 		throw new TypeError('[pluxel:application] options must be an object with explicit delivery')
 	}
 	for (const key of Object.keys(options)) {
-		if (!['delivery', 'variant', 'residualDependencies', 'commandSdk', 'lint'].includes(key)) {
+		if (!['delivery', 'variant', 'residualDependencies', 'lint'].includes(key)) {
 			throw new TypeError(`[pluxel:application] unsupported ${key}`)
 		}
 	}
@@ -72,13 +72,11 @@ export function pluxelApplication(options: PluxelApplicationOptions): TsdownPlug
 			? Object.freeze({
 					delivery: 'modules',
 					...(options.variant !== undefined ? { variant: options.variant } : {}),
-					...(options.commandSdk !== undefined ? { commandSdk: options.commandSdk } : {}),
 					lint,
 				})
 			: Object.freeze({
 					delivery: 'standalone',
 					...(options.variant !== undefined ? { variant: options.variant } : {}),
-					...(options.commandSdk !== undefined ? { commandSdk: options.commandSdk } : {}),
 					lint,
 					...(options.residualDependencies !== undefined
 						? {

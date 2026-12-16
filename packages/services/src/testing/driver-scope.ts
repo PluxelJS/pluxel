@@ -73,6 +73,10 @@ export function createServiceTestDriverScope<TTarget extends PluginTestTarget>(
 			gate.assertAccepting('commands.execute')
 			return ctx.service(Commands).execute(target, input, context)
 		}) as ServiceCommandsTestDriver['execute'],
+		capture: ((target: CommandAddress) => {
+			gate.assertAccepting('commands.capture')
+			return ctx.service(Commands).capture(target)
+		}) as ServiceCommandsTestDriver['capture'],
 		snapshot() {
 			gate.assertAccepting('commands.snapshot')
 			return ctx.service(Commands).snapshot()

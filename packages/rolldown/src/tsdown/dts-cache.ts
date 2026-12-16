@@ -20,7 +20,6 @@ import { flattenPlugins } from './plugins'
 
 const DTS_CACHE_VERSION = 6
 const CONTROL_DIR_PREFIX = 'control/'
-const COMMAND_SDK_DTS_FILE = 'commands.d.mts'
 const TRUSTED_TOOL_PLUGIN_NAMES = new Set(['vite-plus:external-dts-type-only'])
 const DTS_FILE_RE = /\.d\.[cm]?ts(?:\.map)?$/
 const TS_SOURCE_EXT_RE = /\.(?:[cm]?tsx?|[cm]?jsx?|json)$/i
@@ -54,8 +53,6 @@ export interface PrepareDtsCacheOptions {
 	controlDirectory?: string
 	/** Exact Pluxel-owned plugin objects installed by `pluginPackage()`. Any other plugin bypasses DTS caching. */
 	ownedPlugins?: ReadonlySet<unknown>
-	/** Declaration asset filenames owned by sibling plugins (for example `commands.d.mts`). */
-	excludedDtsFiles?: readonly string[]
 	/** Pre-resolution `config.deps` snapshot so static `alwaysBundle` patterns stay serializable after tsdown normalizes them to closures. */
 	rawDeps?: UserConfig['deps']
 }
@@ -1601,10 +1598,6 @@ export async function preparePluginDtsCache(
 	const controlPrefix = options.controlDirectory
 		? `${options.controlDirectory.replaceAll(/^\/+|\/+$/g, '')}/`
 		: CONTROL_DIR_PREFIX
-	const excludedFiles = new Set<string>([
-		COMMAND_SDK_DTS_FILE,
-		...(options.excludedDtsFiles ?? []).map((name) => toPosix(name).replace(/^\/+/, '')),
-	])
 	const cached = await readCachedDtsPayload(cacheDir, cacheKey)
 
 	if (cached) {
@@ -1616,7 +1609,7 @@ export async function preparePluginDtsCache(
 				if (emitted) return
 				emitted = true
 				for (const [fileName, source] of Object.entries(cached.files)) {
-					if (excludedFiles.has(fileName) || fileName.startsWith(controlPrefix)) continue
+					if (fileName.startsWith(controlPrefix)) continue
 					this.emitFile({ type: 'asset', fileName, source })
 				}
 			},
@@ -1652,7 +1645,7 @@ export async function preparePluginDtsCache(
 				for (const item of Object.values(bundle)) {
 					const normalizedName = toPosix(item.fileName)
 					if (!DTS_FILE_RE.test(normalizedName)) continue
-					if (normalizedName.startsWith(controlPrefix) || excludedFiles.has(normalizedName)) {
+					if (normalizedName.startsWith(controlPrefix)) {
 						continue
 					}
 					if (item.type === 'chunk') {

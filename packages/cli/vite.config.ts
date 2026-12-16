@@ -75,7 +75,6 @@ export default defineConfig({
 			neverBundle: [
 				'@pluxel/agent-sdk',
 				'@pluxel/agent-sdk/*',
-				'@pluxel/commands/*',
 				'@pluxel/core',
 				'@pluxel/core/*',
 				'@pluxel/rolldown',
@@ -134,7 +133,7 @@ export default defineConfig({
 		tasks: repositoryTasks({
 			'compile-code': {
 				command: 'vp pack',
-				dependsOn: ['@pluxel/agent-sdk#compile', '@pluxel/commands#compile'],
+				dependsOn: ['@pluxel/agent-sdk#compile'],
 				cache: {
 					input: [...codeInput, '!bin/**', '!dist/**'],
 					output: ['dist/**', '!dist/resources/**', '!dist/source-fingerprint'],

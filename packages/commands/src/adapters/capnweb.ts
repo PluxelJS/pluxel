@@ -1,290 +1,338 @@
-import { DEFAULT_MAX_DEPTH, RpcTarget } from 'capnweb'
-import {
-	commandApiMembers,
-	executeCommandApi,
-	type CommandApi,
-	type CommandApiDefinition,
-	type CommandApiDirectory,
-	type CommandApiTree,
-} from '../static-api'
-import type { ReadonlyWire, CommandWire } from '../types'
-import { isCommandResult } from '../internal/result'
-import { assertJsonValue } from '../internal/json'
+import { RpcTarget, type RpcStub } from 'capnweb'
+import type { CommandApi, CommandApiDefinition, CommandApiTree } from '../internal/command-api'
+import type { CommandGateway, CommandGatewayCallOptions } from '../internal/gateway'
 import { abortSignalFailure, isSignalError, linkAbortSignals } from '../internal/signal'
+import type { CommandWire, ReadonlyWire } from '../types'
 import {
-	CommandNotFoundError,
-	InternalCommandError,
-	OutputEncodingError,
-	PublicationGoneError,
-	type CommandFailure,
-} from '../failures'
-import { assertDataField } from './rpc-schema'
-import { rejected, type CommandDomainFailure } from './failure'
-import { createCommandManifest, manifestFromHashedEntries, type CommandManifest } from './manifest'
+	CatalogQueryError,
+	type CommandCatalog,
+	type CommandCatalogDeclarationsOptions,
+	type CommandCatalogDeclarationsResult,
+	type CommandCatalogGetItem,
+	type CommandCatalogGetOptions,
+	type CommandCatalogSearchOptions,
+	type CommandCatalogSearchResult,
+} from './catalog'
+import { rejected, wireError, type CommandRejectionFailure } from './failure'
+import type { CommandManifest } from './manifest'
+import { CommandConfigError, InternalCommandError } from '../failures'
+import { isCommandFailureData } from '../internal/result'
 
 export const commandDigestHeader = 'X-Pluxel-Command-Digest'
 
-const wireChecks = {
-	maxDepth: DEFAULT_MAX_DEPTH,
-	onKey: (key: string) => assertDataField(key, 'output', true),
+type JoinPath<Prefix extends string, Key extends string> = Prefix extends ''
+	? Key
+	: `${Prefix}.${Key}`
+
+type UnionToIntersection<U> = (U extends unknown ? (arg: U) => void : never) extends (
+	arg: infer I,
+) => void
+	? I
+	: never
+
+type Simplify<T> = { readonly [K in keyof T]: T[K] } & {}
+
+type FlattenPaths<Tree extends CommandApiTree, Prefix extends string = ''> = Simplify<
+	UnionToIntersection<
+		{
+			[Key in keyof Tree & string]: Tree[Key] extends CommandApiDefinition
+				? {
+						readonly [P in JoinPath<Prefix, Key>]: {
+							readonly input: CommandWire<Tree[Key]['input']>
+							readonly output: ReadonlyWire<CommandWire<Tree[Key]['output']>>
+						}
+					}
+				: Tree[Key] extends CommandApiTree
+					? FlattenPaths<Tree[Key], JoinPath<Prefix, Key>>
+					: never
+		}[keyof Tree & string]
+	>
+>
+
+type FlattenErrors<Tree extends CommandApiTree, Prefix extends string = ''> = Simplify<
+	UnionToIntersection<
+		{
+			[Key in keyof Tree & string]: Tree[Key] extends CommandApiDefinition
+				? {
+						readonly [P in JoinPath<Prefix, Key>]: CommandRejectionFailure<Tree[Key]>
+					}
+				: Tree[Key] extends CommandApiTree
+					? FlattenErrors<Tree[Key], JoinPath<Prefix, Key>>
+					: never
+		}[keyof Tree & string]
+	>
+>
+
+export type CommandPathSpec = {
+	readonly input: unknown
+	readonly output: unknown
+	readonly errorReasons?: string
 }
 
-type RpcCommands<Tree extends CommandApiTree> = RpcTarget & {
-	readonly [Key in keyof Tree & string]: Tree[Key] extends CommandApiDefinition
-		? (
-				input: CommandWire<Tree[Key]['input']>,
-			) => Promise<ReadonlyWire<CommandWire<Tree[Key]['output']>>>
-		: Tree[Key] extends CommandApiTree
-			? RpcCommands<Tree[Key]> & Disposable
-			: never
+export type CommandPathMap = Readonly<Record<string, CommandPathSpec>>
+
+/** Flat dotted-path input/output map derived directly from a static CommandApi via TypeBox. */
+export type CommandApiPaths<Api extends CommandApi> =
+	Api extends CommandApi<infer Tree> ? FlattenPaths<Tree> : never
+
+/** Declared CommandRejectedError projections indexed by canonical dotted path. */
+export type CommandApiErrors<Api extends CommandApi> =
+	Api extends CommandApi<infer Tree> ? FlattenErrors<Tree> : never
+
+type RpcInput<I> = Parameters<RpcStub<RpcTarget & { call(input: I): void }>['call']>[0]
+type RpcOutput<O> = ReturnType<RpcStub<RpcTarget & { call(): O }>['call']>
+
+export interface CommandCatalogRpc extends RpcTarget {
+	search(options?: CommandCatalogSearchOptions): CommandCatalogSearchResult
+	get(options: CommandCatalogGetOptions): readonly CommandCatalogGetItem[]
+	manifest(): CommandManifest
+	declarations(options?: CommandCatalogDeclarationsOptions): CommandCatalogDeclarationsResult
 }
 
-export type CapnwebCommandApi<Api extends CommandApi> =
-	Api extends CommandApi<infer Tree> ? RpcCommands<Tree> : never
-
-type CommandErrors<Tree extends CommandApiTree> = {
-	readonly [Key in keyof Tree & string]: Tree[Key] extends CommandApiDefinition
-		? CommandDomainFailure<Tree[Key]>
-		: Tree[Key] extends CommandApiTree
-			? CommandErrors<Tree[Key]>
-			: never
+export interface CommandGatewayRpc extends RpcTarget {
+	invoke(path: string, input: unknown): Promise<unknown>
 }
 
-/** Declared domain failures indexed by public command path. */
-export type CapnwebCommandErrors<Api extends CommandApi> =
-	Api extends CommandApi<infer Tree> ? CommandErrors<Tree> : never
-
-export type CommandEndpointMember = {
-	readonly path: readonly string[]
+export interface CommandGatewayCatalogRpc extends CommandGatewayRpc {
+	readonly catalog: CommandCatalogRpc
 }
 
-export type CommandSessionOptions<ContextEntry = unknown> = {
-	readonly context?: readonly ContextEntry[]
-	readonly signal?: AbortSignal
+/** Zero-runtime-overhead typed client view over a Cap’n Web RpcStub to a CommandGateway session. */
+export type CommandClient<
+	Paths extends CommandPathMap = CommandPathMap,
+	HasCatalog extends boolean = false,
+> = Disposable & {
+	invoke<Path extends keyof Paths & string>(
+		path: Path,
+		input: RpcInput<Paths[Path]['input']>,
+	): RpcOutput<Paths[Path]['output']>
+	dup(): CommandClient<Paths, HasCatalog>
+	onRpcBroken(callback: (error: unknown) => void): void
+} & (HasCatalog extends true ? { readonly catalog: RpcStub<CommandCatalogRpc> } : {})
+
+/**
+ * Narrow a Cap’n Web RpcStub to a strongly typed single-`invoke` client.
+ * Returns the original stub directly at runtime so native RpcPromise pipelining, `.map()` and
+ * `Symbol.dispose` work with zero wrapper overhead.
+ */
+export function createCommandClient<
+	Contract extends CommandApi | CommandPathMap,
+	HasCatalog extends boolean = false,
+>(
+	stub: RpcStub<any>,
+): CommandClient<
+	Contract extends CommandApi ? CommandApiPaths<Contract> : Extract<Contract, CommandPathMap>,
+	HasCatalog
+> {
+	return stub as unknown as CommandClient<
+		Contract extends CommandApi ? CommandApiPaths<Contract> : Extract<Contract, CommandPathMap>,
+		HasCatalog
+	>
+}
+
+export type CapnwebSessionOptions<
+	HasCatalog extends boolean = boolean,
+	ContextEntry = unknown,
+> = CommandGatewayCallOptions<ContextEntry> & {
 	/**
-	 * Filters visible endpoint members for this session.
-	 * Must be deterministic for the lifetime of the session because the visible manifest
-	 * digest is computed once per session when `expectedDigest` is checked.
+	 * Mount `catalog` on this session's RPC root.
+	 * Defaults to `true` when the gateway was compiled with `catalog`, otherwise `false`.
+	 * Pass `false` for least-privilege sandbox sessions.
 	 */
-	readonly allow?: (member: CommandEndpointMember) => boolean
-	/** Digest of the manifest visible to this session. */
-	readonly expectedDigest?: string
-	readonly onError?: (error: unknown) => void
+	readonly catalog?: HasCatalog extends true ? boolean : false
 }
 
-export type CommandEndpointOptions<Discovery extends boolean = false> = {
-	readonly discovery?: Discovery
-}
+const sessionOptionKeys = new Set(['context', 'signal', 'expectedDigest', 'onError', 'catalog'])
 
-type DiscoveryApi = { describeCommands(): Promise<CommandManifest> }
+class CatalogTarget extends RpcTarget implements CommandCatalogRpc {
+	readonly #catalog: CommandCatalog
+	readonly #assertOpen: () => void
+	readonly #onError?: (error: unknown) => void
 
-export type CommandEndpoint<Api extends CommandApi, Discovery extends boolean = false> = {
-	readonly manifest: CommandManifest
-	openSession<ContextEntry>(
-		directory: CommandApiDirectory<ContextEntry>,
-		options?: CommandSessionOptions<NoInfer<ContextEntry>>,
-	): CapnwebCommandApi<Api> & (Discovery extends true ? DiscoveryApi : {}) & Disposable
-}
-
-function unavailable(): Error {
-	return rejected(new CommandNotFoundError({ message: 'Command is unavailable' }))
-}
-
-class Session<ContextEntry> {
-	readonly #controller = new AbortController()
-	readonly #linked
-	readonly signal
-	#visibleDigest?: Promise<string>
-
-	constructor(
-		private readonly directory: CommandApiDirectory<ContextEntry>,
-		private readonly manifest: CommandManifest,
-		private readonly options: CommandSessionOptions<ContextEntry>,
-	) {
-		this.#linked = linkAbortSignals(this.#controller.signal, options.signal)
-		this.signal = this.#linked.signal!
+	constructor(catalog: CommandCatalog, assertOpen: () => void, onError?: (error: unknown) => void) {
+		super()
+		this.#catalog = catalog
+		this.#assertOpen = assertOpen
+		this.#onError = onError
 	}
 
-	[Symbol.dispose]() {
+	#run<T>(operation: () => T): T {
+		this.#assertOpen()
+		try {
+			return operation()
+		} catch (error) {
+			if (isCommandFailureData(error)) throw rejected(error)
+			if (error instanceof CatalogQueryError) {
+				throw rejected({
+					_tag: 'CommandRejectedError',
+					reason: 'invalid_catalog_query',
+					message: error.message,
+				})
+			}
+			try {
+				this.#onError?.(error)
+			} catch {
+				// Ignore diagnostic hook faults.
+			}
+			throw rejected(new InternalCommandError({ message: 'Command catalog failed' }))
+		}
+	}
+
+	search(options?: CommandCatalogSearchOptions): CommandCatalogSearchResult {
+		return this.#run(() => this.#catalog.search(options))
+	}
+
+	get(options: CommandCatalogGetOptions): readonly CommandCatalogGetItem[] {
+		return this.#run(() => this.#catalog.get(options))
+	}
+
+	manifest(): CommandManifest {
+		return this.#run(() => this.#catalog.manifest())
+	}
+
+	declarations(options?: CommandCatalogDeclarationsOptions): CommandCatalogDeclarationsResult {
+		return this.#run(() => this.#catalog.declarations(options))
+	}
+}
+
+const assertSessionOpen = Symbol('assertSessionOpen')
+
+class CapnwebGatewayTarget<Directory, ContextEntry> extends RpcTarget implements CommandGatewayRpc {
+	readonly #gateway: CommandGateway<CommandApi, boolean, Directory, ContextEntry>
+	readonly #directory: Directory
+	readonly #options: CapnwebSessionOptions<boolean, ContextEntry>
+	readonly #controller = new AbortController()
+	readonly #linked
+	readonly #signal: AbortSignal
+
+	constructor(
+		gateway: CommandGateway<CommandApi, boolean, Directory, ContextEntry>,
+		directory: Directory,
+		options: CapnwebSessionOptions<boolean, ContextEntry>,
+	) {
+		super()
+		this.#gateway = gateway
+		this.#directory = directory
+		this.#options = options
+		this.#linked = linkAbortSignals(this.#controller.signal, options.signal)
+		this.#signal = this.#linked.signal!
+	}
+
+	[assertSessionOpen](): void {
+		if (this.#signal.aborted) throw rejected(abortSignalFailure(this.#signal))
+	}
+
+	async invoke(path: string, input: unknown): Promise<unknown> {
+		this[assertSessionOpen]()
+		let result
+		try {
+			result = await this.#gateway.invoke(this.#directory, path, input, {
+				...(this.#options.context === undefined ? {} : { context: this.#options.context }),
+				...(this.#options.expectedDigest === undefined
+					? {}
+					: { expectedDigest: this.#options.expectedDigest }),
+				...(this.#options.onError === undefined ? {} : { onError: this.#options.onError }),
+				signal: this.#signal,
+			})
+		} catch (error) {
+			if (isSignalError(this.#signal, error)) throw rejected(abortSignalFailure(this.#signal))
+			try {
+				this.#options.onError?.(error)
+			} catch {
+				// Ignore diagnostic hook faults.
+			}
+			throw rejected(new InternalCommandError({ message: 'Command failed' }))
+		}
+		if (result.isErr()) throw wireError(result.error)
+		return result.value
+	}
+
+	[Symbol.dispose](): void {
 		this.#controller.abort()
 		this.#linked.dispose()
 	}
+}
 
-	fault(
-		error: unknown,
-		failure: CommandFailure = new InternalCommandError({ message: 'Command failed' }),
+class CapnwebCatalogGatewayTarget<Directory, ContextEntry>
+	extends CapnwebGatewayTarget<Directory, ContextEntry>
+	implements CommandGatewayCatalogRpc
+{
+	readonly #catalog: CommandCatalogRpc
+
+	constructor(
+		gateway: CommandGateway<CommandApi, boolean, Directory, ContextEntry>,
+		directory: Directory,
+		options: CapnwebSessionOptions<boolean, ContextEntry>,
+		catalog: CommandCatalog,
 	) {
-		try {
-			this.options.onError?.(error)
-		} catch {
-			// The diagnostic hook cannot change the public failure.
-		}
-		return rejected(failure)
+		super(gateway, directory, options)
+		this.#catalog = new CatalogTarget(catalog, () => this[assertSessionOpen](), options.onError)
 	}
 
-	assertOpen(signal: AbortSignal = this.signal) {
-		if (signal.aborted) throw rejected(abortSignalFailure(signal))
-	}
-
-	allows(member: CommandEndpointMember): boolean {
-		try {
-			const { allow } = this.options
-			return allow === undefined || allow(member) === true
-		} catch (error) {
-			throw this.fault(error)
-		}
-	}
-
-	discover(): Promise<CommandManifest> {
-		this.assertOpen()
-		if (!this.options.allow) return Promise.resolve(this.manifest)
-		const visible = this.manifest.commands.filter(({ path }) => this.allows({ path }))
-		if (visible.length === this.manifest.commands.length) return Promise.resolve(this.manifest)
-		return manifestFromHashedEntries(visible)
-	}
-
-	async invoke(
-		member: CommandEndpointMember,
-		command: CommandApiDefinition,
-		input: unknown,
-		signal: AbortSignal,
-	) {
-		this.assertOpen(signal)
-		if (!this.allows(member)) throw unavailable()
-		const { expectedDigest, allow, context } = this.options
-		if (expectedDigest !== undefined) {
-			const visibleDigest = allow
-				? await (this.#visibleDigest ??= this.discover()
-						.then(({ digest }) => digest)
-						.catch((error) => {
-							this.#visibleDigest = undefined
-							throw error
-						}))
-				: this.manifest.digest
-			this.assertOpen(signal)
-			if (allow && !this.allows(member)) throw unavailable()
-			if (visibleDigest !== expectedDigest)
-				throw rejected(
-					new PublicationGoneError({
-						message: 'Command contract digest does not match this deployment',
-						expectedDigest: visibleDigest,
-					}),
-				)
-		}
-
-		let result
-		try {
-			result = await this.directory[executeCommandApi](
-				command,
-				input,
-				context === undefined ? { signal } : { signal, context },
-			)
-			if (!isCommandResult(result)) throw new TypeError('Command returned an invalid Result')
-		} catch (error) {
-			if (isSignalError(signal, error)) throw rejected(abortSignalFailure(signal))
-			throw this.fault(error)
-		}
-		if (result.isErr()) {
-			let error: Error
-			try {
-				error = rejected(result.error)
-			} catch (cause) {
-				throw this.fault(
-					cause,
-					new OutputEncodingError({
-						message: 'Command failure cannot be delivered over Cap’n Web',
-					}),
-				)
-			}
-			throw error
-		}
-		try {
-			assertJsonValue(result.value, wireChecks)
-		} catch (cause) {
-			throw this.fault(
-				cause,
-				new OutputEncodingError({ message: 'Command output cannot be delivered over Cap’n Web' }),
-			)
-		}
-		return result.value
+	get catalog(): CommandCatalogRpc {
+		return this.#catalog
 	}
 }
 
-/** Compile the static contract once and open a disposable target per authenticated session. */
-export async function createCommandEndpoint<
+type SessionCatalogEnabled<
+	HasCatalog extends boolean,
+	SessionCatalog extends boolean | undefined,
+> = [HasCatalog] extends [true] ? ([false] extends [SessionCatalog] ? false : true) : false
+
+/**
+ * Open one disposable Cap’n Web `RpcTarget` session over a compiled `CommandGateway`.
+ * Exposes a single `invoke(path, input)` method and, when enabled, the orthogonal `catalog` target.
+ */
+export function openCapnwebSession<
 	Api extends CommandApi,
-	const Discovery extends boolean = false,
->(api: Api, options?: CommandEndpointOptions<Discovery>): Promise<CommandEndpoint<Api, Discovery>> {
-	const discover = options?.discovery === true
-	const manifest = await createCommandManifest(api)
-	type TargetState = { readonly session: Session<unknown>; readonly signal: AbortSignal }
-	const targets = new WeakMap<RpcTarget, TargetState>()
-	class Root extends RpcTarget {
-		constructor(session: Session<unknown>) {
-			super()
-			targets.set(this, { session, signal: session.signal })
-		}
-		[Symbol.dispose]() {
-			targets.get(this)!.session[Symbol.dispose]()
-		}
+	HasCatalog extends boolean,
+	Directory,
+	ContextEntry,
+	const SessionCatalog extends ([HasCatalog] extends [true]
+		? boolean | undefined
+		: false | undefined) = undefined,
+>(
+	gateway: CommandGateway<Api, HasCatalog, Directory, ContextEntry>,
+	directory: Directory,
+	options: Omit<CapnwebSessionOptions<HasCatalog, ContextEntry>, 'catalog'> & {
+		readonly catalog?: SessionCatalog
+	} = {},
+): (SessionCatalogEnabled<HasCatalog, SessionCatalog> extends true
+	? CommandGatewayCatalogRpc
+	: CommandGatewayRpc) &
+	Disposable {
+	if (typeof options !== 'object' || options === null || Array.isArray(options)) {
+		throw new CommandConfigError({ message: 'Expected openCapnwebSession options to be an object' })
 	}
-	class DiscoveryRoot extends Root {
-		describeCommands() {
-			return targets.get(this)!.session.discover()
-		}
-	}
-
-	function installMembers(
-		prototype: RpcTarget,
-		members: CommandApi[typeof commandApiMembers],
-		depth: number,
-	): void {
-		for (const [key, children] of Map.groupBy(members, ({ path }) => path[depth]!)) {
-			const { path, command } = children[0]!
-			if (path.length === depth + 1) {
-				const member = Object.freeze({ path })
-				Object.defineProperty(prototype, key, {
-					value(this: RpcTarget, input: unknown) {
-						const { session, signal } = targets.get(this)!
-						return session.invoke(member, command, input, signal)
-					},
-				})
-				continue
-			}
-
-			class Group extends RpcTarget {
-				readonly #controller = new AbortController()
-
-				constructor({ session, signal }: TargetState) {
-					super()
-					session.assertOpen(signal)
-					targets.set(this, {
-						session,
-						signal: AbortSignal.any([signal, this.#controller.signal]),
-					})
-				}
-				[Symbol.dispose]() {
-					this.#controller.abort()
-				}
-			}
-			installMembers(Group.prototype, children, depth + 1)
-			Object.defineProperty(prototype, key, {
-				get(this: RpcTarget) {
-					return new Group(targets.get(this)!)
-				},
+	for (const key of Reflect.ownKeys(options)) {
+		if (typeof key !== 'string' || !sessionOptionKeys.has(key)) {
+			throw new CommandConfigError({
+				message: `Unknown openCapnwebSession option ${String(key)}`,
+				details: { field: String(key) },
 			})
 		}
 	}
-	installMembers(Root.prototype, api[commandApiMembers], 0)
-	return Object.freeze({
-		manifest,
-		openSession<ContextEntry>(
-			directory: CommandApiDirectory<ContextEntry>,
-			sessionOptions: CommandSessionOptions<NoInfer<ContextEntry>> = {},
-		) {
-			const session = new Session(directory, manifest, { ...sessionOptions })
-			const target = discover ? new DiscoveryRoot(session) : new Root(session)
-			return target as unknown as ReturnType<CommandEndpoint<Api, Discovery>['openSession']>
-		},
-	})
+	if (options.catalog !== undefined && typeof options.catalog !== 'boolean') {
+		throw new CommandConfigError({
+			message: 'Expected catalog option to be a boolean',
+			details: { field: 'catalog' },
+		})
+	}
+	const mountCatalog =
+		options.catalog === undefined ? gateway.catalog !== undefined : options.catalog
+	if (mountCatalog && !gateway.catalog) {
+		throw new CommandConfigError({
+			message:
+				'Cannot mount catalog on this session because the CommandGateway was compiled without catalog',
+			details: { field: 'catalog' },
+		})
+	}
+	const session = { ...options } as CapnwebSessionOptions<boolean, ContextEntry>
+	const target = mountCatalog
+		? new CapnwebCatalogGatewayTarget(gateway, directory, session, gateway.catalog!)
+		: new CapnwebGatewayTarget(gateway, directory, session)
+	return target as unknown as (SessionCatalogEnabled<HasCatalog, SessionCatalog> extends true
+		? CommandGatewayCatalogRpc
+		: CommandGatewayRpc) &
+		Disposable
 }

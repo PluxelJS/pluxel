@@ -1,16 +1,18 @@
 ---
 title: Commands 指令系统
-description: 声明、绑定与调用插件业务命令，生成 Cap’n Web SDK 和可发现的命令清单。
+description: 用 PluginRef 声明、绑定与调用插件业务命令，通过传输无关 CommandGateway 暴露 Cap’n Web 单 invoke 网关与 MCP 工具。
 ---
 
-插件用 `@pluxel/commands/pluxel` 声明和调用业务命令。应用安装 `commands()` 后可用同一份声明生成 Cap’n Web 端点、客户端 SDK 和远程 CLI 清单。独立程序的 argv 路由见 [Commands 包指南](https://github.com/PluxelJS/pluxel/blob/main/packages/commands/README.md)。
+插件用 `@pluxel/commands/pluxel` 声明和调用业务命令。应用安装 `commands()` 后可用同一份静态契约编译传输无关的 `CommandGateway`，统一提供 Cap’n Web 端点、按需检索与自包含 `.d.ts` 拉取（`catalog`）以及 MCP 工具。独立程序的 argv 路由见 [Commands 包指南](https://github.com/PluxelJS/pluxel/blob/main/packages/commands/README.md)。
 
 ## 在 Host 发布业务命令
 
-用 `defineCommandSpec(...)` 声明说明、输入、输出和可选上下文，再用 `definePluginCommands(Owner, tree)` 归属到 Plugin 定义。树可任意嵌套，键使用字母、数字、下划线或连字符。命令 ID 由路径分段用点拼接，例如 `admin.notes.read`。Plugin 或 Part 在 `init()` 中登记实现。应用为每个 Plugin 定义发布一个命令命名空间，登记由默认节点完成。
+用 `defineCommandSpec(...)` 声明说明、输入、输出、可选默认 `cli` 布局、领域错误类与可信上下文，再用 `definePluginRef<MyPlugin>()` 和 `definePluginCommands(Ref, tree)` 归属到 Plugin 定义。树可任意嵌套，键使用字母、数字、下划线或连字符。命令 ID 由路径分段用点拼接，例如 `admin.notes.read`。Plugin 或 Part 在 `init()` 中登记实现。应用为每个 Plugin 定义发布一个命令命名空间，登记由默认节点完成。
+
+`definePluginRef<T>()` 既支持同模块内的本地类，也支持纯契约子路径（如 `./commands`）通过 `import type` 零实现依赖地引用插件类；命令树可以写在类前或类后，没有 TDZ 限制。
 
 ```ts no-twoslash
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
 import { Commands, defineCommandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
 import { Result, TaggedError } from '@pluxel/core/better-result'
 import { Type } from '@pluxel/commands/typebox'
@@ -22,6 +24,22 @@ class NoteNotFound extends TaggedError('note_not_found')<{
 	override readonly name = 'NoteNotFound'
 	readonly code = 'note_not_found'
 }
+
+const NotesRef = definePluginRef<Notes>()
+
+export const noteCommands = definePluginCommands(NotesRef, {
+	read: defineCommandSpec({
+		description: '读取共享笔记',
+		input: Type.Object({ id: Type.String() }),
+		output: Type.Object({ text: Type.String() }),
+		errors: [NoteNotFound],
+	}),
+	size: defineCommandSpec({
+		description: '计算笔记长度',
+		input: Type.Object({ text: Type.String() }),
+		output: Type.Integer(),
+	}),
+})
 
 @Plugin()
 export class Notes extends BasePlugin {
@@ -46,25 +64,31 @@ export class Notes extends BasePlugin {
 		return Result.ok(text.length)
 	}
 }
+```
 
-export const noteCommands = definePluginCommands(Notes, {
-	read: defineCommandSpec({
-		description: '读取共享笔记',
-		input: Type.Object({ id: Type.String() }),
-		output: Type.Object({ text: Type.String() }),
-		errors: [NoteNotFound],
-	}),
-	size: defineCommandSpec({
-		description: '计算笔记长度',
-		input: Type.Object({ text: Type.String() }),
-		output: Type.Integer(),
+对于依赖较重或面向跨包消费的插件包，可以把命令树放到独立的纯契约子路径（例如 `src/commands.ts` 导出为 `./commands`），在根入口直接再导出同一对象：
+
+```ts no-twoslash
+// src/commands.ts — 仅依赖类型，不加载插件实现
+import type { PackageManagerPlugin } from './index.ts'
+import { definePluginRef } from '@pluxel/core'
+import { defineCommandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
+import { Type } from '@pluxel/commands/typebox'
+
+const PackageManagerRef = definePluginRef<PackageManagerPlugin>()
+
+export const packageManagerCommands = definePluginCommands(PackageManagerRef, {
+	confirm: defineCommandSpec({
+		description: '确认并发布已预检的插件安装计划',
+		input: Type.Object({ planId: Type.String() }),
+		output: Type.Object({ planId: Type.String(), applied: Type.Boolean() }),
 	}),
 })
 ```
 
 可以绑定整树、子树或单个定义。同一个 Plugin 和它的 Parts 可在初始化时分批登记，各命令 ID 唯一，任一登记失败会回滚该批。`register(...)` 返回 `Disposable`。需要提前撤回时保留并调用 `[Symbol.dispose]()`，已接纳的工作可以结算。插件停止时目录自动撤回本代命令，Host 取消并等待本代在途调用。
 
-输入和输出均必填。无参命令用 `Type.Object({})`，无返回值命令用 `Type.Null()` 并返回 `Result.ok(null)`。对象默认封闭。允许额外字段时写 `Type.Object(properties, { additionalProperties: true })`，带类型的字符串字典用 `Type.Record(Type.String(), valueSchema)`。
+输入必须为对象 schema，输出可以是任意 JSON schema。无参命令用 `Type.Object({})`，无返回值命令用 `Type.Null()` 并返回 `Result.ok(null)`。对象默认封闭。允许额外字段时写 `Type.Object(properties, { additionalProperties: true })`，带类型的字符串字典用 `Type.Record(Type.String(), valueSchema)`。
 
 插件启动并提交后，调用方可从已装配的 Host 调用静态定义。输入、输出及已声明的领域错误均从定义推导。
 
@@ -94,32 +118,30 @@ console.log(res.value.text)
 
 列表、工具选择器或审批队列中，选择和执行可能相隔几分钟。假设用户选中某条命令后，提供方重启并用相同的地址和参数重新登记。调用方需要先决定这次选择是否还有效。
 
-| 调用意图               | 使用方式                                                      | 提供方重启后的行为                                        |
-| ---------------------- | ------------------------------------------------------------- | --------------------------------------------------------- |
-| 调用此刻提供服务的成员 | `directory.execute(address, input)`                           | 使用当前实现，已下线时返回 `CommandNotFoundError`         |
-| 使用带类型的命令定义   | `directory.execute(def, input)`                               | 校验规格对象的身份。换了规格会返回 `PublicationGoneError` |
-| 只执行选中时的那次登记 | `directory.capture(address)` 后调用 `selected.execute(input)` | 旧引用失效，调用方需要重新选择                            |
+| 调用意图               | 使用方式                                                           | 提供方重启后的行为                                        |
+| ---------------------- | ------------------------------------------------------------------ | --------------------------------------------------------- |
+| 调用此刻提供服务的成员 | `directory.execute(address, input)`                                | 使用当前实现，已下线时返回 `CommandNotFoundError`         |
+| 使用带类型的命令定义   | `directory.execute(def, input)`                                    | 校验规格对象的身份。换了规格会返回 `PublicationGoneError` |
+| 只执行选中时的那次登记 | `directory.capture(def \| address)` 后调用 `selected.execute(...)` | 旧引用失效，调用方需要重新选择                            |
 
-沿用上面的 `directory` 和 `Notes`。下面的函数在展示确认界面前固定登记，确认后仍通过原引用执行。
+沿用上面的 `directory` 和 `noteCommands`。下面的函数在展示确认界面前固定登记，确认后仍通过原强类型引用执行：
 
 ```ts no-twoslash
 async function readAfterConfirmation(confirm: (description: string) => Promise<boolean>) {
-	const selected = directory.capture({ definition: Notes.address(), name: 'read' })
-	if (!selected) throw new Error('笔记命令当前不可用')
-	if (!(await confirm(selected.descriptor.description))) return
-	const result = await selected.execute({ id: 'weekly' })
-	if (result.isErr()) throw result.error
-	return result.value
+	const captured = directory.capture(noteCommands.read)
+	if (captured.isErr()) return captured
+	if (!(await confirm(captured.value.descriptor.description))) return
+	return await captured.value.execute({ id: 'weekly' })
 }
 ```
 
-`capture` 接受地址或快照中的描述，按调用时刻查找已提交的登记。找不到时返回 `undefined`。`selected.current` 可用于刷新界面，执行时仍会再次核对。即使新旧契约相同、目录版本没有变化，撤回前的引用也会失效。收到 `PublicationGoneError` 后应提示调用方重新选择，避免把旧确认交给新实现。
+`capture` 接受静态 `CommandDef` 或动态 `CommandAddress`（含快照中的 descriptor），按调用时刻查找已提交的登记并统一返回 `Result`：未登记返回 `CommandNotFoundError`，静态定义对应的同名命令已换规格返回 `PublicationGoneError`。`captured.value.current` 可用于刷新界面，执行时仍会再次核对私有登记身份。即使新旧契约相同、目录版本没有变化，撤回前的引用也会失效。收到 `PublicationGoneError` 后应提示调用方重新选择，避免把旧确认交给新实现。
 
-引用仅在本进程内使用，不会阻止插件停止，也不会保留调用权限。命令需要的可信上下文、取消信号和截止时间仍在 `selected.execute(input, call)` 时传入。
+引用仅在本进程内使用，不会阻止插件停止，也不会保留调用权限。命令需要的可信上下文和取消信号仍在 `selected.execute(input, call)` 时传入。
 
 ### 在多个 Plugin 中复用 Part
 
-Part 可以直接登记纯规格树。宿主 Plugin 将同一份 `healthSpecs` 放在 `definePluginCommands(Owner, { health: healthSpecs })` 的对应路径，调用方即可通过静态定义访问该登记。`prefix` 可用点分隔多层路径，省略时从命令树根开始。
+Part 可以直接登记纯规格树。宿主 Plugin 将同一份 `healthSpecs` 放在 `definePluginCommands(OwnerRef, { health: healthSpecs })` 的对应路径，调用方即可通过静态定义访问该登记。`prefix` 可用点分隔多层路径，省略时从命令树根开始。
 
 ```ts no-twoslash
 import { PluginPart } from '@pluxel/core'
@@ -158,88 +180,59 @@ export const requestIdContext = defineCallContext<string>('request.id', {
 })
 ```
 
-在命令静态定义中写 `context: { requestId: requestIdContext }`，处理函数即可读取强类型的 `ctx.requestId`。可信入口用 `requestIdContext.of(requestId)` 构造 `CallContextEntry`，放在调用参数的 `context` 数组中。静态调用可直接传数组字面量，也可复用 `as const` 声明的元组。RPC 会话和动态地址调用可复用普通条目数组。输入 JSON 只能提供 schema 定义的业务字段。
+在命令静态定义中写 `context: { requestId: requestIdContext }`，处理函数即可读取强类型的 `ctx.requestId`。可信入口用 `requestIdContext.of(requestId)` 构造 `CallContextEntry`，放在调用参数的 `context` 数组中。静态调用可直接传数组字面量，也可复用 `as const` 声明的元组。网关会话和动态地址调用可复用普通条目数组。输入 JSON 只能提供 schema 定义的业务字段。
 
 多个键使用相同值类型时，可用 `defineCallContext<string, 'request.id'>('request.id')` 固定键名的字面量类型，避免静态调用混用这些键。
 
 构造条目和 Host 接纳条目时都会调用 `validate`。`signal(value)` 可将会话或事务自身的取消信号加入本次执行，`bind(value, { signal })` 可使用合成后的信号适配入口值。`mapError(error)` 可将已知异常映射为标准命令错误或该命令声明的领域错误。使用权限上下文时，静态定义引用 `context: { caller: permContext }`，入口向 `context` 数组放入 `permContext.of(caller)`，权限检查由业务方法完成。[报表定义、裁决与可信入口](../plugins/permissions.md#在业务方法中裁决)
 
-静态调用会检查 `{ context }` 是否包含静态声明的每个键。Host 在执行前按键对象验证条目。缺少条目时返回 `ContextRequiredError`，`missing` 包含缺失的键名。处理函数还可用 `ctx.get(key)` 查找入口传入的可选上下文。`signal`、`deadlineMs`、`cli` 和 `get` 由 Host 提供，作为上下文映射的保留属性。
+静态调用会检查 `{ context }` 是否包含静态声明的每个键。Host 在执行前按键对象验证条目。缺少条目时返回 `ContextRequiredError`，`missing` 包含缺失的键名。处理函数还可用 `ctx.get(key)` 查找入口传入的可选上下文。`signal`、`cli` 和 `get` 由 Host 提供，作为上下文映射的保留属性。
 
-调用参数可带 `signal`、绝对 Unix 毫秒的 `deadlineMs` 和本地 CLI 来源 `cli: { raw, route }`。处理函数的 `ctx.signal` 涵盖调用、截止时间、插件停止和各可信上下文提供的取消。取消返回 `AbortedError` 或 `TimeoutError`。`commands({ onInvoke })` 报告 Plugin 定义地址、命令 ID、开始、完成和耗时。事件的 `get(key)` 读取入口值，完成时的 `outcome` 是 `'ok'` 或失败的 `_tag`。
+调用参数可带标准 `signal`（超时直接使用 `AbortSignal.timeout(ms)` 或 `AbortSignal.any([signal, AbortSignal.timeout(ms)])`）和本地 CLI 来源 `cli: { raw, route }`。处理函数的 `ctx.signal` 涵盖调用、插件停止和各可信上下文提供的取消。取消返回 `AbortedError`，超时返回 `TimeoutError`。`commands({ onInvoke })` 报告 Plugin 定义地址、命令 ID、开始、完成和耗时。事件的 `get(key)` 读取入口值，完成时的 `outcome` 是 `'ok'` 或失败的 `_tag`。
 
 ### 处理命令失败
 
-进程内命令返回 `Result`。可以用错误类的 `.is(res.error)` 或 `_tag` 分支。静态定义的 `errors: [ProjectNotFound]` 声明可返回的领域 `TaggedError` 类，领域标签使用 `snake_case`，例如 `project_not_found`。处理函数可直接转发 `Result.err` 中的同一错误实例。普通业务拒绝可用 `new CommandRejectedError({ reason, message, details })`，其中 `details` 可以省略。Host 对无效命令输出返回 `OutputEncodingError`，对未声明的领域错误及其他执行异常返回 `InternalCommandError`。[领域错误的返回与处理](./better-result.md#command-指令中的使用)
+进程内命令返回 `Result`。可以用错误类的 `.is(res.error)` 或 `_tag` 分支。静态定义的 `errors: [ProjectNotFound]` 声明可返回的领域 `TaggedError` 类，领域标签使用 `snake_case`，例如 `project_not_found`，其标签会自动排序去重写入描述符和清单的 `errorReasons`。处理函数可直接转发 `Result.err` 中的同一错误实例。普通业务拒绝可用 `new CommandRejectedError({ reason, message, details })`，其中 `details` 可以省略。跨进程边界上，声明式领域错误与普通业务拒绝统一投影为 `CommandRejectedError`。Host 对无效命令输出返回 `OutputEncodingError`，对未声明的领域错误及其他执行异常返回 `InternalCommandError`。[领域错误的返回与处理](./better-result.md#command-指令中的使用)
 
-## 定义静态业务 API
+## 定义静态业务 API 与 CommandGateway
 
-应用用 `defineCommandApi` 组合任意层的公开命令树。每个叶子引用一条静态定义，可以挂在根，也可以由整组或选出的子树组成分组。
+应用用 `defineCommandApi` 组合任意层的公开命令树，各段使用字母、数字、下划线或连字符，每个叶子唯一对应规范点分路径（如 `'admin.notes.read'`、`'measure'`）。同一条 `CommandDef` 不能在同一公开 API 中重复挂载；需要向不同受众隔离可见命令时，分别组合独立的 `defineCommandApi`。
 
 ```ts no-twoslash
-// app-api.ts
+// app-api.ts — 纯契约模块，零插件实现依赖
 import { defineCommandApi } from '@pluxel/commands/pluxel'
 import { noteCommands } from './notes'
 
 export const appApi = defineCommandApi({
-	admin: { notes: noteCommands },
+	admin: { notes: { read: noteCommands.read } },
 	measure: noteCommands.size,
 })
 ```
 
-### 构建客户端 SDK
+### 编译传输无关网关并提供 Cap’n Web / MCP 入口
 
-同仓客户端通过类型导入推导 RPC 接口和每个方法的领域错误。开启 `exactOptionalPropertyTypes` 后，可选 JSON 字段需省略或提供 schema 接受的值。
+应用在启动时用 `createCommandGateway(appApi, { catalog: true })` 编译一次传输无关网关（不依赖 `capnweb`）。网关持有唯一不可变的 `manifest`、`digest`、可选的本地 `gateway.catalog` 以及传输无关的 `gateway.invoke(directory, path, input, session)`。
 
-```ts no-twoslash
-import type { CapnwebCommandApi, CapnwebCommandErrors } from '@pluxel/commands/capnweb'
-import type { appApi } from './app-api'
-
-export type AppCommands = CapnwebCommandApi<typeof appApi>
-export type AppCommandErrors = CapnwebCommandErrors<typeof appApi>
-```
-
-跨仓库交付时，在应用现有的 `vite.config.ts#pack` 中配置 `commandSdk`。插件包也可在 `pluginPackage({ commandSdk: … })` 中配置同一选项。构建只读取指定模块的声明和生成 JSON 所需的静态值。入口及依赖的顶层代码应只声明契约，服务启动与 IO 留在应用启动路径。
+- **同进程执行器**：直接调用 `gateway.catalog` 与 `gateway.invoke(...)`。
+- **Cap’n Web 端点**：在每个已认证请求或长连接上调用 `openCapnwebSession(gateway, directory, options)`，暴露单一 `invoke(path, input)` 方法和按会话开关的正交 `catalog`（给沙盒传 `catalog: false` 保持最小能力）。
+- **MCP 端点**：用 `@pluxel/commands/mcp` 的 `createMcpCommandHandler(gateway, directory)` 直接获得工具清单和 `callTool(name, args, options)`，在 MCP 边界自动处理非对象输出的 `wrapOutput` 与公开失败。
 
 ```ts no-twoslash
-import { pluxelApplication } from '@pluxel/rolldown/config'
-import { defineConfig } from 'vite-plus'
-
-export default defineConfig({
-	pack: {
-		entry: 'src/app.ts',
-		plugins: [
-			pluxelApplication({
-				delivery: 'modules',
-				commandSdk: { entry: 'src/app-api.ts', exportName: 'appApi' },
-			}),
-		],
-	},
-})
-```
-
-输出目录包含 `commands.d.mts` 和 `commands.json`。声明导出 `AppCommands` 与 `AppCommandErrors`，类型依赖仅有 `capnweb`。将两个制品交给客户端，或者通过自己的 SDK 包声明入口。清单 v4 包含输入输出 schema、说明、CLI 布局、必需上下文名和非空的 `path`。部署前可以从 `@pluxel/commands/manifest` 用 `readCommandManifest` 校验制品，用 `diffCommandManifests` 比较变更。移除方法或改变其路径、schema、必需上下文会改变方法契约。
-
-### 提供业务端点
-
-应用在启动时编译一次端点。在每个已认证请求或长连接上打开并释放独立会话。示例使用应用自己的凭据表，传入按受众提供访问控制的会话对象。
-
-```ts no-twoslash
+import type { CallContextEntry } from '@pluxel/core'
+import { createCommandGateway, type Commands } from '@pluxel/commands/pluxel'
 import {
 	commandDigestHeader,
-	createCommandEndpoint,
+	openCapnwebSession,
 	sanitizeCommandRpcError,
-	type CommandEndpointMember,
 } from '@pluxel/commands/capnweb'
-import type { Commands } from '@pluxel/commands/pluxel'
 import { newHttpBatchRpcResponse } from 'capnweb'
 import { appApi } from './app-api'
 
-const endpoint = await createCommandEndpoint(appApi, { discovery: true })
+const gateway = await createCommandGateway(appApi, { catalog: true })
 
 type Session = {
 	readonly signal: AbortSignal
-	allows(member: CommandEndpointMember): boolean
+	readonly context: readonly CallContextEntry[]
 }
 
 export async function serveCommands(
@@ -250,8 +243,8 @@ export async function serveCommands(
 	const session = sessions.get(request.headers.get('Authorization') ?? '')
 	if (!session || session.signal.aborted) return new Response(null, { status: 401 })
 	const expectedDigest = request.headers.get(commandDigestHeader)
-	using target = endpoint.openSession(directory, {
-		allow: (member) => session.allows(member),
+	using target = openCapnwebSession(gateway, directory, {
+		context: session.context,
 		signal: AbortSignal.any([request.signal, session.signal]),
 		...(expectedDigest === null ? {} : { expectedDigest }),
 	})
@@ -259,50 +252,49 @@ export async function serveCommands(
 }
 ```
 
-带可信上下文的命令从服务端会话选出可信值，通过 `openSession(directory, { context: [key.of(value)] })` 提供。调用和发现共用 `allow({ path })` 策略。`describeCommands()` 返回按会话筛选的静态清单。插件尚未登记时调用返回 `CommandNotFoundError`。定义已换代时，持有旧定义的端点返回 `PublicationGoneError`。端点在静态应用模块换代时重新编译。
+插件尚未登记时调用返回 `CommandNotFoundError`。定义已换代时，持有旧定义的网关返回 `PublicationGoneError`。`expectedDigest` 与 `gateway.manifest.digest` 不匹配时返回带 `expectedDigest` 的 `PublicationGoneError`。会话关闭或 `signal` 触发时取消该会话的在途调用。
 
-`expectedDigest` 对照会话的可见清单。受限受众可以用服务端发现得到的摘要。摘要不匹配时返回带 `expectedDigest` 的 `PublicationGoneError`。HTTP 集成应将请求断开接到会话的 `signal`。在客户端可用 `api.admin.notes.read(...)` 直接 pipeline，或以 `using notes = api.admin.notes.dup()` 持有可释放分组。释放分组会取消该分组的在途调用，关闭会话会取消整个会话的在途调用。
+### 调用已导出的命令
 
-### 调用已导出的方法
-
-将上游返回值的字段直接传给下游方法，可以在同一 HTTP batch 中执行。上游失败通过 Promise rejection 传播。
+同仓或安装纯契约包的 TypeScript 调用方直接通过 TypeBox 推导全部 `path`、`input`、`output` 和 `CommandApiErrors`，零代码生成。`createCommandClient<typeof appApi>(session)` 在运行时零开销直接返回原 `RpcStub`，完整保留 Cap’n Web 原生 HTTP batch、字段 pipeline 投影（`note.text`）与远程数组 `.map()`：
 
 ```ts no-twoslash
-import type { AppCommands, AppCommandErrors } from './commands.mjs'
-import { readCommandFailure } from '@pluxel/commands/capnweb'
+import type { appApi } from './app-api'
+import {
+	createCommandClient,
+	readCommandFailure,
+	type CommandApiErrors,
+} from '@pluxel/commands/capnweb'
 import { newHttpBatchRpcSession } from 'capnweb'
 
-using api = newHttpBatchRpcSession<AppCommands>(request)
-using notes = api.admin.notes.dup()
+using rpc = createCommandClient<typeof appApi>(newHttpBatchRpcSession(request))
 try {
-	using note = notes.read({ id: 'weekly' })
-	console.log(await api.measure({ text: note.text }))
+	using note = rpc.invoke('admin.notes.read', { id: 'weekly' })
+	console.log(await rpc.invoke('measure', { text: note.text }))
 } catch (error) {
-	const failure = readCommandFailure<AppCommandErrors['admin']['notes']['read']>(error)
-	if (failure?._tag !== 'CommandDomainError' || failure.reason !== 'note_not_found') throw error
+	const failure = readCommandFailure<CommandApiErrors<typeof appApi>['admin.notes.read']>(error)
+	if (failure?._tag !== 'CommandRejectedError' || failure.reason !== 'note_not_found') throw error
 	console.log('找不到笔记', failure.details.id)
 }
 ```
 
-声明的领域错误使用 `CommandDomainError`，`reason` 为领域标签，通过校验的公开字段放入 `details`。普通业务拒绝保留 `CommandRejectedError`。未经识别的传输异常继续由调用方处理。写入后收到传输错误或 `OutputEncodingError` 时，先查询业务回执再决定是否重发。
+**对端零 Pluxel 依赖消费**：仅安装 `capnweb` 的外部工程无需安装任何 `@pluxel/*` 包，可直接通过网关的 `catalog` 一次拉取完整 JSON 清单或自包含 `.d.ts`（仅依赖 `type { RpcStub, RpcTarget } from 'capnweb'`）：
 
-`pluxel cmd` 可离线读取 `commands.json`，也可从配置了 `discovery` 的业务端点获取清单。按公开路径依次传入各段，例如 `admin notes read`。
+```ts no-twoslash
+import { newHttpBatchRpcSession } from 'capnweb'
 
-```sh
-vp exec pluxel cmd --contract ./dist/commands.json --help
-vp exec pluxel cmd --contract ./dist/commands.json --endpoint https://app.example/rpc --headers ./headers.json admin notes read --id weekly
-vp exec pluxel cmd --discover --endpoint https://app.example/rpc --headers ./headers.json admin notes read --help
+using rpc = newHttpBatchRpcSession<any>(request)
+const { digest, declarations } = await rpc.catalog.declarations() // 也可传 { paths: ['admin.notes.read'] }
+const manifest = await rpc.catalog.manifest()
+const matches = await rpc.catalog.search({ query: '笔记 长度', limit: 5, includeDetails: 2 })
+const details = await rpc.catalog.get({ paths: ['admin.notes.read', 'measure'] })
 ```
 
-CLI 自身的选项放在成员路径前面。用 `--input`、`--input-file` 或 `--input-file -` 传入整个 JSON 对象。发送前校验可移植的 schema 约束，服务端应用自定义格式并填充缺省值。`--timeout` 以毫秒计，`--json` 将失败输出为 JSON，`--check-digest` 发送契约摘要，标注 destructive 的方法需要 `--yes`。默认端点与契约可由 `PLUXEL_CMD_ENDPOINT`、`PLUXEL_CMD_CONTRACT` 或项目 `package.json` 的 `pluxel.cmd` 提供。用 `--profile` 选择 `pluxel.cmd.profiles` 条目。WebSocket 端点支持原生连接，头文件和摘要头用于 HTTP。
+离线清单 `commands.json`（v5）包含点分 `path`、输入输出 schema、说明、CLI 布局、必需上下文名、`errorReasons` 与 `contractHash`。可从 `@pluxel/commands/manifest` 用 `createCommandManifest`、`readCommandManifest`、`diffCommandManifests` 与 `renderCommandDeclarations` 校验、比较或离线渲染声明。
 
-可通过 `--shortcuts ./routes.json` 为 `admin notes read --id weekly` 增加简写 `note weekly`。用 `--help note` 查看快捷路由的参数。程序化 CLI 可使用 `createRemoteCommandCli(manifest.commands)`，用 `match.invoke(request)` 调用。
+声明式领域错误与普通业务拒绝在跨进程边界上统一使用 `CommandRejectedError`（携带 `reason`、公开 `message` 和可选 JSON `details`）。未经识别的传输异常继续由调用方处理。写入后收到传输错误或 `OutputEncodingError` 时，先查询业务回执再决定是否重发。
 
-```json
-[{ "route": "note", "path": ["admin", "notes", "read"], "cli": { "positionals": ["id"] } }]
-```
-
-MCP server 可用 `@pluxel/commands/mcp` 的 `projectCommandTools(manifest)` 投影已授权的清单。工具名由 `path.join('_')` 归一化，工具接收原命令的业务输入。对 `wrapOutput: true` 的方法，MCP server 将结果放入 `{ value }`。工具名称归一化冲突会显式失败。
+程序化远程 CLI 可使用 `@pluxel/commands/capnweb` 的 `createRemoteCommandCli(manifest.commands, options)` 与 `discoverCommandManifest(connection)`，用 `match.invoke(connection)` 经 `rpc.invoke(path, candidate)` 调用。
 
 ## 向 Chimel 机器人提供聊天命令
 

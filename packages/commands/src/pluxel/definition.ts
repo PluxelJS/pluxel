@@ -1,8 +1,10 @@
-import { BasePlugin, type PluginDefinitionAddress, type PluginToken } from '@pluxel/core'
+import { type BasePlugin, type PluginDefinitionAddress, type PluginRef } from '@pluxel/core'
+import { isPluginRef } from '@pluxel/core/internal'
 import type { AnyTaggedError } from 'better-result'
 import { assertDomainErrorClasses, CommandConfigError, type CommandErrorClass } from '../failures'
 import { commandDescription } from '../compile'
 import { preparePublishedCommand } from '../define'
+import { assertCommandSegment } from '../internal/path'
 import type {
 	PublishedCommandDescriptor,
 	CommandAnnotations,
@@ -86,7 +88,7 @@ const groups = new WeakSet<object>()
 const definitions = new WeakMap<object, DefinitionMetadata>()
 
 interface DefinitionMetadata {
-	readonly owner: PluginToken
+	readonly definition: PluginDefinitionAddress
 	readonly name: string
 	readonly spec: AnyCommandSpec
 	plan(): ReturnType<typeof prepareCommandSpec>
@@ -183,17 +185,19 @@ export function prepareCommandSpec(
 	return { ...plan, fields }
 }
 
-function createDefinition(owner: PluginToken, name: string, spec: AnyCommandSpec): AnyCommandDef {
+function createDefinition(
+	ownerDefinition: PluginDefinitionAddress,
+	name: string,
+	spec: AnyCommandSpec,
+): AnyCommandDef {
 	let compiled: ReturnType<typeof prepareCommandSpec> | undefined
 	const definition = Object.freeze({
 		...spec,
 		name,
-		get definition() {
-			return owner.address()
-		},
+		definition: ownerDefinition,
 	}) as unknown as AnyCommandDef
 	definitions.set(definition, {
-		owner,
+		definition: ownerDefinition,
 		name,
 		spec,
 		plan: () => (compiled ??= prepareCommandSpec(name, spec)),
@@ -201,23 +205,16 @@ function createDefinition(owner: PluginToken, name: string, spec: AnyCommandSpec
 	return definition
 }
 
-export function assertCommandSegment(value: string): void {
-	if (value.length === 0 || /[^A-Za-z0-9_-]/.test(value))
-		throw new CommandConfigError({
-			message:
-				'Invalid command tree key ' +
-				JSON.stringify(value) +
-				'. Use letters, digits, underscores or hyphens.',
-		})
-}
-
-/** Attach a reusable tree to a Plugin definition. Each leaf is addressed by its dotted path. */
-export function definePluginCommands<const Tree extends CommandSpecTree>(
-	owner: PluginToken,
+/** Attach a reusable tree to a Plugin reference. Each leaf is addressed by its dotted path. */
+export function definePluginCommands<Owner extends BasePlugin, const Tree extends CommandSpecTree>(
+	owner: PluginRef<Owner>,
 	tree: Tree,
 ): CommandGroup<Definitions<Tree>> {
-	if (typeof owner !== 'function' || !(owner.prototype instanceof BasePlugin))
-		throw new CommandConfigError({ message: 'Expected the Plugin class that owns these commands' })
+	if (!isPluginRef(owner))
+		throw new CommandConfigError({
+			message: 'Expected a PluginRef from definePluginRef<Plugin>() that owns these commands',
+		})
+	const ownerDefinition = owner.definition
 	const ancestors = new Set<unknown>()
 	function group(branch: unknown, prefix: readonly string[]): CommandGroup {
 		const label = prefix.join('.') || 'command tree'
@@ -229,7 +226,7 @@ export function definePluginCommands<const Tree extends CommandSpecTree>(
 			assertCommandSegment(key)
 			const path = [...prefix, key]
 			defined[key] = isCommandSpec(value)
-				? createDefinition(owner, path.join('.'), value)
+				? createDefinition(ownerDefinition, path.join('.'), value)
 				: group(value, path)
 		}
 		ancestors.delete(branch)

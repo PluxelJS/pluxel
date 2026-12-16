@@ -3,7 +3,6 @@ import {
 	newWebSocketRpcSession,
 	type RpcCompatible,
 	type RpcStub,
-	type RpcTarget,
 } from 'capnweb'
 import { checkFields, compileMount, normalizeRoutes, type CompiledLayout } from '../argv/compile'
 import { parseCandidate, syntaxError } from '../argv/parse'
@@ -12,24 +11,30 @@ import type { ArgvCommandDescriptor, ArgvMountOptions } from '../argv/types'
 import { compareStrings } from '../internal/compare'
 import { deepFreeze } from '../internal/freeze'
 import { cloneJsonValue } from '../internal/json'
+import { assertCommandPath, splitCommandPath } from '../internal/path'
 import { InputValidationError } from '../failures'
 import type { CommandAnnotations } from '../types'
 import { compileWireSchema } from '../schema'
+import type { CommandGatewayCatalogRpc, CommandGatewayRpc } from './capnweb'
 import { rejected } from './failure'
 import {
-	assertCommandPath,
 	checkCommandEntries,
 	readCommandManifest,
+	type CommandManifest,
 	type CommandManifestEntry,
 } from './manifest'
 
 export type CommandShortcut = Pick<ArgvMountOptions<any>, 'description' | 'cli'> & {
-	readonly path: readonly string[]
+	readonly path: string
 	readonly route: string
 }
 
-type Mounted = { member: CommandManifestEntry; layout: CompiledLayout }
-type DiscoveryApi = RpcTarget & { describeCommands(): Promise<unknown> }
+type Mounted = {
+	member: CommandManifestEntry
+	segments: readonly string[]
+	layout: CompiledLayout
+}
+type MountedShortcut = Mounted & { words: readonly string[] }
 
 function mountMembers(members: readonly CommandManifestEntry[]) {
 	const snapshot = deepFreeze(cloneJsonValue(members) as readonly CommandManifestEntry[])
@@ -39,11 +44,11 @@ function mountMembers(members: readonly CommandManifestEntry[]) {
 	const firstWords = new Set<string>()
 	let maxDepth = 0
 	for (const member of snapshot) {
-		const { path } = member
-		const layout = compileMount({ ...member, name: path.at(-1)! }, undefined, path)
-		index.set(JSON.stringify(path), { member, layout })
-		firstWords.add(path[0]!)
-		maxDepth = Math.max(maxDepth, path.length)
+		const segments = splitCommandPath(member.path)
+		const layout = compileMount({ ...member, name: segments.at(-1)! }, undefined, segments)
+		index.set(member.path, { member, segments, layout })
+		firstWords.add(segments[0]!)
+		maxDepth = Math.max(maxDepth, segments.length)
 	}
 	return { index, firstWords, maxDepth }
 }
@@ -80,12 +85,12 @@ async function useTransport<Api extends RpcCompatible<Api>, Output>(
 	return await use(api)
 }
 
-/** Call only the endpoint's opt-in, session-authorized metadata method. */
+/** Fetch and verify the full manifest via the endpoint's orthogonal `catalog.manifest()` method. */
 export async function discoverCommandManifest(
 	connection: CommandConnection,
-): Promise<import('./manifest').CommandManifest> {
-	return useTransport<DiscoveryApi, import('./manifest').CommandManifest>(connection, async (api) =>
-		readCommandManifest(cloneJsonValue(await api.describeCommands(), { ignoreSymbols: true })),
+): Promise<CommandManifest> {
+	return useTransport<CommandGatewayCatalogRpc, CommandManifest>(connection, async (api) =>
+		readCommandManifest(cloneJsonValue(await api.catalog.manifest(), { ignoreSymbols: true })),
 	)
 }
 
@@ -97,17 +102,18 @@ function mountShortcuts(
 ) {
 	if (!Array.isArray(shortcuts)) throw new TypeError('Expected a command shortcuts array')
 	const routes = new Set<string>()
-	const index = new Map<string, Mounted>()
+	const index = new Map<string, MountedShortcut>()
 	const diagnostics: { route: string; message: string }[] = []
 	const firstWords = new Set(reserved)
 	for (const shortcut of shortcuts) {
 		checkFields('shortcut', 'shortcut', shortcut, ['route', 'path', 'description', 'cli'])
 		assertCommandPath(shortcut.path)
-		firstWords.add(shortcut.path[0]!)
+		firstWords.add(shortcut.path.split('.')[0]!)
 	}
 	let maxWords = 0
 	for (const { route, path, ...overrides } of shortcuts) {
-		const method = path.at(-1)!
+		const segments = splitCommandPath(path)
+		const method = segments.at(-1)!
 		normalizeRoutes(method, [route])
 		if (routes.has(route)) throw new TypeError(`Duplicate shortcut "${route}"`)
 		routes.add(route)
@@ -117,155 +123,145 @@ function mountShortcuts(
 				throw new TypeError(
 					`Shortcut "${route}" conflicts with public command prefix "${words[0]}"`,
 				)
-			const mounted = members.get(JSON.stringify(path))
-			if (!mounted) {
-				diagnostics.push({ route, message: `Member ${path.join('.')} is unavailable` })
-				continue
-			}
-			const { member } = mounted
-			const layout = compileMount({ ...member, name: method }, { ...overrides, routes: [route] })
-			index.set(route, { member, layout })
+			const mounted = members.get(path)
+			if (!mounted) throw new TypeError(`Shortcut "${route}" targets unknown command ${path}`)
+			const layout = compileMount({ ...mounted.member, name: method }, overrides, words)
+			index.set(route, { member: mounted.member, segments, words, layout })
 			maxWords = Math.max(maxWords, words.length)
 		} catch (error) {
 			if (!updatingMembers) throw error
 			diagnostics.push({ route, message: error instanceof Error ? error.message : String(error) })
 		}
 	}
-	return {
-		index,
-		maxWords,
-		diagnostics: deepFreeze(diagnostics) as readonly Readonly<{ route: string; message: string }>[],
+	return { index, maxWords, diagnostics: deepFreeze(diagnostics) }
+}
+
+function invalidInput(
+	issues: readonly { path?: readonly (string | number)[]; code?: string; message: string }[],
+): Error {
+	return rejected(
+		new InputValidationError({
+			message: 'Invalid command input',
+			issues: issues.map(({ path, code, message }) => ({
+				message,
+				...(path ? { path: [...path] } : {}),
+				...(code ? { code } : {}),
+			})),
+		}),
+	)
+}
+
+export type RemoteCommandCliOptions = {
+	readonly shortcuts?: readonly CommandShortcut[]
+	/** Keep offline route prefixes reserved when resolving against a live subset. */
+	readonly reservedFirstWords?: readonly string[]
+}
+
+export type RemoteCommandCli = {
+	readonly diagnostics: readonly { readonly route: string; readonly message: string }[]
+	help(route?: string): readonly ArgvCommandDescriptor[]
+	resolve(
+		tokens: readonly string[],
+		options?: { readonly input?: unknown },
+	): {
+		readonly path: string
+		readonly route: string
+		readonly descriptor: ArgvCommandDescriptor
+		readonly annotations?: CommandAnnotations
+		readonly candidate: unknown
+		invoke(connection: CommandConnection): Promise<unknown>
 	}
 }
 
-export interface RemoteCommandCliOptions {
-	readonly preflight?: boolean
-	readonly maxTextLength?: number
-}
-
-export interface RemoteCommandCli {
-	setShortcuts(next: readonly CommandShortcut[]): void
-	updateMembers(next: readonly CommandManifestEntry[]): void
-	readonly diagnostics: readonly Readonly<{ route: string; message: string }>[]
-	list(prefix?: readonly string[]): ArgvCommandDescriptor[]
-	resolve(
-		argv: readonly string[],
-		structured?: { readonly input: unknown },
-	):
-		| {
-				readonly path: readonly string[]
-				readonly candidate: unknown
-				readonly annotations: CommandAnnotations | undefined
-				invoke(connection: CommandConnection): Promise<unknown>
-		  }
-		| undefined
-}
-
-/** Compile a detached public contract and caller-supplied shortcut decisions. */
+/** Match canonical public paths and optional shortcut routes for a remote Cap’n Web CLI. */
 export function createRemoteCommandCli(
 	members: readonly CommandManifestEntry[],
-	initialShortcuts: readonly CommandShortcut[] = [],
 	options?: RemoteCommandCliOptions,
 ): RemoteCommandCli {
-	const maxTextLength = options?.maxTextLength ?? 16 * 1024
-	if (!Number.isSafeInteger(maxTextLength) || maxTextLength <= 0)
-		throw new TypeError('Expected a positive maxTextLength')
-	let canonical = mountMembers(members)
-	const validators = new WeakMap<CommandManifestEntry, ReturnType<typeof compileWireSchema>>()
-	let reserved = new Set(canonical.firstWords)
-	let shortcuts = cloneJsonValue(initialShortcuts) as readonly CommandShortcut[]
-	let mounted = mountShortcuts(canonical.index, reserved, shortcuts, false)
-	function match(argv: readonly string[]): Mounted | undefined {
-		const first = argv[0]
-		if (first === undefined) return undefined
-		if (reserved.has(first)) {
-			for (let count = 1; count <= Math.min(argv.length, canonical.maxDepth); count++) {
-				const entry = canonical.index.get(JSON.stringify(argv.slice(0, count)))
-				if (entry) return entry
-			}
-			return undefined
-		}
-		for (let count = Math.min(argv.length, mounted.maxWords); count > 0; count--) {
-			const words = argv.slice(0, count)
-			// A single argv token containing a space must not match two shortcut words.
-			if (words.some((word) => word.includes(' '))) continue
-			const shortcut = mounted.index.get(words.join(' '))
-			if (shortcut) return shortcut
-		}
-		return undefined
+	const mounted = mountMembers(members)
+	const reserved = new Set([...mounted.firstWords, ...(options?.reservedFirstWords ?? [])])
+	const shortcuts = mountShortcuts(
+		mounted.index,
+		reserved,
+		options?.shortcuts ?? [],
+		options?.reservedFirstWords !== undefined,
+	)
+	const descriptors = [...mounted.index.values(), ...shortcuts.index.values()]
+		.map(({ layout }) => layout.descriptor)
+		.sort((a, b) => compareStrings(a.routes[0]!, b.routes[0]!))
+	const validators = new Map<string, ReturnType<typeof compileWireSchema>>()
+
+	function validate(member: CommandManifestEntry, candidate: unknown): unknown {
+		let compiled = validators.get(member.path)
+		if (!compiled) validators.set(member.path, (compiled = compileWireSchema(member.inputSchema)))
+		const checked = compiled.validateInput(candidate)
+		if (checked.ok !== true) throw invalidInput(checked.issues)
+		return checked.value
 	}
-	return {
-		/** Install a replacement configuration atomically. Missing members stay pending. */
-		setShortcuts(next: readonly CommandShortcut[]) {
-			const config = cloneJsonValue(next) as readonly CommandShortcut[]
-			const result = mountShortcuts(canonical.index, reserved, config, false)
-			shortcuts = config
-			mounted = result
+
+	function match(tokens: readonly string[]) {
+		if (!Array.isArray(tokens) || tokens.some((token) => typeof token !== 'string'))
+			throw new TypeError('Expected CLI token strings')
+		for (let length = Math.min(shortcuts.maxWords, tokens.length); length > 0; length--) {
+			const route = tokens.slice(0, length).join(' ')
+			const hit = shortcuts.index.get(route)
+			if (hit && hit.words.length === length && hit.words.every((w, i) => w === tokens[i])) {
+				return { hit, consumed: length, route }
+			}
+		}
+		for (let length = Math.min(mounted.maxDepth, tokens.length); length > 0; length--) {
+			const path = tokens.slice(0, length).join('.')
+			const hit = mounted.index.get(path)
+			if (hit && hit.segments.length === length && hit.segments.every((s, i) => s === tokens[i])) {
+				return { hit, consumed: length, route: tokens.slice(0, length).join(' ') }
+			}
+		}
+		const available = descriptors.map((item) => item.routes[0]!).join(', ')
+		throw new TypeError(
+			`Unknown command ${JSON.stringify(tokens.join(' '))}` +
+				(available ? `. Available: ${available}` : ''),
+		)
+	}
+
+	return Object.freeze({
+		diagnostics: shortcuts.diagnostics,
+		help(route?: string) {
+			if (route === undefined) return descriptors
+			const trimmed = route.trim()
+			return descriptors.filter((item) =>
+				item.routes.some(
+					(candidate) => candidate === trimmed || candidate.startsWith(trimmed + ' '),
+				),
+			)
 		},
-		/** Revalidate shortcuts against a replacement contract. Retain command prefixes while offline. */
-		updateMembers(next: readonly CommandManifestEntry[]) {
-			const nextMembers = mountMembers(next)
-			const names = new Set([...reserved, ...nextMembers.firstWords])
-			const result = mountShortcuts(nextMembers.index, names, shortcuts, true)
-			canonical = nextMembers
-			reserved = names
-			mounted = result
-		},
-		get diagnostics() {
-			return mounted.diagnostics
-		},
-		list(prefix: readonly string[] = []) {
-			const entries = [...canonical.index.values(), ...mounted.index.values()]
-			return entries
-				.filter(({ layout }) => prefix.every((word, i) => layout.tokenizedRoutes[0]?.[i] === word))
-				.map(({ layout }) => layout.descriptor)
-				.sort((a, b) => compareStrings(a.routes[0]!, b.routes[0]!))
-		},
-		resolve(argv: readonly string[], structured?: { readonly input: unknown }) {
-			const entry = match(argv)
-			if (!entry) return undefined
-			const { layout, member } = entry
-			const { path } = member
-			const cursor = new ArgvCursor(argv)
-			cursor.position = layout.tokenizedRoutes[0]!.length
-			if (structured && cursor.rest !== undefined)
-				throw new TypeError('JSON input cannot be combined with command arguments')
-			if (cursor.source.length > maxTextLength)
-				throw syntaxError(`Command input exceeds ${maxTextLength} characters`, {
-					reason: 'input_too_long',
-				})
-			const candidate = structured ? structured.input : parseCandidate(layout, cursor)
-			return {
-				path,
-				candidate,
-				annotations: member.annotations,
-				async invoke(connection: CommandConnection): Promise<unknown> {
-					if (options?.preflight !== false) {
-						let validator = validators.get(member)
-						if (!validator) {
-							validator = compileWireSchema(member.inputSchema)
-							validators.set(member, validator)
-						}
-						const checked = validator.validateInput(candidate)
-						if (checked.ok !== true)
-							throw rejected(
-								new InputValidationError({
-									message: 'Invalid command input',
-									issues: checked.issues,
-								}),
-							)
-					}
-					return useTransport<RpcTarget, unknown>(connection, async (api) => {
-						const target = path.reduce<unknown>(
-							(value, key) => (value as Record<string, unknown>)[key],
-							api,
-						)
-						const output = await (target as (input: unknown) => Promise<unknown>)(candidate)
-						// Cap’n Web may include a disposer on composite return values.
-						return cloneJsonValue(output, { ignoreSymbols: true })
+		resolve(tokens: readonly string[], call?: { readonly input?: unknown }) {
+			const { hit, consumed, route } = match(tokens)
+			const rest = tokens.slice(consumed)
+			let raw: unknown
+			if (call && 'input' in call && call.input !== undefined) {
+				if (rest.length > 0)
+					throw syntaxError(`Unexpected argument "${rest[0]}"`, {
+						reason: 'unexpected_positional',
+						at: { raw: rest[0]! },
 					})
-				},
+				raw = call.input
+			} else {
+				raw = parseCandidate(hit.layout, new ArgvCursor(rest))
 			}
+			const candidate = validate(hit.member, raw)
+			const path = hit.member.path
+			return Object.freeze({
+				path,
+				route,
+				descriptor: hit.layout.descriptor,
+				...(hit.member.annotations ? { annotations: hit.member.annotations } : {}),
+				candidate,
+				invoke(connection: CommandConnection) {
+					return useTransport<CommandGatewayRpc, unknown>(connection, (api) =>
+						api.invoke(path, candidate),
+					)
+				},
+			})
 		},
-	}
+	})
 }
