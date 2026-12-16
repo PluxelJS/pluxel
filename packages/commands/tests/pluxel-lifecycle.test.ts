@@ -482,7 +482,15 @@ describe('Commands Pluxel lifecycle', () => {
 			defineCommandApi({ owner: { get: firstDefs.example.value.get } }),
 		)
 		using rpc = new RpcStub(endpoint.openSession(host.ctx.service(Commands)))
+		const catalog = host.ctx.service(Commands)
+		const target = { definition: CommandOwnerV1.address(), name: 'example.value.get' }
+		expect(catalog.capture(target)).toBeUndefined()
 		await host.start(CommandOwnerV1)
+		const before = catalog.snapshot()
+		const original = catalog.capture(target)!
+		expect(original.current).toBe(true)
+		expect(Object.isFrozen(original)).toBe(true)
+		await expect(original.execute({})).resolves.toEqual(Result.ok({ value: 'v1' }))
 		await expect(
 			host.ctx
 				.service(Commands)
@@ -496,10 +504,18 @@ describe('Commands Pluxel lifecycle', () => {
 		await expect(owner.get({})).resolves.toMatchObject({ value: 'v1' })
 
 		await host.replace(CommandOwnerV1, CommandOwnerV2).commit()
+		// Identical schemas deliberately don't invalidate the discovery cache.
+		expect(catalog.snapshot()).toBe(before)
+		expect(original.current).toBe(false)
+		await expect(original.execute({})).resolves.toMatchObject({
+			error: { _tag: 'PublicationGoneError' },
+		})
+		const fresh = catalog.capture(before.descriptors[0]!)!
+		expect(fresh.current).toBe(true)
+		await expect(fresh.execute({})).resolves.toEqual(Result.ok({ value: 'v2' }))
 		await expect(owner.get({})).rejects.toMatchObject({
 			commandFailure: { _tag: 'PublicationGoneError' },
 		})
-		const catalog = host.ctx.service(Commands)
 		await expect(catalog.execute(firstDefs.example.value.get, {})).resolves.toMatchObject({
 			error: { _tag: 'PublicationGoneError' },
 		})
@@ -573,10 +589,19 @@ describe('Commands Pluxel lifecycle', () => {
 
 		lowerLocalPlugin(ManualCommandOwner)
 		await host.start(ManualCommandOwner)
-		const pending = host.ctx.service(Commands).execute(defs.owner.manual.dispose, {})
+		const catalog = host.ctx.service(Commands)
+		const ref = catalog.capture({
+			definition: ManualCommandOwner.address(),
+			name: 'owner.manual.dispose',
+		})!
+		const pending = ref.execute({})
 		await didStart
 
 		disposeManual()
+		expect(ref.current).toBe(false)
+		await expect(ref.execute({})).resolves.toMatchObject({
+			error: { _tag: 'PublicationGoneError' },
+		})
 		expect(
 			host.ctx
 				.service(Commands)

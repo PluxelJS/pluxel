@@ -34,6 +34,24 @@ export interface CommandCatalogSnapshot {
 	readonly descriptors: readonly HostCommandDescriptor[]
 }
 
+/** A local reference to exactly one committed registration, without holding an invocation lease. */
+export interface CommandPublication {
+	readonly descriptor: HostCommandDescriptor
+	readonly current: boolean
+	execute(input: unknown, call?: HostCommandCallOptions): Promise<Result<unknown, AnyTaggedError>>
+}
+
+function readAddress(target: CommandAddress): CommandAddress | undefined {
+	try {
+		const definition = parsePluginDefinitionAddress(target.definition)
+		const name = target.name
+		if (typeof name === 'string' && name) return { definition, name }
+	} catch {
+		// Invalid dynamic addresses have no published member.
+	}
+	return undefined
+}
+
 type Member = {
 	readonly descriptor: HostCommandDescriptor
 	readonly spec: object
@@ -106,22 +124,42 @@ export class CommandDirectory {
 		return this.#snapshot
 	}
 
+	capture(target: CommandAddress): CommandPublication | undefined {
+		const address = readAddress(target)
+		if (!address) return undefined
+		const key = pluginDefinitionIndexKey(address.definition)
+		const { name } = address
+		// Each registration owns a fresh descriptor. The metadata snapshot may
+		// still be cached across a same-schema replacement, so read the live map.
+		const descriptor = this.#published.get(key)?.get(name)?.descriptor
+		if (!descriptor) return undefined
+		const lookup = () => this.#published.get(key)?.get(name)
+		return Object.freeze({
+			descriptor,
+			get current() {
+				return lookup()?.descriptor === descriptor
+			},
+			async execute(input: unknown, call?: HostCommandCallOptions) {
+				const member = lookup()
+				if (member?.descriptor !== descriptor)
+					return Result.err(
+						new PublicationGoneError({ message: 'Command registration is no longer current' }),
+					)
+				return member.execute(input, call)
+			},
+		})
+	}
+
 	async execute(
 		target: CommandAddress,
 		input: unknown,
 		context: HostCommandCallOptions = {},
 		spec?: object,
 	): Promise<Result<unknown, AnyTaggedError>> {
-		let address: PluginDefinitionAddress
-		let name: string
-		try {
-			address = parsePluginDefinitionAddress(target.definition)
-			name = target.name
-			if (typeof name !== 'string' || !name) throw new TypeError('Invalid command name')
-		} catch {
-			return Result.err(new CommandNotFoundError({ message: 'Invalid command target' }))
-		}
-		const member = this.#published.get(pluginDefinitionIndexKey(address))?.get(name)
+		const address = readAddress(target)
+		if (!address) return Result.err(new CommandNotFoundError({ message: 'Invalid command target' }))
+		const { definition, name } = address
+		const member = this.#published.get(pluginDefinitionIndexKey(definition))?.get(name)
 		if (member) {
 			if (spec && member.spec !== spec)
 				return Result.err(
@@ -131,7 +169,7 @@ export class CommandDirectory {
 		}
 		return Result.err(
 			new CommandNotFoundError({
-				message: `No command ${name} on ${formatPluginDefinitionReference(address)}`,
+				message: `No command ${name} on ${formatPluginDefinitionReference(definition)}`,
 			}),
 		)
 	}

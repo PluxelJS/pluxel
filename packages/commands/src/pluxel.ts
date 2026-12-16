@@ -23,6 +23,7 @@ export { defineCallContext, type CallContextKey, type CallContextEntry } from '@
 export type { HostCommandCallOptions, HostCommandContext } from './pluxel/context'
 export type {
 	CommandAddress,
+	CommandPublication,
 	HostCommandDescriptor,
 	CommandCatalogSnapshot,
 } from './pluxel/directory'

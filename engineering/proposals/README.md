@@ -2,6 +2,8 @@
 
 本目录记录仍会改变实现选择的问题。当前契约见[工程索引](../README.md)，使用方式见[公开文档](../../docs/index.md)，已执行验收的环境和范围见[工程记录](../records/README.md)。
 
+Commands 与 Agent 从[架构总览](AGENT_COMMANDS.md)进入。插件包与调用方约定见[静态定义](COMMAND_DEFINITIONS.md)，Host 执行后端见[执行与控制](AGENT_WORKFLOW.md)。
+
 | 提案                                                   | 待判断的问题                                                                                                       |
 | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
 | [插件分发与市场](plugin-distribution/README.md)        | 自建 registry 能否恢复同一发行的制品，带 provenance 的发行如何收录，安装预检还缺哪些事实，私有目录需要哪些读取权限 |
@@ -12,3 +14,5 @@
 | [表单适配器与远程校验](schema-form/README.md)          | 哪些真实调用方需要自有控件、独立源码投影或失焦时的服务端校验                                                       |
 | [Plugin fork 的取舍](REMOVE_PLUGIN_FORKS.md)           | 哪些实际部署依赖独立节点，收缩身份后现有持久数据和控制调用如何处理                                                 |
 | [Elysia 外部承载](NATIVE_ELYSIA_APPLICATION.md)        | 等价路由冲突、包版本准入和外部应用生命周期各需要什么依据                                                           |
+| [Commands 静态定义与远程调用](COMMAND_DEFINITIONS.md)  | 哪些命令必须从包入口导出，静态调用与延后执行如何保留类型和登记身份                                                 |
+| [Agent 调用 Commands](AGENT_COMMANDS.md)               | 代码如何按需检索远端命令，沙盒如何通过 Cap’n Web 使用本次运行的公开能力                                            |

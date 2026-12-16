@@ -2,6 +2,8 @@
 
 作者通过 [`@pluxel/agent-sdk/host`](../packages/agent-sdk/src/host.ts) 编写 `Script = (sdk, run) => unknown | Promise<unknown>`，`run` 包含 `{ id, input, signal }`。Node 上传与 Vite 项目脚本使用同一 SDK。公开调用见[自动化脚本](../docs/development/scripts.md)，控制声明见 [Plugin Control](PLUGIN_CONTROL.md)，Vite 加载见 [Dev Console](DEV_CONSOLE.md)。
 
+本文描述可信开发者脚本。模型生成代码的隔离与业务调用见[Commands 与 Agent 调用架构提案](proposals/AGENT_COMMANDS.md)。
+
 ## 所有者和调用路径
 
 ```text

@@ -12,6 +12,14 @@
 
 `execute({ definition, name }, input, call?)` 查找当前已提交成员。静态调用 `execute(def, input, call?)` 还核对注册成员的规格身份。成员缺失返回 `CommandNotFoundError`，同名成员换成新规格时，旧静态引用返回 `PublicationGoneError`。命令内核在 lease 期间校验和复制输出。
 
+### 登记身份与目录版本
+
+审批或模型推理期间可能发生同契约重挂。目录可以沿用展示快照，已经选定的那次登记却已撤回。把 `revision` 当作登记身份会放行同名新实现，也会让其他命令的变动误伤这次选择。
+
+[`CommandDirectory.capture`](../packages/commands/src/pluxel/directory.ts) 从当前提交的成员表取出每次登记独有的冻结描述。对外只提供描述、即时的 `current` 和延后执行的入口。引用不持有旧处理器、owner 或授权上下文。执行时同步比对当前成员的描述身份，匹配后直接进入原有执行路径取得 lease。撤回与同名替换均拒绝旧调用，已经接纳的调用仍遵循原有结算规则。
+
+[生命周期回归](../packages/commands/tests/pluxel-lifecycle.test.ts)同时检查展示快照复用、旧选择失效、按旧描述的地址重新捕获新登记以及显式撤回。载体负责决定是否要求重新选择和授权。[公开调用方式](../docs/plugin-development/commands.md#延后执行选中的命令)
+
 ## 载体与输入
 
 本地入口 `compileCommandInput()` 复用命令内核的 schema 校验与解码。需要自行管理授权与结算的载体用 `ArgvRoutes<T>` 将描述符挂到目标，`match()` 选择最长路径，`parse()` 在通过准入后才创建候选输入。已排队的匹配仍持有原目标，载体负责在撤销时取消。独立程序的 `createArgvRouter()` 基于同一语法表，一次返回命令与参数。
@@ -28,13 +36,17 @@
 
 ## 静态业务端点与 SDK
 
-`defineCommandApi` 组合静态命令定义，每个叶子保留已编译描述和原定义引用。`createCommandEndpoint` 按公开路径生成原生 `RpcTarget`，每一层分组都是一个可释放的能力。会话同时绑定可信上下文和 `allow({ path })`。发现与调用检查同一个完整路径，执行仍经目录核对注册的规格。分组关闭传播到该分支的在途调用。启用摘要检查时，会话首次计算可见清单摘要，计算失败后可在下次调用重试。
+`defineCommandApi` 组合静态命令定义，每个叶子保留已编译描述和原定义引用。`createCommandEndpoint` 按公开路径生成原生 `RpcTarget`，每一层分组都是一个可释放的能力。会话可绑定可信上下文和可选的 `allow({ path })`。省略过滤器时公开整棵应用方法树。配置后，发现与调用检查同一个完整路径，执行仍经目录核对注册的规格。分组关闭传播到该分支的在途调用。启用摘要检查时，会话首次计算可见清单摘要，计算失败后可在下次调用重试。
 
 `commands.json` v4 用非空的 `path` 序列标识叶子。方法摘要覆盖路径、wire schema 和 `requiredContexts`，总摘要按稳定次序汇总方法摘要。独立 CLI 逐段匹配路径，保留离线路径的首词，避免快捷路由在发布状态变化时占用规范前缀。失效的快捷路由退出帮助和派发，原因见 `diagnostics`。MCP 用路径生成工具名并投影自包含 schema，认证与调用由应用的 MCP server 完成。
 
 同仓类型从 `CapnwebCommandApi` 与 `CapnwebCommandErrors` 推导。`commandSdk` 用原生 TypeScript 递归生成嵌套声明，并在独立子进程求值指定入口以生成清单。求值超过 15 秒会终止并报告契约入口及可能挂起的副作用或句柄。[SDK 用法](../docs/plugin-development/commands.md#构建客户端-sdk)
 
 Cap’n Web 以 RPC 拒绝报告命令失败。已声明的领域错误投影为 `CommandDomainError`，`reason` 取领域标签，`details` 取公开且可编码的 JSON 字段。`CommandRejectedError` 保留自己的标签。`InternalCommandError` 与 `DependencyError` 对外使用通用消息，原因留给服务端诊断。[传输投影](../packages/commands/src/adapters/failure.ts)
+
+## 设计提案
+
+[静态定义与远程调用](proposals/COMMAND_DEFINITIONS.md)讨论导出和登记捕获。[Commands 与 Agent 调用架构](proposals/AGENT_COMMANDS.md)区分已交付的端点能力与拟议的按需检索、沙盒执行。
 
 ## 实现与回归
 
