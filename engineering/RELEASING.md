@@ -2,6 +2,12 @@
 
 Tegami 管理公开包版本、Version Packages PR、npm publish lock、git tags 与 GitHub Releases。发布自动化接受 `main` 同一提交的成功 CI push run，由 CI 完成事件或手动触发。
 
+## 稳定交付
+
+按[分支与合并](../CONTRIBUTING.md#分支与合并)提交 `development` 到 `main` 的稳定批次。准备发布时，以最近已发布版本为基线，从最终差异整理[发布说明](#发布说明格式)，在 `development` 统一提交。保留用户可见的变化、包 bump 与迁移要求，省去已撤回的方案和中间提交。
+
+稳定批次通过[合并审查](CONTRIBUTION_REVIEW.md)后进入 `main`。Tegami 生成的版本 PR 仍以 `main` 为目标。版本 PR 合并后将版本号、changelog 和 lockfile 一起同步回 `development`。
+
 ## 版本模型
 
 公开包使用 Core 的统一版本线。`pluxel` group 的 `syncBump` 同步 bump 类型，`syncGitTag` 合并 tag；绝对版本由 `scripts/release-policy.mts` 的 Tegami `initDraft` hook 计算。
