@@ -10,13 +10,15 @@
 
 目录按定义和命令名索引，地址中没有 fork 维度，因此只接受默认节点登记。候选代单独暂存成员表。Core 的同步 `publishCommit` 移除已退出代并发布接纳的代。目录仅在可见描述变化时推进 revision。`snapshot()` 返回按定义和名称排序的冻结描述，`subscribe()` 观察可见变化。
 
-`execute({ definition, name }, input, call?)` 查找当前已提交成员。静态调用 `execute(def, input, call?)` 还核对注册成员的规格身份。成员缺失返回 `CommandNotFoundError`，同名成员换成新规格时，旧静态引用返回 `PublicationGoneError`。命令内核在 lease 期间校验和复制输出。
+[`execute` 和 `capture`](../packages/commands/src/pluxel/service.ts) 共用[目录解析逻辑](../packages/commands/src/pluxel/directory.ts)。已知的静态定义直接提供冻结地址和规格身份，动态描述符按地址解析。查不到已提交成员时返回 `CommandNotFoundError`。只有静态定义还要核对规格对象，同名登记换了规格会返回 `PublicationGoneError`。直接执行在提供方的调用期内完成输入解码、输出校验与复制。
 
 ### 登记身份与目录版本
 
 审批或模型推理期间可能发生同契约重挂。目录可以沿用展示快照，已经选定的那次登记却已撤回。把 `revision` 当作登记身份会放行同名新实现，也会让其他命令的变动误伤这次选择。
 
-[`CommandDirectory.capture`](../packages/commands/src/pluxel/directory.ts) 统一返回 `Result`：静态 `capture(def)` 返回 `Result<StaticCommandPublication<...>, CommandNotFoundError | PublicationGoneError>`，动态 `capture(address)` 返回 `Result<CommandPublication, CommandNotFoundError>`。内部直接捕获并比对私有的 `Member` 登记实例（`lookup() === member`），不依赖 `descriptor` 对象引用唯一性。对外只提供 `descriptor`、即时的 `current` 和延后执行的入口，不持有旧处理器、owner 或授权上下文。撤回与同名替换均拒绝旧调用，已经接纳的调用仍遵循原有结算规则。
+`capture(def)` 和 `capture(address)` 成功时返回指向本次登记的引用。静态捕获保留输入、输出、可信上下文和领域错误类型。引用持有冻结的描述符和指向私有登记对象的 `WeakRef`。目录强引用当前登记，旧选择不会阻止被撤回的处理器和 owner 回收。
+
+`current` 和延后调用都会检查该登记是否仍是已提交表中的同一对象。撤回立即生效，无需等待垃圾回收。延后调用失败时返回 `PublicationGoneError`，已接纳的调用仍由原 owner 跟踪。捕获本身不取得调用租约，也不保存授权。
 
 [生命周期回归](../packages/commands/tests/pluxel-lifecycle.test.ts)同时检查展示快照复用、缺席与规格漂移区分、旧选择失效、按旧描述地址重新捕获新登记以及显式撤回。载体负责决定是否要求重新选择和授权。[公开调用方式](../docs/plugin-development/commands.md#延后执行选中的命令)
 
@@ -30,25 +32,40 @@
 
 `defineCallContext<T>(name, options)` 在 Core 中定义可信值的键。`key.of(value)` 签发不透明条目。键对值类型保持不变性，同值类型且静态身份不同的键可声明字面量名称。静态命令在调用点检查条目元组，缺项诊断给出上下文属性名。动态调用及网关会话可提交普通数组。运行时按键对象身份验证签发条目，缺项返回 `ContextRequiredError`。[Core 实现](../packages/core/src/internal/call-context.ts)
 
-取消与超时统一使用标准 `AbortSignal`（超时由调用方传 `AbortSignal.timeout(ms)` 或 `AbortSignal.any(...)`，不维护内置 `deadlineMs` 定时器）。执行信号合并调用、所属代与各入口的 `signal(value)` 钩子；`bind(value, { signal })` 用最终信号适配入口值。处理函数的上下文字段和 `get(key)` 读取适配后的值。`CommandInvocationEvent` 记录 Plugin 定义和命令名，`get(key)` 读取原入口值，完成事件的 `outcome` 为 `'ok'` 或失败的 `_tag`。
+取消与超时统一使用标准 `AbortSignal`（超时由调用方传 `AbortSignal.timeout(ms)` 或 `AbortSignal.any(...)`，不维护内置 `deadlineMs` 定时器）。执行信号合并调用、所属代与各入口的 `signal(value)` 钩子；`bind(value, { signal })` 用最终信号适配入口值。处理函数的上下文字段和 `get(key)` 读取适配后的值。
+
+[`commands({ onInvoke })`](../packages/commands/src/pluxel.ts) 在安装时创建观察者，按调用分配 `invocationId`，同一调用的开始与完成事件共享编号。计数器只属于这次安装，编号不进入传输协议。未安装观察者时跳过计时和事件分配。观察者的异常只进入诊断，执行流程不等待异步观察者。`CommandInvocationEvent` 记录 Plugin 定义和命令名，`get(key)` 读取原入口值，完成事件的 `outcome` 为 `'ok'` 或失败的 `_tag`。
 
 命令内核只校验输入和可信上下文。需要先查资源归属、组合多个动作或过滤批量结果时，由业务处理函数在取得实际目标后调用权限服务。权限服务用同一 Core 原语定义 `permContext`。其 `mapError` 将执行中的 `PermissionEngineError` 映射为 `DependencyError`。业务方法使用静态 `Perm.Scope` 扩展 `caller`，使用静态 `Perm.Action` 裁决。[权限指南](../docs/plugins/permissions.md) · [发行隔离回归](../packages/rolldown/tests/permissions-published-contract.test.ts)
 
-## 传输无关网关、Cap’n Web 与 MCP
+## 公开 API 与网关
 
-`defineCommandApi` 组合静态命令定义，强制每段匹配 `[A-Za-z0-9_-]+` 生成规范点分 `path`，并拒绝在同一公开 API 中重复挂载同一 `CommandDef`。`createCommandGateway(appApi, { catalog })` 独立于具体传输，编译不可变 `manifest`、`digest` 与可选的共享 `gateway.catalog`（`search`、`get`、`manifest`、`declarations`），并通过 `gateway.invoke(directory, path, input, session)` 执行、校验输出 wire 字段并投影公开失败。不同受众的可见面隔离通过多个 `defineCommandApi` / `CommandGateway` 静态组合完成，会话不提供 `allow` 过滤。
+`defineCommandApi` 组合静态命令，每段匹配 `[A-Za-z0-9_-]+`，每个叶子对应唯一的点分路径。同一公开 API 内不能重复挂载同一个 `CommandDef`。[网关](../packages/commands/src/pluxel/gateway.ts)编译一次路径表、清单和可选的检索索引。不同受众可以各自组合 API。同一端点的检索不查询 caller 或 Host 登记表，临时下线不改变公开契约。
 
-`commands.json` v5 用规范点分 `path` 标识叶子。方法 `contractHash` 覆盖 `path`、wire schema、`requiredContexts` 与 `errorReasons`，总 `digest` 按稳定次序汇总方法摘要。`renderCommandDeclarations` 直接从封闭 JSON Schema 词表（[wire-schema.ts](../packages/commands/src/wire-schema.ts)）纯确定性地渲染自包含 `.d.ts`（仅依赖 `capnweb` 类型，零 TS 编译器、零 Pluxel 依赖）；`catalog.declarations()` 对完整端点懒渲染并缓存一次，也可按 `{ paths }` 局部渲染。
+`gateway.invoke(directory, path, input, options)` 检查取消信号与可选的 `expectedDigest`，按公开路径解析静态定义，交给 `Commands.execute` 核对当前登记与可信上下文。它返回 `Promise<Result<…>>`。声明式领域错误和普通业务拒绝统一投影为 `CommandRejectedError`，保留 `reason`、公开消息和通过校验的 JSON 详情。`InternalCommandError` 与 `DependencyError` 使用通用消息，原因留给服务端诊断。[失败投影](../packages/commands/src/adapters/failure.ts)
 
-`@pluxel/commands/capnweb` 的 `openCapnwebSession(gateway, directory, { context?, signal?, expectedDigest?, catalog? })` 在 `CommandGateway` 上打开极薄的 Cap’n Web `RpcTarget` 会话，仅暴露单一 `invoke(path, input)` 方法与按会话开关的正交 `catalog`（沙盒可传 `catalog: false` 最小授权），无需保留命令根段或动态生成多层 `Group` 类，完整支持原生 HTTP batch、字段 pipeline 投影与 `.map()`。TypeScript 消费方直接通过纯契约入口的 TypeBox 配合零运行时开销的 `createCommandClient<typeof appApi>(session)` 与 `CommandApiErrors` 推导类型，不再维护构建期 TS7 `.d.mts` 代码生成器。
+### 清单与检索成本
 
-跨进程边界上，声明式领域错误与普通业务拒绝统一投影为 `CommandRejectedError`（携带 `reason`、公开 `message` 与通过校验的 JSON `details`）；`InternalCommandError` 与 `DependencyError` 对外使用通用消息，原因留给服务端诊断。[传输投影](../packages/commands/src/adapters/failure.ts)
+`commands.json` v5 的 `contractHash` 覆盖规范路径、wire schema、`requiredContexts` 与 `errorReasons`。端点 `digest` 按稳定次序汇总方法摘要。描述变化可能不影响摘要。摘要适合检查契约漂移，不能标识具体登记或替代业务确认。
 
-MCP 可直接用 `@pluxel/commands/mcp` 的 `createMcpCommandHandler(gateway, directory)` 复用同一 `CommandGateway` 完成工具投影与 `callTool` 执行，并在 MCP 协议边界处理非对象输出的 `wrapOutput`；静态清单投影继续保留 `projectCommandTools(manifest)`。程序化远程 CLI 由 `@pluxel/commands/capnweb` 的 `createRemoteCommandCli` 与 `discoverCommandManifest` 提供，`@pluxel/cli` 不承担远端业务命令调用。
+- [清单](../packages/commands/src/adapters/manifest.ts)按路径段排序，使整个分组连续。[目录索引](../packages/commands/src/adapters/catalog.ts)使用同一比较器二分定位分组起点，按完整段限定候选。`alpha` 不包含 `alpha-x`。
+- 未分组的文本检索走倒排索引。符合路径字符集的查询额外检查任意子串，最坏仍需扫描所有路径。按词覆盖、匹配分数、汉字回退和稳定路径顺序排名。排序只保留取页需要的候选，额外一项用于判断 `hasMore`。
+- 精确查询按路径查表，先给所有状态预留字节，再依请求顺序加入放得下的详情。索引预先计算 JSON 字节数，避免查询时反复序列化 schema。[公开预算和错误](../docs/plugin-development/commands.md#按需发现命令)
+- [声明渲染器](../packages/commands/src/adapters/declarations.ts)按[封闭的 schema 词表](../packages/commands/src/wire-schema.ts)生成只依赖 `capnweb` 类型的声明。全量声明首次请求时渲染，超限只缓存字节数。按路径请求不缓存组合，返回端点原摘要。
 
-## 设计提案
+在 `packages/commands` 运行 `vp test bench bench/catalog.bench.ts --run --reporter=verbose`，分别复测建索引、浏览末尾分组、子串、中文、常用词和精确查找。工作负载覆盖 100、1,000 和 10,000 个路径，不含网关编译与网络。
 
-[静态定义与远程调用](proposals/COMMAND_DEFINITIONS.md)与[Commands 与 Agent 调用架构](proposals/AGENT_COMMANDS.md)记录本轮重构背景及后续沙盒执行、远端事件归因等未交付演进项。
+### Cap’n Web、MCP 与 CLI
+
+[`openCapnwebSession`](../packages/commands/src/adapters/capnweb.ts) 为每个会话创建可释放的 `RpcTarget`。根方法 `invoke(path, input)` 解包网关的 `Result`。客户端 `rpc.invoke` 保留原生 `RpcPromise`，字段投影和数组 `.map()` 可在同一批中建立依赖。服务端按照依赖等待，上游失败时跳过依赖它的调用。独立调用不会自动回滚。
+
+网关构建了索引时，会话默认挂载 `rpc.catalog`。传 `catalog: false` 只移除发现入口，`rpc.invoke('catalog', input)` 仍可调用名为 `catalog` 的公开命令。`createCommandClient<typeof appApi>(stub)` 直接返回原 stub，路径类型来自静态契约，发现能力来自 stub 类型。未声明发现能力时只推导业务调用。[HTTP batch 与类型回归](../packages/commands/tests/capnweb.test.ts)
+
+[`createMcpCommandHandler`](../packages/commands/src/mcp.ts) 复用同一网关，在 MCP 边界处理非对象输出的 `wrapOutput`。只需投影工具清单时用 `projectCommandTools(manifest)`。程序化远程 CLI 由 `@pluxel/commands/capnweb` 的 `createRemoteCommandCli` 与 `discoverCommandManifest` 提供。
+
+## 后续设计
+
+[插件包命令导出](proposals/COMMAND_DEFINITIONS.md)讨论如何验证跨包契约。[Agent 调用 Commands](proposals/AGENT_COMMANDS.md)讨论沙盒接入、运行归因和业务回执。
 
 ## 实现与回归
 

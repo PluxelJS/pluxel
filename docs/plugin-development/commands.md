@@ -108,7 +108,7 @@ if (res.isErr()) throw res.error
 console.log(res.value.text)
 ```
 
-运行期目标可写成 `{ definition: Notes.address(), name: 'read' }`。目录缺少成员时返回 `CommandNotFoundError`。同一 ID 已换成另一份规格时，持有旧静态定义的调用得到 `PublicationGoneError`。
+已知命令直接导入定义。用户从列表选中命令时，把 `directory.snapshot().descriptors` 中选中的条目直接传给 `execute` 或 `capture`，无需重新拼插件地址和名字。目录缺少成员时返回 `CommandNotFoundError`。同一 ID 已换成另一份规格时，持有旧静态定义的调用得到 `PublicationGoneError`。
 
 发布 npm 包并公开静态定义时，把 `@sinclair/typebox` 声明为直接依赖，让生成的声明和调用方引用同一份 schema 类型。
 
@@ -188,7 +188,9 @@ export const requestIdContext = defineCallContext<string>('request.id', {
 
 静态调用会检查 `{ context }` 是否包含静态声明的每个键。Host 在执行前按键对象验证条目。缺少条目时返回 `ContextRequiredError`，`missing` 包含缺失的键名。处理函数还可用 `ctx.get(key)` 查找入口传入的可选上下文。`signal`、`cli` 和 `get` 由 Host 提供，作为上下文映射的保留属性。
 
-调用参数可带标准 `signal`（超时直接使用 `AbortSignal.timeout(ms)` 或 `AbortSignal.any([signal, AbortSignal.timeout(ms)])`）和本地 CLI 来源 `cli: { raw, route }`。处理函数的 `ctx.signal` 涵盖调用、插件停止和各可信上下文提供的取消。取消返回 `AbortedError`，超时返回 `TimeoutError`。`commands({ onInvoke })` 报告 Plugin 定义地址、命令 ID、开始、完成和耗时。事件的 `get(key)` 读取入口值，完成时的 `outcome` 是 `'ok'` 或失败的 `_tag`。
+调用参数可带标准 `signal`（超时直接使用 `AbortSignal.timeout(ms)` 或 `AbortSignal.any([signal, AbortSignal.timeout(ms)])`）和本地 CLI 来源 `cli: { raw, route }`。处理函数的 `ctx.signal` 涵盖调用、插件停止和各可信上下文提供的取消。取消返回 `AbortedError`，超时返回 `TimeoutError`。
+
+`commands({ onInvoke })` 报告命令的开始和完成事件。用 `event.invocationId` 配对并发调用，即使同一用户同时执行同一条命令、完成顺序颠倒也能区分。编号只在这次 `commands()` 安装内有效。事件带有插件定义地址和命令名，`get(key)` 读取入口值。完成事件另有 `durationMs` 和 `outcome`，后者为 `'ok'` 或失败的 `_tag`。
 
 ### 处理命令失败
 
@@ -199,7 +201,7 @@ export const requestIdContext = defineCallContext<string>('request.id', {
 应用用 `defineCommandApi` 组合任意层的公开命令树，各段使用字母、数字、下划线或连字符，每个叶子唯一对应规范点分路径（如 `'admin.notes.read'`、`'measure'`）。同一条 `CommandDef` 不能在同一公开 API 中重复挂载；需要向不同受众隔离可见命令时，分别组合独立的 `defineCommandApi`。
 
 ```ts no-twoslash
-// app-api.ts — 纯契约模块，零插件实现依赖
+// app-api.ts
 import { defineCommandApi } from '@pluxel/commands/pluxel'
 import { noteCommands } from './notes'
 
@@ -209,13 +211,19 @@ export const appApi = defineCommandApi({
 })
 ```
 
-### 编译传输无关网关并提供 Cap’n Web / MCP 入口
+如需在运行时导入 `appApi` 且不加载插件实现，从插件的纯契约子路径导入命令树。客户端只需类型时，使用 `import type`。
 
-应用在启动时用 `createCommandGateway(appApi, { catalog: true })` 编译一次传输无关网关（不依赖 `capnweb`）。网关持有唯一不可变的 `manifest`、`digest`、可选的本地 `gateway.catalog` 以及传输无关的 `gateway.invoke(directory, path, input, session)`。
+### 提供 Cap’n Web 与 MCP 入口
 
-- **同进程执行器**：直接调用 `gateway.catalog` 与 `gateway.invoke(...)`。
-- **Cap’n Web 端点**：在每个已认证请求或长连接上调用 `openCapnwebSession(gateway, directory, options)`，暴露单一 `invoke(path, input)` 方法和按会话开关的正交 `catalog`（给沙盒传 `catalog: false` 保持最小能力）。
-- **MCP 端点**：用 `@pluxel/commands/mcp` 的 `createMcpCommandHandler(gateway, directory)` 直接获得工具清单和 `callTool(name, args, options)`，在 MCP 边界自动处理非对象输出的 `wrapOutput` 与公开失败。
+应用启动时调用 `createCommandGateway(appApi, { catalog: true })`，多个入口共用同一份清单、索引和调用逻辑。省略 `catalog` 时不构建索引。
+
+| 入口      | 调用方式                                                                                             | 返回值                                      |
+| --------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| 同进程    | `gateway.invoke(directory, path, input, options)`                                                    | `Promise<Result<…>>`，用 `isErr()` 检查失败 |
+| Cap’n Web | 为已认证会话创建 `openCapnwebSession`，客户端调用 `rpc.invoke(path, input)`                          | 原生 `RpcPromise`，成功得到输出，失败时拒绝 |
+| MCP       | 用 `@pluxel/commands/mcp` 的 `createMcpCommandHandler(gateway, directory)` 创建工具清单和 `callTool` | MCP 工具结果，适配器处理非对象输出          |
+
+同一公开 API 的检索结果不按调用者过滤。业务处理器取得实际资源后，用可信 `caller` 判断权限。需要区分公开范围时，分别组合 `defineCommandApi`。会话选项 `catalog: false` 只关闭发现，知道路径的调用方仍可发起调用。
 
 ```ts no-twoslash
 import type { CallContextEntry } from '@pluxel/core'
@@ -256,7 +264,7 @@ export async function serveCommands(
 
 ### 调用已导出的命令
 
-同仓或安装纯契约包的 TypeScript 调用方直接通过 TypeBox 推导全部 `path`、`input`、`output` 和 `CommandApiErrors`，零代码生成。`createCommandClient<typeof appApi>(session)` 在运行时零开销直接返回原 `RpcStub`，完整保留 Cap’n Web 原生 HTTP batch、字段 pipeline 投影（`note.text`）与远程数组 `.map()`：
+已知路径时直接调用。下例在一次 HTTP POST 中读笔记并计算长度。`note.text` 是对远端结果字段的引用。读取失败时，后续命令不会执行。
 
 ```ts no-twoslash
 import type { appApi } from './app-api'
@@ -264,10 +272,11 @@ import {
 	createCommandClient,
 	readCommandFailure,
 	type CommandApiErrors,
+	type CommandGatewayRpc,
 } from '@pluxel/commands/capnweb'
 import { newHttpBatchRpcSession } from 'capnweb'
 
-using rpc = createCommandClient<typeof appApi>(newHttpBatchRpcSession(request))
+using rpc = createCommandClient<typeof appApi>(newHttpBatchRpcSession<CommandGatewayRpc>(request))
 try {
 	using note = rpc.invoke('admin.notes.read', { id: 'weekly' })
 	console.log(await rpc.invoke('measure', { text: note.text }))
@@ -278,21 +287,61 @@ try {
 }
 ```
 
-**对端零 Pluxel 依赖消费**：仅安装 `capnweb` 的外部工程无需安装任何 `@pluxel/*` 包，可直接通过网关的 `catalog` 一次拉取完整 JSON 清单或自包含 `.d.ts`（仅依赖 `type { RpcStub, RpcTarget } from 'capnweb'`）：
+`createCommandClient<typeof appApi>(stub)` 返回原 `RpcStub`，保留字段投影、远程数组 `.map()` 和释放语义。只给一个引用加 `using`，独立持有时用 `dup()`。路径和参数从 `appApi` 推导，能否访问 `catalog` 由传入的会话类型决定。类型声明不会协商或开启远端能力。
 
-```ts no-twoslash
-import { newHttpBatchRpcSession } from 'capnweb'
-
-using rpc = newHttpBatchRpcSession<any>(request)
-const { digest, declarations } = await rpc.catalog.declarations() // 也可传 { paths: ['admin.notes.read'] }
-const manifest = await rpc.catalog.manifest()
-const matches = await rpc.catalog.search({ query: '笔记 长度', limit: 5, includeDetails: 2 })
-const details = await rpc.catalog.get({ paths: ['admin.notes.read', 'measure'] })
-```
-
-离线清单 `commands.json`（v5）包含点分 `path`、输入输出 schema、说明、CLI 布局、必需上下文名、`errorReasons` 与 `contractHash`。可从 `@pluxel/commands/manifest` 用 `createCommandManifest`、`readCommandManifest`、`diffCommandManifests` 与 `renderCommandDeclarations` 校验、比较或离线渲染声明。
+需要根据远程状态决定如何写入时，优先调用能在服务端检查状态、裁决权限并执行写入的业务命令。`if (note)` 只会检查本地代理。确实需要用户选择时，先等待必要结果，再发起新一批调用。一个 HTTP batch 不提供事务或自动回滚。
 
 声明式领域错误与普通业务拒绝在跨进程边界上统一使用 `CommandRejectedError`（携带 `reason`、公开 `message` 和可选 JSON `details`）。未经识别的传输异常继续由调用方处理。写入后收到传输错误或 `OutputEncodingError` 时，先查询业务回执再决定是否重发。
+
+### 按需发现命令
+
+| 已知信息             | 选择                                                                                                                                    |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| 只有任务描述或分组   | `catalog.search({ query, prefix, limit, includeDetails })` 返回 `items` 和 `hasMore`。分组按完整路径段匹配，前几项可附带 `command` 详情 |
+| 已有路径             | `catalog.get({ paths })` 按输入顺序逐项返回 `ok`、`not_found` 或 `too_large`                                                            |
+| 需要 TypeScript 类型 | `catalog.declarations({ paths })` 返回端点的 `digest` 和声明源码，省略参数取得整个端点的声明                                            |
+| 需要离线清单         | `catalog.manifest()` 导出完整清单                                                                                                       |
+
+一个 HTTP batch 会话只发一批请求。独立操作在第一次等待前一起发起。下面在补取已知路径的同时搜索其他命令。需要根据结果选择下一步时，用新会话发送下一批。
+
+```ts no-twoslash
+import type { CommandGatewayCatalogRpc } from '@pluxel/commands/capnweb'
+import { newHttpBatchRpcSession } from 'capnweb'
+
+using rpc = newHttpBatchRpcSession<CommandGatewayCatalogRpc>(request)
+const [matches, details] = await Promise.all([
+	rpc.catalog.search({ query: '笔记 长度', limit: 5, includeDetails: 2 }),
+	rpc.catalog.get({ paths: ['admin.notes.read'] }),
+])
+for (const item of details) {
+	if (item.status === 'ok') console.log(item.command.inputSchema)
+	else console.log(item.path, item.status)
+}
+console.log(matches.items.map((item) => item.path))
+```
+
+只安装 `capnweb` 的外部工程也可以声明自己要用的发现方法，按需取得自包含的 `.d.ts`。生成的 `CommandClient` 类型只依赖 `capnweb`。
+
+```ts no-twoslash
+import { newHttpBatchRpcSession, type RpcTarget } from 'capnweb'
+
+type Endpoint = RpcTarget & {
+	readonly catalog: RpcTarget & {
+		declarations(options?: { paths: string[] }): { digest: string; declarations: string }
+	}
+}
+
+using rpc = newHttpBatchRpcSession<Endpoint>(request)
+const { digest, declarations } = await rpc.catalog.declarations({
+	paths: ['admin.notes.read', 'measure'],
+})
+```
+
+网关可用 `catalog: { maxSearchLimit, defaultSearchLimit, maxQueryLength, maxGetPaths, maxResponseBytes }` 调整预算。默认搜索 10 条，最多 50 条，查询长度上限 256，每次最多指定 50 个路径。调低上限时，默认条数自动取较小值。显式指定的默认条数超过上限会在启动时报错。
+
+`maxResponseBytes` 默认 256 KiB，按搜索或精确查询结果的 UTF-8 JSON 大小、声明源码的 UTF-8 大小计算。搜索会省略放不下的详情或缩短结果页。精确查询保留每个路径的状态。连首条摘要或所有状态都放不下，或声明过大时，返回 `response_too_large`。完整清单导出不受该预算限制。
+
+离线清单 `commands.json`（v5）包含点分 `path`、输入输出 schema、说明、CLI 布局、必需上下文名、`errorReasons` 与 `contractHash`。可从 `@pluxel/commands/manifest` 用 `createCommandManifest`、`readCommandManifest`、`diffCommandManifests` 与 `renderCommandDeclarations` 校验、比较或离线渲染声明。
 
 程序化远程 CLI 可使用 `@pluxel/commands/capnweb` 的 `createRemoteCommandCli(manifest.commands, options)` 与 `discoverCommandManifest(connection)`，用 `match.invoke(connection)` 经 `rpc.invoke(path, candidate)` 调用。
 
