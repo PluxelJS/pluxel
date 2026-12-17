@@ -56,14 +56,24 @@ import {
 	type CommandSpecTree,
 } from './definition'
 
-export type CommandInvocationEvent = {
+type Invocation = {
 	readonly definition: PluginDefinitionAddress
 	readonly name: string
 	readonly get: HostCommandContext['get']
+}
+
+export type CommandInvocationEvent = Invocation & {
+	/** Pairs start and finish events within one commands() installation. */
+	readonly invocationId: number
 } & (
-	| { readonly phase: 'start' }
-	| { readonly phase: 'finish'; readonly durationMs: number; readonly outcome: string }
-)
+		| { readonly phase: 'start' }
+		| { readonly phase: 'finish'; readonly durationMs: number; readonly outcome: string }
+	)
+
+export type InvocationObserver = (
+	owner: Context,
+	invocation: Invocation,
+) => (outcome: string) => void
 
 type CommandHandler<
 	I extends CommandObjectSchema,
@@ -109,7 +119,7 @@ export class Commands {
 	constructor(
 		ctx: Context,
 		directory: CommandDirectory,
-		private readonly observeInvocation?: (event: CommandInvocationEvent) => void,
+		private readonly observeInvocation?: InvocationObserver,
 	) {
 		Object.defineProperty(this, 'ctx', { value: ctx, enumerable: true })
 		this.#directory = directory
@@ -294,23 +304,18 @@ export class Commands {
 							executeWithContext(plan.fields, values, execution, (ctx) => execute(decoded, ctx)),
 						)
 					if (!observe) return await dispatch()
-					const facts = { definition, name: descriptor.name, get: contextGetter(values) }
-					const start = performance.now()
-					observe(Object.freeze({ ...facts, phase: 'start' }))
+					const finish = observe(owner, {
+						definition,
+						name: descriptor.name,
+						get: contextGetter(values),
+					})
 					let outcome = 'InternalCommandError'
 					try {
 						const result = await dispatch()
 						outcome = result.isOk() ? 'ok' : result.error._tag
 						return result
 					} finally {
-						observe(
-							Object.freeze({
-								...facts,
-								phase: 'finish',
-								durationMs: performance.now() - start,
-								outcome,
-							}),
-						)
+						finish(outcome)
 					}
 				} finally {
 					linked?.dispose()
@@ -347,13 +352,7 @@ export class Commands {
 	capture(
 		target: CommandAddress | AnyCommandDef,
 	): Result<CommandPublication, CommandNotFoundError | PublicationGoneError> {
-		const definition = readCommandDefinition(target)
-		return definition
-			? this.#directory.capture(
-					{ definition: definition.definition, name: definition.name },
-					definition.spec,
-				)
-			: this.#directory.capture(target as CommandAddress)
+		return this.#directory.capture(target)
 	}
 	execute<
 		I extends CommandObjectSchema,
@@ -371,22 +370,7 @@ export class Commands {
 		input: unknown,
 		call?: HostCommandCallOptions,
 	): Promise<Result<unknown, AnyTaggedError>>
-	async execute(
-		target: CommandAddress | AnyCommandDef,
-		input: unknown,
-		call?: HostCommandCallOptions,
-	) {
-		const definition = readCommandDefinition(target)
-		return definition
-			? this.#executeDefinition(definition, input, call)
-			: this.#directory.execute(target as CommandAddress, input, call)
-	}
-
-	#executeDefinition(
-		{ definition, name, spec }: DefinitionMetadata,
-		input: unknown,
-		call: HostCommandCallOptions | undefined,
-	) {
-		return this.#directory.execute({ definition, name }, input, call, spec)
+	execute(target: CommandAddress | AnyCommandDef, input: unknown, call?: HostCommandCallOptions) {
+		return this.#directory.execute(target, input, call)
 	}
 }

@@ -133,7 +133,7 @@ it('compiles before starting the Host and pipelines contextual calls through sin
 	const directory = host.ctx.service(Commands)
 	const context = [reportReader.of('job:reader')]
 
-	using local = createCommandClient<typeof appApi, true>(
+	using local = createCommandClient<typeof appApi>(
 		new RpcStub(openCapnwebSession(gateway, directory, { context })),
 	)
 	await expect(local.invoke('admin.reports.read', { project: 'weekly' })).rejects.toMatchObject({

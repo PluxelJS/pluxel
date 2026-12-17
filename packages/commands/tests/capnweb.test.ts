@@ -33,6 +33,7 @@ import {
 	defineCommandApi,
 	defineCommandSpec,
 	definePluginCommands,
+	type CommandGatewayOptions,
 } from '../src/pluxel'
 import { Type } from '../src/typebox'
 
@@ -348,6 +349,38 @@ describe('Cap’n Web single-invoke gateway', () => {
 		)
 	})
 
+	it('fetches independent catalog projections together and uses a fresh batch after a decision', async () => {
+		await using host = createCommandsHost()
+		const directory = host.ctx.service(Commands)
+		const gateway = await createCommandGateway(appApi, { catalog: true })
+		await withBatchServer(
+			() => openCapnwebSession(gateway, directory),
+			async ({ url, getPosts }) => {
+				using rpc = createCommandClient<typeof appApi>(
+					newHttpBatchRpcSession<CommandGatewayCatalogRpc>(url),
+				)
+				const paths = ['notes.read']
+				const [types, manifest, matches, details] = await Promise.all([
+					rpc.catalog.declarations({ paths }),
+					rpc.catalog.manifest(),
+					rpc.catalog.search({ query: 'notes.read', limit: 1 }),
+					rpc.catalog.get({ paths }),
+				])
+				expect(getPosts()).toBe(1)
+				expect(types.digest).toBe(manifest.digest)
+				expect(types.declarations).toContain('"notes.read"')
+				expect(details).toMatchObject([{ status: 'ok', path: 'notes.read' }])
+				expect(matches.items[0]?.path).toBe('notes.read')
+
+				using next = newHttpBatchRpcSession<CommandGatewayCatalogRpc>(url)
+				const selected = await next.catalog.get({ paths: matches.items.map((item) => item.path) })
+				expect(selected).toEqual(details)
+				expect(getPosts()).toBe(2)
+				expect(calls).toEqual([])
+			},
+		)
+	})
+
 	it('supports segments named catalog, map, dup, and read-note cleanly alongside orthogonal catalog RPC', async () => {
 		await using host = createCommandsHost()
 		await host.start(CapnwebDemoPlugin)
@@ -358,7 +391,7 @@ describe('Cap’n Web single-invoke gateway', () => {
 			() => openCapnwebSession(gateway, directory),
 			async ({ url, getPosts }) => {
 				using stub = newHttpBatchRpcSession<CommandGatewayCatalogRpc>(url)
-				const client = createCommandClient<typeof appApi, true>(stub)
+				const client = createCommandClient<typeof appApi>(stub)
 				expect(client).toBe(stub)
 				const [catRes, mapRes, dupRes, hyphenRes, manifest] = await Promise.all([
 					client.invoke('catalog', { key: 'k1' }),
@@ -375,6 +408,23 @@ describe('Cap’n Web single-invoke gateway', () => {
 				expect(getPosts()).toBe(1)
 			},
 		)
+	})
+
+	it('requires a definite catalog configuration to infer discovery on the session', async () => {
+		await using host = createCommandsHost()
+		const directory = host.ctx.service(Commands)
+		const optional: CommandGatewayOptions<true> = {}
+		const gateway = await createCommandGateway(appApi, optional)
+		using session = openCapnwebSession(gateway, directory)
+		expectTypeOf(session).not.toHaveProperty('catalog')
+		expect('catalog' in session).toBe(false)
+
+		for (const catalog of [false, true]) {
+			const configured = await createCommandGateway(appApi, { catalog })
+			using target = openCapnwebSession(configured, directory)
+			expectTypeOf(target).not.toHaveProperty('catalog')
+			expect('catalog' in target).toBe(catalog)
+		}
 	})
 
 	it('isolates sandbox sessions with catalog: false and rejects catalog: true when gateway compiled without catalog', async () => {
@@ -396,6 +446,9 @@ describe('Cap’n Web single-invoke gateway', () => {
 
 		using sandboxTarget = openCapnwebSession(catalogGateway, directory, { catalog: false })
 		expect('catalog' in sandboxTarget).toBe(false)
+		using sandbox = createCommandClient<typeof appApi>(new RpcStub(sandboxTarget))
+		expectTypeOf(sandbox).not.toHaveProperty('catalog')
+		expectTypeOf(sandbox.dup).returns.not.toHaveProperty('catalog')
 		expect(Object.getOwnPropertyNames(Object.getPrototypeOf(sandboxTarget))).toEqual([
 			'constructor',
 			'invoke',

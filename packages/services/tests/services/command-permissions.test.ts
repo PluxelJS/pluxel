@@ -154,28 +154,27 @@ it('admits each call against a live policy and generation, preserving CLI source
 	lowerTestPlugin(Policy)
 	const [, reports] = await host.start([Policy.nodeAddress(), Reports.nodeAddress()] as const)
 	const catalog = host.ctx.service(Commands)
-	const target = { definition: Reports.address(), name: 'read' }
+	const descriptor = catalog.snapshot().descriptors.find((d) => d.name === readReport.name)!
 	const alice = createPermContext('user:alice', { scopes: [tenant.of('north')] })
 	const bob = createPermContext('user:bob', { scopes: [tenant.of('north')] })
 	const aliceEntries = [permContext.of(alice)] as const
 	const bobEntries = [permContext.of(bob)] as const
 	const invokeAsAlice = (candidate: { project: string }, call?: HostCommandCallOptions) =>
 		catalog.execute(readReport, candidate, { ...call, context: aliceEntries })
-	expect(await catalog.execute(target, { project: 'A' })).toMatchObject({
+	expect(await catalog.execute(descriptor, { project: 'A' })).toMatchObject({
 		error: { _tag: 'ContextRequiredError', missing: ['permissions.context'] },
 	})
 	const otherKey = defineCallContext<Perm.Context>(permContext.name)
 	expect(
-		await catalog.execute(target, { project: 'A' }, { context: [otherKey.of(alice)] }),
+		await catalog.execute(descriptor, { project: 'A' }, { context: [otherKey.of(alice)] }),
 	).toMatchObject({ error: { _tag: 'ContextRequiredError' } })
 	expect(checks).toEqual([])
 	expect(reads).toEqual([])
-	const descriptor = catalog.snapshot().descriptors.find((d) => d.name === target.name)!
 	expect(descriptor.requiredContexts).toEqual([permContext.name])
 	const router = createArgvRouter<HostCommandCallOptions>()
 	using _mount = router.bind(
 		{
-			name: target.name,
+			name: descriptor.name,
 			descriptor,
 			execute: (data: Static<typeof input>, run) =>
 				catalog.execute(readReport, data, { ...run, context: aliceEntries }),
@@ -188,6 +187,10 @@ it('admits each call against a live policy and generation, preserving CLI source
 		cli: { raw: match.raw, route: match.route },
 	})
 	await wait.entered.promise
+	// Same command, same caller, opposite outcome. The second invocation finishes first.
+	await expect(invokeAsAlice({ project: 'B' })).resolves.toMatchObject({
+		error: { _tag: 'ForbiddenError' },
+	})
 	expect(
 		await catalog.execute(readReport, { project: 'B' }, { context: bobEntries }),
 	).toMatchObject({
@@ -201,11 +204,17 @@ it('admits each call against a live policy and generation, preserving CLI source
 	})
 	wait.release.resolve()
 	expect(await first).toMatchObject({ status: 'ok', value: 'report --project A/A' })
-	const finished = onInvoke.mock.calls.find(
-		([event]) =>
-			event.phase === 'finish' && event.get(permContext) === alice && event.outcome === 'ok',
-	)
-	expect(finished?.[0].get(permContext)).toBe(alice)
+	const events = onInvoke.mock.calls
+		.map(([event]) => event)
+		.filter((event) => event.get(permContext) === alice)
+	const [firstStart, secondStart] = events
+	expect(firstStart!.invocationId).not.toBe(secondStart!.invocationId)
+	expect(events).toMatchObject([
+		{ phase: 'start' },
+		{ phase: 'start' },
+		{ phase: 'finish', invocationId: secondStart!.invocationId, outcome: 'ForbiddenError' },
+		{ phase: 'finish', invocationId: firstStart!.invocationId, outcome: 'ok' },
+	])
 
 	const api = defineCommandApi({ reports: { read: readReport } })
 	const gateway = await createCommandGateway(api, { catalog: true })
@@ -214,7 +223,7 @@ it('admits each call against a live policy and generation, preserving CLI source
 	try {
 		using root = openCapnwebSession(gateway, catalog, { context: aliceEntries })
 		using _server = newMessagePortRpcSession(port1, root)
-		using rpc = createCommandClient<typeof api, true>(
+		using rpc = createCommandClient<typeof api>(
 			newMessagePortRpcSession<CommandGatewayCatalogRpc>(port2),
 		)
 		using retained = rpc.dup()

@@ -82,12 +82,7 @@ export type CommandApiErrors<Api extends CommandApi> =
 type RpcInput<I> = Parameters<RpcStub<RpcTarget & { call(input: I): void }>['call']>[0]
 type RpcOutput<O> = ReturnType<RpcStub<RpcTarget & { call(): O }>['call']>
 
-export interface CommandCatalogRpc extends RpcTarget {
-	search(options?: CommandCatalogSearchOptions): CommandCatalogSearchResult
-	get(options: CommandCatalogGetOptions): readonly CommandCatalogGetItem[]
-	manifest(): CommandManifest
-	declarations(options?: CommandCatalogDeclarationsOptions): CommandCatalogDeclarationsResult
-}
+export type CommandCatalogRpc = RpcTarget & CommandCatalog
 
 export interface CommandGatewayRpc extends RpcTarget {
 	invoke(path: string, input: unknown): Promise<unknown>
@@ -110,24 +105,23 @@ export type CommandClient<
 	onRpcBroken(callback: (error: unknown) => void): void
 } & (HasCatalog extends true ? { readonly catalog: RpcStub<CommandCatalogRpc> } : {})
 
-/**
- * Narrow a Cap’n Web RpcStub to a strongly typed single-`invoke` client.
- * Returns the original stub directly at runtime so native RpcPromise pipelining, `.map()` and
- * `Symbol.dispose` work with zero wrapper overhead.
- */
-export function createCommandClient<
-	Contract extends CommandApi | CommandPathMap,
-	HasCatalog extends boolean = false,
->(
-	stub: RpcStub<any>,
-): CommandClient<
-	Contract extends CommandApi ? CommandApiPaths<Contract> : Extract<Contract, CommandPathMap>,
-	HasCatalog
-> {
-	return stub as unknown as CommandClient<
-		Contract extends CommandApi ? CommandApiPaths<Contract> : Extract<Contract, CommandPathMap>,
-		HasCatalog
-	>
+type ClientPaths<Contract extends CommandApi | CommandPathMap> = Contract extends CommandApi
+	? CommandApiPaths<Contract>
+	: Extract<Contract, CommandPathMap>
+
+// Keep the base stub as the contextual type for unannotated transport factories.
+// A separately declared catalog property selects the richer overload.
+type CatalogStub = RpcStub<CommandGatewayRpc> & Pick<RpcStub<CommandGatewayCatalogRpc>, 'catalog'>
+
+/** Return the original stub. Only a session typed with catalog exposes it on the client. */
+export function createCommandClient<Contract extends CommandApi | CommandPathMap>(
+	stub: CatalogStub,
+): CommandClient<ClientPaths<Contract>, true>
+export function createCommandClient<Contract extends CommandApi | CommandPathMap>(
+	stub: RpcStub<CommandGatewayRpc>,
+): CommandClient<ClientPaths<Contract>>
+export function createCommandClient(stub: RpcStub<CommandGatewayRpc>): unknown {
+	return stub
 }
 
 export type CapnwebSessionOptions<
@@ -137,7 +131,7 @@ export type CapnwebSessionOptions<
 	/**
 	 * Mount `catalog` on this session's RPC root.
 	 * Defaults to `true` when the gateway was compiled with `catalog`, otherwise `false`.
-	 * Pass `false` for least-privilege sandbox sessions.
+	 * Pass `false` to omit discovery. This leaves all API paths callable.
 	 */
 	readonly catalog?: HasCatalog extends true ? boolean : false
 }

@@ -1,10 +1,10 @@
-import type { RootContext } from '@pluxel/core'
+import type { Context, RootContext } from '@pluxel/core'
 import {
 	installOwnerViewService,
 	type CorePluginLifecycleHooks,
 	type ServiceInstallation,
 } from '@pluxel/core/host'
-import { Commands, type CommandInvocationEvent } from './pluxel/service'
+import { Commands, type CommandInvocationEvent, type InvocationObserver } from './pluxel/service'
 import { CommandDirectory } from './pluxel/directory'
 
 export {
@@ -74,7 +74,40 @@ export {
 } from './failures'
 
 export interface CommandsOptions {
+	/** Observes admitted calls. Delivery does not block command completion. */
 	readonly onInvoke?: (event: CommandInvocationEvent) => void | Promise<void>
+}
+
+function createInvocationObserver(
+	onInvoke: NonNullable<CommandsOptions['onInvoke']>,
+): InvocationObserver {
+	let lastInvocationId = 0
+	async function emit(owner: Context, event: CommandInvocationEvent) {
+		try {
+			await onInvoke(Object.freeze(event))
+		} catch (error) {
+			try {
+				owner.logger.error('Command invocation observer failed', { error })
+			} catch {
+				/* Observer diagnostics cannot affect the call. */
+			}
+		}
+	}
+
+	return (owner, invocation) => {
+		const invocationId = ++lastInvocationId
+		const start = performance.now()
+		void emit(owner, { ...invocation, invocationId, phase: 'start' })
+		return (outcome) => {
+			void emit(owner, {
+				...invocation,
+				invocationId,
+				phase: 'finish',
+				durationMs: performance.now() - start,
+				outcome,
+			})
+		}
+	}
 }
 
 /** Install one definition-scoped catalog published by the Core lifecycle transaction. */
@@ -87,6 +120,7 @@ export function commands(options?: CommandsOptions): Readonly<{
 	const onInvoke = options?.onInvoke
 	if (onInvoke !== undefined && typeof onInvoke !== 'function')
 		throw new TypeError('Expected a command invocation observer')
+	const observe = onInvoke && createInvocationObserver(onInvoke)
 	function directoryFor(root: RootContext): CommandDirectory {
 		let directory = directories.get(root)
 		if (!directory)
@@ -103,26 +137,7 @@ export function commands(options?: CommandsOptions): Readonly<{
 		provides: Object.freeze([
 			installOwnerViewService(Commands, {
 				createRoot: directoryFor,
-				createView: (directory, owner) =>
-					new Commands(
-						owner,
-						directory,
-						onInvoke &&
-							((event) => {
-								function report(error: unknown) {
-									try {
-										owner.logger.error('Command invocation observer failed', { error })
-									} catch {
-										/* Observer cleanup cannot affect the call. */
-									}
-								}
-								try {
-									void Promise.resolve(onInvoke(event)).catch(report)
-								} catch (error) {
-									report(error)
-								}
-							}),
-					),
+				createView: (directory, owner) => new Commands(owner, directory, observe),
 			}),
 		]),
 		lifecycle: (root: RootContext): CorePluginLifecycleHooks => directoryFor(root).lifecycle,

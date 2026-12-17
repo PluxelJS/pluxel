@@ -1,4 +1,4 @@
-import type { RpcStub } from 'capnweb'
+import { newHttpBatchRpcSession, type RpcStub, type RpcTarget } from 'capnweb'
 import { BasePlugin, definePluginRef } from '@pluxel/core'
 import {
 	createCommandClient,
@@ -34,6 +34,7 @@ const api = defineCommandApi({
 
 declare const stub: RpcStub<CommandGatewayRpc>
 declare const catalogStub: RpcStub<CommandGatewayCatalogRpc>
+declare const unrelated: RpcStub<RpcTarget & { ping(): string }>
 
 async function probe() {
 	using rpc = createCommandClient<typeof api>(stub)
@@ -44,10 +45,19 @@ async function probe() {
 	await copy.invoke('admin.docs.reports.read', { id: 'weekly' })
 	await rpc.invoke('ping', { id: 'weekly' })
 
-	// @ts-expect-error Catalog is unavailable unless HasCatalog is enabled.
+	// @ts-expect-error An invoke-only stub cannot expose the catalog.
 	void rpc.catalog
-	using withCatalog = createCommandClient<typeof api, true>(catalogStub)
+	using withCatalog = createCommandClient<typeof api>(catalogStub)
 	void withCatalog.catalog.manifest()
+	using copyWithCatalog = withCatalog.dup()
+	void copyWithCatalog.catalog.search({ query: 'report' })
+	// @ts-expect-error No invoke method on this RPC endpoint.
+	createCommandClient<typeof api>(unrelated)
+	using implicit = createCommandClient<typeof api>(
+		newHttpBatchRpcSession('https://example.invalid'),
+	)
+	// @ts-expect-error A transport with no declared catalog can only assume invoke.
+	void implicit.catalog
 
 	// @ts-expect-error Unknown canonical command path.
 	rpc.invoke('admin.docs.reports.missing', { id: 'weekly' })

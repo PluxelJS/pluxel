@@ -327,6 +327,29 @@ describe('Commands Pluxel lifecycle', () => {
 		})
 	})
 
+	it('keeps calls independent of synchronous and asynchronous observer failures', async () => {
+		const phases: string[] = []
+		await using host = createCommandsHost({
+			onInvoke(event) {
+				phases.push(event.phase)
+				if (event.phase === 'start') throw new Error('start observer failed')
+				return Promise.reject(new Error('finish observer failed'))
+			},
+		})
+		@Plugin()
+		class Observed extends BasePlugin {
+			override init() {
+				this.ctx.service(Commands).register(defs.read, () => Result.ok({ value: 'live' }))
+			}
+		}
+		const defs = definePluginCommands(localPluginRef(Observed), { read: valueSpec })
+		await host.start(Observed)
+		const directory = host.ctx.service(Commands)
+		const selected = directory.capture(defs.read).unwrap()
+		await expect(selected.execute({})).resolves.toEqual(Result.ok({ value: 'live' }))
+		expect(phases).toEqual(['start', 'finish'])
+	})
+
 	it('publishes stable catalog snapshots across command registration and owner removal', async () => {
 		await using host = createCommandsHost()
 

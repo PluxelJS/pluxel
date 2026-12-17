@@ -17,7 +17,11 @@ import { CommandConfigError, CommandNotFoundError, PublicationGoneError } from '
 import { sameJsonFact } from '../internal/json'
 import type { PublishedCommandDescriptor } from '../types'
 import type { HostCommandCallOptions } from './context'
-import type { commandDefinitionBrand } from './definition'
+import {
+	readCommandDefinition,
+	type AnyCommandDef,
+	type commandDefinitionBrand,
+} from './definition'
 
 export interface CommandAddress {
 	readonly definition: PluginDefinitionAddress
@@ -41,7 +45,9 @@ export interface CommandPublication {
 	execute(input: unknown, call?: HostCommandCallOptions): Promise<Result<unknown, AnyTaggedError>>
 }
 
-function readAddress(target: CommandAddress): CommandAddress | undefined {
+type CommandTarget = CommandAddress | AnyCommandDef
+
+function readAddress(target: CommandTarget): CommandAddress | undefined {
 	try {
 		const definition = parsePluginDefinitionAddress(target.definition)
 		const name = target.name
@@ -52,7 +58,7 @@ function readAddress(target: CommandAddress): CommandAddress | undefined {
 	return undefined
 }
 
-type Member = {
+type Binding = {
 	readonly descriptor: HostCommandDescriptor
 	readonly spec: object
 	execute(
@@ -61,7 +67,28 @@ type Member = {
 	): Promise<Result<unknown, AnyTaggedError>>
 }
 
+type Member = Binding & { published(): boolean }
 type Members = Map<string, Member>
+
+// Only the directory owns the registration. Revocation is synchronous even while the
+// member is still reachable through a pending invocation or its registration disposable.
+function publication(member: Member): CommandPublication {
+	const ref = new WeakRef(member)
+	return Object.freeze({
+		descriptor: member.descriptor,
+		get current() {
+			return ref.deref()?.published() ?? false
+		},
+		async execute(input: unknown, call?: HostCommandCallOptions) {
+			const live = ref.deref()
+			if (!live?.published())
+				return Result.err(
+					new PublicationGoneError({ message: 'Command registration is no longer current' }),
+				)
+			return live.execute(input, call)
+		},
+	})
+}
 
 /** One committed definition map per Host. A candidate generation and its Parts stage into a private member map. */
 export class CommandDirectory {
@@ -124,87 +151,61 @@ export class CommandDirectory {
 		return this.#snapshot
 	}
 
-	capture(
-		target: CommandAddress,
-		spec?: object,
-	): Result<CommandPublication, CommandNotFoundError | PublicationGoneError> {
-		const address = readAddress(target)
+	#resolve(target: CommandTarget): Result<Member, CommandNotFoundError | PublicationGoneError> {
+		const metadata = readCommandDefinition(target)
+		const address = metadata ?? readAddress(target)
 		if (!address) return Result.err(new CommandNotFoundError({ message: 'Invalid command target' }))
-		const key = pluginDefinitionIndexKey(address.definition)
 		const { definition, name } = address
-		const member = this.#published.get(key)?.get(name)
+		const member = this.#published.get(pluginDefinitionIndexKey(definition))?.get(name)
 		if (!member)
 			return Result.err(
 				new CommandNotFoundError({
 					message: `No command ${name} on ${formatPluginDefinitionReference(definition)}`,
 				}),
 			)
-		if (spec && member.spec !== spec)
+		if (metadata && member.spec !== metadata.spec)
 			return Result.err(
 				new PublicationGoneError({ message: 'Command definition is no longer current' }),
 			)
-		const lookup = () => this.#published.get(key)?.get(name)
-		return Result.ok(
-			Object.freeze({
-				descriptor: member.descriptor,
-				get current() {
-					return lookup() === member
-				},
-				async execute(input: unknown, call?: HostCommandCallOptions) {
-					const current = lookup()
-					if (current !== member)
-						return Result.err(
-							new PublicationGoneError({ message: 'Command registration is no longer current' }),
-						)
-					return current.execute(input, call)
-				},
-			}),
-		)
+		return Result.ok(member)
+	}
+
+	capture(
+		target: CommandTarget,
+	): Result<CommandPublication, CommandNotFoundError | PublicationGoneError> {
+		return this.#resolve(target).map(publication)
 	}
 
 	async execute(
-		target: CommandAddress,
+		target: CommandTarget,
 		input: unknown,
-		context: HostCommandCallOptions = {},
-		spec?: object,
+		context?: HostCommandCallOptions,
 	): Promise<Result<unknown, AnyTaggedError>> {
-		const address = readAddress(target)
-		if (!address) return Result.err(new CommandNotFoundError({ message: 'Invalid command target' }))
-		const { definition, name } = address
-		const member = this.#published.get(pluginDefinitionIndexKey(definition))?.get(name)
-		if (member) {
-			if (spec && member.spec !== spec)
-				return Result.err(
-					new PublicationGoneError({ message: 'Command definition is no longer current' }),
-				)
-			return member.execute(input, context)
-		}
-		return Result.err(
-			new CommandNotFoundError({
-				message: `No command ${name} on ${formatPluginDefinitionReference(definition)}`,
-			}),
-		)
+		const resolved = this.#resolve(target)
+		if (resolved.isErr()) return resolved
+		return resolved.value.execute(input, context)
 	}
 
-	register(owner: Context, member: Member): { published: () => boolean; dispose: () => void } {
+	register(owner: Context, binding: Binding): { published: () => boolean; dispose: () => void } {
 		if (!isPluginInitializing(owner) || ownerInvocationLifetime(owner).closed)
 			throw new CommandConfigError({ message: 'Register commands during Plugin or Part init()' })
 		const generation = coreContextScope(owner)
-		const key = pluginDefinitionIndexKey(member.descriptor.definition)
-		const name = member.descriptor.name
+		const { name, definition } = binding.descriptor
+		const key = pluginDefinitionIndexKey(definition)
 		let members = this.#generations.get(generation)
 		if (!members) this.#generations.set(generation, (members = new Map()))
 		if (members.has(name))
 			throw new CommandConfigError({
-				message: `Command ${name} already registered on ${formatPluginDefinitionReference(member.descriptor.definition)}`,
+				message: `Command ${name} already registered on ${formatPluginDefinitionReference(definition)}`,
 				details: {
-					definition: formatPluginDefinitionReference(member.descriptor.definition),
+					definition: formatPluginDefinitionReference(definition),
 					command: name,
 					reason: 'duplicate',
 				},
 			})
+		const published = () => this.#published.get(key)?.get(name) === member
+		const member: Member = { ...binding, published }
 		members.set(name, member)
-		const published = () => this.#published.get(key) === members && members.get(name) === member
 		const dispose = () => {
 			if (members.get(name) !== member) return
 			const visible = published()

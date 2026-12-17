@@ -25,18 +25,12 @@ import { abortSignalFailure, isSignalError } from '../internal/signal'
 import type { AnyCommandDef } from './definition'
 import type { Commands } from './service'
 
-export interface CommandGatewayOptions<Catalog extends boolean | CommandCatalogOptions = false> {
+export interface CommandGatewayOptions<
+	Catalog extends boolean | CommandCatalogOptions = boolean | CommandCatalogOptions,
+> {
 	/** Enable the shared static catalog index (search, get, manifest, declarations). @defaultValue false */
 	readonly catalog?: Catalog
 }
-
-type HasCatalogOption<Catalog> = [Catalog] extends [undefined]
-	? false
-	: [Catalog] extends [false]
-		? false
-		: [Catalog] extends [true | CommandCatalogOptions]
-			? true
-			: false
 
 export type HostCommandGateway<
 	Api extends CommandApi = CommandApi,
@@ -47,13 +41,22 @@ export type HostCommandGateway<
  * Compile the static command API once into a transport-agnostic public gateway shared by Cap’n Web,
  * MCP, HTTP and in-process executors.
  */
-export async function createCommandGateway<
-	Api extends CommandApi,
-	const Catalog extends boolean | CommandCatalogOptions = false,
->(
+export function createCommandGateway<Api extends CommandApi>(
 	api: Api,
-	options?: CommandGatewayOptions<Catalog>,
-): Promise<HostCommandGateway<Api, HasCatalogOption<Catalog>>> {
+	options?: CommandGatewayOptions<false>,
+): Promise<HostCommandGateway<Api, false>>
+export function createCommandGateway<Api extends CommandApi>(
+	api: Api,
+	options: Required<CommandGatewayOptions<true | CommandCatalogOptions>>,
+): Promise<HostCommandGateway<Api, true>>
+export function createCommandGateway<Api extends CommandApi>(
+	api: Api,
+	options?: CommandGatewayOptions,
+): Promise<HostCommandGateway<Api>>
+export async function createCommandGateway<Api extends CommandApi>(
+	api: Api,
+	options?: CommandGatewayOptions,
+): Promise<HostCommandGateway<Api>> {
 	const manifest = await createCommandManifest(api)
 	const members = new Map<string, AnyCommandDef>()
 	for (const { path, command } of api[commandApiMembers]) {
@@ -186,7 +189,7 @@ export async function createCommandGateway<
 
 	return Object.freeze({
 		manifest,
-		catalog: catalog as HasCatalogOption<Catalog> extends true ? CommandCatalog : undefined,
+		catalog,
 		invoke,
 	})
 }
