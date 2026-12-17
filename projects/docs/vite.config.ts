@@ -22,6 +22,44 @@ function examplePlugins(): Plugin[] {
 	]
 }
 
+const MINIMAL_PLAYGROUND_DOM_LIB = `interface Blob {
+  readonly size: number;
+  readonly type: string;
+  arrayBuffer(): Promise<ArrayBuffer>;
+  slice(start?: number, end?: number, contentType?: string): Blob;
+  text(): Promise<string>;
+}
+interface File extends Blob {
+  readonly lastModified: number;
+  readonly name: string;
+}
+interface URL {
+  href: string;
+  readonly origin: string;
+  protocol: string;
+  hostname: string;
+  port: string;
+  pathname: string;
+  search: string;
+  hash: string;
+  toString(): string;
+}
+`
+
+const EMPTY_PLAYGROUND_LIBS = new Set([
+	'lib.dom.iterable.d.ts',
+	'lib.dom.asynciterable.d.ts',
+	'lib.webworker.importscripts.d.ts',
+	'lib.scripthost.d.ts',
+])
+
+const DROPPED_PLAYGROUND_LIB_PREFIXES = ['lib.dom.', 'lib.webworker.']
+
+function shouldKeepPlaygroundLib(name: string): boolean {
+	if (name === 'lib.dom.d.ts' || EMPTY_PLAYGROUND_LIBS.has(name)) return true
+	return !DROPPED_PLAYGROUND_LIB_PREFIXES.some((prefix) => name.startsWith(prefix))
+}
+
 function bundleModernMonacoTypeScriptWorker(): Plugin {
 	return {
 		name: 'bundle-modern-monaco-typescript-worker',
@@ -33,24 +71,82 @@ function bundleModernMonacoTypeScriptWorker(): Plugin {
 			}
 			return undefined
 		},
-		transform(code, id) {
-			if (!id.includes('/modern-monaco/dist/lsp/typescript/setup.mjs')) return undefined
-
-			const workerFactory = /function createWebWorker\(\) \{[\s\S]*?\n\}\nfunction getWorker/
-			if (!workerFactory.test(code)) {
-				throw new Error('Modern Monaco TypeScript worker factory was not found')
+		load(id) {
+			if (!id.includes('/modern-monaco/dist/lsp/typescript/libs.mjs')) return undefined
+			const libsModule = require(id) as { default: Record<string, string> }
+			const trimmed: Record<string, string> = {}
+			for (const [name, content] of Object.entries(libsModule.default)) {
+				if (!shouldKeepPlaygroundLib(name)) continue
+				if (name === 'lib.dom.d.ts') {
+					trimmed[name] = MINIMAL_PLAYGROUND_DOM_LIB
+				} else if (EMPTY_PLAYGROUND_LIBS.has(name)) {
+					trimmed[name] = ''
+				} else {
+					trimmed[name] = content
+				}
 			}
+			return `export default ${JSON.stringify(trimmed)};`
+		},
+		transform(code, id) {
+			if (id.includes('/modern-monaco/dist/lsp/typescript/setup.mjs')) {
+				const workerFactory = /function createWebWorker\(\) \{[\s\S]*?\n\}\nfunction getWorker/
+				if (!workerFactory.test(code)) {
+					throw new Error('Modern Monaco TypeScript worker factory was not found')
+				}
+				const setupExports = /export \{\s*loadImportMap,\s*setup\s*\};/
+				if (!setupExports.test(code)) {
+					throw new Error('Modern Monaco TypeScript setup exports were not found')
+				}
 
-			return code.replace(
-				workerFactory,
-				`function createWebWorker() {
+				return code
+					.replace(
+						workerFactory,
+						`function createWebWorker() {
   return new Worker(new URL("./worker.mjs", import.meta.url), {
     type: "module",
     name: "typescript-worker"
   });
 }
 function getWorker`,
-			)
+					)
+					.replace(
+						setupExports,
+						`async function transpileTypeScript(source) {
+  if (!worker) return undefined;
+  const activeWorker = await worker;
+  const proxy = await activeWorker.getProxy();
+  return proxy.transpileModule(source);
+}
+export {
+  loadImportMap,
+  setup,
+  transpileTypeScript
+};`,
+					)
+			}
+
+			if (id.includes('/modern-monaco/dist/lsp/typescript/worker.mjs')) {
+				const marker = '  async updateCompilerOptions(options) {'
+				if (!code.includes(marker)) {
+					throw new Error(
+						'Modern Monaco TypeScript worker updateCompilerOptions method was not found',
+					)
+				}
+				return code.replace(
+					marker,
+					`  async transpileModule(source) {
+    return ts.transpileModule(source, {
+      compilerOptions: {
+        module: ts.ModuleKind.ESNext,
+        target: ts.ScriptTarget.ES2022,
+      },
+    }).outputText;
+  }
+${marker}`,
+				)
+			}
+
+			return undefined
 		},
 	}
 }
@@ -67,6 +163,7 @@ export default defineConfig({
 						'src/**',
 						'public/**',
 						'content/**',
+						'.cache/playground-types/**',
 						'.cache/typst-example/**',
 						'scripts/example-theme-variants.ts',
 						'package.json',
@@ -107,7 +204,7 @@ export default defineConfig({
 						{ pattern: 'packages/valibot-form/package.json', base: 'workspace' },
 						{ pattern: 'pnpm-lock.yaml', base: 'workspace' },
 					],
-					output: ['public/playground-types.json', 'public/playground-types/**'],
+					output: ['.cache/playground-types/**'],
 				},
 			},
 			'generate:typst-preview': {
@@ -168,7 +265,7 @@ export default defineConfig({
 		return [
 			bundleModernMonacoTypeScriptWorker(),
 			...examplePlugins(),
-			press(),
+			press({ components: './src/components/mdx' }),
 			fumadocsMdx(),
 			tailwindcss(),
 		]

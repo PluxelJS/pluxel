@@ -1,24 +1,17 @@
 import { mcpPlugin } from '@fumapress/ai'
 import { zhCN } from '@fumapress/language/zh-cn'
-import { changelogPlugin, createChangelogIndexPage } from '@fumapress/tegami'
+import { ChangelogIndexView, changelogPlugin } from '@fumapress/tegami'
 import { changelogMetaSchema, changelogPageSchema } from '@fumapress/tegami/schema'
 import { defineTranslations } from 'fumadocs-core/i18n'
 import { lucideIconsPlugin } from 'fumadocs-core/source/plugins/lucide-icons'
-import { defineConfig } from 'fumapress'
-import { fumadocsMdx } from 'fumapress/adapters/mdx'
-import { metaSchema, pageSchema } from 'fumapress/adapters/mdx/schema'
-import { createHomeLayout } from 'fumapress/layouts/home'
-import { createNotebookLayoutPage } from 'fumapress/layouts/notebook'
-import { takumiPlugin } from 'fumapress/plugins/takumi'
-import { generateOgImage } from './src/components/og-image'
-import { linkValidationPlugin } from 'fumapress/plugins/link-validation'
-import { createRelativeLink } from 'fumadocs-ui/mdx'
 import { defineDocs } from 'fumadocs-mdx/macro'
+import { HomeLayout } from 'fumadocs-ui/layouts/home'
+import { createPress, recommendedPreset, selectTreeRoot } from 'fumapress'
+import { linkValidationPlugin } from 'fumapress/plugins/link-validation'
+import { metaSchema, pageSchema } from 'fumapress/schema'
 import { BookOpen, FlaskConical, History, PanelsTopLeft, Store } from 'lucide-react'
 import { fileURLToPath } from 'node:url'
-import { ConfigurationExampleLayout } from './src/components/configuration-example-layout'
-import { ConfigurationPreviewLoader } from './src/components/configuration-preview-loader'
-import { getMDXComponents } from './src/components/mdx'
+import { generateOgImage } from './src/components/og-image'
 
 const docs = defineDocs({
 	dir: '../../docs',
@@ -59,132 +52,122 @@ const content = {
 
 const translations = defineTranslations().preset(zhCN())
 
-const NotebookLayout = createNotebookLayoutPage<typeof config.$context>({
-	async render(page) {
-		const source = await this.getLoader()
-		let tree = source.getPageTree(page.locale)
-		const docsRoot = tree.children.find((child) => child.type === 'folder' && child.$id === 'docs')
-
-		if (docsRoot?.type === 'folder') {
-			tree = {
-				...tree,
-				children: docsRoot.children,
-			}
-		}
-
-		return { layoutProps: { tree } }
-	},
+const app = createPress(content, {
+	loaderPlugins: [lucideIconsPlugin()],
 })
-
-const changelogPage = createChangelogIndexPage<typeof config.$context>({
-	description: '查看 Pluxel 各个 package 的版本更新与发布说明。',
-	heading: '更新日志',
-})
-
-const config = defineConfig({
-	content,
-	defaultLayoutProps: {
-		links: [
-			{
-				text: (
-					<span className="inline-flex items-center gap-2">
-						<BookOpen aria-hidden="true" className="size-4 shrink-0" />
-						文档
-					</span>
-				),
-				url: '/docs',
-				active: 'nested-url',
-			},
-			{
-				text: (
-					<span className="inline-flex items-center gap-2">
-						<Store aria-hidden="true" className="size-4 shrink-0" />
-						插件市场
-					</span>
-				),
-				url: '/market',
-				active: 'nested-url',
-			},
-			{
-				text: (
-					<span className="inline-flex items-center gap-2">
-						<History aria-hidden="true" className="size-4 shrink-0" />
-						更新日志
-					</span>
-				),
-				url: '/changelog',
-			},
-			{
-				text: (
-					<span className="inline-flex items-center gap-2">
-						<FlaskConical aria-hidden="true" className="size-4 shrink-0" />
-						配置 Playground
-					</span>
-				),
-				url: '/playground',
-				active: 'nested-url',
-			},
-			{
-				text: (
-					<span className="inline-flex items-center gap-2">
-						<PanelsTopLeft aria-hidden="true" className="size-4 shrink-0" />
-						Examples
-					</span>
-				),
-				url: '/examples',
-				active: 'nested-url',
-			},
-		],
-		nav: {
-			title: 'Pluxel',
-		},
-	},
-	loaderOptions: {
-		plugins: [lucideIconsPlugin()],
-	},
-	mode: 'default',
-	preset: 'recommended',
-	renderPage: (props) => <NotebookLayout {...props} />,
-	site: {
-		baseUrl: 'https://www.pluxel.dev',
-		git: {
-			branch: 'main',
-			repo: 'pluxel',
-			// The MDX adapter reports source paths from this project directory even
-			// though the canonical content directory lives at the repository root.
-			rootDir: docsProjectRoot,
-			user: 'PluxelJS',
-		},
-		name: 'www.pluxel.dev',
-	},
-	translations,
-})
-	.adapters(
-		fumadocsMdx({
-			getMdxComponents: async function (page) {
-				return getMDXComponents({
-					a: createRelativeLink(await this.getLoader(), page),
-					ConfigurationExampleLayout,
-					ConfigurationPreviewLoader,
-				})
-			},
-		}),
-	)
 	.plugins(
-		takumiPlugin({
-			generate(page) {
-				return generateOgImage({ ...page.data, site: this.siteConfig.name })
-			},
-		}),
 		linkValidationPlugin(),
 		mcpPlugin(),
 		changelogPlugin({
-			layouts: {
-				index: changelogPage,
-			},
+			source: 'changelog',
 		}),
 	)
+	.config({
+		preset: recommendedPreset({
+			ogImage: {
+				getImage(page) {
+					return generateOgImage({ ...page.data, site: this.siteConfig.name })
+				},
+			},
+		}),
+		site: {
+			baseUrl: 'https://www.pluxel.dev',
+			git: {
+				branch: 'main',
+				repo: 'pluxel',
+				// The MDX adapter reports source paths from this project directory even
+				// though the canonical content directory lives at the repository root.
+				rootDir: docsProjectRoot,
+				user: 'PluxelJS',
+			},
+			name: 'www.pluxel.dev',
+		},
+		ui: {
+			layoutProps: {
+				links: [
+					{
+						text: (
+							<span className="inline-flex items-center gap-2">
+								<BookOpen aria-hidden="true" className="size-4 shrink-0" />
+								文档
+							</span>
+						),
+						url: '/docs',
+						active: 'nested-url',
+					},
+					{
+						text: (
+							<span className="inline-flex items-center gap-2">
+								<Store aria-hidden="true" className="size-4 shrink-0" />
+								插件市场
+							</span>
+						),
+						url: '/market',
+						active: 'nested-url',
+					},
+					{
+						text: (
+							<span className="inline-flex items-center gap-2">
+								<History aria-hidden="true" className="size-4 shrink-0" />
+								更新日志
+							</span>
+						),
+						url: '/changelog',
+					},
+					{
+						text: (
+							<span className="inline-flex items-center gap-2">
+								<FlaskConical aria-hidden="true" className="size-4 shrink-0" />
+								配置 Playground
+							</span>
+						),
+						url: '/playground',
+						active: 'nested-url',
+					},
+					{
+						text: (
+							<span className="inline-flex items-center gap-2">
+								<PanelsTopLeft aria-hidden="true" className="size-4 shrink-0" />
+								Examples
+							</span>
+						),
+						url: '/examples',
+						active: 'nested-url',
+					},
+				],
+				nav: {
+					title: 'Pluxel',
+				},
+			},
+			renderPage(props) {
+				switch (props.type) {
+					case 'docs':
+						return props.renderDefault({
+							layout: 'notebook',
+							layoutProps: {
+								tree: selectTreeRoot(props.layoutProps.tree, 'docs'),
+							},
+						})
+					case 'changelog.index': {
+						const { tree: _, ...homeLayoutProps } = props.layoutProps
+						return (
+							<HomeLayout {...homeLayoutProps}>
+								<div className="flex flex-col w-full max-w-[1400px] flex-1 px-4 py-6 mx-auto">
+									<ChangelogIndexView
+										description="查看 Pluxel 各个 package 的版本更新与发布说明。"
+										entries={props.entries}
+										heading="更新日志"
+									/>
+								</div>
+							</HomeLayout>
+						)
+					}
+					default:
+						return props.renderDefault()
+				}
+			},
+			translations,
+		},
+	})
 
-export const HomeLayout = createHomeLayout<typeof config.$context>()
-
-export default config
+export default app

@@ -34,6 +34,7 @@
 		"next-themes": "catalog:prod",
 		"react": "catalog:frontend",
 		"react-dom": "catalog:frontend",
+		"shiki": "catalog:frontend",
 		"valibot": "catalog:validation",
 		"valibot-form": "workspace:*"
 	},

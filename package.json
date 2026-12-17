@@ -38,7 +38,7 @@
 	"devDependencies": {
 		"@fumapress/tegami": "catalog:prod",
 		"@types/node": "catalog:types",
-		"tegami": "1.5.0",
+		"tegami": "1.5.1",
 		"typescript": "catalog:dev",
 		"unplugin-preprocessor-directives": "catalog:build",
 		"vite": "catalog:build",
