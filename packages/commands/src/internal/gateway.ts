@@ -2,7 +2,7 @@ import type { Result } from 'better-result'
 import type { CommandCatalog } from '../adapters/catalog'
 import type { CommandManifest } from '../adapters/manifest'
 import type { CommandApi } from './command-api'
-import type { CommandFailureData } from './result'
+import type { CommandPublicFailure } from './result'
 
 export type CommandGatewayCallOptions<ContextEntry = unknown> = {
 	readonly context?: readonly ContextEntry[]
@@ -26,7 +26,7 @@ export interface CommandGateway<
 		path: string,
 		input: unknown,
 		options?: CommandGatewayCallOptions<NoInfer<ContextEntry>>,
-	): Promise<Result<unknown, CommandFailureData>>
+	): Promise<Result<unknown, CommandPublicFailure>>
 	/** @internal Carries the static API type for client inference without runtime cost. */
 	readonly [gatewayApiBrand]?: Api
 }

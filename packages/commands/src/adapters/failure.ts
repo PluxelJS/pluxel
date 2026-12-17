@@ -1,23 +1,25 @@
 import type { AnyTaggedError } from 'better-result'
 import { isCommandReason, type CommandErrorClass } from '../failures'
 import { cloneJsonValue } from '../internal/json'
-import { isCommandFailureData, type CommandFailureData } from '../internal/result'
+import { assertCommandPath } from '../internal/path'
+import {
+	isCommandFailureData,
+	type CommandFailureData,
+	type CommandPublicFailure,
+} from '../internal/result'
 import type { CommandJsonValue, ReadonlyWire } from '../types'
 import { wireJsonChecks } from './rpc-schema'
 
 type RejectionDetails = { readonly [key: string]: CommandJsonValue }
 
 export type GenericCommandRejection = Extract<
+	CommandPublicFailure,
+	{ readonly _tag: 'CommandRejectedError' }
+>
+export type CommandRejectionData = Extract<
 	CommandFailureData,
 	{ readonly _tag: 'CommandRejectedError' }
 >
-
-export type CommandRejectionData = {
-	readonly _tag: 'CommandRejectedError'
-	readonly reason: string
-	readonly message: string
-	readonly details?: CommandJsonValue
-}
 
 const errorInternals = [
 	'_tag',
@@ -55,18 +57,6 @@ export type CommandRejectionFailure<Definition> = 'errors' extends keyof Definit
 		? RejectionProjection<E>
 		: never
 	: never
-
-/**
- * Public command failure union returned by `readCommandFailure`.
- * Passing a command's `CommandApiErrors<typeof appApi>['path']` narrows `CommandRejectedError` to
- * the command's declared `errors: [...]` contract; omitting the type argument (or when a command
- * declares no `errors`) returns open `GenericCommandRejection` for ad-hoc business rejections.
- */
-export type CommandPublicFailure<
-	Rejections extends CommandRejectionData = GenericCommandRejection,
-> =
-	| Exclude<CommandFailureData, { readonly _tag: 'CommandRejectedError' }>
-	| ([Rejections] extends [never] ? GenericCommandRejection : Rejections)
 
 function projectFailure(failure: CommandFailureData): CommandFailureData {
 	const { _tag, message } = failure
@@ -139,7 +129,7 @@ export function projectPublicFailure(
 	return isCommandFailureData(failure) ? projectFailure(failure) : projectDomainFailure(failure)
 }
 
-export function wireError(failure: CommandFailureData): Error {
+export function wireError(failure: CommandPublicFailure): Error {
 	const error = Object.assign(new Error(failure.message), { commandFailure: failure })
 	error.stack = undefined
 	return error
@@ -150,20 +140,20 @@ export function rejected(failure: AnyTaggedError | CommandFailureData): Error {
 }
 
 /**
- * Read the public JSON failure carried by an RPC rejection. Supply the issuing method's declared
- * rejection type to narrow `CommandRejectedError` reasons and details.
+ * Read a validated public failure. Pipelined calls can reject from any upstream command.
+ * Domain-specific details remain JSON until the caller validates them.
  */
-export function readCommandFailure<
-	Rejections extends GenericCommandRejection = GenericCommandRejection,
->(error: unknown): CommandPublicFailure<Rejections> | undefined
-export function readCommandFailure(error: unknown): CommandFailureData | undefined {
+export function readCommandFailure(error: unknown): CommandPublicFailure | undefined {
 	if (!error || typeof error !== 'object') return undefined
 	try {
 		const dto = Object.getOwnPropertyDescriptor(error, 'commandFailure')?.value
 		if (dto === undefined) return undefined
 		const value = cloneJsonValue(dto)
-		if (isCommandFailureData(value)) return projectFailure(value)
-		return undefined
+		if (!isCommandFailureData(value)) return undefined
+		const failure = projectFailure(value)
+		if (!('path' in value)) return failure
+		assertCommandPath(value.path)
+		return { ...failure, path: value.path }
 	} catch {
 		return undefined
 	}

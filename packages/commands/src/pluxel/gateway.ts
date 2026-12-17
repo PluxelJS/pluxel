@@ -20,7 +20,11 @@ import { commandApiMembers, type CommandApi } from '../internal/command-api'
 import type { CommandGateway, CommandGatewayCallOptions } from '../internal/gateway'
 import { assertJsonValue } from '../internal/json'
 import { assertCommandPath } from '../internal/path'
-import { isCommandResult, type CommandFailureData } from '../internal/result'
+import {
+	isCommandResult,
+	type CommandFailureData,
+	type CommandPublicFailure,
+} from '../internal/result'
 import { abortSignalFailure, isSignalError } from '../internal/signal'
 import type { AnyCommandDef } from './definition'
 import type { Commands } from './service'
@@ -113,7 +117,7 @@ export async function createCommandGateway<Api extends CommandApi>(
 		path: string,
 		input: unknown,
 		call: CommandGatewayCallOptions<CallContextEntry> = {},
-	): Promise<Result<unknown, CommandFailureData>> {
+	): Promise<Result<unknown, CommandPublicFailure>> {
 		const { signal, expectedDigest, context, onError } = call
 		if (signal?.aborted) return Result.err(projectPublicFailure(abortSignalFailure(signal)))
 		if (expectedDigest !== undefined && expectedDigest !== manifest.digest) {
@@ -140,6 +144,11 @@ export async function createCommandGateway<Api extends CommandApi>(
 			)
 		}
 
+		// Only the gateway knows the public mount. Never trust a handler's own path field.
+		function fail(failure: CommandFailureData) {
+			return Result.err({ ...failure, path })
+		}
+
 		let result
 		try {
 			const callOptions = {
@@ -150,16 +159,16 @@ export async function createCommandGateway<Api extends CommandApi>(
 			if (!isCommandResult(result)) throw new TypeError('Command returned an invalid Result')
 		} catch (error) {
 			if (isSignalError(signal, error)) {
-				return Result.err(projectPublicFailure(abortSignalFailure(signal!)))
+				return fail(projectPublicFailure(abortSignalFailure(signal!)))
 			}
-			return Result.err(reportFault(onError, error))
+			return fail(reportFault(onError, error))
 		}
 
 		if (result.isErr()) {
 			try {
-				return Result.err(projectPublicFailure(result.error))
+				return fail(projectPublicFailure(result.error))
 			} catch (cause) {
-				return Result.err(
+				return fail(
 					reportFault(
 						onError,
 						cause,
@@ -174,7 +183,7 @@ export async function createCommandGateway<Api extends CommandApi>(
 		try {
 			assertJsonValue(result.value, wireJsonChecks)
 		} catch (cause) {
-			return Result.err(
+			return fail(
 				reportFault(
 					onError,
 					cause,

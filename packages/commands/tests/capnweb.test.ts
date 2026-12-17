@@ -297,16 +297,14 @@ describe('Cap’n Web single-invoke gateway', () => {
 					const client = createCommandClient<typeof appApi>(stub)
 					using note = client.invoke('notes.read', { id: 'missing' })
 					const error = await client.invoke('notes.count', { text: note.text }).catch((e) => e)
-					const failure = readCommandFailure<CommandApiErrors<typeof appApi>['notes.read']>(error)
+					const failure = readCommandFailure(error)
 					expect(failure).toEqual({
+						path: 'notes.read',
 						_tag: 'CommandRejectedError',
 						reason: 'missing_note',
 						message: 'Missing note',
 						details: { id: 'missing' },
-					})
-					if (failure?._tag === 'CommandRejectedError' && failure.reason === 'missing_note') {
-						expectTypeOf(failure.details.id).toEqualTypeOf<string>()
-					}
+					} satisfies CommandApiErrors<typeof appApi>['notes.read'])
 				}
 				expect(getPosts()).toBe(3)
 				expect(calls.splice(0)).toEqual(['notes.read'])
@@ -323,20 +321,20 @@ describe('Cap’n Web single-invoke gateway', () => {
 					expect(good).toEqual({ status: 'fulfilled', value: { text: 'actor:ok' } })
 					expect(bad.status).toBe('rejected')
 					expect(adHoc.status).toBe('rejected')
-					const declared = readCommandFailure<CommandApiErrors<typeof appApi>['notes.read']>(
-						bad.status === 'rejected' ? bad.reason : undefined,
-					)
+					const declared = readCommandFailure(bad.status === 'rejected' ? bad.reason : undefined)
 					const generic = readCommandFailure(adHoc.status === 'rejected' ? adHoc.reason : undefined)
 					// Unified wire envelope: declared TaggedError and ad-hoc CommandRejectedError share _tag.
 					expect(declared?._tag).toBe('CommandRejectedError')
 					expect(generic?._tag).toBe('CommandRejectedError')
 					expect(declared).toEqual({
+						path: 'notes.read',
 						_tag: 'CommandRejectedError',
 						reason: 'missing_note',
 						message: 'Missing note',
 						details: { id: 'missing' },
 					})
 					expect(generic).toEqual({
+						path: 'notes.read',
 						_tag: 'CommandRejectedError',
 						reason: 'rate_limited',
 						message: 'Slow down',
@@ -345,6 +343,32 @@ describe('Cap’n Web single-invoke gateway', () => {
 				}
 				expect(getPosts()).toBe(4)
 				expect(calls.splice(0)).toEqual(['notes.read', 'notes.read', 'notes.read'])
+			},
+		)
+	})
+
+	it('attributes a downstream rejection to its public mount across an HTTP pipeline', async () => {
+		await using host = createCommandsHost()
+		await host.start(CapnwebDemoPlugin)
+		const directory = host.ctx.service(Commands)
+		const api = defineCommandApi({
+			resolve: demoCommands.ops['read-note'],
+			library: { fetch: demoCommands.notes.read },
+		})
+		const gateway = await createCommandGateway(api)
+		await withBatchServer(
+			() => openCapnwebSession(gateway, directory),
+			async ({ url, getPosts }) => {
+				using rpc = createCommandClient<typeof api>(newHttpBatchRpcSession<CommandGatewayRpc>(url))
+				using ref = rpc.invoke('resolve', { id: 'missing' })
+				const error = await rpc.invoke('library.fetch', { id: ref.id }).catch((e: unknown) => e)
+				expect(readCommandFailure(error)).toMatchObject({
+					path: 'library.fetch',
+					_tag: 'CommandRejectedError',
+					reason: 'missing_note',
+				})
+				expect(getPosts()).toBe(1)
+				expect(calls).toEqual(['ops.read-note', 'notes.read'])
 			},
 		)
 	})
@@ -499,21 +523,50 @@ describe('Cap’n Web single-invoke gateway', () => {
 		)
 
 		await expect(rpc.invoke('notes.raw', { mode: 'unsafe' })).rejects.toMatchObject({
-			commandFailure: { _tag: 'OutputEncodingError' },
+			commandFailure: { path: 'notes.raw', _tag: 'OutputEncodingError' },
 		})
 		await expect(rpc.invoke('notes.read', { id: 'unsafe-details' })).rejects.toMatchObject({
-			commandFailure: { _tag: 'OutputEncodingError' },
+			commandFailure: { path: 'notes.read', _tag: 'OutputEncodingError' },
 		})
 		expect(
 			readCommandFailure(await rpc.invoke('notes.read', { id: 'dependency' }).catch((e) => e)),
 		).toEqual({
+			path: 'notes.read',
 			_tag: 'DependencyError',
 			message: 'Command dependency unavailable',
 		})
 		const validationError = await rpc.invoke('notes.read', { id: '' }).catch((e) => e)
 		expect(readCommandFailure(validationError)).toMatchObject({
+			path: 'notes.read',
 			_tag: 'InputValidationError',
 			issues: [{ path: ['id'] }],
+		})
+	})
+
+	it('uses the public gateway path and leaves business data inside details', async () => {
+		await using host = createCommandsHost()
+		await host.start(CapnwebDemoPlugin)
+		const gateway = await createCommandGateway(
+			defineCommandApi({ library: { fetch: demoCommands.notes.read } }),
+		)
+		const rejection = Object.assign(
+			new CommandRejectedError({
+				reason: 'unavailable',
+				message: 'Unavailable',
+				details: { path: 'weekly.md' },
+			}),
+			{ path: 'private.implementation' },
+		)
+		readOverride = () => Result.err(rejection)
+		const result = await gateway.invoke(host.ctx.service(Commands), 'library.fetch', {
+			id: 'weekly',
+		})
+		expect(result.isErr() && result.error).toEqual({
+			path: 'library.fetch',
+			_tag: 'CommandRejectedError',
+			reason: 'unavailable',
+			message: 'Unavailable',
+			details: { path: 'weekly.md' },
 		})
 	})
 
@@ -522,6 +575,8 @@ describe('Cap’n Web single-invoke gateway', () => {
 			null,
 			{},
 			{ _tag: 'UnknownError', message: 'x' },
+			{ _tag: 'ForbiddenError', message: 'x', path: 'invalid..path' },
+			{ _tag: 'ForbiddenError', message: 'x', path: ['notes', 'read'] },
 			{ _tag: 'CommandDomainError', reason: 'missing', message: 'x' },
 			{ _tag: 'CommandRejectedError', message: 'x' },
 			{ _tag: 'CommandRejectedError', reason: 'NotSnake', message: 'x' },
@@ -531,6 +586,16 @@ describe('Cap’n Web single-invoke gateway', () => {
 			expect(readCommandFailure({ commandFailure: failure })).toBeUndefined()
 		}
 		expect(readCommandFailure(new Error('transport'))).toBeUndefined()
+
+		const withoutDetails = {
+			commandFailure: {
+				_tag: 'CommandRejectedError',
+				path: 'notes.read',
+				reason: 'missing_note',
+				message: 'Missing',
+			},
+		}
+		expect(readCommandFailure(withoutDetails)).toEqual(withoutDetails.commandFailure)
 
 		const raw = new Error('secret database password')
 		const sanitized = sanitizeCommandRpcError(raw)
@@ -601,12 +666,12 @@ describe('Cap’n Web single-invoke gateway', () => {
 		// Unknown path returns CommandNotFoundError
 		{
 			using session = openCapnwebSession(gateway, directory)
-			await expect(session.invoke('notes.does_not_exist', {})).rejects.toMatchObject({
-				commandFailure: { _tag: 'CommandNotFoundError' },
-			})
-			await expect(session.invoke('bad path', {})).rejects.toMatchObject({
-				commandFailure: { _tag: 'CommandNotFoundError' },
-			})
+			for (const path of ['notes.does_not_exist', 'bad path']) {
+				const error = await session.invoke(path, {}).catch((e: unknown) => e)
+				const failure = readCommandFailure(error)
+				expect(failure?._tag).toBe('CommandNotFoundError')
+				expect(failure).not.toHaveProperty('path')
+			}
 		}
 
 		// onError logs directory faults privately while returning sanitized InternalCommandError
@@ -622,7 +687,11 @@ describe('Cap’n Web single-invoke gateway', () => {
 				onError: (err) => faults.push(err),
 			})
 			await expect(session.invoke('notes.read', { id: 'a' })).rejects.toMatchObject({
-				commandFailure: { _tag: 'InternalCommandError', message: 'Command failed' },
+				commandFailure: {
+					path: 'notes.read',
+					_tag: 'InternalCommandError',
+					message: 'Command failed',
+				},
 			})
 			expect(faults).toEqual([cause])
 		}
@@ -641,7 +710,7 @@ describe('Cap’n Web single-invoke gateway', () => {
 		await entered.promise
 		session[Symbol.dispose]()
 		await expect(inFlight).rejects.toMatchObject({
-			commandFailure: { _tag: 'AbortedError' },
+			commandFailure: { path: 'notes.read', _tag: 'AbortedError' },
 		})
 		await expect(session.invoke('notes.read', { id: 'after' })).rejects.toMatchObject({
 			commandFailure: { _tag: 'AbortedError' },

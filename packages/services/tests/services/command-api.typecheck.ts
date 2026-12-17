@@ -2,6 +2,7 @@ import { newHttpBatchRpcSession, type RpcStub, type RpcTarget } from 'capnweb'
 import { BasePlugin, definePluginRef } from '@pluxel/core'
 import {
 	createCommandClient,
+	readCommandFailure,
 	type CommandApiErrors,
 	type CommandGatewayCatalogRpc,
 	type CommandGatewayRpc,
@@ -41,6 +42,13 @@ async function probe() {
 	using report = rpc.invoke('admin.docs.reports.read', { id: 'weekly' })
 	expectTypeOf(await report.text).toEqualTypeOf<string>()
 	expectTypeOf<CommandApiErrors<typeof api>['admin.docs.reports.read']>().toEqualTypeOf<never>()
+	const failure = readCommandFailure(new Error())
+	if (failure?._tag === 'CommandRejectedError' && failure.path === 'admin.docs.reports.read') {
+		// @ts-expect-error The public path does not validate the JSON details.
+		void failure.details.project
+	}
+	// @ts-expect-error A static error union cannot validate an arbitrary RPC rejection.
+	readCommandFailure<CommandApiErrors<typeof api>['ping']>(new Error())
 	using copy = rpc.dup()
 	await copy.invoke('admin.docs.reports.read', { id: 'weekly' })
 	await rpc.invoke('ping', { id: 'weekly' })

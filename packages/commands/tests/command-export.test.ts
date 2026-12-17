@@ -5,7 +5,7 @@ import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
 import { Result, TaggedError } from '@pluxel/core/better-result'
 import { createCoreContextHost } from '@pluxel/core/host'
 import { createCoreInternalTestHost } from '@pluxel/core/internal/test'
-import { expect, expectTypeOf, it } from 'vitest'
+import { expect, it } from 'vitest'
 import {
 	createCommandClient,
 	discoverCommandManifest,
@@ -137,7 +137,7 @@ it('compiles before starting the Host and pipelines contextual calls through sin
 		new RpcStub(openCapnwebSession(gateway, directory, { context })),
 	)
 	await expect(local.invoke('admin.reports.read', { project: 'weekly' })).rejects.toMatchObject({
-		commandFailure: { _tag: 'CommandNotFoundError' },
+		commandFailure: { _tag: 'CommandNotFoundError', path: 'admin.reports.read' },
 	})
 	await host.start(Reports)
 	using sessionTarget = openCapnwebSession(gateway, directory, { context })
@@ -186,13 +186,14 @@ it('compiles before starting the Host and pipelines contextual calls through sin
 		await expect(measure('weekly')).resolves.toBe('job:reader/weekly'.length)
 		expect(posts).toBe(2)
 
-		const failure = readCommandFailure<AppCommandErrors['admin.reports.read']>(
-			await measure('missing').catch((error: unknown) => error),
-		)
-		if (failure?._tag !== 'CommandRejectedError' || failure.reason !== 'project_not_found')
-			throw new Error('Expected a ProjectNotFound failure')
-		expectTypeOf(failure.details.project).toEqualTypeOf<string>()
-		expect(failure.details.project).toBe('missing')
+		const failure = readCommandFailure(await measure('missing').catch((error: unknown) => error))
+		expect(failure).toEqual({
+			path: 'admin.reports.read',
+			_tag: 'CommandRejectedError',
+			reason: 'project_not_found',
+			message: 'Project not found',
+			details: { project: 'missing' },
+		} satisfies AppCommandErrors['admin.reports.read'])
 		expect(posts).toBe(3)
 
 		await expect(local.invoke('admin.reports.read', { project: 'weekly' })).resolves.toMatchObject({
@@ -200,7 +201,7 @@ it('compiles before starting the Host and pipelines contextual calls through sin
 		})
 		await host.remove(Reports).commit()
 		await expect(local.invoke('admin.reports.read', { project: 'weekly' })).rejects.toMatchObject({
-			commandFailure: { _tag: 'CommandNotFoundError' },
+			commandFailure: { _tag: 'CommandNotFoundError', path: 'admin.reports.read' },
 		})
 		expect(await local.catalog.manifest()).toEqual(manifest)
 		await host.start(Reports)

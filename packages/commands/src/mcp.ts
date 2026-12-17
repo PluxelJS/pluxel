@@ -1,6 +1,6 @@
 import type { CommandManifest } from './adapters/manifest'
 import type { CommandGateway, CommandGatewayCallOptions } from './internal/gateway'
-import type { CommandFailureData } from './internal/result'
+import type { CommandPublicFailure } from './internal/result'
 import { cloneJsonValue } from './internal/json'
 import { deepFreeze } from './internal/freeze'
 import { schemaPointer, schemaReferences, visitSchema, type JsonSchema } from './schema-references'
@@ -63,7 +63,7 @@ export type McpCommandCallResult =
 	  }
 	| {
 			readonly isError: true
-			readonly failure: CommandFailureData
+			readonly failure: CommandPublicFailure
 	  }
 
 export interface McpCommandHandler<ContextEntry = unknown> {

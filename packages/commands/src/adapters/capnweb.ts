@@ -54,7 +54,9 @@ type FlattenErrors<Tree extends CommandApiTree, Prefix extends string = ''> = Si
 		{
 			[Key in keyof Tree & string]: Tree[Key] extends CommandApiDefinition
 				? {
-						readonly [P in JoinPath<Prefix, Key>]: CommandRejectionFailure<Tree[Key]>
+						readonly [P in JoinPath<Prefix, Key>]: CommandRejectionFailure<Tree[Key]> & {
+							readonly path: P
+						}
 					}
 				: Tree[Key] extends CommandApiTree
 					? FlattenErrors<Tree[Key], JoinPath<Prefix, Key>>

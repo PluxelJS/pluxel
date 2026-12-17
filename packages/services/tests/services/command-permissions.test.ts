@@ -36,7 +36,7 @@ import {
 } from '@pluxel/services/permissions'
 import { createServiceInternalTestHost } from '@pluxel/services/internal/test'
 import { newMessagePortRpcSession } from 'capnweb'
-import { expect, expectTypeOf, it, vi } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { lowerTestPlugin, lowerTestPluginRef } from '../helpers/lowered-plugin'
 
 const input = Type.Object({ project: Type.String() })
@@ -234,13 +234,13 @@ it('admits each call against a live policy and generation, preserving CLI source
 		const revoking = pauseNextCheck()
 		const pending = retained.invoke('reports.read', { project: 'A' }).then(
 			(value) => value,
-			(error) => readCommandFailure(error)?._tag,
+			(error) => readCommandFailure(error),
 		)
 		await revoking.entered.promise
 		grants.delete('user:alice')
 		revision++
 		revoking.release.resolve()
-		expect(await pending).toBe('ForbiddenError')
+		expect(await pending).toMatchObject({ path: 'reports.read', _tag: 'ForbiddenError' })
 		const denied = await invokeAsAlice({ project: 'A' })
 		expect(denied.isErr() && CommandForbiddenError.is(denied.error)).toBe(true)
 		expect(reads).toHaveLength(count)
@@ -474,16 +474,14 @@ it('shares a scoped business method and its domain errors across direct and comm
 		const error = await rpc
 			.invoke('reports.read', { workspace: 'hq', report: { project: 'absent' } })
 			.catch((caught: unknown): unknown => caught)
-		const failure = readCommandFailure<Failures>(error)
+		const failure = readCommandFailure(error)
 		expect(failure).toEqual({
+			path: 'reports.read',
 			_tag: 'CommandRejectedError',
 			reason: 'project_not_found',
 			message: missing.message,
 			details: { project: 'absent' },
-		})
-		if (failure?._tag !== 'CommandRejectedError' || failure.reason !== 'project_not_found')
-			throw new Error('Expected a declared ProjectNotFound failure')
-		expectTypeOf(failure.details.project).toEqualTypeOf<string>()
+		} satisfies Failures)
 	} finally {
 		port1.close()
 		port2.close()

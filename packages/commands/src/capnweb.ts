@@ -15,7 +15,6 @@ export {
 export {
 	readCommandFailure,
 	sanitizeCommandRpcError,
-	type CommandPublicFailure,
 	type CommandRejectionData,
 	type CommandRejectionFailure,
 	type GenericCommandRejection,
@@ -28,5 +27,6 @@ export {
 	type RemoteCommandCli,
 	type RemoteCommandCliOptions,
 } from './adapters/remote-cli'
+export type { CommandPublicFailure } from './internal/result'
 export type { CommandApi } from './internal/command-api'
 export type { CommandGateway, CommandGatewayCallOptions } from './internal/gateway'

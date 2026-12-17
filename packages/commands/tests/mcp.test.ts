@@ -157,7 +157,7 @@ describe('createMcpCommandHandler', () => {
 		const nullArgs = await handler.callTool('docs_count', null)
 		expect(nullArgs).toMatchObject({
 			isError: true,
-			failure: { _tag: 'InputValidationError' },
+			failure: { path: 'docs.count', _tag: 'InputValidationError' },
 		})
 
 		// Unknown tool
@@ -175,6 +175,7 @@ describe('createMcpCommandHandler', () => {
 		expect(missingCtx).toEqual({
 			isError: true,
 			failure: {
+				path: 'docs.read',
 				_tag: 'ContextRequiredError',
 				message: 'Command requires trusted context',
 				missing: ['mcp.caller'],
@@ -190,6 +191,7 @@ describe('createMcpCommandHandler', () => {
 		expect(missingDoc).toEqual({
 			isError: true,
 			failure: {
+				path: 'docs.read',
 				_tag: 'CommandRejectedError',
 				reason: 'document_missing',
 				message: 'Document not found',
@@ -206,6 +208,7 @@ describe('createMcpCommandHandler', () => {
 		expect(depErr).toEqual({
 			isError: true,
 			failure: {
+				path: 'docs.read',
 				_tag: 'DependencyError',
 				message: 'Command dependency unavailable',
 				retryable: true,
@@ -221,6 +224,7 @@ describe('createMcpCommandHandler', () => {
 		expect(internalErr).toEqual({
 			isError: true,
 			failure: {
+				path: 'docs.read',
 				_tag: 'InternalCommandError',
 				message: 'Command failed',
 			},
@@ -235,6 +239,7 @@ describe('createMcpCommandHandler', () => {
 		expect(invalidInput).toMatchObject({
 			isError: true,
 			failure: {
+				path: 'docs.read',
 				_tag: 'InputValidationError',
 				issues: [{ path: ['docId'] }],
 			},

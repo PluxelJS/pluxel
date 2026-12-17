@@ -150,10 +150,10 @@ try {
 	assert.deepEqual(calls.splice(0), ['resolve', 'forecast', 'recommend'])
 	console.log('HTTP batch: 1 POST, resolve → forecast → recommend, 外套')
 
-	await assert.rejects(
-		packingAdvice(`http://${host}`, '未知'),
-		(error) => readCommandFailure(error)?.reason === 'unknown_place',
-	)
+	await assert.rejects(packingAdvice(`http://${host}`, '未知'), (error) => {
+		const failure = readCommandFailure(error)
+		return failure?.path === 'places.resolve' && failure.reason === 'unknown_place'
+	})
 	assert.equal(posts, 2)
 	assert.deepEqual(calls.splice(0), ['resolve'])
 	console.log('HTTP batch: 1 POST, CommandRejectedError/unknown_place, 0 downstream handlers')
