@@ -1,119 +1,119 @@
 # Plugin 目标引用与地址契约统一提案
 
-本提案是 [Plugin 作者面与引用契约重构](README.md) 的外部调用层设计：在**保留 Plugin fork 能力**的前提下，解决全仓 `.address()`、`.nodeAddress()`、Plugin 类、`PluginDescriptor` 与 `PluginRef` 入参割裂的问题。让调用方在持有实现类或控制描述符时**默认直接传目标本身**，由消费侧按需提取定义或节点地址；将「代码执行目标」与「纯可序列化地址」彻底分离，同时守住模块加载、打包体积、Vite 局部 HMR 剥离与运行时性能边界。
+本提案是 [Plugin 作者面、引用契约与平台 API 重构](README.md) 的外部调用层设计：在**保留 Plugin fork 能力**的前提下，解决全仓 `.address()`、`.nodeAddress()`、Plugin 类、`PluginDescriptor` 与 `PluginRef` 入参割裂的问题。让调用方在持有实现类或控制描述符时**默认直接传目标本身**，由消费侧按需提取定义或节点地址；建立「`*Address()` = 100% 纯数据」与「`.fork()` = 100% 带证据目标」两条无例外铁律，同时守住模块加载、打包体积、Vite 局部 HMR 剥离与运行时性能边界。
 
-相关现行机制见 [Plugin Identity](../../PLUGIN_IDENTITY.md)、[Plugin 系统](../../PLUGIN_SYSTEM.md)、[Plugin 控制](../../PLUGIN_CONTROL.md) 与 [Testing](../../TESTING.md)。插件内部作者面与 `@Plugin({ provides })` 单对象装饰器见 [作者面与声明契约](authoring-surface.md)；若未来经 [Plugin fork 的取舍](../REMOVE_PLUGIN_FORKS.md) 决定移除 fork，本方案只需移除 `.fork()` 与 `forkable` 即可平滑收口，默认节点调用点零改动。
+相关现行机制见 [Plugin Identity](../../PLUGIN_IDENTITY.md)、[Plugin 系统](../../PLUGIN_SYSTEM.md)、[Plugin 控制](../../PLUGIN_CONTROL.md) 与 [Testing](../../TESTING.md)。插件内部作者面与 `static readonly [PLUXEL_SPEC]` 见 [作者面与声明契约](authoring-surface.md)；跨包平台 API 提纯见 [平台 API 统一与提纯](platform-api-refinement.md)。若未来经 [Plugin fork 的取舍](../REMOVE_PLUGIN_FORKS.md) 决定移除 fork，本方案只需移除 `.fork()`、`.forkNodeAddress()` 与 `forkable` 即可平滑收口，默认节点调用点零改动。
 
 ---
 
 ## 1. 现状诊断：入参分裂与隐性性能损耗
 
-### 1.1 当前 5 类入口形态割裂
+### 1.1 当前 6 类入口形态割裂
 
-同一套测试或脚本里，调用方必须记住多套不同形态的入参约定：
+同一套测试、装配或脚本里，调用方必须记住多套不同形态的入参约定：
 
-| 场景 / 入口                                                                                                               | 当前接收形态                                                                                | 源码位置                                                                                                                                                              |
-| ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@pluxel/test` 节点操作（`start` / `stop` / `restart` / `require` / `isRunning` / `config.patch` / `workbench.open`）     | 仅收 `PluginInstanceNodeAddress`（必须反复写 `CounterPlugin.nodeAddress()`）                | [test-primitives.ts](../../../packages/core/src/testing/test-primitives.ts#L22)、[service-host.ts](../../../packages/services/src/testing/service-host.ts#L105-L127)  |
-| `@pluxel/test` 目录/替换/默认提供方（`catalog.add` / `replaceDefinition` / `setDefault`）与 `@pluxel/host` 的 `plugin(P)` | 直接收类本身 `PluginConstructor` / `PluginToken`                                            | [service-host.ts](../../../packages/services/src/testing/service-host.ts#L69-L102)、[node-declarations.ts](../../../packages/host/src/node-declarations.ts#L102-L120) |
-| 生产 `PluginHost` 控制与策略（`startNode` / `setAutoStart` / `setProviderDefault` / `dependencyOverrides`）               | 收纯 `PluginNodeAddress` / `PluginDefinitionAddress`                                        | [host.ts](../../../packages/host/src/host.ts#L108-L148)、[policy.ts](../../../packages/host/src/policy.ts#L98-L107)                                                   |
-| `ScriptSdk.plugin(target)`                                                                                                | 收带证据或纯身份的 `PluginNodeAddress`（源码类和 `/control` 描述符都须写 `.nodeAddress()`） | [sdk-types.ts](../../../packages/host/src/agent/sdk-types.ts#L162)、[control-reference.ts](../../../packages/core/src/internal/control-reference.ts#L38-L49)          |
-| Permissions 本地查询过滤（`PermissionPluginFilter`）                                                                      | 已在消费侧 duck-type 提取，同时接受类、`PluginRef`、描述符和纯地址                          | [contracts.ts](../../../plugins/permissions/src/contracts.ts#L33-L36)、[input.ts](../../../plugins/permissions/src/input.ts#L81-L91)                                  |
-| 静态契约与非必需关系（`definePluginPermissions`、`defineCommandSpec`、`plugins.optional`、`plugins.attachTo`）            | 仅收 `PluginRef<T>`（`import type` 零加载）                                                 | [define.mts](../../../packages/services/src/permissions/define.mts#L206)                                                                                              |
+| 场景 / 入口                                                                                                                     | 当前接收形态                                                                                | 源码位置                                                                                                                                                                                 |
+| ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@pluxel/test` 节点操作（`start` / `stop` / `restart` / `require` / `isRunning` / `config.patch` / `workbench.open`）           | 仅收 `PluginInstanceNodeAddress`（必须反复写 `CounterPlugin.nodeAddress()`）                | [test-primitives.ts](../../../packages/core/src/testing/test-primitives.ts#L22)、[service-host.ts](../../../packages/services/src/testing/service-host.ts#L105-L127)                     |
+| `@pluxel/test` 目录/替换/默认提供方（`catalog.add` / `replaceDefinition` / `setDefault`）与 `@pluxel/host` 的 `plugin(P)`       | 直接收类本身 `PluginConstructor` / `PluginToken`                                            | [service-host.ts](../../../packages/services/src/testing/service-host.ts#L69-L102)、[node-declarations.ts](../../../packages/host/src/node-declarations.ts#L102-L120)                    |
+| 生产 `PluginHost`、`HostDeclarations`、`VaultScope`、`StateHostService`、`Workbench` `initialShortcuts`                         | 收纯 `PluginNodeAddress` / `PluginDefinitionAddress`                                        | [host.ts](../../../packages/host/src/host.ts#L108-L148)、[policy.ts](../../../packages/host/src/policy.ts#L98-L107)、[vault/types.ts](../../../packages/core/src/vault/types.ts#L33-L36) |
+| `ScriptSdk.plugin(target)`                                                                                                      | 收带证据或纯身份的 `PluginNodeAddress`（源码类和 `/control` 描述符都须写 `.nodeAddress()`） | [sdk-types.ts](../../../packages/host/src/agent/sdk-types.ts#L162)、[control-reference.ts](../../../packages/core/src/internal/control-reference.ts#L38-L49)                             |
+| 领域查询与外部绑定（Permissions 过滤、`Commands` 动态调用、`d1`/`migrateD1`）                                                   | 权限插件私有 duck-typing；`Commands` 收纯地址；`d1`/`migrateD1` 甚至要求手拼字符串          | [contracts.ts](../../../plugins/permissions/src/contracts.ts#L33-L36)、[d1.ts](../../../packages/services/src/database/sqlite/d1.ts#L6)                                                  |
+| 静态契约与非必需关系（`definePluginPermissions`、`definePluginCommands`、`workbench.define`、`init.optional`、`init.attachTo`） | 仅收 `PluginRef<T>`（`import type` 零加载）                                                 | [define.mts](../../../packages/services/src/permissions/define.mts#L206)                                                                                                                 |
 
 ### 1.2 根因：`nodeAddress()` 兼职两套职责的连锁缺陷
 
 当前 `CounterPlugin.nodeAddress()` 被迫同时扮演**纯可序列化身份值**和**携带 constructor / control 证据的执行目标**（见 [definition.ts](../../../packages/core/src/plugins/runtime/definition.ts#L226-L238) 与 [plugin-address-evidence.ts](../../../packages/core/src/internal/plugin-address-evidence.ts#L20-L41)），引发了 5 个实际问题：
 
-1. **打包再拆包的无意义往返**：测试或脚本手头明明已经持有 `CounterPlugin`，却必须先调 `.nodeAddress()` 把它包装进带 `[evidenceMarker]` symbol 的对象，再由 [resolvePluginTestTarget](../../../packages/core/src/testing/test-primitives.ts#L101-L126) 或 [normalizePluginTarget](../../../packages/host/src/agent/control-target.ts#L11-L41) 查 `evidenceByAddress` 拆包还原回 `CounterPlugin`。
-2. **隐性 `canonicalNodeAddresses` 缓存 miss 与重复分配**：[createPluginNodeAddressEvidence](../../../packages/core/src/internal/plugin-address-evidence.ts#L26-L29) 通过 `{ ...address, [evidenceMarker]: ... }` 构造了一个不在 `canonicalNodeAddresses` WeakSet 中的新对象。每次调用 [parsePluginNodeAddress](../../../packages/core/src/plugins/runtime/identity.ts#L282-L297)（测试、Host、SDK、状态查询都会调）都会 miss 快速路径，走完 `Object.keys` + `assertExactKeys` + 重新 `Object.freeze` 分配新的默认节点对象。
-3. **纯数据边界被迫到处打去壳补丁**：因为 `.nodeAddress()` 附带 symbol 标记，[policy-input.ts](../../../packages/host/src/policy-input.ts#L350-L363) 和 [protocol.ts](../../../packages/host/src/agent/protocol.ts#L328-L335) 必须特判剥离证据；测试断言甚至要写 `parsePluginNodeAddress(BrokenProviderPlugin.nodeAddress())` 才能与 `lifecycleReport.issues` 做 `toEqual`（见 [testing.md](../../../docs/plugin-development/testing.md#L199-L214)）。
-4. **破坏 `app.ts` 的 Vite 局部 HMR 剥离**：[vite/application.ts](../../../packages/rolldown/src/vite/application.ts#L73-L101) 为了防止带 constructor 证据的 `nodeAddress()` 泄漏到启动快照，只要在 `app.ts` 中 `plugin(Provider)` 之外再引用一次 `Provider`（哪怕只为了在 `dependencyOverrides` 里写 `Provider.nodeAddress()`），就会放弃从 `?pluxel-assembly` 剥离该导入，导致局部热替换退化为整装配失效。
-5. **编译期守卫缺口与命名含糊**：[BasePlugin.address](../../../packages/core/src/plugins/composition/BasePlugin.ts#L158-L176) 未标明是定义地址还是节点地址；`nodeAddress` 的 `this` 约束是 `abstract new`，导致抽象令牌调用 `StorageToken.nodeAddress()`、不可 fork 插件调用 `CounterPlugin.nodeAddress('east')` 都能通过 TypeScript 编译，拖到运行时才失败。
+1. **打包再拆包的无意义往返**：测试或脚本手头已持有 `CounterPlugin`，却必须先调 `.nodeAddress()` 包装进带 `[evidenceMarker]` symbol 的对象，再由 [resolvePluginTestTarget](../../../packages/core/src/testing/test-primitives.ts#L101-L126) 或 [normalizePluginTarget](../../../packages/host/src/agent/control-target.ts#L11-L41) 拆包还原回 `CounterPlugin`。
+2. **隐性 `canonicalNodeAddresses` 缓存 miss 与重复分配**：[createPluginNodeAddressEvidence](../../../packages/core/src/internal/plugin-address-evidence.ts#L26-L29) 构造了不在 `canonicalNodeAddresses` WeakSet 中的新对象，导致每次 [parsePluginNodeAddress](../../../packages/core/src/plugins/runtime/identity.ts#L282-L297) 都 miss 快速路径并重新冻结分配。
+3. **纯数据边界被迫到处打去壳补丁**：[policy-input.ts](../../../packages/host/src/policy-input.ts#L350-L363) 和 [protocol.ts](../../../packages/host/src/agent/protocol.ts#L328-L335) 必须特判剥离证据；测试断言甚至要写 `parsePluginNodeAddress(BrokenProviderPlugin.nodeAddress())` 才能与 `lifecycleReport.issues` 做 `toEqual`（见 [testing.md](../../../docs/plugin-development/testing.md#L199-L214)）。
+4. **破坏 `app.ts` 的 Vite 局部 HMR 剥离**：[vite/application.ts](../../../packages/rolldown/src/vite/application.ts#L73-L101) 只要在 `plugin(Provider)` 之外再引用一次 `Provider`（哪怕只为了在 `dependencyOverrides`、`providerDefaults` 或 `initialShortcuts` 里取地址），就会取消剥离，使局部热替换退化为整宿主重启。
+5. **编译期守卫缺口与命名含糊**：[BasePlugin.address](../../../packages/core/src/plugins/composition/BasePlugin.ts#L158-L176) 未标明定义或节点地址；`nodeAddress` 的 `this` 约束是 `abstract new`，导致 `StorageToken.nodeAddress()`、`CounterPlugin.nodeAddress('east')` 与 `plugin(CounterPlugin, { forks: ... })` 全部通过 TypeScript 编译，拖到运行时才失败。
 
 ---
 
 ## 2. 核心设计原则与被否决的方案
 
-### 2.1 三条硬原则
+### 2.1 四条硬原则
 
 1. **执行目标（Target）与纯地址（Address）彻底分离**：
    - **目标**承载代码侧身份与执行证据（具体类本身、`.fork(forkId)` 目标、`/control` 描述符）；不可直接 `JSON.stringify`。
    - **地址**回归 100% 纯 `canonical*` 冻结数据（无 symbol 标记、无 WeakMap 证据），天然满足 `JSON.stringify`、RPC、持久化与深度 `toEqual`。
-2. **按 `import` 物理边界隔离加载成本（硬边界）**：
-   - 模块**本来就需要运行时实现**（值导入 `import { Foo }`）→ 直接传 `Foo` 或 `Foo.fork('id')`；
-   - 模块**绝不能拉起目标实现与依赖树**（类型导入 `import type { Foo }`）→ 只收 `PluginRef<T>` 或无实现的 `/control` 描述符。
-   - **禁止**让编译器悄悄擦除值导入来伪装统一：值导入就是运行时加载承诺，必须让人眼、TS `verbatimModuleSyntax` 和 bundler 看到的依赖图完全一致。
-3. **入口一次归一化，内核全路径单态（Monomorphic）**：
+2. **命名两条铁律，零例外**：
+   - 凡以 **`*Address()`** 结尾的方法（`.definitionAddress()` / `.nodeAddress()` / `.forkNodeAddress(forkId)`）**100% 返回纯可序列化 canonical Address**；
+   - 凡 **`.fork(forkId)`** 方法**100% 返回带执行证据且经编译期 `forkable: true` 校验的不可变 Fork Target**（自带 `.definitionAddress()` 与 `.nodeAddress()`）。
+3. **按 `import` 物理边界隔离加载成本（硬边界）**：
+   - 模块本来就需要运行时实现（值导入 `import { Foo }`）→ 直接传 `Foo` 或 `Foo.fork('id')`；
+   - 模块绝不能拉起目标实现与依赖树（类型导入 `import type { Foo }`）→ 只收 `PluginRef<T>`（或其纯地址投影）或无实现的 `/control` 描述符；
+   - 禁止编译器悄悄擦除值导入来伪装统一。
+4. **入口一次归一化，内核全路径单态（Monomorphic）**：
    - 联合目标类型只存在于公开 API 入口层；跨过边界立即归一化为 canonical `PluginNodeAddress` / `PluginDefinitionAddress` + 可选证据。Core 图计算、`PluginSlotRegistry`、CallerView、权限裁决与日志热路径保持 100% 纯 Slot / Address 单态路径。
 
 ### 2.2 为什么不拆 `BasePlugin` / `ForkPlugin` 双基类，也不改名叫 `.id` / `.nodeId`
 
 1. **不拆 `BasePlugin` 与 `ForkPlugin` 两个基类**：
-   - **单继承与抽象能力令牌冲突**：`@Plugin({ provides: AbstractToken })` 强制校验实现类继承抽象基类（[PluginDecorator.ts](../../../packages/core/src/plugins/decorators/PluginDecorator.ts#L67-L69)，如 `PlaywrightPlugin extends Playwright`）。拆出 `ForkPlugin` 会导致具体实现无法同时继承抽象令牌与 `ForkPlugin`；把 `ForkPlugin` 压到抽象令牌上又会把部署特性强加给所有实现者；用 mixin 则破坏静态 AST 分析与 `isolatedDeclarations`。
-   - **“fork 与 `default` 通信”违背平行节点模型**：`default` 与 `fork('east')` 是对等部署节点（可只启 `east` 不启 `default`）。在基类开通信侧门会制造 DI 图外的隐形依赖边；需要主从协调或共享连接池的场景应使用单插件内领域目录（如 Redis / S3）。
+   - **单继承与抽象能力令牌冲突**：`@Plugin({ provides: AbstractToken })` 要求实现类继承抽象基类（如 `PlaywrightPlugin extends Playwright`），拆双基类会破坏单继承；
+   - **“fork 与 `default` 通信”违背平行节点模型**：`default` 与 `fork('east')` 是对等部署节点（可只启 `east` 不启 `default`）。
 2. **不将 `.definitionAddress()` / `.nodeAddress()` 改名为 `.id` / `.nodeId(forkId?)`**：
-   - **避免标量错觉**：在 JS/TS 与 Pluxel 全仓（`forkId`、`roleId`、`scopeId`、`groupId`、`rootId`、`bootId`）中，`*Id` 一律指代可 `===`、可直接作 `Map` key 与模板字符串插值的原始标量；而这里返回的是结构化 `Address` 对象，命名 `.id` 会诱导 `map.set(Foo.id, ...)` 或 `` `${Foo.id}` ``（输出 `[object Object]`）并破坏 [PLUGIN_IDENTITY.md](../../PLUGIN_IDENTITY.md#规范词汇) 词汇体系。
-   - **方法而非 getter**：TS 禁止 getter 声明 `this` 参数（`TS1054`），无法在编译期拦截抽象类；调试器/断言工具展开未 lowering 类时触发 getter 也会意外抛错。
-   - **不再给 `.nodeAddress()` 保留 `forkId?`**：fork 统一通过 `.fork(forkId)` 表达，避免同一类上出现两个传 `forkId` 却返回不同语义（纯地址 vs 执行目标）的入口。
+   - 在 Pluxel 全仓中 `*Id` 均指代可 `===`、可作 `Map` key 与字符串插值的原始标量，而此处返回结构化 `Address` 对象，命名 `.id` 会破坏 [PLUGIN_IDENTITY.md](../../PLUGIN_IDENTITY.md#规范词汇) 词汇体系；
+   - 方法而非 getter：TS 禁止 getter 声明 `this` 参数（`TS1054`），无法在编译期拦截抽象类；调试器展开未 lowering 类时触发 getter 也会意外抛错；
+   - 不再给 `.nodeAddress()` 保留 `forkId?`：有证据对象的 fork 走 `.fork(forkId)`，零加载 `PluginRef` 的纯地址 fork 走 `.forkNodeAddress(forkId)`，绝不混语义。
 
 ---
 
 ## 3. 统一目标与地址模型（Public Contract）
 
-### 3.1 声明可分叉：`static readonly forkable = true`
+### 3.1 声明可分叉：`static readonly [PLUXEL_SPEC] = { forkable: true } as const`
 
-将可分叉能力从装饰器选项移至类自身的只读静态字段，作为**单一事实来源**（同时配合 [authoring-surface.md](authoring-surface.md) 将 `@Plugin` 收口为单对象参数）：
+将可分叉能力从 `@Plugin` 装饰器选项移至唯一类级静态契约槽 `static readonly [PLUXEL_SPEC]`（与 `config` / `parts` 共享同一 Symbol 槽，详见 [authoring-surface.md §2](authoring-surface.md#2-类级静态契约static-readonly-pluxel_spec--pluxel-lint---fix)）：
 
 ```ts
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, Plugin, PLUXEL_SPEC } from '@pluxel/core'
 
-// 普通插件（99%）：无任何 fork 声明
+// 普通插件（99%）：无任何静态声明
 @Plugin({ displayName: 'Counter' })
 export class CounterPlugin extends BasePlugin {}
 
-// 可分叉插件：兼容 extends BasePlugin 与 extends AbstractToken
+// 可分叉插件：兼容 extends BasePlugin 与 extends AbstractToken；漏写 as const 时 @Plugin 当场编译报错
 @Plugin({ provides: Playwright, displayName: 'Playwright' })
 export class PlaywrightPlugin extends Playwright {
-	static readonly forkable = true
+	static readonly [PLUXEL_SPEC] = {
+		forkable: true,
+		config: PlaywrightConfig,
+	} as const
+	private readonly config = this.$use.config(PlaywrightConfig)
 }
 ```
 
 **编译期与运行期规则**：
 
-- **移除 `PluginOptions.forkable`**，避免装饰器与静态字段双写漂移。
-- **编译器语义分析（[semantics.ts](../../../packages/rolldown/src/compiler/semantics.ts)）**：
-  - 只检查类体自身的 `PropertyDefinition`（`static: true`、`key: 'forkable'`），**不继承**父类声明；
-  - 要求必须写 `readonly` 且初值为字面量 `true`；写出 `static forkable = true`（TS 会拓宽为 `boolean`）、`static readonly forkable = false` 或在 `abstract class` 上声明 `forkable` 均在编译期报错。
-- **lowering ABI（[definition.ts](../../../packages/core/src/plugins/runtime/definition.ts#L35-L43)）**：
-  - `PluginDefinitionLoweringPayload` 新增 `readonly forkable?: true`，存入 `addressByConstructor`；
-  - `consumePluginDefinitionCandidate` 直接读取 lowered `facts.forkable === true`，并核对 `Object.hasOwn(ctor, 'forkable')` 一致性，防止运行期篡改。
-- **生成控制材料（[control-manifest.ts](../../../packages/core/src/internal/control-manifest.ts)）**：
+- **移除 `PluginOptions.forkable`**，避免装饰器与 `[PLUXEL_SPEC]` 双写漂移；
+- **编译器语义分析（[semantics.ts](../../../packages/rolldown/src/compiler/semantics.ts)）**：只检查类体自身的 `static readonly [PLUXEL_SPEC]`（不继承父类），`forkable` 只允许字面量 `true`（`false`、宽 `boolean`、在 `abstract class` 或 `PluginPart` 上声明均编译期报错，`pluxel lint --fix` 可自动补全 `as const`）；
+- **lowering ABI（[definition.ts](../../../packages/core/src/plugins/runtime/definition.ts#L35-L43)）**：`PluginDefinitionLoweringPayload` 新增 `readonly forkable?: true` 并存入 `addressByConstructor`；`consumePluginDefinitionCandidate` 核对 `Object.hasOwn(ctor, PLUXEL_SPEC)` 中 `forkable === true` 与 lowered 事实一致；
+- **生成控制材料（[control-manifest.ts](../../../packages/core/src/internal/control-manifest.ts) & [catalog.ts](../../../packages/host/src/catalog.ts)）**：
   - `PluginControlDescriptorData`（升级为 format 3 / manifest format 5）新增 `readonly forkable: boolean`；
-  - [generate.ts](../../../packages/rolldown/src/control/generate.ts#L1124) 发射 `PluginDescriptor<I, O, S, true | false>`，使源码类与 `/control` 描述符在 fork 权限上编译期/运行期完全对称。
+  - [generate.ts](../../../packages/rolldown/src/control/generate.ts#L1124) 发射 `PluginDescriptor<I, O, S, true | false>` 并将其纳入 `contracts` 哈希；
+  - `assertPluginControlContract` 运行期显式校验 `descriptor.forkable === declaration.forkable`，防止旧版 `/control` 包对已取消 forkable 的宿主漏过控制契约检查。
 
-### 3.2 全系同构的方法面：`.definitionAddress()` / `.nodeAddress()` / `.fork(forkId)`
+### 3.2 全系同构的方法面
 
-所有 5 类引用对象对齐同一套方法名（与 Core 现行 [PluginNodeInfo](../../../packages/core/src/plugins/runtime/PluginDefinitions.ts#L62-L68) 与 [PluginSlotRegistry](../../../packages/core/src/plugins/runtime/identity.ts#L382-L392) 逐字一致），无需额外顶层 `pluginFork` 函数：
-
-| 持有对象                                                 | 角色与证据级别                       | `.definitionAddress()`    | `.nodeAddress()`                               | `.fork(forkId)`                                                                                                    |
-| -------------------------------------------------------- | ------------------------------------ | ------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `CounterPlugin`（具体类）                                | 默认节点目标 + 构造器证据            | `PluginDefinitionAddress` | `PluginDefaultNodeAddress`（0 参数）           | ❌ 非 forkable，TS 编译期拒绝                                                                                      |
-| `InvoicePlugin`（具体可分叉类）                          | 默认节点目标 + 构造器证据            | `PluginDefinitionAddress` | `PluginDefaultNodeAddress`（0 参数）           | `PluginSourceForkTarget<InvoicePlugin>`                                                                            |
-| `StorageToken`（抽象类）                                 | 抽象定义令牌                         | `PluginDefinitionAddress` | ❌ TS 编译期拒绝（`this: Newable`）            | ❌ TS 编译期拒绝                                                                                                   |
-| `InvoicePlugin.fork('east')`（`PluginSourceForkTarget`） | Fork 节点目标 + 构造器证据           | `PluginDefinitionAddress` | `PluginForkNodeAddress`                        | —（已是 fork 目标）                                                                                                |
-| `Counter` / `Invoice`（`/control` `PluginDescriptor`）   | 默认节点目标 + 控制证据              | `PluginDefinitionAddress` | `PluginDefaultNodeAddress`                     | 仅 `Forkable = true` 存在 → `PluginControlForkTarget<I, O, S>`（同样含 `.definitionAddress()` / `.nodeAddress()`） |
-| `ExternalRef`（`definePluginRef<T>()`）                  | 零加载静态定义引用（**无执行证据**） | `PluginDefinitionAddress` | `PluginDefaultNodeAddress`（纯地址，惰性创建） | `PluginForkNodeAddress`（**纯地址，无执行证据**）                                                                  |
+| 持有对象                                   | 角色与证据级别                       | `.definitionAddress()`    | `.nodeAddress()`                               | Fork 入口                                                                      |
+| ------------------------------------------ | ------------------------------------ | ------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------ |
+| `CounterPlugin`（具体不可分叉类）          | 默认节点目标 + 构造器证据            | `PluginDefinitionAddress` | `PluginDefaultNodeAddress`（0 参）             | ❌ 编译期拒绝                                                                  |
+| `InvoicePlugin`（具体可分叉类）            | 默认节点目标 + 构造器证据            | `PluginDefinitionAddress` | `PluginDefaultNodeAddress`（0 参）             | `.fork(id)` → `PluginSourceForkTarget<typeof InvoicePlugin>`（保留构造器类型） |
+| `StorageToken`（抽象类）                   | 抽象定义令牌                         | `PluginDefinitionAddress` | ❌ 编译期拒绝（`this: Newable`）               | ❌ 编译期拒绝                                                                  |
+| `InvoicePlugin.fork('east')`               | Fork 节点目标 + 构造器证据           | `PluginDefinitionAddress` | `PluginForkNodeAddress`                        | —                                                                              |
+| `Counter` / `Invoice`（`/control` 描述符） | 默认节点目标 + 控制证据              | `PluginDefinitionAddress` | `PluginDefaultNodeAddress`                     | 仅 `Forkable = true` 存在 `.fork(id)` → `PluginControlForkTarget<I, O, S>`     |
+| `Invoice.fork('east')`                     | Fork 节点目标 + 控制证据             | `PluginDefinitionAddress` | `PluginForkNodeAddress`                        | —                                                                              |
+| `ExternalRef`（`definePluginRef<T>()`）    | 零加载静态定义引用（**无执行证据**） | `PluginDefinitionAddress` | `PluginDefaultNodeAddress`（纯地址，惰性创建） | `.forkNodeAddress(id)` → `PluginForkNodeAddress`（纯地址，一眼区分于 Target）  |
 
 **架构复杂度与权衡透明说明**：
 
-- **零额外运行时开销**：
-  - `BasePlugin` 静态方法挂在 `BasePlugin` 构造函数原型链上，0 字节每类/每实例内存；
-  - `PluginSourceForkTarget`、`PluginControlForkTarget` 与 `PluginRef` 各自共用一个冻结 prototype 对象（`Object.create(proto)` + 私有 `WeakMap`），**每个实例分配 0 个闭包函数**；
-  - `PluginRef.nodeAddress()` 惰性缓存 `defaultNode`，只用到 `definitionAddress()` 的 `PluginRef` 零额外对象分配，且编译器 [resolveTypeAddress](../../../packages/rolldown/src/compiler/semantics.ts#L2202-L2215) 保持 O(1) 纯语法解析、**完全不改动**，不读取任何第三方包源码。
-- **已知的两处轻微边界（均安全且可控）**：
-  1. **IDE 补全**：因为 `static fork` 定义在 `BasePlugin` 上，不可 fork 的 `CounterPlugin.` 补全列表仍会列出 `fork`，但一调用立刻触发 TS 编译错误（`/control` 描述符则仅在 `Forkable = true` 时才存在 `.fork` 字段）。
-  2. **`PluginRef` 静态校验边界**：`definePluginRef<T>()` 接收实例类型 `T`（而非 `typeof T`），TypeScript 无法从实例类型静态区分 `StorageToken` 是否抽象或 `ExternalRegion` 是否可 fork，因此 `ExternalRef.nodeAddress()` / `ExternalRef.fork('east')` 的具体性/分叉性检查落在 Host 接纳边界。由于它们**只返回无执行证据的纯地址**，编译期与运行期都无法伪造传入 `@pluxel/test` 的 `host.start()` 或 `sdk.plugin().instance()`。
+- **零额外运行时开销**：`BasePlugin` 静态方法在原型链上，0 字节每类/每实例内存；`PluginSourceForkTarget`、`PluginControlForkTarget` 与 `PluginRef` 各自共用冻结 prototype（`Object.create(proto)` + 私有 `WeakMap`），**0 闭包分配**；`PluginRef.nodeAddress()` 惰性缓存 `defaultNode`，编译器 `resolveTypeAddress` 保持 O(1) 不变；
+- **为什么 `PluginRef` 用 `.forkNodeAddress(forkId)` 而非 `.fork(forkId)`**：
+  - `definePluginRef<T>()` 接收实例类型 `T` 且不加载实现，无法在编译期判定 `T` 是否抽象或可 fork，也不携带执行证据；
+  - 命名为 `.forkNodeAddress(forkId)` 后，与 `.nodeAddress()` 严格构成纯数据坐标对，而 `.fork(forkId)` 100% 专属带证据、经编译期 `forkable: true` 校验的 Target，且 `PluginRef` **不进入 `PluginNodeTarget`**（零加载指向外部默认节点必须显式写 `Ref.nodeAddress()`，防止 `PluginRef<AbstractToken>` 误传 `provider` 位逃过视觉与意图审查）。
 
 ### 3.3 `@pluxel/core` 公开类型与签名
 
@@ -130,37 +130,37 @@ export abstract class BasePlugin {
 		return pluginDefaultNodeAddressOf(this)
 	}
 
-	/** 返回携带构造器证据的不可变 fork 目标；抽象类与未声明 static readonly forkable = true 的类在编译期拒绝。 */
+	/** 返回携带构造器证据的不可变 fork 目标（保留完整类类型 P）；抽象类与未声明 forkable: true 的类在编译期拒绝。 */
 	static fork<P extends ForkablePluginConstructor>(
 		this: P,
 		forkId: string,
-	): PluginSourceForkTarget<InstanceType<P>> {
+	): PluginSourceForkTarget<P> {
 		return pluginSourceForkOf(this, forkId)
 	}
 }
 
-// 2. 可分叉构造器、Fork 目标与零加载 PluginRef
-export type ForkablePluginConstructor<T extends BasePlugin = BasePlugin> = Newable<T> &
-	Readonly<{ readonly forkable: true }>
+// 2. 可分叉构造器、Fork 目标（保留构造器类型 P 以打通强类型配置）与零加载 PluginRef
+export type ForkablePluginConstructor<P extends PluginConstructor = PluginConstructor> = P &
+	Readonly<{ readonly [PLUXEL_SPEC]: Readonly<{ readonly forkable: true }> }>
 
 declare const PLUGIN_FORK_TARGET: unique symbol
 
-/** 携带源码构造器证据的不可变 fork 目标；不可直接 JSON 序列化。 */
-export interface PluginSourceForkTarget<T extends BasePlugin = BasePlugin> {
+/** 携带源码构造器证据的不可变 fork 目标；协变保留构造器类型 P 供测试与 ScriptSdk 推导配置与实例类型。 */
+export interface PluginSourceForkTarget<out P extends PluginConstructor = PluginConstructor> {
 	readonly [PLUGIN_FORK_TARGET]: Readonly<{
 		readonly kind: 'constructor'
-		readonly instance: (value: T) => T
+		readonly constructor: () => P
 	}>
 	definitionAddress(): PluginDefinitionAddress
 	nodeAddress(): PluginForkNodeAddress
 }
 
-/** 零加载静态引用（import type + definePluginRef<T>()），无执行证据；全部投影返回纯 canonical 地址。 */
-export interface PluginRef<T> {
-	readonly [PLUGIN_REF]: (_value: T) => T
+/** 零加载静态引用（import type + definePluginRef<T>()），无执行证据；协变保留实例类型 T，全部 *Address() 投影返回纯 canonical 地址。 */
+export interface PluginRef<out T extends BasePlugin = BasePlugin> {
+	readonly [PLUGIN_REF]: () => T
 	definitionAddress(): PluginDefinitionAddress
 	nodeAddress(): PluginDefaultNodeAddress
-	fork(forkId: string): PluginForkNodeAddress
+	forkNodeAddress(forkId: string): PluginForkNodeAddress
 }
 
 // @pluxel/core/internal/control-reference 中的生成控制符与 fork 目标
@@ -200,21 +200,26 @@ export type PluginDescriptor<
 export type PluginDefinitionTarget =
 	| PluginToken
 	| PluginDescriptor<any, any, any, any>
-	| PluginRef<any>
-	| PluginSourceForkTarget<any>
+	| PluginRef
+	| PluginSourceForkTarget
 	| PluginControlForkTarget<any, any, any>
 	| PluginDefinitionAddress
 	| PluginNodeAddress
 
 export type PluginNodeTarget =
 	| PluginConstructor
-	| PluginSourceForkTarget<any>
+	| PluginSourceForkTarget
 	| PluginDescriptor<any, any, any, any>
 	| PluginControlForkTarget<any, any, any>
 	| PluginNodeAddress
 
+export type PluginDefaultNodeTarget =
+	| PluginConstructor
+	| PluginDescriptor<any, any, any, any>
+	| PluginDefaultNodeAddress
+
 export type PluginForkNodeTarget =
-	| PluginSourceForkTarget<any>
+	| PluginSourceForkTarget
 	| PluginControlForkTarget<any, any, any>
 	| PluginForkNodeAddress
 
@@ -226,19 +231,21 @@ export function resolvePluginNodeAddress(target: PluginNodeTarget): PluginNodeAd
 
 **关键失败边界（Fail-Fast）**：
 
-- `CounterPlugin.fork('east')`：TS 编译期直接报错（缺少 `readonly forkable: true`）；JS / `as any` 调用在 `pluginSourceForkOf` 内立即检查 `addressByConstructor.get(ctor)?.forkable === true` 与 `readForkId(forkId)`，当场抛 `TypeError`。
-- `StorageToken.nodeAddress()` / `StorageToken.fork('east')`：抽象类不满足 `Newable<BasePlugin>`，编译期拒绝；运行期同步校验 `facts.kind === 'plugin'`。
-- **拷贝 / 跨 Realm 防护**：目标对象（`PluginSourceForkTarget`、`PluginControlForkTarget`、`PluginDescriptor`）携带跨 realm 标记 `Symbol.for('@pluxel/core/plugin-target')`。展开复制（`{ ...east }`）或来自其他 Core 副本的对象因不在本 realm 私有 `WeakMap` 中，归一化入口一律 fail-closed 抛 `DetachedPluginTargetError`。
+- `CounterPlugin.fork('east')`：TS 编译期拒绝；JS / `as any` 调用在 `pluginSourceForkOf` 内立即校验 `addressByConstructor.get(ctor)?.forkable === true` 与 `readForkId(forkId)`，当场抛 `TypeError`；
+- `StorageToken.nodeAddress()` / `StorageToken.fork('east')`：抽象类不满足 `Newable<BasePlugin>`，编译期拒绝，运行期同步校验 `facts.kind === 'plugin'`；
+- **拷贝 / 跨 Realm 防护**：目标对象（`PluginSourceForkTarget`、`PluginControlForkTarget`、`PluginDescriptor`）携带跨 realm 标记 `Symbol.for('@pluxel/core/plugin-target')`。展开复制（`{ ...east }`）或来自其他 Core 副本的对象因不在本 realm 私有 `WeakMap` 中，归一化入口一律 fail-closed 抛 `DetachedPluginTargetError`；
+- **协变安全性说明**：`PluginSourceForkTarget<out P>` 与 `PluginRef<out T>` 采用协变输出函数签名 `() => ...`，既阻止父类引用伪装成子类（`PluginRef<BasePlugin>` 不可赋给 `PluginRef<AuthPlugin>`），又允许任意具体目标直接赋给默认参数类型 `PluginSourceForkTarget` / `PluginRef`，避免消费方被迫写 `<any>`。
 
-### 3.4 全系统 5 类 API 输入边界矩阵
+### 3.4 全系统 6 类 API 输入边界矩阵
 
-| 消费域                                                                                                                                                                      | 入口类型约束                                                                                                                  | 编译期拒绝                                                                                        | 运行期能力                                                                                                                                                                                                                                                          |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`@pluxel/test`** (`start` / `stop` / `restart` / `require` / `isRunning` / `config.patch` / `workbench.open` / `commit`)                                                  | `PluginTestTarget = PluginConstructor \| PluginSourceForkTarget<any>`；`forks.ensure/remove` 收 `PluginSourceForkTarget<any>` | 抽象类、非 forkable fork、纯地址（含 `ExternalRef.nodeAddress()` / `.fork()`）、`/control` 描述符 | 直接持有精确 `implementation` 构造器；`replaceDefinition` 后旧类或旧 `.fork()` 均被 stale 校验拒绝                                                                                                                                                                  |
-| **`ScriptSdk.plugin(target)`**                                                                                                                                              | `PluginControlTarget = PluginNodeTarget`                                                                                      | 抽象类、非 forkable fork、无效联合写配置                                                          | 源码类/fork → 强类型 `instance()` + 动态 `config`；`/control` 描述符/fork → 强类型 `instance()` + 强类型 `config`；纯 `PluginNodeAddress`（含发现地址与 `ExternalRef.fork()`）→ 动态 `config`、无 `instance()`；返回句柄的 `ref.address` 恒为纯 `PluginNodeAddress` |
-| **生产 `PluginHost` & `HostDeclarations`** (`startNode` / `stopNode` / `config.*` / `setAutoStart` / `setProviderDefault` / `setDependencyOverride` / `forks.*` / `policy`) | 节点位收 `PluginNodeTarget`；fork 位收 `PluginForkNodeTarget`；definition 位收 `PluginDefinitionTarget`                       | 抽象类直接传入节点位、默认节点传入 `forks.*`                                                      | 入口第一时间归一化为纯 canonical `PluginNodeAddress` / `PluginDefinitionAddress`，持久层与 Coordinator 零改动                                                                                                                                                       |
-| **本地领域查询 / 动态调用**（`PermissionsPlugin` 过滤、`Commands` 动态调用）                                                                                                | `PluginDefinitionTarget`                                                                                                      | 无关对象                                                                                          | 复用 Core `resolvePluginDefinitionAddress(target)`，删除权限插件私有 duck-typing 逻辑                                                                                                                                                                               |
-| **静态零加载声明**（`plugins.optional`、`plugins.attachTo`、`definePluginPermissions`、`defineCommandSpec`、未来 `workbench.define`）                                       | **只收 `PluginRef<T>`**                                                                                                       | 任何类本体、描述符、纯地址                                                                        | 100% `import type` 擦除，零模块加载、零打包依赖、零 HMR 传染                                                                                                                                                                                                        |
+| 消费域                                                                                                                                                                          | 入口类型约束                                                                                                                                                                | 编译期拒绝                                                                                                       | 运行期能力                                                                                                                                                                                                                                                                                                                                                                      |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`@pluxel/test`** (`start` / `stop` / `restart` / `require` / `isRunning` / `config.patch` / `workbench.open` / `commit`)                                                      | `PluginTestTarget = PluginConstructor \| PluginSourceForkTarget`；`forks.ensure/remove` 收 `PluginSourceForkTarget`                                                         | 抽象类、非 forkable fork、纯地址（含 `ExternalRef.nodeAddress()` / `.forkNodeAddress()`）、`/control` 描述符     | 直接持有精确 `implementation` 构造器与构造器类型 `P`（`initialConfig` / `seed` / `patch` 均获完整 `[PLUXEL_SPEC]` 强类型校验）；`replaceDefinition` 后旧类或旧 `.fork()` 均被 stale 校验拒绝                                                                                                                                                                                    |
+| **`ScriptSdk.plugin(target)`**                                                                                                                                                  | `PluginControlTarget = PluginNodeTarget`                                                                                                                                    | 抽象类、非 forkable fork、`PluginRef`、无效联合写配置                                                            | 源码类/fork → 强类型 `instance()` + **与 `/control` 等价的强类型 `config`**（无配置不暴露 `.config`）；`/control` 描述符/fork → 强类型 `instance()` + 强类型 `config`；擦除 `PluginConstructor` 或纯 `PluginNodeAddress` → 动态 `config`（纯地址无 `instance()` 且运行期不挂 stub）；`ref.address` 恒为纯 `PluginNodeAddress`（注：`sdk.plugin(ref.address)` 降级为纯发现地址） |
+| **生产 `PluginHost` & `HostDeclarations`** (`startNode` / `stopNode` / `config.*` / `policy.*` / `forks.*` / `externalPlugins` / `vaultInventory` / `StateHostService.recover`) | 节点位收 `PluginNodeTarget`；`providerDefaults.provider` 收 `PluginDefaultNodeTarget`；fork 位收 `PluginForkNodeTarget`；definition / `token` 位收 `PluginDefinitionTarget` | 抽象类传节点位、fork 传 `providerDefaults.provider`、默认节点传 `forks.*`、非 forkable 传 `plugin(P, { forks })` | 入口第一时间归一化为纯 canonical 地址，持久层与 Coordinator 零改动；依赖键全仓统一命名 **`token`**（消灭 `requirement` vs `token` 分裂）                                                                                                                                                                                                                                        |
+| **生态扩展与数据库/Workbench 绑定** (`WorkbenchServiceOptions.initialShortcuts`、`d1`、`migrateD1`、`sdk.vault.provision`)                                                      | `target` / `owner` 均收 `PluginNodeTarget`                                                                                                                                  | 抽象类、手拼字符串                                                                                               | 复用 Core `resolvePluginNodeAddress(target)`，彻底消灭 `formatPluginNodeReference` 手拼字符串                                                                                                                                                                                                                                                                                   |
+| **本地领域查询 / 动态调用**（`PermissionsPlugin` 过滤、`PermissionEngine.Catalog`、`Commands.capture/execute`）                                                                 | `PluginDefinitionTarget`                                                                                                                                                    | 无关对象                                                                                                         | 复用 Core `resolvePluginDefinitionAddress(target)`，删除权限插件私有 duck-typing 与原始 `definitionKey` 暴露                                                                                                                                                                                                                                                                    |
+| **静态零加载声明**（`init.optional`、`init.attachTo`、`definePluginPermissions`、`definePluginCommands`、`workbench.define`）                                                   | **只收 `PluginRef<T>`**                                                                                                                                                     | 任何类本体、描述符、纯地址                                                                                       | 100% `import type` 擦除，零模块加载、零打包依赖、零 HMR 传染；统一通过 `ref.definitionAddress()` 读取身份                                                                                                                                                                                                                                                                       |
 
 ---
 
@@ -253,7 +260,7 @@ await host.stop(CounterPlugin.nodeAddress())
 expect(host.isRunning(CounterPlugin.nodeAddress())).toBe(false)
 
 const east = RegionPlugin.nodeAddress('east')
-await host.start(east, { initialConfig: { region: 'east' } })
+await host.start(east, { initialConfig: { region: 'east' } }) // initialConfig 无类型检查
 
 expect(failure.lifecycleReport.issues).toContainEqual(
 	expect.objectContaining({
@@ -264,25 +271,25 @@ expect(failure.lifecycleReport.issues).toContainEqual(
 ```
 
 ```ts
-// After（零额外 helper 导入！）
+// After（零额外 helper 导入 + 全链路强类型配置与 token 统一！）
 // 1. 默认节点：直接传类（StorageToken 等抽象类编译期直接报错）
 const counter = await host.start(CounterPlugin)
 const [a, b] = await host.start([PluginA, PluginB])
 await host.stop(CounterPlugin)
 expect(host.isRunning(CounterPlugin)).toBe(false)
-await host.config.patch(WorkerPlugin, { set: { concurrency: 8 } })
+await host.config.patch(WorkerPlugin, { set: { concurrency: 8 } }) // 强类型检查字段！
 await host.workbench.open({ target: CounterPlugin, entry: myView, principal })
 
-// 2. 分叉节点：仅对 static readonly forkable = true 的类合法
+// 2. 分叉节点：仅对 [PLUXEL_SPEC]: { forkable: true } 的类合法，且保留强类型 initialConfig
 const east = RegionPlugin.fork('east')
 await host.start(east, { initialConfig: { region: 'east' } })
 
 await host.commit((change) => {
 	change.catalog.add([MockStoragePlugin, ConsumerPlugin])
-	change.dependencies.setDefault({ requirement: StorageToken, provider: MockStoragePlugin })
+	change.dependencies.setDefault({ token: StorageToken, provider: MockStoragePlugin })
 	change.dependencies.setOverride({
 		consumer: ConsumerPlugin,
-		requirement: RegionToken,
+		token: RegionToken,
 		provider: east,
 	})
 	change.start(ConsumerPlugin)
@@ -306,25 +313,35 @@ expect(forkFailure.lifecycleReport.issues).toContainEqual(
 ### 4.2 `ScriptSdk`（源码类、`/control` 描述符、动态发现完全对称）
 
 ```ts
-// 源码类（同项目开发脚本）
+// 源码类（同项目开发脚本：直接具备与 /control 同等的强类型 config 与 instance()！）
 import { CounterPlugin } from '../src/counter'
 import { InvoicePlugin } from '../src/invoice'
 
 const counter = sdk.plugin(CounterPlugin)
 const { instance } = await counter.instance()
 const east = sdk.plugin(InvoicePlugin.fork('east'))
+await east.config.patch({ set: { currency: 'USD' } })
 
 // 生成控制入口（无源码 / 强类型 config，用法 100% 同构）
 import { Counter, Invoice } from '@acme/app/control'
 
 const typedCounter = sdk.plugin(Counter)
-await typedCounter.config.patch({ set: { step: 2 } })
 const typedEast = sdk.plugin(Invoice.fork('east'))
+await typedEast.config.patch({ set: { currency: 'USD' } })
 
 // 动态发现（纯 JSON 地址，无 instance()，仅状态/启停/动态配置）
 const page = await sdk.plugins.list()
 const discovered = sdk.plugin(page.items[0]!.address)
 await discovered.restart()
+
+// Vault 供给也直接收 PluginNodeTarget
+await sdk.vault.provision({
+	owner: InvoicePlugin.fork('east'),
+	kind: 'kv',
+	action: 'set',
+	key: 'apiKey',
+	value: '...',
+})
 
 // 脚本返回纯 JSON：ref.address 天然是纯 canonical PluginNodeAddress
 return { node: typedCounter.address }
@@ -337,28 +354,33 @@ import { definePluginRef } from '@pluxel/core'
 import { defineApplication, plugin } from '@pluxel/host'
 import type { CacheBackend } from '@pluxel/plugin-cache'
 import type { DynamicPlugin } from '@acme/dynamic-plugin'
+import type { ExternalCache } from '@acme/external-cache'
 import type { ExternalRegion } from '@acme/external-region'
 import { RedisCacheBackendPlugin } from '@pluxel/plugin-redis'
 import { ReportPlugin } from './report'
 
-// 只需身份、不想拉起实现时，使用 import type + definePluginRef
+// 只需身份、不想拉起实现或避免 mixed import 破坏局部 HMR 时，使用 import type + definePluginRef
 const CacheBackendRef = definePluginRef<CacheBackend>()
 const DynamicPluginRef = definePluginRef<DynamicPlugin>()
+const ExternalCacheRef = definePluginRef<ExternalCache>()
 const ExternalRegionRef = definePluginRef<ExternalRegion>()
 
 export default defineApplication(() => ({
 	plugins: [
 		plugin(RedisCacheBackendPlugin),
 		plugin(ReportPlugin, {
-			// 已装配插件可直接写类；跨包依赖或跨包 fork 直接用 Ref / Ref.fork('east')（零值导入）
+			// 已装配插件直接写类；跨包零加载节点显式用 .nodeAddress() / .forkNodeAddress('east')
 			dependencyOverrides: [
-				{ requirement: CacheBackendRef, provider: RedisCacheBackendPlugin },
-				{ requirement: ExternalRegionRef, provider: ExternalRegionRef.fork('east') },
+				{ token: CacheBackendRef, provider: RedisCacheBackendPlugin },
+				{ token: ExternalCacheRef, provider: ExternalCacheRef.nodeAddress() },
+				{ token: ExternalRegionRef, provider: ExternalRegionRef.forkNodeAddress('east') },
 			],
 		}),
 	],
-	pluginNodes: [{ definition: DynamicPluginRef, autoStart: true }],
+	externalPlugins: [{ definition: DynamicPluginRef, autoStart: true }],
+	vaultInventory: [{ owner: ReportPlugin, kv: true }],
 	policy: {
+		startTimeoutMs: 30_000,
 		providerDefaults: [{ token: CacheBackendRef, provider: RedisCacheBackendPlugin }],
 	},
 }))
@@ -370,35 +392,29 @@ export default defineApplication(() => ({
 
 ### 5.1 契约子路径与可选依赖零泄漏
 
-- `definePluginPermissions`、`defineCommandSpec`、`plugins.optional`、`plugins.attachTo`（及未来 `workbench.define`）**绝不放宽为接收类本体**，只收 `PluginRef<T>`。
-- TypeScript `verbatimModuleSyntax` 与现有 `use-type-import-for-plugin-ref` lint 规则保证跨包声明只产生 `import type`，构建后经 `assertContractExports` 验证 `./commands` / `./permissions` 子路径绝不触发根入口加载。
+- `definePluginPermissions`、`definePluginCommands`、`workbench.define`、`init.optional`、`init.attachTo` **绝不放宽为接收类本体**，只收 `PluginRef<T>`；
+- TypeScript `verbatimModuleSyntax` 与现有 `use-type-import-for-plugin-ref` lint 规则保证跨包声明只产生 `import type`，构建后经 `assertContractExports` 验证 `./commands` / `./permissions` / `./workbench` 子路径绝不触发根入口加载。
 
 ### 5.2 修复 `app.ts` 的 Vite 局部 HMR 剥离
 
-在 [packages/rolldown/src/vite/application.ts](../../../packages/rolldown/src/vite/application.ts#L73-L101) 中，当前只要在 `plugin(Provider)` 之外再出现任何 `Provider` 标识符，`detached.delete('Provider')` 就会取消剥离。原因在于：
+在 [packages/rolldown/src/vite/application.ts](../../../packages/rolldown/src/vite/application.ts#L73-L119) 中，当前只要在 `plugin(Provider)` 之外再出现任何 `Provider` 标识符，就会取消从 `?pluxel-assembly` 剥离该导入。在纯地址不再携带 constructor 证据之后，`splitApplication()` 可精确放行纯身份声明槽位：
 
-1. 旧 `nodeAddress()` 带 constructor 证据，可能被捕获进启动快照；
-2. `prepare` / `launch` 中的任意代码可能把 `Provider` 闭包进长寿命回调（HMR 后会变成旧 constructor）。
-
-在**纯地址不再携带 constructor 证据**之后，`splitApplication()` 可以精确区分这两类出现位置：
-
-- **安全可保持剥离的位置（白名单）**：位于静态 `HostDeclarations` 声明字面量内的纯身份字段，具体包括：
-  - `plugins[*]` 选项中的 `dependencyOverrides[*].{requirement, provider}`
+- **安全可保持剥离的白名单（严格限定在工厂函数直接返回的对象字面量内，禁止 getter/函数闭包及顶层提升变量）**：
+  - `plugins[*]` 选项中的 `dependencyOverrides[*].{token, provider}`（及其子 `forks.*` 对应字段）
   - `policy.providerDefaults[*].{token, provider}`
-  - `policy.dependencyOverrides[*].{consumer, requirement, provider}`
+  - `externalPlugins[*].definition`（及其中 `dependencyOverrides`）
+  - `vaultInventory[*].owner`
   - 传入上述字段的 `Provider.fork('id')` / `Provider.definitionAddress()` / `Provider.nodeAddress()`
-- **为什么 100% 安全**：`snapshotHostDeclarations()` 在启动时**同步**把上述字段归一化为纯 canonical `PluginDefinitionAddress` / `PluginNodeAddress`，不保留 constructor 引用；而插件的 canonical address（`entry + exportName`）在单文件 HMR 修改实现体时恒定不变。
-- **保守不剥离的位置**：`prepare`、`launch`、`acceptStartup` 或工厂体中任意非声明语句若引用了 `Provider`，仍保持 `detached.delete('Provider')`，杜绝旧 constructor 泄漏到运行闭包。
+- **为什么 100% 安全**：`snapshotHostDeclarations()` 在启动时**同步**把上述字段归一化为纯 canonical `PluginDefinitionAddress` / `PluginNodeAddress`，不保留 constructor 引用；且工厂体外的顶层引用（如顶层 `const east = Provider.fork('east')`）与 `prepare` / `launch` / `acceptStartup` / `services` 闭包仍保守不剥离，杜绝 `ReferenceError` 或旧构造器泄漏；
+- **抽象令牌的 HMR 边界提示**：抽象能力令牌（如 `Cache`、`S3`）不经过 `plugin(...)`，不会进入 `detached` 集合；且如果它与同文件的具体实现 `CachePlugin` 写在同一条 `import { Cache, CachePlugin } from '@pluxel/plugin-cache'` 中，会命中 `vite/application.ts` 的 mixed import 保守规则而阻止整条 import 剥离。因此在 `app.ts` 里引用抽象令牌（以及传入 `services` 的 `initialShortcuts` 等非声明字面量位置）**推荐统一用 `import type` + `definePluginRef`**，确保修改实现文件始终走局部 `updateCatalog` 热替换。
 
-这样在 `app.ts` 里既能直接写 `provider: RedisCacheBackendPlugin`（零样板），又能在修改 `RedisCacheBackendPlugin` 时继续走局部 `updateCatalog` 热替换，**不触发整宿主重启**。
+### 5.3 `externalPlugins` 与 `deploy-env` 静态分析防误加载
 
-### 5.3 `pluginNodes` 与 `deploy-env` 静态分析防误加载
-
-- [packages/rolldown/src/compiler/deploy-env/analyze.ts](../../../packages/rolldown/src/compiler/deploy-env/analyze.ts#L345-L395) 同步扩展 `pluginNodes[].definition` 支持：
+- 将 `pluginNodes` 更名为 **`externalPlugins`**，[packages/rolldown/src/compiler/deploy-env/analyze.ts](../../../packages/rolldown/src/compiler/deploy-env/analyze.ts#L345-L395) 同步扩展 `externalPlugins[].definition` 支持：
   1. `definePluginRef<T>()` 绑定的 `PluginRef`（**推荐默认**，零值导入，支持直接传 `Ref` 或 `Ref.definitionAddress()`）；
   2. 字面量 `PluginDefinitionAddress`；
   3. `Plugin.definitionAddress()` / `resolvePluginDefinitionAddress(X)` 或直接 `Plugin` 标识符（兼容已导入场景）。
-- 新增一条 Oxlint 规则（如 `pluxel/plugin-nodes-no-unregistered-value-import`）：若 `pluginNodes` 引用了一个通过**值导入**进来的 Plugin 类，且该类**未**出现在同一文件的 `plugins: [plugin(...)]` 中，给出明确诊断建议改用 `import type` + `definePluginRef<T>()`，从源头防止开发者为了写一条配置无意间把整个动态插件及依赖树打进主应用 bundle。
+- 新增 Oxlint 规则 `pluxel/external-plugins-no-unregistered-value-import`：若 `externalPlugins` 引用了通过**值导入**进来的 Plugin 类且该类未出现在同一文件的 `plugins: [plugin(...)]` 中，给出明确诊断建议改用 `import type` + `definePluginRef<T>()`，从源头防止把动态插件及依赖树误打进主应用 bundle。
 
 ---
 
@@ -408,27 +424,25 @@ export default defineApplication(() => ({
 
 核心内部提供单一归一化模块 `@pluxel/core/internal/plugin-target`（`resolveDefinitionTarget`、`resolveNodeTarget`、`resolveSourceTestTarget`）：
 
-| 路径                                                                           | 现状（`CounterPlugin.nodeAddress()`）                                                                                                                                                         | 本提案（直接传 `CounterPlugin`）                                                                                                                                           | 收益                                                                                |
-| ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| 默认节点：`host.start(P)` / `sdk.plugin(P)`                                    | WeakMap ×3（`addressByConstructor` → `evidenceByAddress` → `ctor.address()`）+ `canonicalNodeAddresses` **miss** + `Object.keys` + `Object.freeze` 新地址 + 字符串比对 + `Object.freeze` 结果 | `typeof target === 'function'` → WeakMap ×1（`addressByConstructor`）直取预缓存 canonical `defaultNode` + `target` 本身即 `ctor`                                           | **消除 2 次 WeakMap、消除缓存 miss 与 2 次对象冻结分配**                            |
-| 复用 fork：`const e = P.fork('east')`                                          | 创建时 `parsePluginNodeAddress` + 拷贝挂 `[evidenceMarker]`；每次消费均重复 miss `canonicalNodeAddresses` 并重新冻结                                                                          | 创建时 1 次 `canonicalForkNodeAddress` + 共享 prototype 冻结对象（0 闭包）+ 注册私有 WeakMap；每次消费 1 次 WeakMap 命中直取已缓存 canonical `address` 与 `implementation` | **0 闭包分配、消除消费端重复解析与分配**                                            |
-| 纯地址提取：`P.nodeAddress()` / `P.definitionAddress()` / `e.nodeAddress()`    | `nodeAddress()` 返回带 `[evidenceMarker]` 对象，跨边界时再触发去壳                                                                                                                            | 直接返回已在 `canonical*` WeakSet 注册的纯冻结对象                                                                                                                         | **O(1) 零分配，后续 `parsePluginNodeAddress` / `pluginNodeIndexKey` 100% 缓存命中** |
-| `PluginRef` 投影：`Ref.definitionAddress()` / `.nodeAddress()` / `.fork('id')` | 仅有 `.definition` 字段                                                                                                                                                                       | 共用冻结 prototype（0 闭包），`defaultNode` 惰性缓存，零编译器额外成本                                                                                                     | **未调用 `.nodeAddress()` 时零额外内存**                                            |
-| `policy-input` / `protocol` 边界校验                                           | 每个对象节点都要 `try { readPluginNodeAddressEvidence(...) }`                                                                                                                                 | 删除特判分支，纯地址按普通 canonical 对象处理                                                                                                                              | **简化热/温路径校验逻辑**                                                           |
-| 运行期热路径（DI facade、权限 `can()`、Slot lookup、日志）                     | 只吃 `PluginNodeSlot` / `definitionKey`                                                                                                                                                       | **完全不变**                                                                                                                                                               | **0 纳秒回退，零多态污染**                                                          |
+| 路径                                                                                      | 现状（`CounterPlugin.nodeAddress()`）                                                 | 本提案（直接传 `CounterPlugin`）                                                                        | 收益                                               |
+| ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| 默认节点：`host.start(P)` / `sdk.plugin(P)`                                               | WeakMap ×3 + `canonicalNodeAddresses` **miss** + `Object.keys` + 2 次 `Object.freeze` | `typeof target === 'function'` → WeakMap ×1 直取预缓存 canonical `defaultNode` + `target` 即 `ctor`     | **消除 2 次 WeakMap、缓存 miss 与 2 次冻结分配**   |
+| 复用 fork：`const e = P.fork('east')`                                                     | 每次消费重复 miss `canonicalNodeAddresses` 并重新冻结                                 | 创建时 1 次 `canonicalForkNodeAddress` + 共享冻结原型（0 闭包）+ 私有 WeakMap；每次消费 WeakMap ×1 命中 | **0 闭包分配、消除消费端重复解析与分配**           |
+| 纯地址提取：`P.nodeAddress()` / `P.definitionAddress()` / `e.nodeAddress()`               | 返回带 `[evidenceMarker]` 对象，跨边界再去壳                                          | 直接返回已在 `canonical*` WeakSet 注册的纯冻结对象                                                      | **O(1) 零分配，后续校验与 key 查找 100% 缓存命中** |
+| `PluginRef` 投影：`Ref.definitionAddress()` / `.nodeAddress()` / `.forkNodeAddress('id')` | 仅有 `.definition` 字段                                                               | 共用冻结原型（0 闭包），`defaultNode` 惰性缓存，零编译器额外成本                                        | **未调用 `.nodeAddress()` 时零额外内存**           |
+| `policy-input` / `protocol` 边界校验                                                      | 每个对象节点都要 `try { readPluginNodeAddressEvidence(...) }`                         | 删除特判分支，纯地址按普通 canonical 对象处理                                                           | **简化校验逻辑**                                   |
+| 运行期热路径（DI facade、权限 `can()`、Slot lookup、日志）                                | 只吃 `PluginNodeSlot` / `definitionKey`                                               | **完全不变**                                                                                            | **0 纳秒回退，零多态污染**                         |
 
-### 6.2 内存与 GC 边界（严守有界缓存）
+### 6.2 内存与 GC 边界
 
-- **默认节点**：在 `__setPluginDefinition` 时 1:1 预创建并存入 `addressByConstructor: WeakMap<PluginToken, PluginAddressProjection>`（含 canonical `definition`、canonical `defaultNode`、`forkable`）。大小严格 O(已加载插件类数量)，HMR 卸载旧模块后随 constructor GC 自动回收。
-- **Fork 目标**：**不做**按 `(ctor, forkId)` 的无界缓存（避免动态/恶意 `forkId` 导致内存泄漏）。`P.fork(forkId)` 每次返回一个挂载在共享 prototype 上的小型冻结对象并写入 `WeakMap<object, TargetEvidence>`，调用方未持有引用时即可立即被 GC 回收；需要高频复用时由调用方自行 `const east = P.fork('east')`。
+- **默认节点**：`__setPluginDefinition` 时 1:1 预创建并存入 `addressByConstructor: WeakMap<PluginToken, PluginAddressProjection>`（含 canonical `definition`、canonical `defaultNode`、`forkable`）。大小严格 O(已加载插件类数量)，HMR 卸载旧模块后随 constructor 自动 GC；
+- **Fork 目标**：不做按 `(ctor, forkId)` 的无界缓存（防动态/恶意 `forkId` 内存泄漏）。`P.fork(forkId)` 返回挂载在共享 prototype 上的小型冻结对象并写入 `WeakMap<object, TargetEvidence>`，调用方释放引用即可 GC；高频复用由调用方自行 `const east = P.fork('east')`。
 
 ### 6.3 TypeScript 类型检查性能控制
 
-为了避免放宽联合入口拖慢 IDE 与 `vp run verify:typecheck`：
-
-1. **联合止步于公开入口**：只在 `TestHost`、`PluginHost`、`ScriptSdk`、`resolvePluginDefinitionAddress`、`resolvePluginNodeAddress` 入口接受联合目标；所有内部函数、状态快照、coordinator 和 service 签名继续只使用单一 `PluginNodeAddress` / `PluginDefinitionAddress`。
-2. **`@pluxel/test` 类型推导更轻**：`PluginInstanceFor<T>` 从抽取深层 symbol phantom type 简化为直接的 `T extends Newable<infer S extends BasePlugin> ? S : T extends PluginSourceForkTarget<infer S> ? S : never`，字面量数组 batch `host.start([A, B, east])` 的元组推导更快、报错更直观。
-3. **`ScriptPlugin<T>` 扁平化分派**：在 [sdk-types.ts](../../../packages/host/src/agent/sdk-types.ts#L99-L138) 中，将 `PluginControlTarget` 先映射为单一的规范内部描述 `TargetEvidence<T>`（`constructor` / `control` / `address` 三分支），避免对 5 种输入形态做两两笛卡尔积条件类型展开。
+1. **联合止步于公开入口**：仅公开入口接受联合目标，所有内部函数、状态快照、coordinator 和 service 签名继续只使用单一 `PluginNodeAddress` / `PluginDefinitionAddress`；
+2. **`@pluxel/test` 推导更轻**：`PluginConstructorOf<T>` 扁平提取 `T extends PluginConstructor ? T : T extends PluginSourceForkTarget<infer P> ? P : never`，同时服务 `InstanceType<P>` 与 `[PLUXEL_SPEC]` 配置推导，batch 元组推导更快、报错直观；
+3. **`ScriptPlugin<T>` 扁平化分派**：在 [sdk-types.ts](../../../packages/host/src/agent/sdk-types.ts#L99-L138) 中将 `PluginControlTarget` 先映射为单一规范内部描述（`constructor` / `control` / `address` 三分支），避免对 5 种输入形态做两两笛卡尔积条件类型展开。
 
 ---
 
@@ -436,26 +450,26 @@ export default defineApplication(() => ({
 
 ### 7.1 受影响包与关键改动点
 
-| 包 / 领域                                                 | 关键改动                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@pluxel/core`                                            | 将 `BasePlugin.address` 更名为 `definitionAddress()`、`nodeAddress()` 改为 0 参数纯数据方法（`this: Newable<BasePlugin>`，去掉 `forkId` 与 evidence symbol）、新增 `static fork<P extends ForkablePluginConstructor>(this: P, forkId: string)`；移除 `PluginOptions.forkable`；在 `definition.ts` 的 `PluginDefinitionLoweringPayload` 增加 `forkable?: true` 并缓存纯 canonical `defaultNode`；升级 `PluginRef` 共用 prototype 提供 `.definitionAddress()` / `.nodeAddress()` / `.fork(forkId)`；新增 `resolvePluginDefinitionAddress`、`resolvePluginNodeAddress` 与 `internal/plugin-target.ts`（替代 `plugin-address-evidence.ts`）；更新 `control-reference.ts`（`PluginDescriptor<I, O, S, Forkable>`）与 `control-manifest.ts`（descriptor format 3 / manifest format 5）；更新 `testing/test-primitives.ts` |
-| `@pluxel/rolldown`                                        | `compiler/semantics.ts` 提取 `static readonly forkable = true` 并校验非法形态；`control/generate.ts` 发射 `PluginDescriptor<..., true \| false>`；`vite/application.ts` 白名单保留纯身份声明槽位的 HMR 剥离；`compiler/deploy-env/analyze.ts` 扩展 `pluginNodes` 支持 `PluginRef` / `definitionAddress()` / 类标识符；`lint/` 新增 `pluginNodes` 误值导入检查                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `@pluxel/host` & `@pluxel/host-vite`                      | `host.ts`、`config.ts`、`forks.ts`、`node-declarations.ts`、`policy-input.ts` 入口接入 `resolveNodeTarget` / `resolveDefinitionTarget`，并删除 `policy-input.ts` 与 `agent/protocol.ts` 中的 evidence 去壳补丁；`agent/sdk-types.ts`、`agent/sdk.ts`、`agent/control-target.ts` 切换为统一 `PluginControlTarget`，`ref.address` 回归纯 `PluginNodeAddress`                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `@pluxel/services` & `@pluxel/test` & `@pluxel/workbench` | `service-host.ts`、`test/src/index.ts`、`workbench` 测试驱动切换为新 `PluginTestTarget`；`packages/test/src/*.typecheck.ts` 补齐抽象类拒绝、非 forkable 拒绝、batch 元组推导与纯地址拒绝负例                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `@pluxel/commands` & `plugins/*`                          | `plugins/permissions` 用 `resolvePluginDefinitionAddress()` 替换私有 `PermissionPluginFilter` + `definitionKey` 逻辑；`plugins/browser/invoice` 等将 `@Plugin({ forkable: true })` 迁为 `static readonly forkable = true`；全仓测试与示例迁移                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `docs/` & `engineering/`                                  | 同步 `PLUGIN_IDENTITY.md`、`PLUGIN_CONTROL.md`、`TESTING.md`、`HMR.md`、`docs/plugin-development/testing.md`、`docs/development/plugin-control.md` 与模板项目                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| 包 / 领域                                                                      | 关键改动                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@pluxel/core`                                                                 | `BasePlugin.address` 更名为 `definitionAddress()`、`nodeAddress()` 改为 0 参纯数据方法（`this: Newable<BasePlugin>`）、新增 `static fork<P extends ForkablePluginConstructor>(this: P, forkId: string): PluginSourceForkTarget<P>`；移除 `PluginOptions.forkable`；`PluginDefinitionLoweringPayload` 新增 `forkable?: true` 并缓存纯 canonical `defaultNode`；升级 `PluginRef<T extends BasePlugin>` 共用原型提供 `.definitionAddress()` / `.nodeAddress()` / `.forkNodeAddress(id)`（移除 `.definition`）；新增 `resolvePluginDefinitionAddress`、`resolvePluginNodeAddress` 与 `internal/plugin-target.ts`（替代 `plugin-address-evidence.ts`）；更新 `control-reference.ts`（`PluginDescriptor<I, O, S, Forkable>`）与 `control-manifest.ts`（descriptor format 3 / manifest format 5）；更新 `testing/test-primitives.ts` 与 `VaultScope` / `StateHostService` 目标类型 |
+| `@pluxel/rolldown`                                                             | `compiler/semantics.ts` 提取 `static readonly [PLUXEL_SPEC]` 的 `forkable` 并校验非法形态；`control/generate.ts` 发射 `PluginDescriptor<..., true \| false>` 与更新 `contracts` 哈希；`vite/application.ts` 白名单保留工厂返回字面量纯身份槽位的 HMR 剥离；`compiler/deploy-env/analyze.ts` 扩展 `externalPlugins` 支持 `PluginRef` / `definitionAddress()` / 类标识符；`lint/` 新增 `external-plugins-no-unregistered-value-import`                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `@pluxel/host` & `@pluxel/host-vite`                                           | `host.ts`、`config.ts`、`forks.ts`、`node-declarations.ts`、`policy.ts`、`policy-input.ts` 全入口接入 `resolveNodeTarget` / `resolveDefinitionTarget`、统一 `token` 命名、更名 `externalPlugins`、为 `plugin(P, { forks })` 启用编译期 `forkable` 守卫、移除 fork 静默继承默认节点 `config`、删除 evidence 去壳补丁；`catalog.ts` 的 `assertPluginControlContract` 校验 `forkable` 漂移；`agent/sdk-types.ts`、`sdk.ts`、`control-target.ts` 切换为统一 `PluginControlTarget`（源码类/fork 同步获强类型 `config`，`ref.address` 回归纯地址，纯地址不挂 `instance` stub，`vault.provision` 接 `PluginNodeTarget`）                                                                                                                                                                                                                                                           |
+| `@pluxel/services` & `@pluxel/commands` & `@pluxel/workbench` & `@pluxel/test` | `permissions/define.mts` 与 `commands/pluxel/definition.ts` 切换为 `owner.definitionAddress()`；`Commands.capture/execute`、`PermissionEngine.Catalog` 接 `PluginDefinitionTarget`；`d1` / `migrateD1` 与 `WorkbenchServiceOptions.initialShortcuts` 接 `PluginNodeTarget`；`service-host.ts`、`test/src/index.ts`、`workbench` 测试驱动切换为 `PluginTestTarget` + 强类型 `[PLUXEL_SPEC]` 配置                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `plugins/*`、`docs/`、`engineering/`                                           | `plugins/permissions` 用 `resolvePluginDefinitionAddress()` 替换私有 `PermissionPluginFilter`；`plugins/browser/invoice` 等迁为 `static readonly [PLUXEL_SPEC] = { forkable: true, ... } as const`；全仓测试、模板与文档同步迁移                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
-### 7.2 建议的验证矩阵
+### 7.2 验证矩阵
 
 1. **类型边界（`.typecheck.ts`）**：
-   - `host.start(AbstractToken)`、`AbstractToken.nodeAddress()`、`AbstractToken.fork('a')`、`CounterPlugin.fork('a')`、`host.start(CounterPlugin.nodeAddress())`、`host.start(ExternalRef.fork('a'))`、`sdk.plugin(plainAddr).instance()` 均须触发 `@ts-expect-error`；
-   - `host.start([PluginA, ForkableB.fork('east')])` 精准推导 `[PluginA, ForkableB]`；
-   - `sdk.plugin(ControlDescriptor)`、`sdk.plugin(ForkableControl.fork('east'))` 与混合 union 分支保持原有 `config` 读写精度；
-   - `CounterPlugin.definitionAddress()` / `.nodeAddress()`、`east.definitionAddress()` / `.nodeAddress()`、`ControlDescriptor.definitionAddress()` / `.nodeAddress()`、`ExternalRef.definitionAddress()` / `.nodeAddress()` / `.fork('east')` 全系返回类型准确。
-2. **运行时安全与 HMR**：
+   - `host.start(AbstractToken)`、`AbstractToken.nodeAddress()`、`AbstractToken.fork('a')`、`CounterPlugin.fork('a')`、`plugin(CounterPlugin, { forks: { east: {} } })`、`host.start(CounterPlugin.nodeAddress())`、`host.start(ExternalRef.forkNodeAddress('a'))`、`providerDefaults: [{ token: Cache, provider: CachePlugin.fork('east') }]`、`sdk.plugin(plainAddr).instance()`、`sdk.plugin(CounterPlugin).config` 均须触发 `@ts-expect-error`；
+   - `host.start([PluginA, ForkableB.fork('east')])` 精准推导 `[PluginA, ForkableB]`；`host.start(RegionPlugin.fork('east'), { initialConfig })` 与 `sdk.plugin(InvoicePlugin.fork('east')).config.patch(...)` 强类型校验字段；
+   - `CounterPlugin.definitionAddress()` / `.nodeAddress()`、`east.definitionAddress()` / `.nodeAddress()`、`ControlDescriptor.definitionAddress()` / `.nodeAddress()`、`ExternalRef.definitionAddress()` / `.nodeAddress()` / `.forkNodeAddress('east')` 全系返回类型准确。
+2. **运行时安全、控制契约与 HMR**：
    - 展开复制 `{ ...east }`、`{ ...ControlDescriptor }` 与跨 Core 副本目标 fail-closed 抛 `DetachedPluginTargetError`；
    - `replaceDefinition(Old, New)` 后 `Old` 与 `Old.fork('east')` 均被 stale 拦截；
-   - `host-vite` 新增集成用例：验证 `app.ts` 中 `dependencyOverrides` / `providerDefaults` 直接引用已装配 `Provider` 类时，`?pluxel-assembly` 仍保持 detached，修改 `Provider` 不触发整宿主重启；
-   - `assertContractExports` 验证 `./commands` / `./permissions` 零根入口加载。
+   - `assertPluginControlContract` 拒绝 `descriptor.forkable !== declaration.forkable` 的过期 `/control` 材料；
+   - `sdk.plugin(plainAddr)` 满足 `'instance' in ref === false`；`sdk.plugin(typedCounter.address)` 诚实降级为纯发现地址；
+   - `host-vite` 集成用例验证：`app.ts` 工厂字面量中 `dependencyOverrides` / `providerDefaults` / `vaultInventory` 直接引用已装配 `Provider` 类（且抽象令牌使用 `definePluginRef`）时，`?pluxel-assembly` 保持 detached，修改 `Provider` 走局部热替换不重启宿主；
+   - `assertContractExports` 验证 `./commands` / `./permissions` / `./workbench` 零根入口加载。
 3. **性能对照**：
-   - 运行 `packages/core/bench`（`pluginForkCost`、`pluginCallerView`、`pluginLifecycle`）与 `packages/host/bench/config-persistence.mjs`，确认无任何热路径回退，且 `parsePluginNodeAddress(P.nodeAddress())`、`parsePluginNodeAddress(east.nodeAddress())` 零重新分配。
+   - 运行 `packages/core/bench`（`pluginForkCost`、`pluginCallerView`、`pluginLifecycle`）与 `packages/host/bench/config-persistence.mjs`，确认零热路径回退，且 `parsePluginNodeAddress(P.nodeAddress())`、`parsePluginNodeAddress(east.nodeAddress())` 零重新分配。
