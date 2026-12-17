@@ -101,7 +101,8 @@ import { createTestHost } from '@pluxel/test'
 import { commands } from '@pluxel/commands/pluxel'
 import { createPermContext, permContext, permissions } from '@pluxel/services/permissions'
 import { expect, it } from 'vitest'
-import { Reports, reportCommands } from './reports'
+import { Reports } from './reports'
+import { reportCommands } from './reports/commands'
 import { ReportStore } from './report-store'
 
 it('拒绝没有导出权限的主体', async () => {
@@ -253,6 +254,28 @@ await host.commit((change) => {
 2. **局部异常回滚**：如果挂载的某个 `PluginPart` 在 `init()` 中抛出错误，验证主插件是否能够整洁回滚，已创建的资源是否被完整清理；
 3. 对 `optional` 验证缺席和就绪两种初始化结果，以及提供方换代后消费方能否使用新实例。
 4. 对 `attachTo` 保留原消费方和必需下游的实例引用。启动、替换、移除提供方后，核对这两个引用、有效的注册数量、退订次数和旧句柄失效。
+
+## 验证构建后的契约入口
+
+先在插件包运行 `vp pack`。以下测试假设测试文件位于包的 `tests/` 目录，根入口也导出 `reportCommands`。
+
+```ts
+import { fileURLToPath } from 'node:url'
+import { assertContractExports } from '@pluxel/test/fixtures'
+import { it } from 'vitest'
+
+it('命令入口独立加载并与根入口共享命令树', async () => {
+	await assertContractExports({
+		root: fileURLToPath(new URL('..', import.meta.url)),
+		subpath: './commands',
+		exports: ['reportCommands'],
+	})
+})
+```
+
+测试在新的 Node 进程中通过包名导入[公开子路径](../development/plugin-package.md#公开契约子路径)。如果加载了根入口，测试会报告导入链。指定 `exports` 后，测试再导入根入口，逐项确认两个入口导出的对象相同。只检查子路径时省略 `exports`，此时测试不会主动导入根入口。
+
+返回的 `loaded` 和 `specifiers` 只记录子路径导入期间加载的模块 URL 和请求的模块名。如果实现可以绕过根入口独立加载，可用这两项检查驱动等实现依赖。合并到同一产物文件中的代码需要通过业务断言验证。[官方示例](https://github.com/PluxelJS/plugins/blob/main/package-manager/tests/commands-export.test.ts)
 
 ## 文件夹具
 

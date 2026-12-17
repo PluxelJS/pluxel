@@ -171,8 +171,8 @@ it('skips parsing plain utility modules while preserving all source lint trigger
 		'plugin-base-class-requires-plugin-registration',
 		'plugin-constructor-canonical-dependencies',
 		'plugin-no-process-exit',
-		'plugin-optional-type-import',
 		'plugin-part-class-contract',
 		'plugin-part-static-occurrences',
+		'plugin-ref-type-import',
 	])
 })

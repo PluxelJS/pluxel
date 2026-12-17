@@ -33,7 +33,7 @@ import {
 	signalReason,
 	throwIfSignalAborted,
 } from './context'
-import { assertPluginDeclaration, readActionDefMeta, scopeIdentity } from './definition'
+import { actionOwners, declarationOwners, scopeIdentity } from './definition'
 import { PermissionEngineError } from './errors'
 import { CommittedScopeCatalog, type CommittedScope, type ScopeRegistration } from './scope'
 import type { Perm, PermissionEngine } from './token'
@@ -391,10 +391,13 @@ export class PermissionDirectory {
 		const scopes: ScopeIndex = new Map()
 		owner.registered = true
 		try {
-			const declaredOwner = assertPluginDeclaration(declaration).owner()
-			if (declaredOwner.definitionKey !== owner.definitionKey) {
+			const declaredOwner = declarationOwners.get(declaration)
+			if (declaredOwner === undefined) {
+				throw new TypeError('Expected a permission declaration from definePluginPermissions')
+			}
+			if (declaredOwner !== owner.definitionKey) {
 				throw new TypeError(
-					`Plugin ${owner.definitionKey} cannot register permissions owned by ${declaredOwner.definitionKey}`,
+					`Plugin ${owner.definitionKey} cannot register permissions owned by ${declaredOwner}`,
 				)
 			}
 
@@ -628,7 +631,7 @@ export class PermissionDirectory {
 		}
 		const initialCatalog = this.#state.catalog
 		const cachedTarget = PermissionCatalog.lookupTarget(initialCatalog, target)
-		if (cachedTarget === undefined && readActionDefMeta(target) === undefined) {
+		if (cachedTarget === undefined && !actionOwners.has(target)) {
 			throw new TypeError('Expected a permission action declaration')
 		}
 		assertPermissionContext(context)

@@ -9,7 +9,9 @@ description: 用 PluginRef 声明、绑定与调用插件业务命令，通过�
 
 用 `defineCommandSpec(...)` 声明说明、输入、输出、可选默认 `cli` 布局、领域错误类与可信上下文，再用 `definePluginRef<MyPlugin>()` 和 `definePluginCommands(Ref, tree)` 归属到 Plugin 定义。树可任意嵌套，键使用字母、数字、下划线或连字符。命令 ID 由路径分段用点拼接，例如 `admin.notes.read`。Plugin 或 Part 在 `init()` 中登记实现。应用为每个 Plugin 定义发布一个命令命名空间，登记由默认节点完成。
 
-`definePluginRef<T>()` 既支持同模块内的本地类，也支持纯契约子路径（如 `./commands`）通过 `import type` 零实现依赖地引用插件类；命令树可以写在类前或类后，没有 TDZ 限制。
+命令树可以写在本地 Plugin 类前或类后。跨插件共享时，按需[拆出契约入口](./contracts.md#只导入插件契约)。
+
+`defineCommandSpec` 在声明时复制并冻结输入、输出 schema、CLI 布局、注解和领域错误类列表。CLI 布局和注解须为 JSON 数据，注解字段也在声明时校验。修改原始数据不会影响已声明的命令。编解码函数、上下文键和错误类保留原有身份。首次描述或登记时才编译校验器和 CLI 布局。命令叶子的 `definition` 给出插件地址，分组的键都留给命令路径。
 
 ```ts no-twoslash
 import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
@@ -66,10 +68,10 @@ export class Notes extends BasePlugin {
 }
 ```
 
-对于依赖较重或面向跨包消费的插件包，可以把命令树放到独立的纯契约子路径（例如 `src/commands.ts` 导出为 `./commands`），在根入口直接再导出同一对象：
+对于依赖较重或面向跨包消费的插件包，可以把命令树放到独立的纯契约子路径（例如 `src/commands.ts` 导出为 `./commands`）。根入口可以再导出同一对象，只使用命令的调用方直接从子路径导入。[契约入口与加载边界](./contracts.md#只导入插件契约)
 
 ```ts no-twoslash
-// src/commands.ts — 仅依赖类型，不加载插件实现
+// src/commands.ts 仅通过类型引用插件类
 import type { PackageManagerPlugin } from './index.ts'
 import { definePluginRef } from '@pluxel/core'
 import { defineCommandSpec, definePluginCommands } from '@pluxel/commands/pluxel'

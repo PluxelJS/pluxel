@@ -7,22 +7,38 @@ description: 声明业务动作，从可信入口传递身份，在读取或修�
 
 ## 在业务方法中裁决
 
-下面的报表插件用 `definePluginPermissions(Reports, ...)` 声明作用域和动作。业务方法收到可信调用者后，追加本次读取的项目维度，用 `perm.can` 裁决。插件直接调用与 Host 命令共用 `exportDetails`，接收同一个业务结果。
+报表插件用同一个 `Reports` 类型声明权限和命令。分别放到两个模块后，管理脚本可以只导入权限，命令调用方可以只导入命令。[如何拆分契约入口](../plugin-development/contracts.md#只导入插件契约)
 
-```ts
-import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
-import { Result, TaggedError } from '@pluxel/core/better-result'
-import {
-	definePluginPermissions,
-	definePermissionSubject,
-	defineRootPermissionScope,
-	ForbiddenError,
-	Perm,
-	permContext,
-} from '@pluxel/services/permissions'
-import { Commands, defineCommandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
+```ts no-twoslash
+// reports/permissions.ts
+import { definePluginRef } from '@pluxel/core'
+import { definePluginPermissions } from '@pluxel/services/permissions'
+import type { Reports } from './index'
+
+const ReportsRef = definePluginRef<Reports>()
+export const reportPerms = definePluginPermissions(ReportsRef, {
+	scopes: {
+		project: { type: String, label: '报表项目' },
+	},
+	actions: {
+		export: {
+			label: '导出明细',
+			description: '导出报表明细',
+			defaultEffect: 'deny',
+			scopes: ['project'],
+		},
+	},
+})
+```
+
+```ts no-twoslash
+// reports/commands.ts
+import { definePluginRef } from '@pluxel/core'
+import { TaggedError } from '@pluxel/core/better-result'
+import { defineCommandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
 import { Type } from '@pluxel/commands/typebox'
-import { ReportStore } from './report-store'
+import { permContext } from '@pluxel/services/permissions'
+import type { Reports } from './index'
 
 export class ProjectNotFound extends TaggedError('project_not_found')<{
 	readonly project: string
@@ -30,52 +46,6 @@ export class ProjectNotFound extends TaggedError('project_not_found')<{
 }> {
 	override readonly name = 'ProjectNotFound'
 	readonly code = 'project_not_found'
-}
-
-@Plugin()
-export class Reports extends BasePlugin {
-	static readonly perms = definePluginPermissions(Reports, {
-		scopes: {
-			project: { type: String, label: '报表项目' },
-		},
-		actions: {
-			export: {
-				label: '导出明细',
-				description: '导出报表明细',
-				defaultEffect: 'deny',
-				scopes: ['project'],
-			},
-		},
-	})
-
-	private readonly perm = this.ctx.service(Perm)
-
-	constructor(private readonly store: ReportStore) {
-		super()
-	}
-
-	async exportDetails(project: string, caller: Perm.Context) {
-		const allowed = await this.perm.can(
-			Reports.perms.actions.export,
-			caller.with(Reports.perms.scopes.project, project),
-		)
-		if (!allowed) return Result.err(new ForbiddenError({ message: '无权导出此项目' }))
-
-		const details = await this.store.readDetails(project)
-		if (details === undefined) {
-			return Result.err(new ProjectNotFound({ project, message: '项目不存在' }))
-		}
-		return Result.ok(details)
-	}
-
-	protected override init() {
-		this.perm.register(Reports.perms)
-		this.ctx
-			.service(Commands)
-			.register(reportCommands.export, ({ project }, ctx) =>
-				this.exportDetails(project, ctx.caller),
-			)
-	}
 }
 
 const ReportsRef = definePluginRef<Reports>()
@@ -91,7 +61,54 @@ export const reportCommands = definePluginCommands(ReportsRef, {
 })
 ```
 
-用 `scopes` 和 `actions` 的属性名声明持久化标识。新声明优先采用 `project`、`export` 这类节点内短名。属性名由小写字母、数字、`_` 和 `-` 组成，可用 `.` 分段。类内可用 `static readonly perms` 就近声明。使用模块变量时，把 `definePluginPermissions(Reports, …)` 放在类初始化之后。
+插件直接调用与 Host 命令共用 `exportDetails`。业务方法收到可信调用者后，追加本次读取的项目维度，用 `perm.can` 裁决。
+
+```ts no-twoslash
+// reports/index.ts
+import { BasePlugin, Plugin } from '@pluxel/core'
+import { Result } from '@pluxel/core/better-result'
+import { Commands } from '@pluxel/commands/pluxel'
+import { ForbiddenError, Perm } from '@pluxel/services/permissions'
+import { ReportStore } from '../report-store'
+import { ProjectNotFound, reportCommands } from './commands'
+import { reportPerms } from './permissions'
+
+@Plugin()
+export class Reports extends BasePlugin {
+	private readonly perm = this.ctx.service(Perm)
+
+	constructor(private readonly store: ReportStore) {
+		super()
+	}
+
+	async exportDetails(project: string, caller: Perm.Context) {
+		const allowed = await this.perm.can(
+			reportPerms.actions.export,
+			caller.with(reportPerms.scopes.project, project),
+		)
+		if (!allowed) return Result.err(new ForbiddenError({ message: '无权导出此项目' }))
+
+		const details = await this.store.readDetails(project)
+		if (details === undefined) {
+			return Result.err(new ProjectNotFound({ project, message: '项目不存在' }))
+		}
+		return Result.ok(details)
+	}
+
+	protected override init() {
+		this.perm.register(reportPerms)
+		this.ctx
+			.service(Commands)
+			.register(reportCommands.export, ({ project }, ctx) =>
+				this.exportDetails(project, ctx.caller),
+			)
+	}
+}
+```
+
+用 `scopes` 和 `actions` 的属性名声明持久化标识。新声明优先采用 `project`、`export` 这类节点内短名。属性名由小写字母、数字、`_` 和 `-` 组成，可用 `.` 分段。迁移已有声明时，在模块顶层声明未导出的 `const ReportsRef = definePluginRef<Reports>()`，把 `ReportsRef` 传给 `definePluginPermissions` 的第一个参数。保持插件定义地址、动作名和维度键不变，已有授权规则仍然有效。
+
+`reportPerms.definition`、`reportPerms.actions.export.definition`、`reportPerms.scopes.project.definition` 和 `reportPerms.all.definition` 共享同一个冻结的插件地址。查询本插件的全部动作可以直接传 `listActions({ plugin: reportPerms })`。全局维度没有插件归属。[声明数据的所有权](../plugin-development/contracts.md#声明数据的所有权)
 
 `perm.register(declaration)` 在字段初始化或 `init()` 中一次登记本代声明，返回值为 `void`。Host 在该代提交时发布登记。准备失败时收回本代登记，并存的同定义 fork 须使用一致的声明。
 
@@ -105,22 +122,28 @@ export const reportCommands = definePluginCommands(ReportsRef, {
 
 适配器在本代初始化时登记 `discordPerms`。消费方可以导入静态 `discordChannel`，或通过 `attachTo` 接入运行中的插件。接入的有效期由双方的生命周期管理。下面在事件处理函数中依据已验证的用户和频道构造 `caller`。作业入口从自身配置读取 `subjectKey` 和资源维度。
 
-```ts
-import {
-	createPermContext,
-	definePluginPermissions,
-	definePermissionSubject,
-	defineRootPermissionScope,
-} from '@pluxel/services/permissions'
+```ts no-twoslash
+// discord-perms.ts
+import { definePluginRef } from '@pluxel/core'
+import { definePluginPermissions, definePermissionSubject } from '@pluxel/services/permissions'
+import type { DiscordAdapter } from './discord'
 
-const discordPerms = definePluginPermissions(DiscordAdapter, {
+const DiscordRef = definePluginRef<DiscordAdapter>()
+export const discordPerms = definePluginPermissions(DiscordRef, {
 	scopes: {
 		channel: { type: BigInt, label: '频道' },
 	},
 })
 export const discordChannel = discordPerms.scopes.channel
 export const discordSubject = definePermissionSubject('discord', BigInt)
+```
 
+```ts no-twoslash
+// 消息处理函数所在模块
+import { createPermContext } from '@pluxel/services/permissions'
+import { discordChannel, discordSubject } from './discord-perms'
+
+// 在处理函数中使用已验证的事件
 const caller = createPermContext(discordSubject.key(verifiedEvent.userId), {
 	scopes: [discordChannel.of(verifiedEvent.channelId)],
 	signal: verifiedEvent.signal,
@@ -134,7 +157,7 @@ return verifiedEvent.replyFile(res.value)
 
 ```ts no-twoslash
 import { permContext } from '@pluxel/services/permissions'
-import { ProjectNotFound, reportCommands } from './reports'
+import { ProjectNotFound, reportCommands } from './reports/commands'
 
 const context = [permContext.of(caller)] as const
 const res = await directory.execute(reportCommands.export, { project: projectId }, { context })
@@ -209,12 +232,12 @@ Vite 项目脚本在 Host 进程内从 `/control` 借用官方实例。下面的
 import type { Script } from '@pluxel/agent-sdk/host'
 import { PermissionsPlugin } from '@pluxel/plugin-permissions/control'
 import { discordChannel } from './discord-perms'
-import { Reports } from './reports'
+import { reportPerms } from './reports/permissions'
 
 export default (async (sdk, { signal }) => {
 	const { instance } = await sdk.plugin(PermissionsPlugin.nodeAddress()).instance()
 	const subjectKey = 'discord:42'
-	const target = Reports.perms.actions.export
+	const target = reportPerms.actions.export
 	const { policyRevision } = await instance.getStatus()
 	const saved = await instance.setGrant({
 		expectedRevision: policyRevision,
@@ -226,7 +249,7 @@ export default (async (sdk, { signal }) => {
 	if (saved.isErr()) return { saved: false as const, error: saved.error }
 	const access = await instance.access({
 		subjectKey,
-		scopes: [discordChannel.of(7n), Reports.perms.scopes.project.of('A')],
+		scopes: [discordChannel.of(7n), reportPerms.scopes.project.of('A')],
 		signal,
 	})
 	return {
@@ -237,9 +260,13 @@ export default (async (sdk, { signal }) => {
 }) satisfies Script
 ```
 
-`selector` 接受由静态 `Perm.Scope` 构造的选择器，例如 `allOfScopes(discordChannel.eq(7n), Reports.perms.scopes.project.eq('A'))`。跨进程使用 `{ definition?, key, values }[]`。省略或 `[]` 表示全局，每维最多 128 个值，保存时按规范文本去重排序。
+`selector` 接受由静态 `Perm.Scope` 构造的选择器，例如 `allOfScopes(discordChannel.eq(7n), reportPerms.scopes.project.eq('A'))`。跨进程使用 `{ definition?, key, values }[]`。省略或 `[]` 表示全局，每维最多 128 个值，保存时按规范文本去重排序。
 
-用 `target` 指定授权对象。本地可传单个动作 `Reports.perms.actions.export`、前缀模式 `Reports.perms.pattern('report.*')` 或插件下所有动作 `Reports.perms.all`；Workbench RPC 使用 `target: { definition, pattern }`。按资源查看或清理策略时，本地可传 `{ scope: scopeDef.of(value) }`、直接传 `context.toScopes()` 返回的 `{ definition?, key, value }`，或跨进程传 `{ scopeId, value }`（`value` 使用该维度的规范文本）。
+用 `target` 指定授权对象。本地可传单个动作 `reportPerms.actions.export`、前缀模式 `reportPerms.pattern('report.*')` 或插件下所有动作 `reportPerms.all`。Workbench RPC 使用 `target: { definition, pattern }`。
+
+需要校验外部输入时，从 `@pluxel/services/permissions` 导入 `parsePermissionActionName` 或 `parsePermissionActionPattern`。前者只接受精确动作名，后者还接受 `*` 和 `report.*` 这样的末尾通配符。两者都原样返回合法字符串，格式错误时抛出 `TypeError`。校验通过只说明格式合法，动作是否已登记由目录决定。
+
+按资源查询或清理策略统一使用 `listByScope({ scope })` 和 `clearScopePolicy({ scope, expectedRevision })`。`scope` 可以是 `scopeDef.of(value)` 创建的条目，也可以是 `context.toScopes()` 返回的单个资源。迁移本地调用时，把原先平铺的资源放进 `scope` 字段。若手头只有 `scopeId` 和规范文本 `value`，先用 `const scope = { ...parsePermissionScopeId(scopeId), value }` 还原资源。Workbench RPC 继续接收 `{ scopeId, value }`。
 
 `getStatus()` 提供 `enforce`、`policyRevision` 和 `catalogRevision`。写入时携带 `expectedRevision`（以及可选 `signal` 用于取消排队等待；原子 SQLite 批次一旦开始则完成并返回真实回执），用 `applyChanges` 在单次原子批次内组合多条编辑：
 
@@ -253,7 +280,7 @@ export default (async (sdk, { signal }) => {
 
 - `getWorkspaceOverview({ locale?, signal? })` 返回状态、角色概览（含 `grantCount / memberCount / parentIds`）和已注册维度。`getOwnerPolicy({ owner, signal? })` 返回指定角色或主体的直接规则、展开后的继承规则（含来源角色 `fromRoleId`）和成员绑定。
 - `listPolicySubjects({ query?, roleId?, cursor?, signal? })` 按索引分页列出已有策略的主体。`listGrants` 和 `listSubjectRoles` 返回规范 selector。当前可解析的 selector 可传回编辑接口，含离线维度的规则仍可按 `grantId` 或 `membershipId` 撤销。这些策略查询可传 `signal` 取消等待。
-- `listActions({ plugin?, query?, locale?, cursor?, limit? })` 支持每页 1–500 条（默认 50）。它和 `listScopes` 直接读取内存目录，均不接收 `signal`。`listActions`、`listGrants`、`getEffectivePermissions` 的 `plugin` 筛选条件可传插件类、静态声明 `Reports.perms` 或 `PluginDefinitionAddress`。
+- `listActions({ plugin?, query?, locale?, cursor?, limit? })` 支持每页 1–500 条（默认 50）。它和 `listScopes` 直接读取内存目录，均不接收 `signal`。`listActions`、`listGrants`、`getEffectivePermissions` 的 `plugin` 筛选条件可传静态声明 `reportPerms`、`PluginRef`、`PluginDefinitionAddress` 或插件类。
 - `getSubjectRoleSummary(context, { outranks? })` 返回该情境的有效角色（继承激活的角色带 `inheritedFromRoleId`）和最高等级，传入 `outranks` 还可比较另一主体上下文或 `{ rank }`。
 
 `explain` 返回的 `allowed` 是实际结果，`decision` 给出真实策略的裁决和原因。`decision.until` 是胜出拒绝的期限，`expiresAt` 是本次动作解释下次可能变化的时间。`getEffectivePermissions` 在动作说明生成后复核事件与快照，期间取消会传播原始原因，目录、策略或期限失效会抛 `stale_view`。

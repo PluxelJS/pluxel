@@ -68,24 +68,12 @@ it('admits each call against a live policy and generation, preserving CLI source
 
 	@Plugin()
 	class Reports extends BasePlugin {
-		static readonly perms = definePluginPermissions(Reports, {
-			scopes: {
-				project: { type: String },
-			},
-			actions: {
-				read: {
-					description: 'Read project reports',
-					defaultEffect: 'deny',
-					scopes: ['project', tenant],
-				},
-			},
-		})
 		private readonly perm = this.ctx.service(Perm)
 		private readonly generation = ++generation
 		async read(project: string, caller: Perm.Context, cliSource?: string | readonly string[]) {
-			const scoped = caller.with(Reports.perms.scopes.project, project)
+			const scoped = caller.with(reportPerms.scopes.project, project)
 			const view = await this.perm.access(scoped)
-			const allowed = view.can(Reports.perms.actions.read)
+			const allowed = view.can(reportPerms.actions.read)
 			caller.signal?.throwIfAborted()
 			if (!view.isFresh)
 				throw new PermissionEngineError({
@@ -97,7 +85,7 @@ it('admits each call against a live policy and generation, preserving CLI source
 			return Result.ok(String(cliSource ?? this.generation) + '/' + project)
 		}
 		override init() {
-			this.perm.register(Reports.perms)
+			this.perm.register(reportPerms)
 			this.ctx
 				.service(Commands)
 				.register(reportCommands.read, ({ project }, ctx) =>
@@ -105,7 +93,20 @@ it('admits each call against a live policy and generation, preserving CLI source
 				)
 		}
 	}
-	const reportCommands = definePluginCommands(lowerTestPluginRef(Reports), {
+	const ReportsRef = lowerTestPluginRef(Reports)
+	const reportPerms = definePluginPermissions(ReportsRef, {
+		scopes: {
+			project: { type: String },
+		},
+		actions: {
+			read: {
+				description: 'Read project reports',
+				defaultEffect: 'deny',
+				scopes: ['project', tenant],
+			},
+		},
+	})
+	const reportCommands = definePluginCommands(ReportsRef, {
 		read: defineCommandSpec({
 			description: 'Read the project',
 			input,
@@ -119,7 +120,7 @@ it('admits each call against a live policy and generation, preserving CLI source
 		override init() {
 			const snapshot = (caller: Perm.Context): PermissionEngine.View => {
 				const at = revision
-				const resource = caller.get(Reports.perms.scopes.project)
+				const resource = caller.get(reportPerms.scopes.project)
 				const grant = grants.get(caller.subjectKey)
 				return {
 					policyRevision: at,
@@ -374,38 +375,39 @@ it('shares a scoped business method and its domain errors across direct and comm
 
 	@Plugin()
 	class MultiScopeReports extends BasePlugin {
-		static readonly perms = definePluginPermissions(MultiScopeReports, {
-			scopes: {
-				workspace: { type: String },
-				project: { type: String },
-			},
-			actions: {
-				read: {
-					description: 'Read scoped report',
-					defaultEffect: 'deny',
-					scopes: ['workspace', 'project'],
-				},
-			},
-		})
 		private readonly perm = this.ctx.service(Perm)
 		async read(workspace: string, project: string, caller: Perm.Context) {
 			const scoped = caller.with(
-				MultiScopeReports.perms.scopes.workspace.of(workspace),
-				MultiScopeReports.perms.scopes.project.of(project),
+				multiPerms.scopes.workspace.of(workspace),
+				multiPerms.scopes.project.of(project),
 			)
-			const allowed = await this.perm.can(MultiScopeReports.perms.actions.read, scoped)
+			const allowed = await this.perm.can(multiPerms.actions.read, scoped)
 			if (!allowed) return Result.err(new ForbiddenError({ message: 'Permission denied' }))
 			if (project === missing.project) return Result.err(missing)
 			return Result.ok(`${workspace}/${project}`)
 		}
 		override init() {
-			this.perm.register(MultiScopeReports.perms)
+			this.perm.register(multiPerms)
 			this.ctx.service(Commands).register(multiCommands, {
 				read: ({ workspace, report }, ctx) => this.read(workspace, report.project, ctx.caller),
 			})
 		}
 	}
-	const multiCommands = definePluginCommands(lowerTestPluginRef(MultiScopeReports), {
+	const MultiScopeReportsRef = lowerTestPluginRef(MultiScopeReports)
+	const multiPerms = definePluginPermissions(MultiScopeReportsRef, {
+		scopes: {
+			workspace: { type: String },
+			project: { type: String },
+		},
+		actions: {
+			read: {
+				description: 'Read scoped report',
+				defaultEffect: 'deny',
+				scopes: ['workspace', 'project'],
+			},
+		},
+	})
+	const multiCommands = definePluginCommands(MultiScopeReportsRef, {
 		read: defineCommandSpec({
 			description: 'Read report with two scopes',
 			input: multiInput,
@@ -420,8 +422,8 @@ it('shares a scoped business method and its domain errors across direct and comm
 		override init() {
 			this.ctx.service(PermissionEngine).provide({
 				can: async (action, caller) => {
-					const workspace = caller.get(MultiScopeReports.perms.scopes.workspace)
-					const project = caller.get(MultiScopeReports.perms.scopes.project)
+					const workspace = caller.get(multiPerms.scopes.workspace)
+					const project = caller.get(multiPerms.scopes.project)
 					seen.push({ workspace, project })
 					return action.action === 'read' && workspace === 'hq' && project !== 'beta'
 				},

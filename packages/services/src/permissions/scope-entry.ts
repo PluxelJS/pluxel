@@ -1,9 +1,10 @@
 import { scopeIdentity, type ScopeIdentity } from './definition.ts'
 import type { Perm } from './token.ts'
 
-let readEntry: (entry: unknown) => ScopeValueCell | undefined
-let scopeOfCell: (cell: ScopeValueCell) => ScopeIdentity
-let valueOfCell: (cell: ScopeValueCell) => Perm.ScopeValue
+// Bind once inside the class so neither the entry nor its constructor exposes private data.
+export let readScopeEntry: (entry: unknown) => ScopeValueCell | undefined
+export let cellScope: (cell: ScopeValueCell) => ScopeIdentity
+export let cellValue: (cell: ScopeValueCell) => Perm.ScopeValue
 
 /** Unforgeable, zero-public-property carrier for a normalized scope value. */
 export class ScopeValueCell {
@@ -17,19 +18,11 @@ export class ScopeValueCell {
 
 	static {
 		Object.freeze(this.prototype)
-		readEntry = (entry) =>
+		readScopeEntry = (entry) =>
 			entry && typeof entry === 'object' && #scope in entry ? (entry as ScopeValueCell) : undefined
-		scopeOfCell = (cell) => cell.#scope
-		valueOfCell = (cell) => cell.#value
+		cellScope = (cell) => cell.#scope
+		cellValue = (cell) => cell.#value
 	}
-}
-
-export function cellScope(cell: ScopeValueCell): ScopeIdentity {
-	return scopeOfCell(cell)
-}
-
-export function cellValue(cell: ScopeValueCell): Perm.ScopeValue {
-	return valueOfCell(cell)
 }
 
 export function createScopeEntry(
@@ -42,20 +35,16 @@ export function createScopeEntry(
 	) as unknown as Perm.ScopeEntry
 }
 
-export function readScopeEntry(entry: unknown): ScopeValueCell | undefined {
-	return readEntry(entry)
-}
-
 export function requireScopeEntry(entry: unknown): ScopeValueCell {
-	const cell = readEntry(entry)
+	const cell = readScopeEntry(entry)
 	if (!cell) throw new TypeError('Expected a permission scope entry created with scope.of(value)')
 	return cell
 }
 
 export function encodeScopeResource(cell: ScopeValueCell): Perm.ScopeResource {
-	const scope = scopeOfCell(cell)
+	const scope = cellScope(cell)
 	const { definition, key } = scope
-	const text = scope.codec.encodeText(valueOfCell(cell))
+	const text = scope.codec.encodeText(cellValue(cell))
 	return Object.freeze(
 		definition === undefined ? { key, value: text } : { definition, key, value: text },
 	)

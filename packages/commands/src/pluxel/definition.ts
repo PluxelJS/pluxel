@@ -1,8 +1,10 @@
 import { type BasePlugin, type PluginDefinitionAddress, type PluginRef } from '@pluxel/core'
 import { isPluginRef } from '@pluxel/core/internal'
+import { Hint, Kind, OptionalKind, ReadonlyKind, TransformKind } from '@sinclair/typebox'
 import type { AnyTaggedError } from 'better-result'
-import { assertDomainErrorClasses, CommandConfigError, type CommandErrorClass } from '../failures'
-import { commandDescription } from '../compile'
+import { captureDomainErrors, CommandConfigError, type CommandErrorClass } from '../failures'
+import { commandDescription, commandMetadata } from '../compile'
+import { deepFreeze } from '../internal/freeze'
 import { preparePublishedCommand } from '../define'
 import { assertCommandSegment } from '../internal/path'
 import type {
@@ -121,6 +123,46 @@ export function dataEntries(value: unknown, label: string): [string, unknown][] 
 	})
 }
 
+const schemaSymbols = new Set<symbol>([Kind, OptionalKind, ReadonlyKind, Hint, TransformKind])
+
+/** TypeBox schemas carry symbol metadata and codec functions that JSON cannot represent. */
+function snapshotSchema<T extends CommandSchema>(value: T, field: 'input' | 'output'): T {
+	const copies = new Map<object, object>()
+	function copy(source: unknown, path: string): unknown {
+		if (!source || typeof source !== 'object') return source
+		const previous = copies.get(source)
+		if (previous) {
+			if (Object.isFrozen(previous)) return previous
+			throw new CommandConfigError({ message: 'Circular command spec at ' + path })
+		}
+		const array = Array.isArray(source)
+		const prototype = Object.getPrototypeOf(source)
+		if (!array && prototype !== null && prototype !== Object.prototype)
+			throw new CommandConfigError({ message: 'Expected a plain object at ' + path })
+		const result = array ? [] : Object.create(prototype)
+		copies.set(source, result)
+		for (const key of Reflect.ownKeys(source)) {
+			if (array && key === 'length') continue
+			const property = Object.getOwnPropertyDescriptor(source, key)!
+			const child = path + '.' + String(key)
+			if (
+				!property.enumerable ||
+				!('value' in property) ||
+				(array && key !== String(result.length)) ||
+				(typeof key === 'symbol' && !schemaSymbols.has(key))
+			)
+				throw new CommandConfigError({
+					message: 'Expected an enumerable data property at ' + child,
+				})
+			Object.defineProperty(result, key, { enumerable: true, value: copy(property.value, child) })
+		}
+		if (array && result.length !== source.length)
+			throw new CommandConfigError({ message: 'Sparse command spec array at ' + path })
+		return Object.freeze(result)
+	}
+	return copy(value, field) as T
+}
+
 /** Define a reusable command contract. A Plugin or Part supplies its implementation during init. */
 export function defineCommandSpec<
 	I extends CommandObjectSchema,
@@ -130,14 +172,15 @@ export function defineCommandSpec<
 >(
 	options: Omit<CommandSpecOptions<I, O, C, never>, 'errors'> & { readonly errors?: Errors },
 ): NoInfer<CommandSpec<I, O, C, InstanceType<Errors[number]>>> {
-	for (const [key] of dataEntries(options, 'command spec')) {
+	const entries = dataEntries(options, 'command spec')
+	for (const [key] of entries) {
 		if (!allowedSpecFields.has(key))
 			throw new CommandConfigError({
 				message: 'Unknown command spec field ' + key,
 				details: { field: key },
 			})
 	}
-	const { context, errors, ...contract } = options
+	const { context, errors, ...contract } = Object.fromEntries(entries) as typeof options
 	const description = commandDescription(contract.description)
 	for (const key of ['input', 'output'] as const) {
 		if (!Object.hasOwn(contract, key) || !contract[key] || typeof contract[key] !== 'object')
@@ -147,13 +190,15 @@ export function defineCommandSpec<
 			})
 	}
 	const fields = compileContextFields(context)
-	assertDomainErrorClasses(errors)
+	const errorClasses = captureDomainErrors(errors)?.classes
 	const spec = Object.freeze({
-		...contract,
 		description,
+		input: snapshotSchema(contract.input, 'input'),
+		output: snapshotSchema(contract.output, 'output'),
+		...deepFreeze(commandMetadata(contract)),
 		...(context !== undefined && { context: Object.freeze(Object.fromEntries(fields)) }),
-		...(errors !== undefined && { errors: Object.freeze([...errors]) }),
-	}) as CommandSpec<I, O, C, InstanceType<Errors[number]>>
+		...(errorClasses !== undefined && { errors: errorClasses }),
+	}) as unknown as CommandSpec<I, O, C, InstanceType<Errors[number]>>
 	specFields.set(spec, fields)
 	return spec
 }

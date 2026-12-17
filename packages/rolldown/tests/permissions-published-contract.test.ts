@@ -4,9 +4,12 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { assertContractExports, createDiskFixture } from '@pluxel/test/fixtures'
+import { build } from 'vite-plus/pack'
 import { expect, it } from 'vitest'
 import { linkPublishedWorkspacePackages } from './_helpers/published-workspace.ts'
 import * as controlContracts from '../src/control/manifest'
+import { pluginPackage } from '../src/index'
 import { compileScript } from '../src/scripts'
 import { lowerServiceModule } from '../src/service-semantics'
 
@@ -37,10 +40,13 @@ import { registerHooks } from 'node:module'
 assert.throws(() => import.meta.resolve('@pluxel/commands'), { code: 'ERR_MODULE_NOT_FOUND' })
 const files = []
 const hooks = registerHooks({ load(url, context, next) { files.push(url); return next(url, context) } })
-const { Perm, createPermContext, definePermissionSubject, defineRootPermissionScope, definePluginPermissions, ForbiddenError, permissions, permContext } = await import('@pluxel/services/permissions')
+const { Perm, createPermContext, definePermissionSubject, defineRootPermissionScope, definePluginPermissions, ForbiddenError, parsePermissionActionName, parsePermissionActionPattern, permissions, permContext } = await import('@pluxel/services/permissions')
 hooks.deregister()
 assert.equal(typeof definePluginPermissions, 'function')
 assert.equal(typeof defineRootPermissionScope, 'function')
+assert.equal(parsePermissionActionName('reports.read'), 'reports.read')
+assert.equal(parsePermissionActionPattern('reports.*'), 'reports.*')
+assert.throws(() => parsePermissionActionName('reports.*'), TypeError)
 assert.equal(ForbiddenError, (await import('@pluxel/core/better-result')).ForbiddenError)
 assert.equal(definePermissionSubject('discord', BigInt).key(42n), 'discord:42')
 const denied = new ForbiddenError({ message: 'Denied' })
@@ -126,6 +132,90 @@ const sources = {
 
 type Chunk = { declarations: string[]; modules: string[]; imports: string[] }
 
+it('imports the published permissions subpath without evaluating the owning Plugin', async () => {
+	await using fixture = await createDiskFixture({
+		'package.json': JSON.stringify({
+			name: '@fixture/reports',
+			version: '1.0.0',
+			type: 'module',
+			exports: {
+				'.': { '@pluxel/hmr': './src/index.ts', default: './dist/index.mjs' },
+				'./permissions': {
+					'@pluxel/hmr': './src/permissions.ts',
+					default: './dist/permissions.mjs',
+				},
+			},
+			peerDependencies: { '@pluxel/core': '*', '@pluxel/services': '*' },
+		}),
+		'tsconfig.json': JSON.stringify({
+			compilerOptions: {
+				module: 'ESNext',
+				moduleResolution: 'bundler',
+				experimentalDecorators: true,
+			},
+			include: ['src'],
+		}),
+		'src/index.ts': `
+import { BasePlugin, Plugin } from '@pluxel/core'
+import { Perm } from '@pluxel/services/permissions'
+import { reportPerms } from './permissions'
+console.log('implementation')
+export { reportPerms }
+@Plugin()
+export class Reports extends BasePlugin {
+  protected override init() { this.ctx.service(Perm).register(reportPerms) }
+}
+`,
+		'src/permissions.ts': `
+import { definePluginRef } from '@pluxel/core'
+import { definePluginPermissions } from '@pluxel/services/permissions'
+import type { Reports } from './index'
+const ReportsRef = definePluginRef<Reports>()
+export const reportPerms = definePluginPermissions(ReportsRef, {
+  scopes: { project: { type: String } },
+  actions: { read: { description: 'Read reports', defaultEffect: 'deny', scopes: ['project'] } },
+})
+`,
+		'consumer.mjs': `
+import assert from 'node:assert/strict'
+import { reportPerms } from '@fixture/reports/permissions'
+assert.equal(reportPerms.scopes.project.scopeId, 'package:@fixture/reports::Reports#project')
+console.log('contract')
+const root = await import('@fixture/reports')
+assert.equal(reportPerms, root.reportPerms)
+assert.equal(reportPerms.definition, reportPerms.actions.read.definition)
+assert.deepEqual(reportPerms.definition, root.Reports.address())
+`,
+	})
+	await linkPublishedWorkspacePackages(fixture.path, ['core', 'host', 'services'])
+	const result = await build({
+		cwd: fixture.path,
+		config: false,
+		report: false,
+		logLevel: 'silent',
+		entry: { index: 'src/index.ts', permissions: 'src/permissions.ts' },
+		plugins: [pluginPackage({ root: fixture.path, log: () => {} })],
+	})
+	await Promise.all(result.bundles.map((bundle) => bundle[Symbol.asyncDispose]()))
+	const check = () =>
+		assertContractExports({
+			root: fixture.path,
+			subpath: './permissions',
+			exports: ['reportPerms'],
+		})
+	await check()
+	const stdout = await run(process.execPath, ['consumer.mjs'], fixture.path)
+	expect(stdout.trim().split(/\r?\n/)).toEqual(['contract', 'implementation'])
+
+	// The probe observes actual published JS, including an indirect import added after bundling.
+	const published = join(fixture.path, 'dist/permissions.mjs')
+	await writeFile(join(fixture.path, 'dist/messages.mjs'), "import './index.mjs'\n")
+	await writeFile(published, "import './messages.mjs'\n" + (await readFile(published, 'utf8')))
+	await expect(check()).rejects.toThrow(
+		'@fixture/reports/permissions -> ./messages.mjs -> ./index.mjs',
+	)
+}, 60_000)
+
 it('verifies Permissions published ESM isolation, tree-shaking, NodeNext declarations, lowering, and script compilation', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'pluxel-permissions-contract-'))
 	try {
@@ -199,7 +289,7 @@ it('verifies Permissions published ESM isolation, tree-shaking, NodeNext declara
 		await writeFile(join(root, 'typecheck.ts'), typeProbe)
 		await writeFile(
 			join(root, 'declarations.ts'),
-			`import type { BasePlugin } from '@pluxel/core'\nimport { createPermContext, definePermissionSubject, defineRootPermissionScope, definePluginPermissions, permContext } from '${permissions}'\ndeclare class ReportPlugin extends BasePlugin {}\nexport const channel = defineRootPermissionScope('discord.channel', BigInt)\nexport const subject = definePermissionSubject('discord', BigInt)\nexport const perms = definePluginPermissions(ReportPlugin, { scopes: { 'project': { type: String } }, actions: { read: { defaultEffect: 'allow', description: 'Read', scopes: ['project'] } } })\nexport const ownedScope = perms.scopes.project\nexport const actions = perms.actions\nexport const context = createPermContext('job:nightly')\nexport const entry = permContext.of(context)\n`,
+			`import { type BasePlugin, definePluginRef } from '@pluxel/core'\nimport { createPermContext, definePermissionSubject, defineRootPermissionScope, definePluginPermissions, permContext } from '${permissions}'\ndeclare class ReportPlugin extends BasePlugin {}\nconst ReportRef = definePluginRef<ReportPlugin>()\nexport const channel = defineRootPermissionScope('discord.channel', BigInt)\nexport const subject = definePermissionSubject('discord', BigInt)\nexport const perms = definePluginPermissions(ReportRef, { scopes: { 'project': { type: String } }, actions: { read: { defaultEffect: 'allow', description: 'Read', scopes: ['project'] } } })\nexport const ownedScope = perms.scopes.project\nexport const actions = perms.actions\nexport const context = createPermContext('job:nightly')\nexport const entry = permContext.of(context)\n`,
 		)
 		await writeFile(
 			join(root, 'tsconfig.json'),

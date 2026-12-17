@@ -33,11 +33,6 @@ export declare namespace Perm {
 		readonly key: string
 	}
 
-	export type PluginOwner =
-		| { address(): PluginDefinitionAddress }
-		| { readonly definition: PluginDefinitionAddress }
-		| PluginDefinitionAddress
-
 	export type ScopeValue = string | number | bigint
 	export type ScopeType = StringConstructor | NumberConstructor | BigIntConstructor
 	export type ScopeValueFor<Type extends ScopeType> = Type extends StringConstructor
@@ -117,6 +112,7 @@ export declare namespace Perm {
 		Scopes extends ScopeTypes = ScopeTypes,
 		Actions extends string | number = string,
 	> {
+		readonly definition: PluginDefinitionAddress
 		readonly scopes: ScopeTableDef<Scopes>
 		readonly actions: ActionTableDef<Actions>
 		pattern(pattern: string): ActionPattern

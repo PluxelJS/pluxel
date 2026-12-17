@@ -19,6 +19,40 @@ description: 区分本地插件方法、RPC 传输数据与远程资源引用，
 
 同一 Host 的插件可以直接调用领域方法并保留原生返回值。业务命令按输出 schema 交付 JSON，Workbench 的页面 API 也需要为跨进程传输选择可交付的数据或资源。[业务命令契约](./commands.md#在-host-发布业务命令)
 
+## 只导入插件契约
+
+[权限声明](../plugins/permissions.md#在业务方法中裁决)和[命令树](./commands.md#在-host-发布业务命令)只需要插件的定义地址。用模块顶层、未导出的 `const ReportsRef = definePluginRef<Reports>()` 绑定归属。同文件可以在类声明前定义契约，跨文件用 `import type { Reports } from './index'`。编译器生成地址，声明本身不会安装、启动插件或建立构造函数依赖。提供方在初始化时登记，Host 提交后才能使用对应的已发布能力。
+
+**运行时加载哪些模块取决于导入入口及其静态依赖。** 原生 ESM 从包根导入一个值时，也会求值根入口导入和再导出的实现模块。仅改用 Ref 无法隔离这条加载路径。
+
+- 只需要类型时，使用 `import type`。需要动作、维度或命令对象时，直接从契约模块导入值。
+- 同一项目可以用相对路径。跨包使用时，把契约模块加入 `pack.entry`，并在 `package.json` 的 `exports` 中公开[对应子路径](../development/plugin-package.md#公开契约子路径)。按需选择 `./permissions` 和 `./commands`，总是一起使用时也可以共用 `./contracts`。这些名称没有特殊编译语义。
+- 保持契约的依赖方向。实现可以导入并再导出同一份契约。契约依赖的 schema、领域错误和文案也要能独立加载。避免经聚合入口把实现引回来，也不要重新创建一份同名命令规格。
+
+```ts no-twoslash
+import { reportPerms } from '@example/reports/permissions'
+import { reportCommands } from '@example/reports/commands'
+```
+
+契约模块仍会加载所需的框架库、构造对象并校验声明。用[独立进程测试](./testing.md#验证构建后的契约入口)核对实际加载的模块和再导出对象的身份。
+
+### 声明数据的所有权
+
+命令规格、命令树、权限表和表项使用普通对象或空原型对象，字段用可枚举的自有数据属性。数组按顺序提供每一项。getter、setter、隐藏字段和稀疏数组会在声明时触发错误。声明函数保留自己需要的数据快照，调用方仍可修改传入的对象。TypeBox 元数据、编解码函数、领域错误类、可信上下文键和权限本地化函数各自保留其语义。回调捕获的外部状态仍由作者管理。
+
+### 热更新后哪些引用还能用
+
+| 持有的对象                    | 表达的身份                 | 提供方重启或重新发布后                                                      |
+| ----------------------------- | -------------------------- | --------------------------------------------------------------------------- |
+| `PluginRef`                   | 静态插件定义               | 地址相同即可继续引用，不持有运行实例                                        |
+| `Perm.Action`                 | 插件定义和动作名           | 重新裁决时查当前目录，未登记的动作被拒绝。已有的 `Perm.Access` 视图可能失效 |
+| `CommandDef`                  | 插件定义、命令名和规格对象 | 同一规格可重新绑定。换了规格时，旧定义调用返回 `PublicationGoneError`       |
+| `CommandAddress`              | 插件定义和命令名           | 每次按地址查当前登记，允许规格变化                                          |
+| `capture()` 的成功值          | 一次具体的命令登记         | 撤回即失效，即使新旧规格相同也要重新选择                                    |
+| Workbench 的 `publish()` 句柄 | 当前节点的一次发布         | 撤回后句柄失效。已经生成的链接在打开时按当前目录重新核对                    |
+
+需要跨越审批或等待过程执行命令时，先[捕获选中的登记](./commands.md#延后执行选中的命令)。权限视图的有效期见[权限指南](../plugins/permissions.md)，页面链接见[向中心插件注册来源](../workbench/composition.md#向中心插件注册来源)。
+
 ## 第三方库的版本边界
 
 把第三方运行时对象交给宿主时，由接收能力决定兼容版本。使用宿主 Elysia application 的插件遵守 [HTTP 依赖声明](./http.md)，向 Workbench 发布 `RpcTarget` 的插件遵守 [Workbench 发布与版本准入](https://github.com/PluxelJS/pluxel/blob/main/engineering/WORKBENCH.md#definition-与-publication)。作者直接从 `elysia`、`capnweb` 导入上游 API，并按对应能力声明精确 peer 与同版开发依赖。

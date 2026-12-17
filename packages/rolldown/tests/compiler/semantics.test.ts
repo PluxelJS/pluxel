@@ -633,7 +633,7 @@ ${declaration}`
 		})
 	})
 
-	describe('optional Plugin ref authoring boundaries', () => {
+	describe('PluginRef authoring boundaries', () => {
 		it.each([
 			{
 				name: 'runtime argument',
@@ -645,13 +645,13 @@ ${declaration}`
 				message: 'with no runtime arguments',
 			},
 			{
-				name: 'value-imported optional type',
+				name: 'value-imported PluginRef target',
 				code: `
 					import { AuditPlugin } from '@acme/audit'
 					import { definePluginRef } from '@pluxel/core'
 					const Audit = definePluginRef<AuditPlugin>()
 				`,
-				message: 'must use a direct type-only import',
+				message: 'PluginRef target AuditPlugin must use a direct type-only import',
 			},
 			{
 				name: 'namespace-qualified type',
@@ -660,7 +660,7 @@ ${declaration}`
 					import { definePluginRef } from '@pluxel/core'
 					const Audit = definePluginRef<AuditPlugins.AuditPlugin>()
 				`,
-				message: 'one simple Plugin type from a direct type-only named import',
+				message: 'one simple Plugin type (a local class or a direct type-only named import)',
 			},
 			{
 				name: 'exported ref',

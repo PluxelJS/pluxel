@@ -132,3 +132,9 @@ vp pm pack -- --dry-run
 ```
 
 检查打包清单包含运行入口、类型和控制材料。确认 peer 范围与实际支持版本一致后，使用 `vp exec pluxel publish --webhook` 发布并通知市场。独立仓库也可使用[可复用的发布工作流](./plugin-market.md#github-actions)。
+
+### 公开契约子路径
+
+需要让其他插件[只导入命令或权限](../plugin-development/contracts.md#只导入插件契约)时，像公开其他模块一样使用上面的 `pluginPackage()`。以 `./commands` 为例，在 `pack.entry` 中加入 `commands: './src/commands.ts'`，在 `package.json` 的 `exports["./commands"]` 中让 `@pluxel/hmr` 指向源码，发布入口指向 `./dist/commands.mjs`。
+
+构建会核对源码入口和包导出。要验证子路径能独立加载，添加[构建产物测试](../plugin-development/testing.md#验证构建后的契约入口)。路径名没有特殊含义。跨文件引用插件类时使用具名的 `import type`，`plugin-ref-type-import` 规则会检查 `definePluginRef<T>()` 的导入。

@@ -82,7 +82,11 @@ export function compileContextFields(
 	context: ContextSpec | undefined,
 ): (readonly [string, CallContextKey<any>])[] {
 	if (context === undefined) return []
-	if (!context || typeof context !== 'object' || Array.isArray(context))
+	if (
+		!context ||
+		typeof context !== 'object' ||
+		![Object.prototype, null].includes(Object.getPrototypeOf(context))
+	)
 		throw new CommandConfigError({
 			message: 'Expected a command context mapping',
 			details: { field: 'context' },

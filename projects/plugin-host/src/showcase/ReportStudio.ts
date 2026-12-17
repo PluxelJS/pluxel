@@ -5,23 +5,16 @@ import {
 } from '@pluxel/workbench'
 
 import { ElysiaApp } from '@pluxel/services/elysia'
-import { Commands, defineCommandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
+import { Commands } from '@pluxel/commands/pluxel'
 import { Workers, defineWorkerTask } from '@pluxel/services/workers'
 import { Cache, type CacheScope, type CacheStats } from '@pluxel/plugin-cache'
 import { CanvasPlugin } from '@pluxel/plugin-canvas'
 import { FontsPlugin, type PortableFontsSnapshot } from '@pluxel/plugin-fonts'
 import { Result } from '@pluxel/core/better-result'
-import { Type } from '@pluxel/commands/typebox'
 import { EChartsPlugin } from '@pluxel/plugin-echarts'
 import { Otel } from '@pluxel/plugin-otel'
 import { Rates, type RateDecision, type RateLimiter } from '@pluxel/plugin-rates'
-import {
-	BasePlugin,
-	definePluginRef,
-	defineServiceRef,
-	formatPluginNodeReference,
-	Plugin,
-} from '@pluxel/core'
+import { BasePlugin, defineServiceRef, formatPluginNodeReference, Plugin } from '@pluxel/core'
 import * as f from 'valibot-form'
 import * as v from 'valibot'
 import { RpcTarget } from 'capnweb'
@@ -30,7 +23,12 @@ import { TakumiPlugin } from '@pluxel/plugin-takumi'
 import { TakumiMarkdownPlugin, type MarkdownRenderer } from '@pluxel/plugin-takumi-markdown'
 import { TypstPlugin } from '@pluxel/plugin-typst'
 import type { ReportFont, ReportRenderInput } from './report-render.contracts'
-import { SHOWCASE_ENGINES, type ShowcaseRenderRequest } from './ReportStudio.contracts'
+import { reportStudioCommands } from './ReportStudio.commands'
+import {
+	MAX_TITLE_LENGTH,
+	SHOWCASE_ENGINES,
+	type ShowcaseRenderRequest,
+} from './ReportStudio.contracts'
 import {
 	ReportStudioWorkbench,
 	type ReportStudioApi,
@@ -41,9 +39,10 @@ import {
 	type ShowcaseSnapshot,
 } from './ReportStudio.workbench'
 
+export { reportStudioCommands }
+
 const WorkbenchRef = defineServiceRef<Workbench>()
 const MAX_ARTIFACTS = 8
-const MAX_TITLE_LENGTH = 80
 const WIDTH = 720
 const HEIGHT = 405
 const renderTask = defineWorkerTask<ReportRenderInput, Uint8Array>(
@@ -469,30 +468,6 @@ $$
 		for (const listener of listeners) listener(this.revision)
 	}
 }
-
-const ReportStudioRef = definePluginRef<ReportStudioPlugin>()
-
-export const reportStudioCommands = definePluginCommands(ReportStudioRef, {
-	generate: defineCommandSpec({
-		description: 'Render, cache and publish one Report Studio preview.',
-		input: Type.Object({
-			title: Type.String({ minLength: 1, maxLength: MAX_TITLE_LENGTH }),
-			engine: Type.Union(SHOWCASE_ENGINES.map((engine) => Type.Literal(engine))),
-		}),
-		output: Type.Object({
-			id: Type.String(),
-			engine: Type.Union(SHOWCASE_ENGINES.map((engine) => Type.Literal(engine))),
-			byteLength: Type.Integer(),
-			objectKey: Type.String(),
-			cacheHit: Type.Boolean(),
-		}),
-	}),
-	clearCache: defineCommandSpec({
-		description: 'Clear the Report Studio caller-owned preview cache.',
-		input: Type.Object({}),
-		output: Type.Null(),
-	}),
-})
 
 class ReportStudioTarget extends RpcTarget implements ReportStudioApi {
 	constructor(

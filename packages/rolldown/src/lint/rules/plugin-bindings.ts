@@ -96,7 +96,7 @@ const pluginRegistration = createRule(
 	}),
 )
 
-function optionalTypeBindings(program: EstreeNode, imports: ReadonlyMap<string, Binding>) {
+function pluginRefTypeBindings(program: EstreeNode, imports: ReadonlyMap<string, Binding>) {
 	const targets = new Set<Binding>()
 	for (const declaration of getNodeArrayField(program, 'body')) {
 		if (declaration.type !== 'VariableDeclaration' || declaration.kind !== 'const') continue
@@ -164,7 +164,7 @@ function canEraseDeclaration(specifiers: readonly EstreeNode[], missing: Readonl
 	return specifiers.every((specifier) => specifier.importKind === 'type' || missing.has(specifier))
 }
 
-function fixOptionalTypeImports(
+function fixPluginRefTypeImports(
 	declaration: EstreeNode,
 	specifiers: readonly EstreeNode[],
 	group: readonly Binding[],
@@ -209,11 +209,11 @@ function fixOptionalTypeImports(
 	}
 }
 
-const optionalPluginTypeImport = createRule(
+const pluginRefTypeImport = createRule(
 	{
 		type: 'problem',
 		fixable: 'code',
-		docs: { description: 'Erase imports used only as optional Plugin references' },
+		docs: { description: 'Use type-only imports for cross-module definePluginRef() targets' },
 		messages: {
 			typeOnly: 'Use a type-only import for {{names}} in definePluginRef().',
 			mixed:
@@ -223,7 +223,7 @@ const optionalPluginTypeImport = createRule(
 	(context) => ({
 		Program(program) {
 			const { classes, imports } = context.module
-			const targets = optionalTypeBindings(program, imports)
+			const targets = pluginRefTypeBindings(program, imports)
 			if (targets.size === 0) return
 			const required = new Set<string>()
 			for (const node of classes) {
@@ -254,7 +254,7 @@ const optionalPluginTypeImport = createRule(
 					declaration,
 					'typeOnly',
 					{ names: group.map(({ local }) => local).join(', ') },
-					fixOptionalTypeImports(declaration, specifiers, group),
+					fixPluginRefTypeImports(declaration, specifiers, group),
 				)
 			}
 		},
@@ -262,9 +262,9 @@ const optionalPluginTypeImport = createRule(
 )
 
 export const pluginBindingRules: Record<
-	'plugin-base-class-requires-plugin-registration' | 'plugin-optional-type-import',
+	'plugin-base-class-requires-plugin-registration' | 'plugin-ref-type-import',
 	SourceLintRule
 > = {
 	'plugin-base-class-requires-plugin-registration': pluginRegistration,
-	'plugin-optional-type-import': optionalPluginTypeImport,
+	'plugin-ref-type-import': pluginRefTypeImport,
 }

@@ -1,7 +1,11 @@
 import { expect, it } from 'vitest'
 import { existsSync, readFileSync } from 'node:fs'
 import { finished } from 'node:stream/promises'
-import { createDiskFixture, createMemoryFixture } from '@pluxel/test/fixtures'
+import {
+	assertContractExports,
+	createDiskFixture,
+	createMemoryFixture,
+} from '@pluxel/test/fixtures'
 
 it.each([
 	{ mode: 'memory', create: createMemoryFixture },
@@ -61,4 +65,56 @@ it('rejects native storage options a fixture cannot own', async () => {
 	for (const create of [createMemoryFixture, createDiskFixture]) {
 		await expect(Reflect.apply(create, undefined, [{}, { fs: {} }])).rejects.toThrow('fs')
 	}
+})
+
+it('checks contract identity and detects indirect root evaluation in independent processes', async () => {
+	await using fixture = await createDiskFixture({
+		'package.json': JSON.stringify({
+			name: '@fixture/contract-test',
+			exports: { '.': './index.mjs', './contracts': './contracts.mjs' },
+		}),
+		'index.mjs':
+			"export { read } from './contracts.mjs'\nprocess.on('exit', () => console.log('cleanup'))",
+		'contracts.mjs': 'export const read = {}',
+		'bridge.mjs': "import './index.mjs'",
+	})
+	const check = () =>
+		assertContractExports({
+			root: fixture.path,
+			subpath: './contracts',
+			exports: ['read'],
+		})
+	const report = await check()
+	expect(report.loaded).toContain(report.entry)
+	expect(report.loaded).not.toContain(report.main)
+	await fixture.fsp.writeFile(fixture.getPath('index.mjs'), 'export const read = {}')
+	await expect(check()).rejects.toThrow('Different contract identity for read')
+	await fixture.fsp.writeFile(fixture.getPath('index.mjs'), 'export const other = {}')
+	await expect(check()).rejects.toThrow('Missing shared export read')
+	await fixture.fsp.writeFile(
+		fixture.getPath('contracts.mjs'),
+		"import './bridge.mjs'; export const read = {}",
+	)
+	await expect(check()).rejects.toThrow(
+		'@fixture/contract-test/contracts -> ./bridge.mjs -> ./index.mjs',
+	)
+	await fixture.fsp.writeFile(
+		fixture.getPath('contracts.mjs'),
+		"await import('./index.mjs').catch(() => {})\nexport const read = {}",
+	)
+	await expect(check()).rejects.toThrow('loads the package root')
+})
+
+it('can check an arbitrary public subpath without evaluating the root or requiring re-exports', async () => {
+	await using fixture = await createDiskFixture({
+		'package.json': JSON.stringify({
+			name: '@fixture/isolated',
+			exports: { '.': './index.mjs', './reports': './declarations.mjs' },
+		}),
+		'index.mjs': "throw new Error('Root must stay unevaluated')",
+		'declarations.mjs': 'export const read = {}',
+	})
+	const report = await assertContractExports({ root: fixture.path, subpath: './reports' })
+	expect(report.loaded).toContain(report.entry)
+	expect(report.loaded).not.toContain(report.main)
 })

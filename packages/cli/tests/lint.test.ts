@@ -98,11 +98,11 @@ export class Child extends PluginPart { constructor(readonly dep: Required) { su
 		exec(process.execPath, [bin, 'lint', '--root', 'consumer', ...args], { cwd: tree.path })
 	const read = (path: string) => readFile(join(root, path), 'utf8')
 	const rules = await lint('--rules')
-	expect(rules.stdout).toMatch(/plugin-optional-type-import.*fix/)
-	expect(rules.stdout).toMatch(/plugin-optional-type-import.*correctness.*true/)
+	expect(rules.stdout).toMatch(/plugin-ref-type-import.*fix/)
+	expect(rules.stdout).toMatch(/plugin-ref-type-import.*correctness.*true/)
 	expect(rules.stdout).toMatch(/log-canonical-error-prop.*logging.*false/)
 	await expect(lint()).rejects.toThrow(
-		/plugin-base-class-requires-plugin-registration|plugin-optional-type-import/,
+		/plugin-base-class-requires-plugin-registration|plugin-ref-type-import/,
 	)
 	expect(await read('package.json')).toBe(original)
 	expect(await read('lib/index.ts')).toBe(source)

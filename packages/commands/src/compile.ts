@@ -58,12 +58,7 @@ export function compileCommand<SIn extends CommandObjectSchema>(
 		name: config.name,
 		description,
 		inputSchema: input.jsonSchema,
-		...(config.cli === undefined
-			? {}
-			: { cli: cloneJsonValue(config.cli) as NonNullable<CommandDescriptor['cli']> }),
-		...(config.annotations === undefined
-			? {}
-			: { annotations: commandAnnotations(config.annotations) }),
+		...commandMetadata(config),
 	}
 	assertJsonValue(descriptor)
 	const captured = markStrictJsonSnapshot(deepFreeze(descriptor))
@@ -85,6 +80,28 @@ export function compileCommandSchema<S extends CommandSchema>(
 		throw new CommandConfigError({
 			message: `Command "${command}" ${field} schema could not be compiled: ${reason}`,
 			details: { command, field },
+			cause,
+		})
+	}
+}
+
+type CommandMetadata = Pick<CommandDescriptor, 'cli' | 'annotations'>
+
+export function commandMetadata({ cli, annotations }: CommandMetadata): CommandMetadata {
+	let field = 'cli'
+	try {
+		const binding =
+			cli === undefined ? undefined : (cloneJsonValue(cli) as NonNullable<CommandMetadata['cli']>)
+		field = 'annotations'
+		return {
+			...(binding !== undefined && { cli: binding }),
+			...(annotations !== undefined && { annotations: commandAnnotations(annotations) }),
+		}
+	} catch (cause) {
+		const reason = cause instanceof Error ? cause.message : String(cause)
+		throw new CommandConfigError({
+			message: 'Invalid command ' + field + ': ' + reason,
+			details: { field },
 			cause,
 		})
 	}

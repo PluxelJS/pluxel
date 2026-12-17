@@ -28,6 +28,8 @@ Services 组合入口可选择 Workbench，Workbench 消费 Services 叶子入�
 
 ## Plugin 作者模型
 
+`PluginRef<T>` 只携带静态定义身份。命令和权限将它用于声明归属，编译器不会据此生成可选依赖边。接受引用的 API 负责说明它何时解析实例、是否绑定某次登记，以及撤回后的行为。[静态定义与发布身份](../docs/plugin-development/contracts.md#热更新后哪些引用还能用)
+
 required dependency 只写 constructor，工具链从 root import provenance 生成 edge。`init()` 中的 `plugins.optional(Ref)` 同步读取可选提供方并建立重启边。`plugins.attachTo(Ref, setup)` 在双方就绪时建立独立接入，任一方退出时撤回。两者都使用未导出的模块级 `definePluginRef<T>()` 观察已装配的默认节点。
 
 内部组成按所需所有权选择：

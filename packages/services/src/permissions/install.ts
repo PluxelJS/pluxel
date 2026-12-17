@@ -1,7 +1,7 @@
 import type { RootContext } from '@pluxel/core'
 import { defineHostService, installScopeService, type HostService } from '@pluxel/host/application'
 import { requireFields, requireRecord, requireText } from './codec'
-import { requireScopeDefMeta } from './definition'
+import { scopeIdentity } from './definition'
 import { PermissionDirectory, type InMemoryDecision } from './directory'
 import { Perm, PermissionEngine } from './token'
 
@@ -45,7 +45,7 @@ export function permissions(options: PermissionsOptions = {}): HostService {
 	const rootScopes = Array.from(scopes)
 	const scopeIds = new Set<string>()
 	for (const scope of rootScopes) {
-		if (requireScopeDefMeta(scope).owner) {
+		if (scopeIdentity(scope).definition) {
 			throw new TypeError(`Host permission scope ${scope.key} must use defineRootPermissionScope`)
 		}
 		if (scopeIds.has(scope.scopeId)) {

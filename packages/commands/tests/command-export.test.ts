@@ -297,10 +297,12 @@ it('validates a pure spec before binding a Plugin and derives sorted unique erro
 		override readonly name = 'AlphaError'
 		readonly code = 'alpha_error'
 	}
-	const spec = defineCommandSpec({
-		...options,
-		errors: [ZetaError, AlphaError, ZetaError],
-	})
+	const errors = [ZetaError, AlphaError, ZetaError]
+	const spec = defineCommandSpec({ ...options, errors })
+	errors.length = 0
+	expect(Object.isFrozen(spec.errors)).toBe(true)
+	expect(spec.errors?.[0]).toBe(ZetaError)
+	expect(Object.isFrozen(ZetaError)).toBe(false)
 	const plainSpec = defineCommandSpec(options)
 	const defs = definePluginCommands(reportsRef, {
 		withErrors: spec,

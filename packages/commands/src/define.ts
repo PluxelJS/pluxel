@@ -7,7 +7,7 @@ import { normalizeRequiredContexts } from './internal/required-contexts'
 import { isCommandFailureData, isCommandResult } from './internal/result'
 import { abortSignalFailure, isSignalAborted, isSignalError } from './internal/signal'
 import {
-	assertDomainErrorClasses,
+	captureDomainErrors,
 	CommandConfigError,
 	InputValidationError,
 	InternalCommandError,
@@ -135,12 +135,12 @@ export function preparePublishedCommand<
 	const compiled = compileCommand(definition, true)
 	const plan = compileCommandSchema(output, config.name, 'output', true)
 	const contexts = normalizeRequiredContexts(requiredContexts, config.name)
-	const errorReasons = assertDomainErrorClasses(errors)
+	const domain = captureDomainErrors(errors)
 	const descriptor = deepFreeze({
 		...compiled.descriptor,
 		outputSchema: plan.jsonSchema,
 		...(contexts ? { requiredContexts: contexts } : {}),
-		...(errorReasons ? { errorReasons } : {}),
+		...(domain?.reasons && { errorReasons: domain.reasons }),
 	})
 	return {
 		descriptor,
@@ -148,7 +148,7 @@ export function preparePublishedCommand<
 			descriptor.name,
 			compiled.input,
 			plan.validateOutput,
-			errors && [...errors],
+			domain?.classes,
 		),
 	}
 }

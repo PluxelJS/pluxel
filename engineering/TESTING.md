@@ -15,6 +15,8 @@
 
 在拥有行为的最小边界断言一次；增加 carrier/browser 只用于它们自身的风险。public test host 不暴露 root/transaction/backend，Core 不反向依赖作者组合包；当前在线状态由既有[开发控制台](../docs/development/dev-console.md)检查。
 
+[契约入口测试](../docs/plugin-development/testing.md#验证构建后的契约入口)在独立 Node 进程通过包自引用导入已构建的子路径。加载钩子记录第一次导入的实际依赖并拒绝提前加载根入口。测试指定再导出名称时，撤下钩子后再导入根入口，逐项核对对象身份。构建器只核对公开入口与制品，不按路径名推断隔离要求。[实现](../packages/test/src/contract-exports.ts) · [负例](../packages/test/tests/fixtures.test.ts) · [权限包产物回归](../packages/rolldown/tests/permissions-published-contract.test.ts)
+
 ## Unified author test host
 
 `@pluxel/test.createTestHost()` 异步组合生产 `createHost`，services 默认 []，按需显式组合单项安装器。Vault 默认显式选择隔离的可写加密后端，应用配置沿用生产 Host 的 `coreConfig`、`plugin()` 与凭据输入契约。Core 内建 FS、托管状态与 Vault；FS 默认 InMemory，`coreConfig.zenfs` 选择持久 backend，顶层 `document` 控制文档读写。

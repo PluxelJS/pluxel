@@ -1,5 +1,5 @@
 import { requireRecord, requireText } from './codec.ts'
-import { readScopeDefMeta, scopeIdentity, type ScopeIdentity } from './definition.ts'
+import { scopeDefinitions, scopeIdentity, type ScopeIdentity } from './definition.ts'
 import {
 	cellScope,
 	cellValue,
@@ -203,12 +203,9 @@ class NativeContext implements Perm.Context {
 		const values = this.#values
 		let next: ScopeValues
 		if (count === 2) {
-			const meta = readScopeDefMeta(first)
-			next = meta
-				? values.appendOne(
-						scopeIdentity(first as Perm.Scope<any>, meta),
-						meta.codec.normalize(value),
-					)
+			const scope = scopeDefinitions.get(first as object)
+			next = scope
+				? values.appendOne(scope, scope.codec.normalize(value))
 				: values.appendEntries(arguments)
 		} else {
 			next = values.appendEntries(arguments)

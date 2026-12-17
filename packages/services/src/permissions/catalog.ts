@@ -3,7 +3,7 @@ import {
 	parsePluginDefinitionAddress,
 	type PluginDefinitionAddress,
 } from '@pluxel/core'
-import { isActionName } from './definition'
+import { parsePermissionActionName } from './definition'
 import type { PermissionEngine } from './token'
 
 export type ActionIndex = Map<string, Map<string, PermissionEngine.Action>>
@@ -12,7 +12,7 @@ export function readAddress({
 	definition,
 	action,
 }: PermissionEngine.Address): PermissionEngine.Address {
-	if (!isActionName(action)) throw new TypeError('Invalid permission action')
+	parsePermissionActionName(action)
 	return { definition: parsePluginDefinitionAddress(definition), action }
 }
 
@@ -102,7 +102,7 @@ export class PermissionCatalog implements PermissionEngine.Catalog {
 		const known = catalog.#byDefinition.get(definition)
 		const hit = known?.get(action)
 		if (hit) return hit
-		if (!isActionName(action)) throw new TypeError('Invalid permission action')
+		parsePermissionActionName(action)
 		if (known) return undefined
 		const canonical = parsePluginDefinitionAddress(definition)
 		const actions = catalog.#index.get(formatPluginDefinitionReference(canonical))

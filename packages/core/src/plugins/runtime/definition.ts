@@ -617,11 +617,13 @@ async function validateConfigNode(
 
 const PLUGIN_REF: unique symbol = Symbol('PluginRef')
 
+/** Static Plugin identity. The consuming API determines whether a runtime relationship exists. */
 export type PluginRef<T> = Readonly<{
 	readonly definition: PluginDefinitionAddress
 	readonly [PLUGIN_REF]: (_value: T) => T
 }>
 
+/** Declare a private module-level const. Use a local Plugin class or a direct named type import. */
 export function definePluginRef<T>(): PluginRef<T> {
 	throw new PluginLoweringError(
 		'plugin_declaration_missing',

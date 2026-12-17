@@ -98,6 +98,87 @@ function createCommandsHost(
 }
 
 describe('Commands Pluxel lifecycle', () => {
+	it('owns a stable spec before the first description and executes that same schema', async () => {
+		await using host = createCommandsHost()
+		@Plugin()
+		class SnapshotOwner extends BasePlugin {
+			override init() {
+				this.ctx.service(Commands).register(read, ({ id }) => Result.ok(id))
+			}
+		}
+		const decode = (id: string) => id.toUpperCase()
+		const id = Type.Transform(Type.String({ minLength: 2 }))
+			.Decode(decode)
+			.Encode(String)
+		const input = Type.Object({ id })
+		const output = Type.String({ maxLength: 3 })
+		const cli = { routes: ['read'] }
+		const annotations = { tags: ['original'] }
+		const spec = defineCommandSpec({ description: 'Read', input, output, cli, annotations })
+		id.minLength = 1
+		output.maxLength = 1
+		cli.routes[0] = 'other'
+		annotations.tags.push('later')
+		const { read } = definePluginCommands(localPluginRef(SnapshotOwner), { read: spec })
+		expect(read.input.properties.id).not.toBe(id)
+		expect(Object.isFrozen(read.input.properties.id)).toBe(true)
+		expect(Object.isFrozen(read.output)).toBe(true)
+		expect(Object.isFrozen(read.cli?.routes)).toBe(true)
+		expect(Object.isFrozen(read.annotations?.tags)).toBe(true)
+		expect(Object.isFrozen(decode)).toBe(false)
+		expect(describeCommand(read)).toMatchObject({
+			inputSchema: { properties: { id: { minLength: 2 } } },
+			outputSchema: { maxLength: 3 },
+			cli: { routes: ['read'] },
+			annotations: { tags: ['original'] },
+		})
+		id.minLength = 3
+		expect(read.input.properties.id.minLength).toBe(2)
+		await host.start(SnapshotOwner)
+		const service = host.ctx.service(Commands)
+		await expect(service.execute(read, { id: 'x' })).resolves.toMatchObject({
+			error: { _tag: 'InputValidationError' },
+		})
+		await expect(service.execute(read, { id: 'xy' })).resolves.toMatchObject({ value: 'XY' })
+	})
+
+	it('rejects hidden or computed spec data without executing it', () => {
+		const get = vi.fn()
+		const input = Type.Object({ id: Type.String() })
+		const spec = { description: 'Read', input, output: Type.String() }
+		Object.defineProperty(input.properties.id, 'minLength', { enumerable: true, get })
+		expect(() => defineCommandSpec(spec)).toThrow(/input.properties.id.minLength/)
+		const valid = { ...spec, input: Type.Object({}) }
+		const tags = Object.defineProperty(['tag'], '0', { get })
+		expect(() => defineCommandSpec({ ...valid, annotations: { tags } })).toThrow(/tags/)
+		const errors = Object.defineProperty([Error], '0', { get })
+		expect(() => defineCommandSpec({ ...valid, errors: errors as never })).toThrow(/errors/)
+		expect(() =>
+			defineCommandSpec({
+				...valid,
+				cli: Object.defineProperty({}, 'routes', { value: [] }),
+			}),
+		).toThrow(/routes/)
+		expect(get).not.toHaveBeenCalled()
+	})
+
+	it('checks JSON and annotation fields at declaration time', () => {
+		const options = { description: 'Read', input: Type.Object({}), output: Type.String() }
+		for (const [field, value] of [
+			['annotations', { tags: [' '] }],
+			['cli', { routes: [() => 'read'] }],
+			['errors', Array(1)],
+			['errors', Object.assign([], { extra: true })],
+		] as const) {
+			expect(() => defineCommandSpec({ ...options, [field]: value })).toThrow(
+				expect.objectContaining({
+					_tag: 'CommandConfigError',
+					details: expect.objectContaining({ field }),
+				}),
+			)
+		}
+	})
+
 	it('definePluginCommands rejects class constructors and forged objects, accepting only PluginRef with eager frozen definition', () => {
 		@Plugin()
 		class Owner extends BasePlugin {}

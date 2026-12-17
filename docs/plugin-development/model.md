@@ -77,7 +77,9 @@ import { AccountsPlugin } from '@acme/accounts'
 
 ## 可选依赖与可选接入
 
-跨包用 `import type` 导入提供方，在模块顶层以未导出的 `const` 声明 `definePluginRef<T>()`。同一模块内也可以引用本地 Plugin 类。两种用法都只观察已装配且运行的具体 Plugin 默认节点。提供方可以缺席，宿主不会因为这条引用自动安装或启动它。
+`PluginRef` 表示静态插件身份。用模块顶层未导出的 `const` 声明 `definePluginRef<T>()`，类型参数可引用同模块的 Plugin 类，跨文件时直接用 `import type` 具名导入。用它[声明命令和权限归属](./contracts.md#只导入插件契约)不会创建运行时依赖。
+
+`plugins.optional` 和 `plugins.attachTo` 只观察已装配且运行的具体 Plugin 默认节点。提供方可以缺席，宿主不会因为这条引用自动安装或启动它。
 
 ```ts twoslash
 // @filename: audit.ts

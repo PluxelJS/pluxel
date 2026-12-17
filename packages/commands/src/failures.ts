@@ -253,19 +253,30 @@ const reservedCommandTags = {
 	TimeoutError: true,
 } satisfies Record<CommandFailure['_tag'] | 'ArgumentSyntaxError' | 'CommandConfigError', true>
 
-/** Validate declared failures using the tag from the Better Result base constructor and return sorted unique reasons. */
-export function assertDomainErrorClasses(
-	errors: readonly CommandErrorClass[] | undefined,
-): readonly string[] | undefined {
+/** Capture class identities for execution and canonical tags for the descriptor. */
+export function captureDomainErrors<E extends AnyTaggedError>(
+	errors: readonly CommandErrorClass<E>[] | undefined,
+):
+	| { classes: readonly CommandErrorClass<E>[]; reasons: readonly string[] | undefined }
+	| undefined {
 	if (errors === undefined) return undefined
 	const invalid = () =>
 		new CommandConfigError({
 			message: 'Expected domain error classes derived from TaggedError',
 			details: { field: 'errors' },
 		})
-	if (!Array.isArray(errors)) throw invalid()
+	if (!Array.isArray(errors) || Reflect.ownKeys(errors).length !== errors.length + 1)
+		throw invalid()
+	const classes: CommandErrorClass<E>[] = []
 	const reasons = new Set<string>()
-	for (const error of errors) {
+	for (let index = 0; index < errors.length; index++) {
+		const item = Object.getOwnPropertyDescriptor(errors, index)
+		if (!item?.enumerable || !('value' in item))
+			throw new CommandConfigError({
+				message: 'Expected an enumerable data property at errors.' + index,
+				details: { field: 'errors', path: [index] },
+			})
+		const error = item.value as CommandErrorClass<E>
 		if (typeof error !== 'function' || !(error.prototype instanceof Error)) throw invalid()
 		let base = error
 		for (;;) {
@@ -289,9 +300,13 @@ export function assertDomainErrorClasses(
 				message: 'Expected a snake_case domain error tag',
 				details: { field: 'errors' },
 			})
+		classes.push(error)
 		reasons.add(sample._tag)
 	}
-	return reasons.size > 0 ? Object.freeze([...reasons].sort(compareStrings)) : undefined
+	return {
+		classes: Object.freeze(classes),
+		reasons: reasons.size > 0 ? Object.freeze([...reasons].sort(compareStrings)) : undefined,
+	}
 }
 
 /** Verify canonical sorted unique snake_case error reasons on detached manifest entries. */

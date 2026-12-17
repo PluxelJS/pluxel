@@ -1,25 +1,53 @@
-import { isWellFormedText, requireFields, requireRecord, requireText, scopeCodec } from './codec.ts'
 import {
-	actionDefs,
-	actionPatternDefs,
-	createOwnerResolver,
-	definitionCodec,
-	isActionName,
-	isActionPattern,
-	isScopeName,
-	pluginDeclarations,
+	formatPluginDefinitionReference,
+	type BasePlugin,
+	type PluginDefinitionAddress,
+	type PluginRef,
+} from '@pluxel/core'
+import { isPluginRef } from '@pluxel/core/internal'
+import { isWellFormedText, requireRecord, requireText, scopeCodec } from './codec.ts'
+import {
+	actionOwners,
+	declarationOwners,
+	isPermissionName,
+	parsePermissionActionName,
+	parsePermissionActionPattern,
 	scopeDefinitions,
 	scopeIdentity,
-	type ResolvedOwner,
 } from './definition.ts'
 import { createScopeEntry } from './scope-entry.ts'
 import { createSelector, MAX_SCOPE_VALUES } from './selector.ts'
 import type { Perm } from './token.ts'
 
+interface PermissionOwner {
+	readonly definition: PluginDefinitionAddress
+	readonly definitionKey: string
+}
+
 const actionFields = ['label', 'description', 'defaultEffect', 'scopes'] as const
 const scopeOptionFields = ['label', 'description'] as const
 const scopeTableEntryFields = ['type', ...scopeOptionFields] as const
 const pluginSpecFields = ['scopes', 'actions'] as const
+
+function dataValue(source: object, key: PropertyKey, label: string): unknown {
+	const property = Object.getOwnPropertyDescriptor(source, key)
+	if (!property?.enumerable || !('value' in property)) {
+		throw new TypeError(`Expected an enumerable data property at ${label}.${String(key)}`)
+	}
+	return property.value
+}
+
+function declarationFields<T>(source: T, label: string, allowed?: readonly string[]): T {
+	requireRecord(source, label)
+	const record = Object.create(null)
+	for (const key of Reflect.ownKeys(source)) {
+		if (typeof key !== 'string' || (allowed && !allowed.includes(key))) {
+			throw new TypeError(`Unexpected ${label} field: ${String(key)}`)
+		}
+		record[key] = dataValue(source, key, label)
+	}
+	return record
+}
 
 function requirePermissionText(value: unknown, kind: string, target: string): Perm.Text {
 	if (typeof value !== 'function' && !isWellFormedText(value)) {
@@ -29,16 +57,19 @@ function requirePermissionText(value: unknown, kind: string, target: string): Pe
 }
 
 function buildScopeDef<const Key extends string, Type extends Perm.ScopeType>(
-	resolveOwner: (() => ResolvedOwner) | undefined,
+	owner: PermissionOwner | undefined,
 	key: Key,
 	type: Type,
 	options?: Perm.ScopeOptions,
 ): Perm.Scope<Perm.ScopeValueFor<Type>, Key> {
-	if (!isScopeName(key)) {
+	if (!isPermissionName(key)) {
 		throw new TypeError(`Invalid permission scope key: ${String(key)}`)
 	}
 	const codec = scopeCodec(type)
-	const raw: Record<string, unknown> = { key, type }
+	const definition = owner?.definition
+	const scopeId = owner ? `${owner.definitionKey}#${key}` : key
+	const identity = Object.freeze({ definition, key, scopeId, codec })
+	const raw: Record<string, unknown> = { key, type, definition, scopeId }
 	const { label, description } = options ?? {}
 	const target = `Permission scope ${key}`
 	if (label !== undefined) raw.label = requirePermissionText(label, 'label', target)
@@ -46,9 +77,8 @@ function buildScopeDef<const Key extends string, Type extends Perm.ScopeType>(
 		raw.description = requirePermissionText(description, 'description', target)
 	}
 
-	let def!: Perm.Scope<Perm.ScopeValueFor<Type>, Key>
 	raw.eq = (value: Perm.ScopeValue): Perm.ScopeSelector =>
-		createSelector([{ scope: scopeIdentity(def), values: [codec.normalize(value)] }])
+		createSelector([{ scope: identity, values: [codec.normalize(value)] }])
 	raw.oneOf = (values: readonly Perm.ScopeValue[]): Perm.ScopeSelector => {
 		if (!Array.isArray(values) || values.length === 0 || values.length > MAX_SCOPE_VALUES) {
 			throw new TypeError(`oneOf requires 1 to ${MAX_SCOPE_VALUES} values`)
@@ -56,51 +86,24 @@ function buildScopeDef<const Key extends string, Type extends Perm.ScopeType>(
 		const normalized = new Set<Perm.ScopeValue>()
 		const count = values.length
 		for (let index = 0; index < count; index++) normalized.add(codec.normalize(values[index]))
-		return createSelector([{ scope: scopeIdentity(def), values: [...normalized] }])
+		return createSelector([{ scope: identity, values: [...normalized] }])
 	}
 	raw.of = (value: Perm.ScopeValue): Perm.ScopeEntry => createScopeEntry(def, value)
 
-	if (resolveOwner) {
-		let cachedScopeId: string | undefined
-		Object.defineProperties(raw, {
-			definition: {
-				enumerable: true,
-				get: () => resolveOwner().definition,
-			},
-			scopeId: {
-				enumerable: true,
-				get: () => (cachedScopeId ??= `${resolveOwner().definitionKey}#${key}`),
-			},
-		})
-	} else {
-		Object.defineProperties(raw, {
-			definition: {
-				enumerable: true,
-				value: undefined,
-			},
-			scopeId: {
-				enumerable: true,
-				value: key,
-			},
-		})
-	}
-
-	def = Object.freeze(raw) as unknown as Perm.Scope<Perm.ScopeValueFor<Type>, Key>
-	scopeDefinitions.set(def, { codec, owner: resolveOwner })
+	const def = Object.freeze(raw) as unknown as Perm.Scope<Perm.ScopeValueFor<Type>, Key>
+	scopeDefinitions.set(def, identity)
 	return def
 }
 
 function buildScopeTable<Scopes extends Perm.ScopeTypes>(
-	resolveOwner: () => ResolvedOwner,
+	owner: PermissionOwner,
 	table: Perm.ScopeTableInput<Scopes>,
 ): Perm.ScopeTableDef<Scopes> {
-	requireRecord(table, 'Permission scope table')
 	const declared: Record<string, Perm.Scope<any>> = Object.create(null)
-	for (const key of Reflect.ownKeys(table)) {
-		if (typeof key !== 'string') throw new TypeError('Permission scope key must be a string')
-		const entry = table[key]!
-		requireFields(entry, scopeTableEntryFields, `permission scope ${key}`)
-		declared[key] = buildScopeDef(resolveOwner, key, entry.type, entry)
+	const scopes = declarationFields(table, 'Permission scope table')
+	for (const key of Object.keys(scopes)) {
+		const entry = declarationFields(scopes[key]!, `permission scope ${key}`, scopeTableEntryFields)
+		declared[key] = buildScopeDef(owner, key, entry.type, entry)
 	}
 	return Object.freeze(declared) as Perm.ScopeTableDef<Scopes>
 }
@@ -114,10 +117,13 @@ function normalizeActionScopes(
 	if (!Array.isArray(actionScopes)) {
 		throw new TypeError(`Permission action ${action} scopes must be an array`)
 	}
+	if (Reflect.ownKeys(actionScopes).length !== actionScopes.length + 1) {
+		throw new TypeError(`Permission action ${action} scopes must contain only array items`)
+	}
 	const deduped: Perm.Scope<any>[] = []
 	const seen = new Set<Perm.Scope<any>>()
 	for (let index = 0; index < actionScopes.length; index++) {
-		const item = actionScopes[index]
+		const item = dataValue(actionScopes, index, `Permission action ${action} scopes`)
 		let definition: Perm.Scope<any>
 		if (typeof item === 'string') {
 			if (!Object.hasOwn(localScopes, item)) {
@@ -127,13 +133,8 @@ function normalizeActionScopes(
 			}
 			definition = localScopes[item]!
 		} else {
-			if (!item || typeof item !== 'object') {
-				throw new TypeError(
-					'Expected a scope from definePluginPermissions or defineRootPermissionScope',
-				)
-			}
-			definitionCodec(item)
 			definition = item as Perm.Scope<any>
+			scopeIdentity(definition)
 		}
 		if (seen.has(definition)) continue
 		seen.add(definition)
@@ -143,18 +144,19 @@ function normalizeActionScopes(
 }
 
 function buildActionTable<Actions extends string | number>(
-	resolveOwner: () => ResolvedOwner,
+	owner: PermissionOwner,
 	table: Perm.PluginActionTableInput<Actions>,
 	localScopes: Readonly<Record<string, Perm.Scope<any>>>,
 ): Perm.ActionTableDef<Actions> {
-	requireRecord(table, 'Permission action table')
+	const actions = declarationFields(table, 'Permission action table')
 	const declared: Record<string, Perm.Action> = Object.create(null)
-	for (const action of Reflect.ownKeys(table)) {
-		if (!isActionName(action)) {
-			throw new TypeError(`Invalid permission action: ${String(action)}`)
-		}
-		const entry = table[action as keyof typeof table]!
-		requireFields(entry, actionFields, `permission action ${action}`)
+	for (const action of Object.keys(actions)) {
+		parsePermissionActionName(action)
+		const entry = declarationFields(
+			actions[action as keyof typeof actions]!,
+			`permission action ${action}`,
+			actionFields,
+		)
 		const { label, description, defaultEffect, scopes: actionScopes } = entry
 		if (defaultEffect !== 'allow' && defaultEffect !== 'deny') {
 			throw new TypeError(`Permission action ${action} requires defaultEffect: allow or deny`)
@@ -165,35 +167,18 @@ function buildActionTable<Actions extends string | number>(
 		}
 		const normalizedScopes = normalizeActionScopes(action, actionScopes, localScopes)
 		const raw = {
+			definition: owner.definition,
 			action,
 			description,
 			defaultEffect,
 			...(label !== undefined && { label }),
 			...(normalizedScopes !== undefined && { scopes: normalizedScopes }),
 		}
-		Object.defineProperty(raw, 'definition', {
-			enumerable: true,
-			get: () => resolveOwner().definition,
-		})
 		const actionDef = Object.freeze(raw) as unknown as Perm.Action
-		actionDefs.set(actionDef, { owner: resolveOwner, action })
+		actionOwners.set(actionDef, owner.definitionKey)
 		declared[action] = actionDef
 	}
 	return Object.freeze(declared) as Perm.ActionTableDef<Actions>
-}
-
-function buildPattern(resolveOwner: () => ResolvedOwner, value: string): Perm.ActionPattern {
-	if (!isActionPattern(value)) {
-		throw new TypeError(`Invalid permission action pattern: ${String(value)}`)
-	}
-	const raw: Record<string, unknown> = { pattern: value }
-	Object.defineProperty(raw, 'definition', {
-		enumerable: true,
-		get: () => resolveOwner().definition,
-	})
-	const def = Object.freeze(raw) as unknown as Perm.ActionPattern
-	actionPatternDefs.set(def, { owner: resolveOwner, pattern: value })
-	return def
 }
 
 /** Define a Host-root global scope (not owned by any Plugin). */
@@ -202,16 +187,23 @@ export function defineRootPermissionScope<const Key extends string, Type extends
 	type: Type,
 	options?: Perm.ScopeOptions,
 ): Perm.Scope<Perm.ScopeValueFor<Type>, Key> {
-	if (options !== undefined) requireFields(options, scopeOptionFields, 'Permission scope options')
-	return buildScopeDef(undefined, key, type, options)
+	return buildScopeDef(
+		undefined,
+		key,
+		type,
+		options === undefined
+			? undefined
+			: declarationFields(options, 'Permission scope options', scopeOptionFields),
+	)
 }
 
-/** Define a Plugin's scopes, actions, and action patterns in a single owner-bound declaration. */
+/** Bind scopes and actions to a module-level PluginRef without loading or registering the Plugin. */
 export function definePluginPermissions<
+	Owner extends BasePlugin,
 	const Scopes extends Perm.ScopeTypes = Record<never, never>,
 	const Actions extends string | number = never,
 >(
-	owner: Perm.PluginOwner,
+	owner: PluginRef<Owner>,
 	spec: {
 		readonly scopes?: Perm.ScopeTableInput<Scopes>
 		readonly actions?: Perm.PluginActionTableInput<
@@ -220,26 +212,34 @@ export function definePluginPermissions<
 		>
 	},
 ): Perm.PluginDeclaration<Scopes, Actions> {
-	const resolveOwner = createOwnerResolver(owner)
-	requireFields(spec, pluginSpecFields, 'Plugin permission declaration')
-	const declaredScopes = buildScopeTable<Scopes>(
-		resolveOwner,
-		spec.scopes === undefined ? Object.create(null) : spec.scopes,
+	if (!isPluginRef(owner)) {
+		throw new TypeError(
+			'Expected a PluginRef from definePluginRef<Plugin>() that owns these permissions',
+		)
+	}
+	const { definition } = owner
+	const identity = { definition, definitionKey: formatPluginDefinitionReference(definition) }
+	const { scopes = Object.create(null), actions = Object.create(null) } = declarationFields(
+		spec,
+		'Plugin permission declaration',
+		pluginSpecFields,
 	)
-	const declaredActions = buildActionTable<Actions>(
-		resolveOwner,
-		spec.actions === undefined ? Object.create(null) : spec.actions,
-		declaredScopes,
-	)
-	const patternFn = (value: string): Perm.ActionPattern => buildPattern(resolveOwner, value)
-	const all = patternFn('*')
+	const declaredScopes = buildScopeTable<Scopes>(identity, scopes)
+	const declaredActions = buildActionTable<Actions>(identity, actions, declaredScopes)
+	function pattern(value: string): Perm.ActionPattern {
+		return Object.freeze({
+			definition,
+			pattern: parsePermissionActionPattern(value),
+		}) as Perm.ActionPattern
+	}
 	const declaration = Object.freeze({
+		definition,
 		scopes: declaredScopes,
 		actions: declaredActions,
-		pattern: patternFn,
-		all,
+		pattern,
+		all: pattern('*'),
 	}) as unknown as Perm.PluginDeclaration<Scopes, Actions>
-	pluginDeclarations.set(declaration, { owner: resolveOwner })
+	declarationOwners.set(declaration, identity.definitionKey)
 	return declaration
 }
 

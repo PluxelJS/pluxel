@@ -1,7 +1,9 @@
 import {
 	formatPluginDefinitionReference,
 	parsePluginDefinitionAddress,
-	type PluginDefinitionAddress,
+	BasePlugin,
+	definePluginRef,
+	Plugin,
 } from '@pluxel/core'
 import { TaggedError } from '@pluxel/core/better-result'
 import { describe, expect, it } from 'vitest'
@@ -13,6 +15,8 @@ import {
 	definePermissionSubject,
 	ForbiddenError,
 	formatPermissionScopeId,
+	parsePermissionActionName,
+	parsePermissionActionPattern,
 	parsePermissionScopeId,
 	permContext,
 	type Perm,
@@ -20,20 +24,54 @@ import {
 import { scopeIdentity } from '../../src/permissions/definition'
 import { CommittedScopeCatalog } from '../../src/permissions/scope'
 
-const reportsDef = parsePluginDefinitionAddress({
-	entry: { kind: 'package-root', packageName: '@fixture/reports' },
-	exportName: 'ReportsPlugin',
-})
-const discordDef = parsePluginDefinitionAddress({
-	entry: { kind: 'package-root', packageName: '@fixture/discord' },
-	exportName: 'DiscordPlugin',
-})
-const slackDef = parsePluginDefinitionAddress({
-	entry: { kind: 'package-root', packageName: '@fixture/slack' },
-	exportName: 'SlackPlugin',
-})
+const reportsRef = definePluginRef<Reports>()
+const discordRef = definePluginRef<Discord>()
+const slackRef = definePluginRef<Slack>()
+const reportsDef = reportsRef.definition
+const discordDef = discordRef.definition
+const slackDef = slackRef.definition
+
+@Plugin()
+class Reports extends BasePlugin {}
+@Plugin()
+class Discord extends BasePlugin {}
+@Plugin()
+class Slack extends BasePlugin {}
 
 describe('permission values', () => {
+	it('uses one exact grammar for declared actions and provider pattern inputs', () => {
+		const declaration = definePluginPermissions(reportsRef, {})
+		for (const name of ['report', 'report.export-details', 'jobs_1.run', '1']) {
+			expect(parsePermissionActionName(name)).toBe(name)
+			expect(parsePermissionActionPattern(name)).toBe(name)
+			expect(declaration.pattern(name).pattern).toBe(name)
+		}
+		for (const pattern of ['*', 'report.*', 'report.export-details.*']) {
+			expect(() => parsePermissionActionName(pattern)).toThrow(TypeError)
+			expect(parsePermissionActionPattern(pattern)).toBe(pattern)
+			expect(declaration.pattern(pattern).pattern).toBe(pattern)
+		}
+		for (const invalid of [
+			null,
+			1,
+			'',
+			'.read',
+			'Report',
+			' report',
+			'read ',
+			'a..b',
+			'.*',
+			'a*',
+			'a.*.b',
+			'a..*',
+			'**',
+		]) {
+			expect(() => parsePermissionActionName(invalid)).toThrow(TypeError)
+			expect(() => parsePermissionActionPattern(invalid)).toThrow(TypeError)
+			expect(() => declaration.pattern(invalid as string)).toThrow(TypeError)
+		}
+	})
+
 	it('formats and parses canonical scope ids bijectively', () => {
 		const rootId = formatPermissionScopeId(undefined, 'tenant.id')
 		expect(rootId).toBe('tenant.id')
@@ -70,15 +108,33 @@ describe('permission values', () => {
 		}
 	})
 
-	it('validates owner-bound action, scope, pattern, and plugin declarations with lazy resolution', () => {
-		let loweredAddress: PluginDefinitionAddress | undefined
-		const lazyOwner = {
-			address() {
-				if (!loweredAddress) throw new Error('Plugin not lowered yet')
-				return loweredAddress
-			},
+	it('rejects computed and hidden permission data without evaluating accessors', () => {
+		let reads = 0
+		const computed = (key: string, target: object = {}) =>
+			Object.defineProperty(target, key, {
+				enumerable: true,
+				get() {
+					reads++
+				},
+			})
+		const read = { description: 'Read', defaultEffect: 'deny' }
+		for (const [spec, path] of [
+			[computed('actions'), /actions/],
+			[{ scopes: computed('project') }, /project/],
+			[{ scopes: { project: computed('type') } }, /project.type/],
+			[{ actions: computed('read') }, /read/],
+			[{ actions: { read: computed('description') } }, /read.description/],
+			[{ actions: { read: { ...read, scopes: computed('0', ['project']) } } }, /read.*scopes.*0/],
+			[{ actions: Object.defineProperty({}, 'read', { value: read }) }, /read/],
+			[{ actions: { [Symbol('hidden')]: read } }, /hidden/],
+		] as const) {
+			expect(() => definePluginPermissions(reportsRef, spec as never)).toThrow(path)
 		}
+		expect(() => defineRootPermissionScope('team', String, computed('label'))).toThrow(/label/)
+		expect(reads).toBe(0)
+	})
 
+	it('binds frozen action, scope and pattern data eagerly to a PluginRef', () => {
 		const translate = (locale?: string) => locale ?? 'Export'
 		const table = {
 			'report.export-details': {
@@ -87,7 +143,7 @@ describe('permission values', () => {
 				description: 'Export report details',
 			},
 		} as const
-		const declaration = definePluginPermissions(lazyOwner, {
+		const declaration = definePluginPermissions(reportsRef, {
 			actions: table,
 			scopes: { project: { type: String } },
 		})
@@ -100,24 +156,33 @@ describe('permission values', () => {
 		expect(exported.label).toBe(translate)
 		expect(exported.description).toBe('Export report details')
 
-		// Owner is not resolved until .definition / .scopeId is accessed.
-		const lazyScope = declaration.scopes.project
-		const lazyPattern = declaration.pattern('report.*')
-		expect(() => exported.definition).toThrow('Plugin not lowered yet')
-		expect(() => lazyScope.scopeId).toThrow('Plugin not lowered yet')
-
-		loweredAddress = reportsDef
+		const scope = declaration.scopes.project
+		const pattern = declaration.pattern('report.*')
 		expect(exported).not.toBe(table['report.export-details'])
-		expect(exported.definition).toEqual(reportsDef)
-		expect(lazyScope.definition).toEqual(reportsDef)
-		expect(lazyScope.scopeId).toBe(formatPermissionScopeId(reportsDef, 'project'))
-		expect(lazyPattern.definition).toEqual(reportsDef)
-		expect(lazyPattern.pattern).toBe('report.*')
+		expect(declaration.definition).toBe(reportsRef.definition)
+		for (const target of [declaration, exported, scope, pattern, declaration.all]) {
+			expect(Object.isFrozen(target)).toBe(true)
+			expect(Object.getOwnPropertyDescriptor(target, 'definition')?.value).toBe(reportsDef)
+		}
+		expect(Object.getOwnPropertyDescriptor(scope, 'scopeId')?.value).toBe(
+			formatPermissionScopeId(reportsDef, 'project'),
+		)
+		expect(pattern.pattern).toBe('report.*')
 
-		expect(() => definePluginPermissions(null as never, { actions: table })).toThrow(TypeError)
-		expect(() => definePluginPermissions({} as never, { actions: table })).toThrow(TypeError)
+		for (const invalid of [
+			null,
+			{},
+			Reports,
+			reportsDef,
+			{ definition: reportsDef },
+			{ address: () => reportsDef },
+		]) {
+			expect(() => definePluginPermissions(invalid as never, { actions: table })).toThrow(
+				/PluginRef/,
+			)
+		}
 		expect(() =>
-			definePluginPermissions(reportsDef, {
+			definePluginPermissions(reportsRef, {
 				actions: {
 					'report.export-details': {
 						...table['report.export-details'],
@@ -127,24 +192,24 @@ describe('permission values', () => {
 			}),
 		).toThrow(/Unexpected.*action/)
 		expect(() =>
-			definePluginPermissions(reportsDef, {
+			definePluginPermissions(reportsRef, {
 				actions: { 'report..export': table['report.export-details'] },
 			}),
 		).toThrow(/Invalid/)
 		expect(() =>
-			definePluginPermissions(reportsDef, {
+			definePluginPermissions(reportsRef, {
 				actions: {
 					'report.export-details': { ...table['report.export-details'], description: '' },
 				},
 			}),
 		).toThrow(/description/)
 		expect(() =>
-			definePluginPermissions(reportsDef, {
+			definePluginPermissions(reportsRef, {
 				actions: { 'report.export-details': { ...table['report.export-details'], label: '' } },
 			}),
 		).toThrow(/label/)
 		expect(() =>
-			definePluginPermissions(reportsDef, {
+			definePluginPermissions(reportsRef, {
 				actions: {
 					'report.export-details': { ...table['report.export-details'], defaultEffect: undefined! },
 				},
@@ -161,7 +226,7 @@ describe('permission values', () => {
 		expect(tenant.scopeId).toBe('tenant')
 
 		const guildLabel = (locale?: string) => (locale === 'zh-CN' ? '服务器' : 'Guild')
-		const discordPerms = definePluginPermissions(discordDef, {
+		const discordPerms = definePluginPermissions(discordRef, {
 			scopes: {
 				guild: {
 					type: BigInt,
@@ -191,7 +256,7 @@ describe('permission values', () => {
 		expect(discordPerms.pattern('mod.*').pattern).toBe('mod.*')
 
 		expect(() =>
-			definePluginPermissions(discordDef, {
+			definePluginPermissions(discordRef, {
 				scopes: { channel: { type: BigInt } },
 				actions: {
 					'mod.bad': {
@@ -204,7 +269,7 @@ describe('permission values', () => {
 		).toThrow(/Unknown local scope/)
 
 		expect(() =>
-			definePluginPermissions(discordDef, {
+			definePluginPermissions(discordRef, {
 				actions: {
 					'mod.bad': {
 						defaultEffect: 'deny',
@@ -223,15 +288,15 @@ describe('permission values', () => {
 		)
 		expect(() => defineRootPermissionScope('bad:colon', String)).toThrow(TypeError)
 		expect(() =>
-			definePluginPermissions(discordDef, { scopes: { 'bad#hash': { type: String } } }),
+			definePluginPermissions(discordRef, { scopes: { 'bad#hash': { type: String } } }),
 		).toThrow(TypeError)
 		expect(() =>
-			definePluginPermissions(discordDef, {
+			definePluginPermissions(discordRef, {
 				scopes: { channel: { key: 'other', type: BigInt } as never },
 			}),
 		).toThrow(/Unexpected.*key/)
 
-		const numeric = definePluginPermissions(discordDef, {
+		const numeric = definePluginPermissions(discordRef, {
 			scopes: { 1: { type: Number } },
 			actions: { 1: { description: 'Run action', defaultEffect: 'deny', scopes: ['1'] } },
 		})
@@ -265,16 +330,16 @@ describe('permission values', () => {
 	})
 
 	it('normalizes scope entries and keeps context data independent from a Host', () => {
-		const { guild, channel } = definePluginPermissions(discordDef, {
+		const { guild, channel } = definePluginPermissions(discordRef, {
 			scopes: { guild: { type: BigInt }, channel: { type: Number } },
 		}).scopes
-		const project = definePluginPermissions(reportsDef, {
+		const project = definePluginPermissions(reportsRef, {
 			scopes: { project: { type: String } },
 		}).scopes.project
-		const otherProject = definePluginPermissions(reportsDef, {
+		const otherProject = definePluginPermissions(reportsRef, {
 			scopes: { project: { type: String } },
 		}).scopes.project
-		const incompatible = definePluginPermissions(discordDef, {
+		const incompatible = definePluginPermissions(discordRef, {
 			scopes: { channel: { type: String } },
 		}).scopes.channel
 
@@ -293,6 +358,7 @@ describe('permission values', () => {
 		])
 		expect(original.toScopes()).toEqual([])
 		expect(Object.isFrozen(guildEntry)).toBe(true)
+		expect(Reflect.ownKeys(guildEntry)).toEqual([])
 		expect(Object.isFrozen(context)).toBe(true)
 		expect(Object.isFrozen(context.toScopes()[0])).toBe(true)
 
@@ -369,10 +435,10 @@ describe('permission values', () => {
 		const channelLabel = () => {
 			throw new Error('label must stay cold')
 		}
-		const discordChannel = definePluginPermissions(discordDef, {
+		const discordChannel = definePluginPermissions(discordRef, {
 			scopes: { channel: { type: BigInt, label: channelLabel, description: 'Discord channel ID' } },
 		}).scopes.channel
-		const slackChannel = definePluginPermissions(slackDef, {
+		const slackChannel = definePluginPermissions(slackRef, {
 			scopes: { channel: { type: String } },
 		}).scopes.channel
 		const tenant = defineRootPermissionScope('tenant', String)

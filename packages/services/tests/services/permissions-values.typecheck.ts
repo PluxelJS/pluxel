@@ -1,4 +1,4 @@
-import type { BasePlugin } from '@pluxel/core'
+import { type BasePlugin, definePluginRef } from '@pluxel/core'
 import {
 	allOfScopes,
 	createPermContext,
@@ -17,16 +17,19 @@ import {
 declare class ReportPlugin extends BasePlugin {}
 declare class DiscordPlugin extends BasePlugin {}
 
+const DiscordRef = definePluginRef<DiscordPlugin>()
+const ReportRef = definePluginRef<ReportPlugin>()
+
 const tenantScope = defineRootPermissionScope('tenant', String)
 permissions({ scopes: [tenantScope] })
 
-const discordPerms = definePluginPermissions(DiscordPlugin, {
+const discordPerms = definePluginPermissions(DiscordRef, {
 	scopes: { channel: { type: BigInt } },
 	actions: {
 		send: { description: 'Send message', defaultEffect: 'deny', scopes: ['channel', tenantScope] },
 	},
 })
-const reportPerms = definePluginPermissions(ReportPlugin, {
+const reportPerms = definePluginPermissions(ReportRef, {
 	scopes: {
 		project: { type: String, label: (locale) => (locale === 'zh-CN' ? '项目' : 'Project') },
 	},
@@ -40,7 +43,7 @@ const reportPerms = definePluginPermissions(ReportPlugin, {
 	},
 })
 
-definePluginPermissions(DiscordPlugin, {
+definePluginPermissions(DiscordRef, {
 	scopes: { channel: { type: BigInt } },
 	actions: {
 		bad: {
@@ -51,6 +54,13 @@ definePluginPermissions(DiscordPlugin, {
 		},
 	},
 })
+
+// @ts-expect-error A class is not a static permission owner.
+definePluginPermissions(ReportPlugin, {})
+// @ts-expect-error Wire addresses cannot declare ownership.
+definePluginPermissions(ReportRef.definition, {})
+// @ts-expect-error A structural lookalike is not a PluginRef.
+definePluginPermissions({ definition: ReportRef.definition }, {})
 
 export async function permissionTypes(perm: Perm, discord: Perm) {
 	const denied: 'ForbiddenError' = new ForbiddenError({ message: 'Denied' })._tag

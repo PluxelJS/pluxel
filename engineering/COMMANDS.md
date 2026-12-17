@@ -6,6 +6,8 @@
 
 `defineCommandSpec` 创建可复用的规格叶子，校验描述、可信上下文映射和领域错误类，并自动提取排序去重后的 `errorReasons` 写入 `PublishedCommandDescriptor`。领域标签保留给声明的错误，内置失败标签在声明时拒绝。`definePluginCommands` 统一接收 `PluginRef<Owner>`（由 `@pluxel/core` 的 `definePluginRef<T>()` 生成、运行期经 `@pluxel/core/internal#isPluginRef` 校验），将嵌套树归属到冻结的 `PluginDefinitionAddress`，用点连接树键生成命令名，支持单文件声明与零实现依赖的纯契约子路径（如 `./commands`）。静态定义和可复用 Part 的登记通过同一规格对象关联。
 
+规格在声明时取得独立的冻结数据快照。schema 按属性描述符复制，保留 TypeBox 符号和 codec 回调。CLI 和注解复用命令内核的 JSON 复制与注解校验。上下文键和领域错误类只复制容器，保留实例或类的身份。首次描述或登记时编译 schema 和 CLI 布局，静态叶子缓存执行计划。调用方对原 schema 的后续修改不会改变声明或校验结果。[快照与执行回归](../packages/commands/tests/pluxel-lifecycle.test.ts)
+
 `commands()` 为每个 Core root 创建目录。Plugin 或 Part 在默认节点的 `init()` 中绑定单条定义、已归属的子树或带可选前缀的纯规格树。目录发现重名时回滚该批已暂存的成员。命令登记的返回值通过 `Symbol.dispose` 撤回该批。撤回关闭新调用的接纳，已接纳的调用仍由 owner lease 跟踪。代停止时取消在途调用并等待排空，再释放 owner 资源。
 
 目录按定义和命令名索引，地址中没有 fork 维度，因此只接受默认节点登记。候选代单独暂存成员表。Core 的同步 `publishCommit` 移除已退出代并发布接纳的代。目录仅在可见描述变化时推进 revision。`snapshot()` 返回按定义和名称排序的冻结描述，`subscribe()` 观察可见变化。

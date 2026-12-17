@@ -477,57 +477,57 @@ runRule(
 	},
 )
 
-const optionalImport = "import { Provider as P } from 'providers'"
-const optionalSource = `${refImport}\n${optionalImport}\nconst target = ref<P>()`
-runRule('plugin-optional-type-import', pluxelRules['plugin-optional-type-import'], {
+const pluginRefImport = "import { Provider as P } from 'providers'"
+const pluginRefSource = `${refImport}\n${pluginRefImport}\nconst target = ref<P>()`
+runRule('plugin-ref-type-import', pluxelRules['plugin-ref-type-import'], {
 	valid: [
-		optionalSource.replace(optionalImport, "import type { Provider as P } from 'providers'"),
-		optionalSource.replace("'@pluxel/core'", "'another-framework'"),
+		pluginRefSource.replace(pluginRefImport, "import type { Provider as P } from 'providers'"),
+		pluginRefSource.replace("'@pluxel/core'", "'another-framework'"),
 		`${refImport}\nclass P {}; const target = ref<P>()`,
 	],
 	invalid: [
 		{
-			code: optionalSource,
-			output: optionalSource.replace('import { Provider', 'import type { Provider'),
+			code: pluginRefSource,
+			output: pluginRefSource.replace('import { Provider', 'import type { Provider'),
 			errors: [{ messageId: 'typeOnly' }],
 		},
 		{
 			code:
-				optionalSource +
+				pluginRefSource +
 				'; interface Shape extends P {} type Detail = P.Detail; export type { P }; function f(P: number) { return P }',
 			output:
-				optionalSource.replace('import { Provider', 'import type { Provider') +
+				pluginRefSource.replace('import { Provider', 'import type { Provider') +
 				'; interface Shape extends P {} type Detail = P.Detail; export type { P }; function f(P: number) { return P }',
 			errors: [{ messageId: 'typeOnly' }],
 		},
 		{
-			code: optionalSource.replace('Provider as P', 'value, Provider as P'),
-			output: optionalSource.replace('Provider as P', 'value, type Provider as P'),
+			code: pluginRefSource.replace('Provider as P', 'value, Provider as P'),
+			output: pluginRefSource.replace('Provider as P', 'value, type Provider as P'),
 			errors: [{ messageId: 'typeOnly' }],
 		},
 		{
-			code: optionalSource.replace('Provider as P', 'type /*keep*/ T, type Provider as P'),
-			output: optionalSource.replace(
+			code: pluginRefSource.replace('Provider as P', 'type /*keep*/ T, type Provider as P'),
+			output: pluginRefSource.replace(
 				'import { Provider as P',
 				'import type { /*keep*/ T, Provider as P',
 			),
 			errors: [{ messageId: 'typeOnly' }],
 		},
 		{
-			code: optionalSource + '; new P()',
+			code: pluginRefSource + '; new P()',
 			output: null,
 			errors: [{ messageId: 'mixed' }],
 		},
 		{
 			code:
-				optionalSource +
+				pluginRefSource +
 				`;\n${markedImport}\n@Plugin() class C extends BasePlugin {constructor(readonly p: P) { super() }}`,
 			output: null,
 			errors: [{ messageId: 'mixed' }],
 		},
 		{
 			code:
-				optionalSource +
+				pluginRefSource +
 				`;\nimport { PluginPart as Part } from '@pluxel/core'; class C extends Part {constructor(readonly p: P) { super() }}`,
 			output: null,
 			errors: [{ messageId: 'mixed' }],

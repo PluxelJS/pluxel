@@ -315,7 +315,7 @@ const TOOLCHAIN_PACKAGES = new Set(['@pluxel/core/toolchain'])
 const SOURCE_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'] as const
 
 /**
- * One pass owns Plugin declaration provenance, constructor DI facts, optional refs and package
+ * One pass owns Plugin declaration provenance, constructor DI facts, Plugin refs and package
  * dependency metadata. It deliberately has no loader/resolver fallback for absent packages.
  */
 export function createSemanticsPlugin(
@@ -1875,7 +1875,7 @@ function collectPluginRefs(
 		}
 		if (!targetType) {
 			throw new Error(
-				`[pluxel:plugin-ref] ${name} expects one simple Plugin type from a direct type-only named import, for example definePluginRef<AuditPlugin>()`,
+				`[pluxel:plugin-ref] ${name} expects one simple Plugin type (a local class or a direct type-only named import), for example definePluginRef<AuditPlugin>()`,
 			)
 		}
 		refs.set(name, { name, call, targetType })
@@ -2191,7 +2191,7 @@ async function resolveTypeAddress(
 	}
 	if (typeOnly && !binding.typeOnly) {
 		options.error(
-			`[pluxel:plugin-ref] ${id} optional Plugin type ${typeName} must use a direct type-only import`,
+			`[pluxel:plugin-ref] ${id} PluginRef target ${typeName} must use a direct type-only import`,
 		)
 	}
 	if (!typeOnly && binding.typeOnly) {

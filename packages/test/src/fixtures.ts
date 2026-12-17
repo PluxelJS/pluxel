@@ -11,6 +11,8 @@ import {
 } from 'fs-fixture'
 import { create, MemoryProvider, type VirtualFileSystem } from '@platformatic/vfs'
 
+export { assertContractExports } from './contract-exports'
+
 const require = createRequire(import.meta.url)
 const realFs = require('node:fs') as typeof import('node:fs')
 const realFsPromises = require('node:fs/promises') as typeof import('node:fs/promises')

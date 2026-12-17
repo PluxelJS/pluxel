@@ -9,20 +9,26 @@ import type { Perm } from './token.ts'
 
 const namePattern = /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*$/
 
-export function isActionName(value: unknown): value is string {
+export function isPermissionName(value: unknown): value is string {
 	return typeof value === 'string' && namePattern.test(value)
 }
 
-export function isScopeName(value: unknown): value is string {
-	return typeof value === 'string' && namePattern.test(value)
+/** Validate one exact action name. No wildcard or implicit normalization. */
+export function parsePermissionActionName(value: unknown): string {
+	if (!isPermissionName(value)) throw new TypeError('Invalid permission action')
+	return value
 }
 
-export function isActionPattern(value: unknown): value is string {
-	if (value === '*') return true
-	if (typeof value === 'string' && value.endsWith('.*')) {
-		return isActionName(value.slice(0, -2))
+/** Accept an exact action, the global wildcard or a terminal subtree wildcard. */
+export function parsePermissionActionPattern(value: unknown): string {
+	if (value === '*') return value
+	if (
+		typeof value !== 'string' ||
+		!isPermissionName(value.endsWith('.*') ? value.slice(0, -2) : value)
+	) {
+		throw new TypeError('Invalid permission action pattern')
 	}
-	return isActionName(value)
+	return value
 }
 
 /** Format a canonical permission scope identifier from an optional plugin owner and scope key. */
@@ -30,7 +36,7 @@ export function formatPermissionScopeId(
 	definition: PluginDefinitionAddress | undefined,
 	key: string,
 ): string {
-	if (!isScopeName(key)) {
+	if (!isPermissionName(key)) {
 		throw new TypeError(`Invalid permission scope key: ${String(key)}`)
 	}
 	if (definition === undefined) return key
@@ -45,53 +51,17 @@ export function parsePermissionScopeId(scopeId: string): Perm.ScopeAddress {
 	}
 	const hashIndex = scopeId.indexOf('#')
 	if (hashIndex === -1) {
-		if (!isScopeName(scopeId)) {
+		if (!isPermissionName(scopeId)) {
 			throw new TypeError(`Invalid permission scope id: ${scopeId}`)
 		}
 		return Object.freeze({ key: scopeId })
 	}
 	const key = scopeId.slice(hashIndex + 1)
-	if (!isScopeName(key)) {
+	if (!isPermissionName(key)) {
 		throw new TypeError(`Invalid permission scope key in scope id: ${scopeId}`)
 	}
 	const definition = parsePluginDefinitionReference(scopeId.slice(0, hashIndex))
 	return Object.freeze({ definition, key })
-}
-
-export interface ResolvedOwner {
-	readonly definition: PluginDefinitionAddress
-	readonly definitionKey: string
-}
-
-export function createOwnerResolver(owner: Perm.PluginOwner): () => ResolvedOwner {
-	if (owner === null || (typeof owner !== 'object' && typeof owner !== 'function')) {
-		throw new TypeError('Permission owner must be a Plugin class, ref, or PluginDefinitionAddress')
-	}
-	let cached: ResolvedOwner | undefined
-	const resolve = (): ResolvedOwner => {
-		if (cached) return cached
-		let raw: unknown
-		if (typeof (owner as { address?: unknown }).address === 'function') {
-			raw = (owner as { address(): PluginDefinitionAddress }).address()
-		} else if ('definition' in owner) {
-			raw = (owner as { readonly definition: PluginDefinitionAddress }).definition
-		} else {
-			raw = owner
-		}
-		const definition = parsePluginDefinitionAddress(raw)
-		const definitionKey = formatPluginDefinitionReference(definition)
-		cached = Object.freeze({ definition, definitionKey })
-		return cached
-	}
-	if (typeof (owner as { address?: unknown }).address !== 'function') {
-		if (!('definition' in owner) && !('entry' in owner && 'exportName' in owner)) {
-			throw new TypeError(
-				'Permission owner must be a Plugin class, ref, or PluginDefinitionAddress',
-			)
-		}
-		resolve()
-	}
-	return resolve
 }
 
 export interface ScopeIdentity {
@@ -101,81 +71,17 @@ export interface ScopeIdentity {
 	readonly codec: ScopeCodec
 }
 
-export interface ScopeDefMeta {
-	readonly codec: ScopeCodec
-	readonly owner: (() => ResolvedOwner) | undefined
-	identity?: ScopeIdentity
-}
+// Membership in these maps distinguishes static declarations from lookalike wire values.
+export const scopeDefinitions: WeakMap<object, ScopeIdentity> = /* @__PURE__ */ new WeakMap()
+export const actionOwners: WeakMap<Perm.Action, string> = /* @__PURE__ */ new WeakMap()
+export const declarationOwners: WeakMap<object, string> = /* @__PURE__ */ new WeakMap()
 
-export interface ActionDefMeta {
-	readonly owner: () => ResolvedOwner
-	readonly action: string
-}
-
-export interface ActionPatternMeta {
-	readonly owner: () => ResolvedOwner
-	readonly pattern: string
-}
-
-export interface PluginDeclarationMeta {
-	readonly owner: () => ResolvedOwner
-}
-
-export const scopeDefinitions: WeakMap<object, ScopeDefMeta> = /* @__PURE__ */ new WeakMap<
-	object,
-	ScopeDefMeta
->()
-export const actionDefs: WeakMap<object, ActionDefMeta> = /* @__PURE__ */ new WeakMap<
-	object,
-	ActionDefMeta
->()
-export const actionPatternDefs: WeakMap<object, ActionPatternMeta> = /* @__PURE__ */ new WeakMap<
-	object,
-	ActionPatternMeta
->()
-export const pluginDeclarations: WeakMap<object, PluginDeclarationMeta> =
-	/* @__PURE__ */ new WeakMap<object, PluginDeclarationMeta>()
-
-export function readScopeDefMeta(definition: unknown): ScopeDefMeta | undefined {
-	if (!definition || typeof definition !== 'object') return undefined
-	return scopeDefinitions.get(definition)
-}
-
-export function requireScopeDefMeta(definition: unknown): ScopeDefMeta {
-	const meta = readScopeDefMeta(definition)
-	if (!meta) {
+export function scopeIdentity(scope: Perm.Scope<any>): ScopeIdentity {
+	const identity = scopeDefinitions.get(scope)
+	if (!identity) {
 		throw new TypeError(
 			'Expected a scope from definePluginPermissions or defineRootPermissionScope',
 		)
 	}
-	return meta
-}
-
-export function definitionCodec(definition: unknown): ScopeCodec {
-	return requireScopeDefMeta(definition).codec
-}
-
-export function scopeIdentity(
-	scope: Perm.Scope<any>,
-	meta: ScopeDefMeta = requireScopeDefMeta(scope),
-): ScopeIdentity {
-	return (meta.identity ??= Object.freeze({
-		scopeId: scope.scopeId,
-		definition: scope.definition,
-		key: scope.key,
-		codec: meta.codec,
-	}))
-}
-
-export function readActionDefMeta(input: unknown): ActionDefMeta | undefined {
-	if (!input || typeof input !== 'object') return undefined
-	return actionDefs.get(input)
-}
-
-export function assertPluginDeclaration(input: unknown): PluginDeclarationMeta {
-	const meta = input && typeof input === 'object' ? pluginDeclarations.get(input) : undefined
-	if (!meta) {
-		throw new TypeError('Expected a permission declaration from definePluginPermissions')
-	}
-	return meta
+	return identity
 }
