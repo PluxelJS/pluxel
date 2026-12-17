@@ -1,6 +1,5 @@
 import { CommandConfigError, CommandNotFoundError, CommandRejectedError } from '../failures'
-import { compareStrings } from '../internal/compare'
-import { deepFreeze } from '../internal/freeze'
+import { comparePaths, compareStrings } from '../internal/compare'
 import { assertCommandPath } from '../internal/path'
 import type { CommandAnnotations } from '../types'
 import { renderCommandDeclarations } from './declarations'
@@ -15,7 +14,7 @@ export interface CommandCatalogOptions {
 	readonly defaultSearchLimit?: number
 	/** Maximum number of paths accepted by get() or declarations(). @defaultValue 50 */
 	readonly maxGetPaths?: number
-	/** Maximum UTF-8 byte budget for responses carrying schemas or declarations. @defaultValue 262_144 */
+	/** UTF-8 budget for search/get JSON or declaration source. Explicit manifest export is unbounded. @defaultValue 262_144 */
 	readonly maxResponseBytes?: number
 }
 
@@ -94,8 +93,7 @@ const catalogOptionKeys = new Set([
 	'maxResponseBytes',
 ])
 const searchOptionKeys = new Set(['query', 'prefix', 'limit', 'includeDetails'])
-const getOptionKeys = new Set(['paths'])
-const declarationsOptionKeys = new Set(['paths'])
+const pathOptionKeys = new Set(['paths'])
 
 const encoder = new TextEncoder()
 
@@ -104,6 +102,10 @@ function utf8Bytes(text: string): number {
 }
 
 const searchEnvelopeBytes = utf8Bytes('{"items":[],"hasMore":false}')
+const commandFieldBytes = utf8Bytes(',"command":')
+// Paths contain only unescaped ASCII segments. Count the fixed parts of each lookup envelope once.
+const foundBytes = utf8Bytes('{"status":"ok","path":""}') + commandFieldBytes
+const missingBytes = utf8Bytes('{"status":"not_found","path":""}')
 
 function positiveInt(value: unknown, field: string, fallback: number): number {
 	if (value === undefined) return fallback
@@ -202,17 +204,106 @@ function tokenize(input: string): Token[] {
 }
 
 interface IndexedEntry {
-	readonly index: number
 	readonly member: CommandManifestMember
 	readonly lowerPath: string
-	readonly segments: readonly string[]
 	readonly lastSegment: string
 	readonly segmentTokens: ReadonlySet<string>
 	readonly lastSegmentTokens: ReadonlySet<string>
 	readonly textTokens: ReadonlySet<string>
 	readonly memberBytes: number
+	readonly fallbackBytes: number
 	readonly summaryBytes: number
 	readonly detailedItemBytes: number
+}
+
+interface Match {
+	readonly entry: IndexedEntry
+	readonly primaryHits: number
+	readonly fallbackHits: number
+	readonly score: number
+}
+
+function compareMatches(a: Match, b: Match): number {
+	return (
+		b.primaryHits - a.primaryHits ||
+		b.score - a.score ||
+		b.fallbackHits - a.fallbackHits ||
+		compareStrings(a.entry.member.path, b.entry.member.path)
+	)
+}
+
+// The manifest uses segment order, so a whole group can be read from one contiguous range.
+function* groupEntries(entries: readonly IndexedEntry[], prefix: string) {
+	let low = 0
+	let high = entries.length
+	while (low < high) {
+		const mid = Math.floor((low + high) / 2)
+		if (comparePaths(entries[mid]!.member.path, prefix) < 0) low = mid + 1
+		else high = mid
+	}
+	const group = prefix + '.'
+	for (let i = low; i < entries.length; i++) {
+		const entry = entries[i]!
+		if (entry.member.path !== prefix && !entry.member.path.startsWith(group)) break
+		yield entry
+	}
+}
+
+function rank(
+	candidates: Iterable<IndexedEntry>,
+	lowerQuery: string,
+	tokens: readonly Token[],
+	count: number,
+): IndexedEntry[] {
+	const primaryTokens = tokens.filter((t) => t.kind !== 'cjk-unigram')
+	const fallbackTokens = tokens.filter((t) => t.kind === 'cjk-unigram')
+	const coveredHanChars = new Set<string>()
+	const best: Match[] = []
+	let cutoff: Match | undefined
+	for (const entry of candidates) {
+		let primaryHits = 0
+		let fallbackHits = 0
+		let score = 0
+		if (coveredHanChars.size > 0) coveredHanChars.clear()
+
+		if (entry.lowerPath === lowerQuery) score += 1_000
+		else if (entry.lastSegment === lowerQuery) score += 500
+		else if (entry.lowerPath.startsWith(lowerQuery)) score += 250
+		else if (entry.lowerPath.includes(lowerQuery)) score += 120
+
+		for (const token of primaryTokens) {
+			const inPath = entry.segmentTokens.has(token.text)
+			const inText = entry.textTokens.has(token.text)
+			if (!inPath && !inText) continue
+			if (inPath) score += entry.lastSegmentTokens.has(token.text) ? 80 : 50
+			if (inText) score += token.kind === 'cjk-bigram' ? 35 : 30
+			primaryHits++
+			if (token.kind === 'cjk-bigram') {
+				for (const ch of token.text) coveredHanChars.add(ch)
+			}
+		}
+		// Han characters can occur only in descriptions, titles and tags, never in ASCII paths.
+		for (const token of fallbackTokens) {
+			if (!coveredHanChars.has(token.text) && entry.textTokens.has(token.text)) {
+				score += 8
+				fallbackHits++
+			}
+		}
+		if (!score) continue
+		const hit = { entry, primaryHits, fallbackHits, score }
+		if (cutoff && compareMatches(hit, cutoff) >= 0) continue
+		best.push(hit)
+		// Trim in batches to bound sorting space without inserting into a sorted array per hit.
+		if (best.length === 2 * count) {
+			best.sort(compareMatches)
+			best.length = count
+			cutoff = best[count - 1]
+		}
+	}
+	return best
+		.sort(compareMatches)
+		.slice(0, count)
+		.map((hit) => hit.entry)
 }
 
 /** Build an immutable in-memory search, exact lookup and declaration index for a compiled manifest. */
@@ -234,10 +325,17 @@ export function createCommandCatalog(
 		'maxSearchLimit',
 		DEFAULT_MAX_SEARCH_LIMIT,
 	)
-	const defaultSearchLimit = Math.min(
-		positiveInt(config.defaultSearchLimit, 'defaultSearchLimit', DEFAULT_SEARCH_LIMIT),
-		maxSearchLimit,
+	const defaultSearchLimit = positiveInt(
+		config.defaultSearchLimit,
+		'defaultSearchLimit',
+		Math.min(DEFAULT_SEARCH_LIMIT, maxSearchLimit),
 	)
+	if (defaultSearchLimit > maxSearchLimit) {
+		throw new CommandConfigError({
+			message: 'catalog.defaultSearchLimit cannot exceed catalog.maxSearchLimit',
+			details: { field: 'defaultSearchLimit' },
+		})
+	}
 	const maxGetPaths = positiveInt(config.maxGetPaths, 'maxGetPaths', DEFAULT_MAX_GET_PATHS)
 	const maxResponseBytes = positiveInt(
 		config.maxResponseBytes,
@@ -247,19 +345,17 @@ export function createCommandCatalog(
 
 	const byPath = new Map<string, IndexedEntry>()
 	const entries: IndexedEntry[] = []
-	const inverted = new Map<string, number[]>()
+	const inverted = new Map<string, IndexedEntry[]>()
 
-	for (let index = 0; index < manifest.commands.length; index++) {
-		const member = manifest.commands[index]!
+	for (const member of manifest.commands) {
 		const lowerPath = member.path.toLowerCase()
 		const segments = member.path.split('.')
-		const lastSegment = segments.at(-1)!.toLowerCase()
-		const segmentTokens = new Set<string>()
+		const last = segments.pop()!
+		const lastSegmentTokens = new Set(tokenize(last).map((t) => t.text))
+		const segmentTokens = new Set(lastSegmentTokens)
 		for (const segment of segments) {
 			for (const token of tokenize(segment)) segmentTokens.add(token.text)
 		}
-		const lastSegmentTokens = new Set<string>()
-		for (const token of tokenize(segments.at(-1)!)) lastSegmentTokens.add(token.text)
 
 		const textSource = [
 			member.description,
@@ -269,42 +365,79 @@ export function createCommandCatalog(
 		const textTokens = new Set<string>()
 		for (const token of tokenize(textSource)) textTokens.add(token.text)
 
-		const allTokens = new Set<string>([...segmentTokens, ...textTokens])
-		for (const token of allTokens) {
-			let posting = inverted.get(token)
-			if (!posting) inverted.set(token, (posting = []))
-			posting.push(index)
-		}
-
 		const summary = {
 			path: member.path,
 			description: member.description,
 			...(member.annotations ? { annotations: member.annotations } : {}),
 			contractHash: member.contractHash,
 		}
+		const memberBytes = utf8Bytes(JSON.stringify(member))
+		const summaryBytes = utf8Bytes(JSON.stringify(summary))
 		const entry: IndexedEntry = {
-			index,
 			member,
 			lowerPath,
-			segments,
-			lastSegment,
+			lastSegment: last.toLowerCase(),
 			segmentTokens,
 			lastSegmentTokens,
 			textTokens,
-			memberBytes: utf8Bytes(JSON.stringify(member)),
-			summaryBytes: utf8Bytes(JSON.stringify(summary)),
-			detailedItemBytes: utf8Bytes(JSON.stringify({ ...summary, command: member })),
+			memberBytes,
+			fallbackBytes: JSON.stringify({
+				status: 'too_large',
+				path: member.path,
+				bytes: memberBytes,
+				maxBytes: maxResponseBytes,
+			}).length,
+			summaryBytes,
+			detailedItemBytes: summaryBytes + commandFieldBytes + memberBytes,
 		}
 		entries.push(entry)
 		byPath.set(member.path, entry)
+		for (const token of new Set([...segmentTokens, ...textTokens])) {
+			let posting = inverted.get(token)
+			if (!posting) inverted.set(token, (posting = []))
+			posting.push(entry)
+		}
 	}
 
-	let cachedFullDeclarations: CommandCatalogDeclarationsResult | undefined
-	let cachedFullDeclarationsOversizedBytes: number | undefined
+	function tooLarge(label: string, bytes: number, hint: string) {
+		return new CommandRejectedError({
+			reason: 'response_too_large',
+			message: `${label} (${bytes} bytes) exceeds maxResponseBytes (${maxResponseBytes}); ${hint}`,
+			details: { bytes, maxBytes: maxResponseBytes },
+		})
+	}
 
-	function matchesPrefix(entry: IndexedEntry, prefix: string | undefined): boolean {
-		if (prefix === undefined) return true
-		return entry.member.path === prefix || entry.member.path.startsWith(prefix + '.')
+	function candidates(lowerQuery: string, tokens: readonly Token[]): Iterable<IndexedEntry> {
+		const matches = new Set<IndexedEntry>()
+		for (const token of tokens) {
+			const posting = inverted.get(token.text)
+			if (!posting) continue
+			if (posting.length === entries.length) return entries
+			for (const entry of posting) matches.add(entry)
+		}
+		// Only a path-shaped query can add substring hits beyond the token index.
+		if (/^[a-z0-9_.-]+$/.test(lowerQuery)) {
+			for (const entry of entries) {
+				if (entry.lowerPath.includes(lowerQuery)) matches.add(entry)
+			}
+		}
+		return matches
+	}
+
+	function find(query: string, prefix: string | undefined, count: number): IndexedEntry[] {
+		const group = prefix ? groupEntries(entries, prefix) : undefined
+		if (!query) {
+			if (!group) return entries.slice(0, count)
+			const page: IndexedEntry[] = []
+			for (const entry of group) {
+				page.push(entry)
+				if (page.length === count) break
+			}
+			return page
+		}
+		const lowerQuery = query.toLowerCase()
+		const tokens = tokenize(query)
+		return rank(group ?? candidates(lowerQuery, tokens), lowerQuery, tokens, count)
 	}
 
 	function search(rawOptions?: CommandCatalogSearchOptions): CommandCatalogSearchResult {
@@ -349,119 +482,24 @@ export function createCommandCatalog(
 			)
 		}
 
-		const trimmedQuery = query?.trim() ?? ''
-		let ranked: IndexedEntry[]
-
-		if (!trimmedQuery) {
-			ranked = entries.filter((entry) => matchesPrefix(entry, prefix))
-		} else {
-			const lowerQuery = trimmedQuery.toLowerCase()
-			const tokens = tokenize(trimmedQuery)
-			// Prefer word & cjk-bigram tokens; fall back to cjk-unigram only for Han chars not covered by matched bigrams.
-			const primaryTokens = tokens.filter((t) => t.kind !== 'cjk-unigram')
-			const fallbackTokens = tokens.filter((t) => t.kind === 'cjk-unigram')
-
-			const candidateSet = new Set<number>()
-			for (const token of primaryTokens) {
-				const posting = inverted.get(token.text)
-				if (posting) for (const idx of posting) candidateSet.add(idx)
-			}
-			for (const token of fallbackTokens) {
-				const posting = inverted.get(token.text)
-				if (posting) for (const idx of posting) candidateSet.add(idx)
-			}
-			// Also allow substring match on exact path / dotted prefix
-			for (const entry of entries) {
-				if (entry.lowerPath.includes(lowerQuery)) candidateSet.add(entry.index)
-			}
-
-			const scored: {
-				entry: IndexedEntry
-				primaryHits: number
-				fallbackHits: number
-				score: number
-			}[] = []
-			for (const idx of candidateSet) {
-				const entry = entries[idx]!
-				if (!matchesPrefix(entry, prefix)) continue
-				let primaryHits = 0
-				let fallbackHits = 0
-				let score = 0
-				const coveredHanChars = new Set<string>()
-
-				if (entry.lowerPath === lowerQuery) score += 1_000
-				else if (entry.lastSegment === lowerQuery) score += 500
-				else if (entry.lowerPath.startsWith(lowerQuery)) score += 250
-				else if (entry.lowerPath.includes(lowerQuery)) score += 120
-
-				for (const token of primaryTokens) {
-					let matched = false
-					if (entry.lastSegmentTokens.has(token.text)) {
-						score += 80
-						matched = true
-					} else if (entry.segmentTokens.has(token.text)) {
-						score += 50
-						matched = true
-					}
-					if (entry.textTokens.has(token.text)) {
-						score += token.kind === 'cjk-bigram' ? 35 : 30
-						matched = true
-					}
-					if (matched) {
-						primaryHits++
-						if (token.kind === 'cjk-bigram') {
-							for (const ch of token.text) coveredHanChars.add(ch)
-						}
-					}
-				}
-
-				for (const token of fallbackTokens) {
-					if (coveredHanChars.has(token.text)) continue
-					let matched = false
-					if (entry.lastSegmentTokens.has(token.text)) {
-						score += 18
-						matched = true
-					} else if (entry.segmentTokens.has(token.text)) {
-						score += 12
-						matched = true
-					}
-					if (entry.textTokens.has(token.text)) {
-						score += 8
-						matched = true
-					}
-					if (matched) fallbackHits++
-				}
-
-				if (primaryHits > 0 || fallbackHits > 0 || score > 0) {
-					scored.push({ entry, primaryHits, fallbackHits, score })
-				}
-			}
-
-			scored.sort(
-				(a, b) =>
-					b.primaryHits - a.primaryHits ||
-					b.score - a.score ||
-					b.fallbackHits - a.fallbackHits ||
-					compareStrings(a.entry.member.path, b.entry.member.path),
-			)
-			ranked = scored.map((item) => item.entry)
-		}
-
-		const page = ranked.slice(0, limit)
+		// Keep one additional hit for hasMore, including when the byte budget cuts the page short.
+		const ranked = find(query?.trim() ?? '', prefix, limit + 1)
+		if (maxResponseBytes < searchEnvelopeBytes)
+			throw tooLarge('Catalog search', searchEnvelopeBytes, 'increase maxResponseBytes')
 		let usedBytes = searchEnvelopeBytes
 		const items: CommandCatalogSearchItem[] = []
 
-		for (let i = 0; i < page.length; i++) {
-			const entry = page[i]!
+		for (let i = 0; i < ranked.length && i < limit; i++) {
+			const entry = ranked[i]!
 			const { member } = entry
 			const sep = items.length > 0 ? 1 : 0
 			if (usedBytes + sep + entry.summaryBytes > maxResponseBytes) {
 				if (items.length === 0) {
-					throw new CommandRejectedError({
-						reason: 'response_too_large',
-						message: `Catalog search item (${usedBytes + entry.summaryBytes} bytes) exceeds maxResponseBytes (${maxResponseBytes})`,
-						details: { bytes: usedBytes + entry.summaryBytes, maxBytes: maxResponseBytes },
-					})
+					throw tooLarge(
+						'Catalog search item',
+						usedBytes + entry.summaryBytes,
+						'increase maxResponseBytes',
+					)
 				}
 				break
 			}
@@ -501,87 +539,70 @@ export function createCommandCatalog(
 	}
 
 	function get(rawOptions: CommandCatalogGetOptions): readonly CommandCatalogGetItem[] {
-		const opts = readOwnOptions(rawOptions, getOptionKeys, 'catalog.get')
+		const opts = readOwnOptions(rawOptions, pathOptionKeys, 'catalog.get')
 		const paths = readPaths(opts.paths, 'catalog.get')
-		let usedBytes = 0
-		const results: CommandCatalogGetItem[] = []
-		for (const path of paths) {
+		// Reserve every status first so a large schema cannot crowd out later paths.
+		let remaining = maxResponseBytes - (paths.length + 1) // brackets and commas
+		const lookups = paths.map((path) => {
 			const entry = byPath.get(path)
-			if (!entry) {
-				results.push(Object.freeze({ status: 'not_found', path }))
-				continue
+			remaining -= entry?.fallbackBytes ?? missingBytes + path.length
+			return entry
+		})
+		if (remaining < 0)
+			throw tooLarge('Catalog lookup statuses', maxResponseBytes - remaining, 'request fewer paths')
+		const results = lookups.map((entry, i): CommandCatalogGetItem => {
+			const path = paths[i]!
+			if (!entry) return Object.freeze({ status: 'not_found', path })
+			const extra = foundBytes + path.length + entry.memberBytes - entry.fallbackBytes
+			if (extra > remaining) {
+				return Object.freeze({
+					status: 'too_large',
+					path,
+					bytes: entry.memberBytes,
+					maxBytes: maxResponseBytes,
+				})
 			}
-			// Cumulative batch response byte budget.
-			if (usedBytes + entry.memberBytes > maxResponseBytes) {
-				results.push(
-					Object.freeze({
-						status: 'too_large',
-						path,
-						bytes: entry.memberBytes,
-						maxBytes: maxResponseBytes,
-					}),
-				)
-				continue
-			}
-			usedBytes += entry.memberBytes
-			results.push(Object.freeze({ status: 'ok', path, command: entry.member }))
-		}
+			remaining -= extra
+			return Object.freeze({ status: 'ok', path, command: entry.member })
+		})
 		return Object.freeze(results)
 	}
+
+	// Remember an oversized full render by byte count only, without retaining the source.
+	let full: CommandCatalogDeclarationsResult | number | undefined
 
 	function declarations(
 		rawOptions?: CommandCatalogDeclarationsOptions,
 	): CommandCatalogDeclarationsResult {
-		const opts =
+		const paths =
 			rawOptions === undefined
-				? (Object.create(null) as Record<string, unknown>)
-				: readOwnOptions(rawOptions, declarationsOptionKeys, 'catalog.declarations')
-		if (opts.paths === undefined) {
-			if (cachedFullDeclarationsOversizedBytes !== undefined) {
-				const bytes = cachedFullDeclarationsOversizedBytes
-				throw new CommandRejectedError({
-					reason: 'response_too_large',
-					message: `Full command declarations (${bytes} bytes) exceed maxResponseBytes (${maxResponseBytes}); pass { paths } to request a subset`,
-					details: { bytes, maxBytes: maxResponseBytes },
-				})
-			}
-			if (!cachedFullDeclarations) {
-				const text = renderCommandDeclarations(manifest)
-				const bytes = utf8Bytes(text)
-				if (bytes > maxResponseBytes) {
-					cachedFullDeclarationsOversizedBytes = bytes
-					throw new CommandRejectedError({
-						reason: 'response_too_large',
-						message: `Full command declarations (${bytes} bytes) exceed maxResponseBytes (${maxResponseBytes}); pass { paths } to request a subset`,
-						details: { bytes, maxBytes: maxResponseBytes },
+				? undefined
+				: readOwnOptions(rawOptions, pathOptionKeys, 'catalog.declarations').paths
+		if (paths === undefined && full !== undefined) {
+			if (typeof full === 'number')
+				throw tooLarge('Command declarations', full, 'pass { paths } to request a smaller subset')
+			return full
+		}
+
+		const commands =
+			paths === undefined
+				? manifest.commands
+				: Array.from(new Set(readPaths(paths, 'catalog.declarations')), (path) => {
+						const entry = byPath.get(path)
+						if (!entry)
+							throw new CommandNotFoundError({ message: `Unknown command path "${path}"` })
+						return entry.member
 					})
-				}
-				cachedFullDeclarations = deepFreeze({ digest: manifest.digest, declarations: text })
-			}
-			return cachedFullDeclarations
-		}
-		const paths = readPaths(opts.paths, 'catalog.declarations')
-		const selected: CommandManifestMember[] = []
-		const seen = new Set<string>()
-		for (const path of paths) {
-			if (seen.has(path)) continue
-			seen.add(path)
-			const entry = byPath.get(path)
-			if (!entry) {
-				throw new CommandNotFoundError({ message: `Unknown command path "${path}"` })
-			}
-			selected.push(entry.member)
-		}
-		const text = renderCommandDeclarations({ digest: manifest.digest, commands: selected })
+		const digest = manifest.digest
+		const text = renderCommandDeclarations({ digest, commands })
 		const bytes = utf8Bytes(text)
 		if (bytes > maxResponseBytes) {
-			throw new CommandRejectedError({
-				reason: 'response_too_large',
-				message: `Command declarations (${bytes} bytes) exceed maxResponseBytes (${maxResponseBytes})`,
-				details: { bytes, maxBytes: maxResponseBytes },
-			})
+			if (paths === undefined) full = bytes
+			throw tooLarge('Command declarations', bytes, 'pass { paths } to request a smaller subset')
 		}
-		return deepFreeze({ digest: manifest.digest, declarations: text })
+		const rendered = Object.freeze({ digest, declarations: text })
+		if (paths === undefined) full = rendered
+		return rendered
 	}
 
 	return Object.freeze({

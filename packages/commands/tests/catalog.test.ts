@@ -17,7 +17,12 @@ import { Result, TaggedError } from '@pluxel/core/better-result'
 import { createCoreContextHost } from '@pluxel/core/host'
 import { createCoreInternalTestHost } from '@pluxel/core/internal/test'
 import { describe, expect, it } from 'vitest'
-import { createCommandClient, openCapnwebSession, readCommandFailure } from '../src/capnweb'
+import {
+	createCommandClient,
+	openCapnwebSession,
+	readCommandFailure,
+	type CommandGatewayRpc,
+} from '../src/capnweb'
 import { renderCommandDeclarations } from '../src/manifest'
 import {
 	Commands,
@@ -298,6 +303,62 @@ describe('CommandGateway catalog and declarations', () => {
 		})
 	})
 
+	it('bounds the ranked page without changing late hits, ties, or segment order', async () => {
+		const specs = Object.fromEntries(
+			Array.from(
+				{ length: 40 },
+				(_, i) =>
+					[
+						'item' + i,
+						defineCommandSpec({
+							description: i === 39 ? 'Inspect reports 查看周报' : 'Inspect a record',
+							input: Type.Object({}),
+							output: Type.Null(),
+						}),
+					] as const,
+			),
+		)
+		const defs = definePluginCommands(catalogRef, {
+			'alpha-x': { inspect: specs.item0! },
+			alpha: specs,
+			alpha2: { inspect: specs.item0! },
+		})
+		const { catalog } = await createCommandGateway(defineCommandApi(defs), { catalog: true })
+		const page = catalog.search({ prefix: 'alpha', limit: 2 })
+		expect(page.items.map((item) => item.path)).toEqual(['alpha.item0', 'alpha.item1'])
+		expect(page.hasMore).toBe(true)
+		expect(catalog.search({ prefix: 'alpha-x' }).items.map((item) => item.path)).toEqual([
+			'alpha-x.inspect',
+		])
+		expect(catalog.search({ prefix: 'alph' })).toEqual({ items: [], hasMore: false })
+		expect(catalog.search({ query: 'pha.ite', prefix: 'alpha', limit: 1 }).items[0]?.path).toBe(
+			'alpha.item0',
+		)
+		expect(catalog.search({ query: 'pha-x.insp' }).items[0]?.path).toBe('alpha-x.inspect')
+
+		for (const query of ['inspect 周报', 'item', 'alpha.item39']) {
+			const all = catalog.search({ query, limit: 50 })
+			expect(all.hasMore).toBe(false)
+			for (const limit of [1, 2, 7, 20]) {
+				const bounded = catalog.search({ query, limit })
+				expect(bounded.items).toEqual(all.items.slice(0, limit))
+				expect(bounded.hasMore).toBe(all.items.length > limit)
+			}
+		}
+		expect(catalog.search({ query: 'inspect 周报', limit: 1 }).items[0]?.path).toBe('alpha.item39')
+	})
+
+	it('rejects an inconsistent default but caps the implicit page size to the configured limit', async () => {
+		const { catalog } = await createCommandGateway(catalogApi, { catalog: { maxSearchLimit: 1 } })
+		expect(catalog.search().items).toHaveLength(1)
+		await expect(
+			createCommandGateway(catalogApi, { catalog: { maxSearchLimit: 1, defaultSearchLimit: 2 } }),
+		).rejects.toMatchObject({
+			_tag: 'CommandConfigError',
+			details: { field: 'defaultSearchLimit' },
+		})
+	})
+
 	it('catalog.get returns a 3-way discriminated union (ok / not_found / too_large)', async () => {
 		const gateway = await createCommandGateway(catalogApi, { catalog: true })
 		const countMember = gateway.manifest.commands.find((c) => c.path === 'notes.count')!
@@ -324,6 +385,26 @@ describe('CommandGateway catalog and declarations', () => {
 				maxBytes: maxResponseBytes,
 			},
 		])
+	})
+
+	it('budgets serialized lookup envelopes, repeated paths, UTF-8 and missing statuses', async () => {
+		const { catalog } = await createCommandGateway(catalogApi, { catalog: true })
+		const paths = ['weather.forecast', 'weather.unknown']
+		const full = catalog.get({ paths })
+		const maxResponseBytes = Buffer.byteLength(JSON.stringify(full))
+		const exact = await createCommandGateway(catalogApi, { catalog: { maxResponseBytes } })
+		expect(exact.catalog.get({ paths })).toEqual(full)
+		const short = await createCommandGateway(catalogApi, {
+			catalog: { maxResponseBytes: maxResponseBytes - 1 },
+		})
+		const limited = short.catalog.get({ paths })
+		expect(limited.map((item) => item.status)).toEqual(['too_large', 'not_found'])
+		expect(Buffer.byteLength(JSON.stringify(limited))).toBeLessThan(maxResponseBytes)
+		const repeated = exact.catalog.get({ paths: ['weather.forecast', 'weather.forecast'] })
+		expect(Buffer.byteLength(JSON.stringify(repeated))).toBeLessThanOrEqual(maxResponseBytes)
+		expect(() => exact.catalog.get({ paths: Array(50).fill('missing') })).toThrow(
+			expect.objectContaining({ _tag: 'CommandRejectedError', reason: 'response_too_large' }),
+		)
 	})
 
 	it('catalog.manifest returns v5 with sorted errorReasons included in contractHash', async () => {
@@ -652,7 +733,7 @@ describe('CommandGateway catalog and declarations', () => {
 				readonly errorReasons: never
 			}
 		}
-		const probe = (stub: RpcStub<any>) => createCommandClient<GeneratedLike>(stub)
+		const probe = (stub: RpcStub<CommandGatewayRpc>) => createCommandClient<GeneratedLike>(stub)
 		expect(typeof probe).toBe('function')
 	})
 

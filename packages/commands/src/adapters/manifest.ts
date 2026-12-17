@@ -3,7 +3,7 @@ import { assertErrorReasons } from '../failures'
 import { commandApiMembers, type CommandApi } from '../internal/command-api'
 import { assertCommandPath, splitCommandPath } from '../internal/path'
 import { assertCommandRpcSchemas } from './rpc-schema'
-import { compareStrings } from '../internal/compare'
+import { comparePaths, compareStrings } from '../internal/compare'
 import { deepFreeze } from '../internal/freeze'
 import { canonicalJson, cloneJsonValue, isStrictJsonSnapshot, sameJsonFact } from '../internal/json'
 import { visitSchema } from '../schema-references'
@@ -57,16 +57,6 @@ function schemaFingerprint(schema: Readonly<Record<string, unknown>>): string {
 async function sha256(data: string): Promise<string> {
 	const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data))
 	return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('')
-}
-
-function comparePaths(a: string, b: string): number {
-	const left = a.split('.')
-	const right = b.split('.')
-	for (let i = 0; i < Math.min(left.length, right.length); i++) {
-		const order = compareStrings(left[i]!, right[i]!)
-		if (order !== 0) return order
-	}
-	return left.length - right.length
 }
 
 async function commandManifestFromEntries(
