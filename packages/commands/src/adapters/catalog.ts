@@ -198,9 +198,16 @@ function tokenize(input: string): Token[] {
 				}
 			}
 		}
+	} else {
+		// Keep a symbol-only label searchable without scanning the entire catalog.
+		add(normalizePhrase(input), 'word')
 	}
 
 	return [...seen.entries()].map(([text, kind]) => ({ text, kind }))
+}
+
+function normalizePhrase(value: string): string {
+	return value.trim().replaceAll(/\s+/gu, ' ').toLowerCase()
 }
 
 interface IndexedEntry {
@@ -210,6 +217,7 @@ interface IndexedEntry {
 	readonly segmentTokens: ReadonlySet<string>
 	readonly lastSegmentTokens: ReadonlySet<string>
 	readonly textTokens: ReadonlySet<string>
+	readonly labels?: readonly string[]
 	readonly memberBytes: number
 	readonly fallbackBytes: number
 	readonly summaryBytes: number
@@ -219,6 +227,7 @@ interface IndexedEntry {
 interface Match {
 	readonly entry: IndexedEntry
 	readonly primaryHits: number
+	readonly exact: number
 	readonly fallbackHits: number
 	readonly score: number
 }
@@ -226,6 +235,7 @@ interface Match {
 function compareMatches(a: Match, b: Match): number {
 	return (
 		b.primaryHits - a.primaryHits ||
+		b.exact - a.exact ||
 		b.score - a.score ||
 		b.fallbackHits - a.fallbackHits ||
 		compareStrings(a.entry.member.path, b.entry.member.path)
@@ -266,8 +276,11 @@ function rank(
 		let score = 0
 		if (coveredHanChars.size > 0) coveredHanChars.clear()
 
-		if (entry.lowerPath === lowerQuery) score += 1_000
-		else if (entry.lastSegment === lowerQuery) score += 500
+		// Keep exact matches ahead of partial matches with the same token coverage.
+		let exact = 0
+		if (entry.lowerPath === lowerQuery) exact = 3
+		else if (entry.lastSegment === lowerQuery) exact = 2
+		else if (entry.labels?.includes(lowerQuery)) exact = 1
 		else if (entry.lowerPath.startsWith(lowerQuery)) score += 250
 		else if (entry.lowerPath.includes(lowerQuery)) score += 120
 
@@ -289,8 +302,8 @@ function rank(
 				fallbackHits++
 			}
 		}
-		if (!score) continue
-		const hit = { entry, primaryHits, fallbackHits, score }
+		if (!score && !exact) continue
+		const hit = { entry, primaryHits, fallbackHits, exact, score }
 		if (cutoff && compareMatches(hit, cutoff) >= 0) continue
 		best.push(hit)
 		// Trim in batches to bound sorting space without inserting into a sorted array per hit.
@@ -357,13 +370,12 @@ export function createCommandCatalog(
 			for (const token of tokenize(segment)) segmentTokens.add(token.text)
 		}
 
-		const textSource = [
-			member.description,
-			member.annotations?.title ?? '',
-			...(member.annotations?.tags ?? []),
-		].join(' ')
+		const { title, tags } = member.annotations ?? {}
+		const labels = title ? [title, ...(tags ?? [])] : tags
 		const textTokens = new Set<string>()
-		for (const token of tokenize(textSource)) textTokens.add(token.text)
+		for (const text of [member.description, ...(labels ?? [])]) {
+			for (const token of tokenize(text)) textTokens.add(token.text)
+		}
 
 		const summary = {
 			path: member.path,
@@ -380,6 +392,7 @@ export function createCommandCatalog(
 			segmentTokens,
 			lastSegmentTokens,
 			textTokens,
+			labels: labels?.map(normalizePhrase),
 			memberBytes,
 			fallbackBytes: JSON.stringify({
 				status: 'too_large',
@@ -435,7 +448,7 @@ export function createCommandCatalog(
 			}
 			return page
 		}
-		const lowerQuery = query.toLowerCase()
+		const lowerQuery = normalizePhrase(query)
 		const tokens = tokenize(query)
 		return rank(group ?? candidates(lowerQuery, tokens), lowerQuery, tokens, count)
 	}

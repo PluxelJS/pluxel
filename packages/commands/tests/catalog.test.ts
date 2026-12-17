@@ -303,6 +303,34 @@ describe('CommandGateway catalog and declarations', () => {
 		})
 	})
 
+	it('distinguishes whole titles and individual tags from shared words and longer phrases', async () => {
+		const spec = (title: string, tags: string[]) =>
+			defineCommandSpec({
+				description: 'Manage a plugin package',
+				input: Type.Object({}),
+				output: Type.Null(),
+				annotations: { title, tags },
+			})
+		const defs = definePluginCommands(catalogRef, {
+			confirm: spec('确认安装插件', ['Add', 'Package', 'ops.install', 'install']),
+			install: spec('安装插件', ['Add Package', '📦']),
+		})
+		const { catalog } = await createCommandGateway(defineCommandApi({ ops: defs }), {
+			catalog: true,
+		})
+		for (const query of ['安装插件', '  ADD   package ', '📦', 'ops.install', 'install']) {
+			const page = catalog.search({ query, limit: 1 })
+			expect(page.items[0]?.path).toBe('ops.install')
+			expect(page.hasMore).toBe(query !== '📦')
+		}
+		expect(catalog.search({ query: '确认安装插件', prefix: 'ops' }).items[0]?.path).toBe(
+			'ops.confirm',
+		)
+		expect(catalog.search({ query: '安装插件', prefix: 'ops.confirm' }).items[0]?.path).toBe(
+			'ops.confirm',
+		)
+	})
+
 	it('bounds the ranked page without changing late hits, ties, or segment order', async () => {
 		const specs = Object.fromEntries(
 			Array.from(
