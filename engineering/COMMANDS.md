@@ -44,12 +44,14 @@
 
 `gateway.invoke(directory, path, input, options)` 检查取消信号与可选的 `expectedDigest`，按公开路径解析静态定义，交给 `Commands.execute` 核对当前登记与可信上下文。它返回 `Promise<Result<…>>`。声明式领域错误和普通业务拒绝统一投影为 `CommandRejectedError`，保留 `reason`、公开消息和通过校验的 JSON 详情。`InternalCommandError` 与 `DependencyError` 使用通用消息，原因留给服务端诊断。[失败投影](../packages/commands/src/adapters/failure.ts)
 
+网关只在解析出静态命令后为公开失败写入 `path`。路径来自应用挂载，MCP 工具名、Plugin 内部名称和错误对象自带的同名字段无法覆盖它。Cap’n Web 的序列化和读取过程验证并保留该路径。上游拒绝经 pipeline 传播时保留原始来源。目录失败、未知路径和接纳前的摘要不匹配没有命令来源。`InputValidationError.issues[].path` 仍表示输入字段。[错误与调用链回归](../packages/commands/tests/capnweb.test.ts)
+
 ### 清单与检索成本
 
 `commands.json` v5 的 `contractHash` 覆盖规范路径、wire schema、`requiredContexts` 与 `errorReasons`。端点 `digest` 按稳定次序汇总方法摘要。描述变化可能不影响摘要。摘要适合检查契约漂移，不能标识具体登记或替代业务确认。
 
 - [清单](../packages/commands/src/adapters/manifest.ts)按路径段排序，使整个分组连续。[目录索引](../packages/commands/src/adapters/catalog.ts)使用同一比较器二分定位分组起点，按完整段限定候选。`alpha` 不包含 `alpha-x`。
-- 未分组的文本检索走倒排索引。符合路径字符集的查询额外检查任意子串，最坏仍需扫描所有路径。按词覆盖、匹配分数、汉字回退和稳定路径顺序排名。排序只保留取页需要的候选，额外一项用于判断 `hasMore`。
+- 未分组的文本检索走倒排索引。符合路径字符集的查询额外检查任意子串，最坏仍需扫描所有路径。按词覆盖、精确匹配、匹配分数、汉字回退和稳定路径顺序排名。索引保留完整标题和各条标签，避免将相邻的两个标签拼成一个短语。排序只保留取页需要的候选，额外一项用于判断 `hasMore`。
 - 精确查询按路径查表，先给所有状态预留字节，再依请求顺序加入放得下的详情。索引预先计算 JSON 字节数，避免查询时反复序列化 schema。[公开预算和错误](../docs/plugin-development/commands.md#按需发现命令)
 - [声明渲染器](../packages/commands/src/adapters/declarations.ts)按[封闭的 schema 词表](../packages/commands/src/wire-schema.ts)生成只依赖 `capnweb` 类型的声明。全量声明首次请求时渲染，超限只缓存字节数。按路径请求不缓存组合，返回端点原摘要。
 

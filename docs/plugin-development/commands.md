@@ -271,19 +271,24 @@ import type { appApi } from './app-api'
 import {
 	createCommandClient,
 	readCommandFailure,
-	type CommandApiErrors,
 	type CommandGatewayRpc,
 } from '@pluxel/commands/capnweb'
 import { newHttpBatchRpcSession } from 'capnweb'
 
 using rpc = createCommandClient<typeof appApi>(newHttpBatchRpcSession<CommandGatewayRpc>(request))
+const read = 'admin.notes.read'
 try {
-	using note = rpc.invoke('admin.notes.read', { id: 'weekly' })
+	using note = rpc.invoke(read, { id: 'weekly' })
 	console.log(await rpc.invoke('measure', { text: note.text }))
 } catch (error) {
-	const failure = readCommandFailure<CommandApiErrors<typeof appApi>['admin.notes.read']>(error)
-	if (failure?._tag !== 'CommandRejectedError' || failure.reason !== 'note_not_found') throw error
-	console.log('找不到笔记', failure.details.id)
+	const failure = readCommandFailure(error)
+	if (
+		failure?.path !== read ||
+		failure._tag !== 'CommandRejectedError' ||
+		failure.reason !== 'note_not_found'
+	)
+		throw error
+	console.log(failure.message)
 }
 ```
 
@@ -291,7 +296,9 @@ try {
 
 需要根据远程状态决定如何写入时，优先调用能在服务端检查状态、裁决权限并执行写入的业务命令。`if (note)` 只会检查本地代理。确实需要用户选择时，先等待必要结果，再发起新一批调用。一个 HTTP batch 不提供事务或自动回滚。
 
-声明式领域错误与普通业务拒绝在跨进程边界上统一使用 `CommandRejectedError`（携带 `reason`、公开 `message` 和可选 JSON `details`）。未经识别的传输异常继续由调用方处理。写入后收到传输错误或 `OutputEncodingError` 时，先查询业务回执再决定是否重发。
+网关匹配到命令后，失败对象的 `path` 为该命令的公开路径。上例即使在等待 `measure` 时收到拒绝，也能通过 `failure.path` 知道读取失败。目录查询、未匹配的路径和会话接纳前的失败没有这个字段。无法识别的传输异常会让 `readCommandFailure` 返回 `undefined`。写入后收到传输错误或 `OutputEncodingError` 时，先查询业务回执再决定是否重发。
+
+声明式领域错误与普通业务拒绝都使用 `CommandRejectedError`，携带 `reason`、公开 `message` 和可选 JSON `details`。原先给 `readCommandFailure` 传错误泛型的调用改用 `readCommandFailure(error)`。读取领域字段前校验 `details` 的结构。`CommandApiErrors<typeof appApi>` 可在编写测试时检查各路径声明的错误形状。
 
 ### 按需发现命令
 
@@ -301,6 +308,8 @@ try {
 | 已有路径             | `catalog.get({ paths })` 按输入顺序逐项返回 `ok`、`not_found` 或 `too_large`                                                            |
 | 需要 TypeScript 类型 | `catalog.declarations({ paths })` 返回端点的 `digest` 和声明源码，省略参数取得整个端点的声明                                            |
 | 需要离线清单         | `catalog.manifest()` 导出完整清单                                                                                                       |
+
+搜索会匹配路径、说明、`annotations.title` 和 `annotations.tags`。匹配词数相同时，依次优先完整路径、末段、完整标题或单个完整标签。标题和标签匹配忽略大小写并合并连续空白。给不同语言的用户提供常用说法时，把每个短语作为独立标签。例如给卸载命令加 `tags: ['卸载插件', 'uninstall']`。标签只影响发现，调用仍使用返回的 `path`。
 
 一个 HTTP batch 会话只发一批请求。独立操作在第一次等待前一起发起。下面在补取已知路径的同时搜索其他命令。需要根据结果选择下一步时，用新会话发送下一批。
 
