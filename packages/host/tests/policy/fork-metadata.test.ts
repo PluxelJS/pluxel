@@ -1,4 +1,4 @@
-import { BasePlugin, Plugin, formatPluginNodeReference } from '@pluxel/core'
+import { BasePlugin, PLUXEL_SPEC, Plugin, formatPluginNodeReference } from '@pluxel/core'
 import * as v from 'valibot'
 import { installRootService } from '@pluxel/core/host'
 import { expect, it } from 'vitest'
@@ -6,8 +6,10 @@ import { plugin, createHost, defineHostService } from '../../src/index'
 import { createDocumentStorage } from '../support/document-storage'
 import { parseDeploymentDocument } from '../../src/deployment-document'
 
-@Plugin({ forkable: true })
-class ForkOwner extends BasePlugin {}
+@Plugin()
+class ForkOwner extends BasePlugin {
+	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+}
 
 export abstract class Metadata {}
 
@@ -26,10 +28,11 @@ it('rejects non-fork and malformed addresses without creating nodes or deleting 
 		],
 	})
 	try {
+		await host.start()
 		for (const input of [
 			null,
 			ForkOwner.nodeAddress(),
-			{ ...ForkOwner.nodeAddress('tenant'), forkId: '' },
+			{ ...ForkOwner.fork('tenant').nodeAddress(), forkId: '' },
 			{ base: ForkOwner.nodeAddress(), forkId: 'tenant' },
 		]) {
 			for (const action of [host.forks.ensure, host.forks.remove]) {
@@ -65,7 +68,8 @@ it('retains a stopped fork after service metadata cleanup fails and retries befo
 		],
 	})
 	try {
-		const fork = ForkOwner.nodeAddress('tenant')
+		await host.start()
+		const fork = ForkOwner.fork('tenant')
 		const ensured = await host.forks.ensure(fork)
 		expect(ensured.ok).toBe(true)
 		await expect(host.forks.remove(fork)).resolves.toMatchObject({
@@ -98,7 +102,7 @@ it('rejects declared fork policy writes before stopping or deleting metadata', a
 				},
 			}),
 		],
-		document: false,
+		document: 'session',
 		services: [
 			defineHostService({
 				name: 'Metadata',
@@ -110,11 +114,12 @@ it('rejects declared fork policy writes before stopping or deleting metadata', a
 		],
 	})
 	try {
-		await expect(host.forks.ensure(ForkOwner.nodeAddress('tenant'))).resolves.toMatchObject({
+		await host.start()
+		await expect(host.forks.ensure(ForkOwner.fork('tenant'))).resolves.toMatchObject({
 			ok: true,
 			report: { persistence: { status: 'unchanged' } },
 		})
-		await expect(host.forks.remove(ForkOwner.nodeAddress('tenant'))).resolves.toMatchObject({
+		await expect(host.forks.remove(ForkOwner.fork('tenant'))).resolves.toMatchObject({
 			ok: false,
 			code: 'policy_shadowed',
 			state: 'unchanged',
@@ -127,15 +132,18 @@ it('rejects declared fork policy writes before stopping or deleting metadata', a
 	}
 })
 
-@Plugin({ forkable: true })
+const ConfiguredForkSchema = v.object({ counter: v.optional(v.number(), 0) })
+
+@Plugin()
 class ConfiguredFork extends BasePlugin {
-	config = this.configs.use(v.object({ counter: v.optional(v.number(), 0) }))
+	static readonly [PLUXEL_SPEC] = { forkable: true, config: ConfiguredForkSchema } as const
+	config = this.$use.config(ConfiguredForkSchema)
 }
 
 it('deletes fork intent and config in one write after cleanup and preserves both on conflict', async () => {
 	const disk = createDocumentStorage()
-	const node = ConfiguredFork.nodeAddress('test')
-	const reference = formatPluginNodeReference(node)
+	const fork = ConfiguredFork.fork('test')
+	const reference = formatPluginNodeReference(fork.nodeAddress())
 	const key = 'pluxel.yaml'
 	let cleanup: 'fail' | 'compete' | 'complete' = 'fail'
 	let writes = 0
@@ -162,26 +170,27 @@ it('deletes fork intent and config in one write after cleanup and preserves both
 			}),
 		],
 	})
+	await host.start()
 	await expect(
-		host.forks.ensure(node, { config: { counter: 4 }, autoStart: true }),
+		host.forks.ensure(fork, { config: { counter: 4 }, autoStart: true }),
 	).resolves.toMatchObject({ ok: true })
 	const original = (await disk.getText(key))!
 	expect(writes).toBe(1)
-	await expect(host.forks.remove(node)).resolves.toMatchObject({
+	await expect(host.forks.remove(fork)).resolves.toMatchObject({
 		ok: false,
 		state: 'stopped-retained',
 	})
 	expect(await disk.getText(key)).toBe(original)
 	cleanup = 'compete'
-	await expect(host.forks.remove(node)).resolves.toMatchObject({
+	await expect(host.forks.remove(fork)).resolves.toMatchObject({
 		ok: false,
-		code: 'revision_conflict',
+		code: 'policy_revision_conflict',
 	})
 	expect(await disk.getText(key)).toBe(original + '# edited externally\n')
 	expect(writes).toBe(1)
-	await host.config.reload()
+	await host.deployment.reload()
 	cleanup = 'complete'
-	await expect(host.forks.remove(node)).resolves.toMatchObject({ ok: true, status: 'removed' })
+	await expect(host.forks.remove(fork)).resolves.toMatchObject({ ok: true, status: 'removed' })
 	expect(writes).toBe(2)
 	expect(
 		parseDeploymentDocument((await disk.getText(key))!).tree.pluginNodes?.[reference],

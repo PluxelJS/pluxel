@@ -1,0 +1,181 @@
+import {
+	isPluginRef,
+	pluginDefaultNodeAddressOf,
+	pluginDefinitionAddressOf,
+	type PluginRef,
+} from '../plugins/runtime/definition'
+import {
+	parsePluginDefinitionAddress,
+	parsePluginNodeAddress,
+	pluginDefinitionAddressEqual,
+	type PluginDefaultNodeAddress,
+	type PluginDefinitionAddress,
+	type PluginForkNodeAddress,
+	type PluginNodeAddress,
+} from '../plugins/runtime/identity'
+import type { PluginConstructor, PluginToken } from '../plugins/types'
+import type { PluginControlDescriptorData } from './control-manifest'
+import {
+	DetachedPluginTargetError,
+	readPluginTargetEvidence,
+	type AnyPluginControlForkTarget,
+	type AnyPluginDescriptor,
+	type PluginControlForkTarget,
+	type PluginDescriptor,
+	type PluginSourceForkTarget,
+} from './plugin-target-store'
+
+export {
+	DetachedPluginTargetError,
+	type AnyPluginControlForkTarget,
+	type AnyPluginDescriptor,
+	type PluginControlForkTarget,
+	type PluginDescriptor,
+	type PluginSourceForkTarget,
+}
+
+export type PluginDefinitionTarget =
+	| PluginToken
+	| AnyPluginDescriptor
+	| PluginRef
+	| PluginSourceForkTarget
+	| AnyPluginControlForkTarget
+	| PluginDefinitionAddress
+	| PluginNodeAddress
+
+export type PluginNodeTarget =
+	| PluginConstructor
+	| PluginSourceForkTarget
+	| AnyPluginDescriptor
+	| AnyPluginControlForkTarget
+	| PluginNodeAddress
+
+export type PluginDefaultNodeTarget =
+	| PluginConstructor
+	| AnyPluginDescriptor
+	| PluginDefaultNodeAddress
+
+export type PluginForkNodeTarget =
+	| PluginSourceForkTarget
+	| AnyPluginControlForkTarget
+	| PluginForkNodeAddress
+
+export type ResolvedPluginNodeTarget =
+	| Readonly<{
+			kind: 'constructor'
+			implementation: PluginConstructor
+			address: PluginNodeAddress
+	  }>
+	| Readonly<{
+			kind: 'control'
+			descriptor: PluginControlDescriptorData
+			address: PluginNodeAddress
+	  }>
+	| Readonly<{
+			kind: 'address'
+			address: PluginNodeAddress
+	  }>
+
+export type ResolvedSourceTestTarget = Readonly<{
+	implementation: PluginConstructor
+	address: PluginNodeAddress
+}>
+
+/** Normalize any definition target (Plugin class/token, Ref, Descriptor, Fork target, or Address) to its pure canonical definition address. */
+export function resolvePluginDefinitionAddress(
+	target: PluginDefinitionTarget,
+): PluginDefinitionAddress {
+	if (typeof target === 'function') {
+		return pluginDefinitionAddressOf(target)
+	}
+	if (isPluginRef(target)) {
+		return target.definitionAddress()
+	}
+	const evidence = readPluginTargetEvidence(target)
+	if (evidence) {
+		return evidence.address.definition
+	}
+	if (target && typeof target === 'object' && 'variant' in target && 'definition' in target) {
+		return parsePluginNodeAddress(target).definition
+	}
+	return parsePluginDefinitionAddress(target)
+}
+
+/** Normalize any node target (concrete Plugin class, Fork target, Control descriptor, or pure Address) to its pure canonical node address. */
+export function resolvePluginNodeAddress(target: PluginNodeTarget): PluginNodeAddress {
+	return resolveNodeTarget(target).address
+}
+
+/** @internal Alias for entry-boundary normalization. */
+export function resolveDefinitionTarget(target: PluginDefinitionTarget): PluginDefinitionAddress {
+	return resolvePluginDefinitionAddress(target)
+}
+
+/** @internal Entry-boundary node target normalization preserving execution evidence when present. */
+export function resolveNodeTarget(target: PluginNodeTarget): ResolvedPluginNodeTarget {
+	if (typeof target === 'function') {
+		const address = pluginDefaultNodeAddressOf(target)
+		return Object.freeze({
+			kind: 'constructor' as const,
+			implementation: target,
+			address,
+		})
+	}
+	if (isPluginRef(target)) {
+		throw new TypeError(
+			'[pluxel/core] PluginRef is a zero-load definition reference and cannot be passed directly as a node target; call .nodeAddress() or .forkNodeAddress(forkId)',
+		)
+	}
+	const evidence = readPluginTargetEvidence(target)
+	if (evidence) {
+		if (evidence.kind === 'constructor') {
+			return Object.freeze({
+				kind: 'constructor' as const,
+				implementation: evidence.implementation,
+				address: evidence.address,
+			})
+		}
+		return Object.freeze({
+			kind: 'control' as const,
+			descriptor: evidence.descriptor,
+			address: evidence.address,
+		})
+	}
+	const address = parsePluginNodeAddress(target)
+	return Object.freeze({ kind: 'address' as const, address })
+}
+
+/** @internal Strict normalization for `@pluxel/test` requiring an original concrete source class or its `.fork(id)` target. */
+export function resolveSourceTestTarget(
+	target: PluginConstructor | PluginSourceForkTarget,
+): ResolvedSourceTestTarget {
+	if (typeof target === 'function') {
+		const address = pluginDefaultNodeAddressOf(target)
+		return Object.freeze({ implementation: target, address })
+	}
+	if (isPluginRef(target)) {
+		throw new TypeError(
+			'[pluxel/test] Plugin target requires a concrete Plugin class or its .fork(id) target, not a PluginRef',
+		)
+	}
+	const evidence = readPluginTargetEvidence(target)
+	if (evidence?.kind === 'constructor') {
+		if (
+			!pluginDefinitionAddressEqual(
+				evidence.address.definition,
+				evidence.implementation.definitionAddress(),
+			)
+		) {
+			throw new TypeError(
+				'[pluxel/test] Plugin fork target and implementation evidence must identify the same definition',
+			)
+		}
+		return Object.freeze({
+			implementation: evidence.implementation,
+			address: evidence.address,
+		})
+	}
+	throw new TypeError(
+		'[pluxel/test] Plugin target requires a concrete Plugin class or an original .fork(id) target',
+	)
+}

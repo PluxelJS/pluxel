@@ -1,7 +1,13 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { BasePlugin, Plugin, type PluginNodeAddress } from '@pluxel/core'
+import {
+	BasePlugin,
+	PLUXEL_SPEC,
+	Plugin,
+	type PluginInit,
+	type PluginNodeAddress,
+} from '@pluxel/core'
 import { compileScript } from '@pluxel/rolldown/scripts'
 import { Miniflare, Response as WorkerResponse } from 'miniflare'
 import { build } from 'vite-plus'
@@ -75,9 +81,10 @@ const schema = {
 
 @Plugin()
 class WorkerCounter extends BasePlugin {
-	readonly config = this.configs.use(schema)
-	init() {
-		this.configs.onUpdate(this.config, () => {})
+	static readonly [PLUXEL_SPEC] = { config: schema } as const
+	readonly config = this.$use.config(schema)
+	init(init: PluginInit) {
+		init.onConfigUpdate(this.config, () => {})
 	}
 }
 
@@ -86,7 +93,7 @@ it('loads the compiled factory in real workerd and bridges ordinary SDK calls to
 	const { root: directory } = workspace
 	await using host = await createHost({
 		plugins: [plugin(WorkerCounter)],
-		document: false,
+		document: 'session',
 	})
 	await host.start()
 	await host.startNode(WorkerCounter.nodeAddress())

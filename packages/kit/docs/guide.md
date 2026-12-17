@@ -143,7 +143,7 @@ try {
 
 `keyedLimit<K>()` 的 `run(key, task, options?)` 按 Map 的 key 相等规则隔离 FIFO 与额度，空闲 key 自动释放，没有全局并发上限。相同 key 的每次调用都会执行，适合资源写入串行化；去重用 singleflight。
 
-`close()` 幂等，返回同一个 Promise：立即拒绝新调用，等待全部已接纳工作（含排队工作）settled，不自动取消，也不汇总任务错误。每个 run 的 Promise 仍由调用者处理，关闭后的 run 拒绝为 `LimiterClosedError`。任务内部等待同一个已饱和 limiter 的任务，或等待拥有自己的 limiter.close()，会造成自等待。
+`close()` 幂等，返回同一个 Promise：立即拒绝新调用，等待全部已接纳工作（含排队工作）settled，不自动取消，也不汇总任务错误。`Limiter` 与 `KeyedLimiter` 同时实现 `[Symbol.asyncDispose]()`（`close()` 别名），支持 `await using`。每个 run 的 Promise 仍由调用者处理，关闭后的 run 拒绝为 `LimiterClosedError`。任务内部等待同一个已饱和 limiter 的任务，或等待拥有自己的 limiter.close()，会造成自等待。
 
 ## 有限重试
 
@@ -203,7 +203,7 @@ try {
 
 `drain()` 等待调用时已接纳任务的快照，之后加入的新工作不在等待范围内，也不停止接纳。它观察任务失败并正常完成；具体结果与原始错误通过 run/get 获取。
 
-`close()` 幂等，先拒绝新 run，再等待当前任务排空；任务错误同样不使 close 拒绝。关闭后 run 拒绝为 `SingleflightClosedError`。任务内递归等待自己同 key 的工作，或等待本实例的 drain/close，会造成自等待；库不做依赖环检测。drain/close 都不会强制取消任务，不结束的任务会一直阻塞等待。
+`close()` 幂等，先拒绝新 run，再等待当前任务排空；任务错误同样不使 close 拒绝。`Singleflight` 同时实现 `[Symbol.asyncDispose]()`（`close()` 别名），支持 `await using`。关闭后 run 拒绝为 `SingleflightClosedError`。任务内递归等待自己同 key 的工作，或等待本实例的 drain/close，会造成自等待；库不做依赖环检测。drain/close 都不会强制取消任务，不结束的任务会一直阻塞等待。
 
 ## 可取消等待
 
@@ -250,19 +250,19 @@ function read(id: string, signal: AbortSignal) {
 				discardBody(response)
 				throw new Error('HTTP ' + response.status)
 			}
-			return readBoundedText(response, 64 * 1024, active)
+			return readBoundedText(response, 64 * 1024, { signal: active })
 		},
 		{ signal, timeoutMs: 2_000 },
 	)
 }
 ```
 
-- 每个 `load(key, loader, options)` 的 `signal` 只控制该读者。取消等待返回 `undefined`。最后一个读者离开时同步释放该键并取消传给加载函数的信号，允许新请求立即开始。后来完成的旧工作无法覆盖新值。
-- 第一个加载者选择操作、`timeoutMs`、`timeoutValue` 和可选的 `ttlMs` 覆盖。截止时间为正数毫秒，最多 2,147,483,647。超时会中止共享工作并向仍在等待的读者返回超时值，默认返回 `undefined`。失败以原错误拒绝等待者。超时、失败、取消、`undefined` 和被 `retain(value, key)` 拒绝的结果都不留存。TTL 从写入时开始，零表示不自动过期。
+- 每个 `load(key, loader, options)` 的 `signal` 只控制该读者。取消等待以 `signal.reason` 拒绝。最后一个读者离开时同步释放该键并取消传给加载函数的信号，允许新请求立即开始。后来完成的旧工作无法覆盖新值。
+- 第一个加载者选择操作、`timeoutMs`、`timeoutValue` 和可选的 `ttlMs` 覆盖。截止时间为正数毫秒，最多 2,147,483,647。超时会中止共享工作；配置了非 `undefined` 的 `timeoutValue` 时向仍在等待的读者返回该超时值，否则以 `TimeoutError` 拒绝。失败以原错误拒绝等待者。超时、失败、取消、`undefined` 和被 `retain(value, key)` 拒绝的结果都不留存。TTL 从写入时开始，零表示不自动过期。
 - 资源有效期由响应决定时，可以传入 `ttlMs: value => value.freshMs`。只有通过留存检查的结果才会调用一次，返回非负有限毫秒数。返回无效值或抛出异常会拒绝等待者并移除在途记录。禁止缓存的结果用 `retain` 过滤。
-- `get(key)` 查询已保存的结果，`size` 计已存条目，`isLoading(key)` 和 `pending` 查询仍可加入的工作。`invalidate(predicate)` 删除匹配结果并分离匹配的在途工作，已经加入的读者仍可完成。`clear()` 丢弃现有结果并中止池中尚未分离的工作。清空后可继续使用。
-- 只管理一次执行时，`new SharedRequest(loader, { settle, timeoutMs, timeoutValue })` 在第一次 `join(signal?, select?)` 时启动。可选的 `settle` 同步收到一次完成、失败、取消或超时的状态。`select(value, last)` 可以把原字节数组交给最后一位读者，给其他人副本。投影异常只拒绝对应读者。`cancel(reason?)` 终止全部等待，结束后再加入只得到 `undefined`。需要由创建者单独拥有任务取消权时使用 `/singleflight`。
+- `get(key)` 查询已保存的结果，`size` 计已存条目，`isLoading(key)` 和 `pending` 查询仍可加入的工作。`invalidate(predicate)` 删除匹配结果并分离匹配的在途工作，已经加入的读者仍可完成。`clear()`（以及 `[Symbol.dispose]()` 别名）丢弃现有结果并中止池中尚未分离的工作，正在等待的读者会以 `AbortError` 拒绝；清空后可继续使用。
+- 只管理一次执行时，`new SharedRequest(loader, { settle, timeoutMs, timeoutValue })` 在第一次 `join(signal?, select?)` 时启动。可选的 `settle` 同步收到一次完成、失败、取消或超时的状态。`select(value, last)` 可以把原字节数组交给最后一位读者，给其他人副本。投影异常只拒绝对应读者。`cancel(reason?)`（以及 `[Symbol.dispose]()` 别名）终止全部等待并以给定原因或 `AbortError` 拒绝，结束后再加入也会拒绝。需要由创建者单独拥有任务取消权时使用 `/singleflight`。
 
 ## 有界字节读取
 
-`readBoundedStream(stream, maxBytes, signal?, expectedBytes?)` 消费一个 Web 字节流，每次只保留一个未完成的读取。`readBoundedBytes(response, maxBytes, signal?)` 同时检查响应声明长度和收到的解码字节，压缩长度只做上限检查。`readBoundedText` 在相同限制下解码 UTF-8。超限抛出带有 `maxBytes` 和 `actualBytes` 的 `ByteLimitError`，取消保留原始原因。未准备读取的响应可交给 `discardBody(response)`，它发起取消并立即返回。
+`readBoundedStream(stream, maxBytes, options?)` 消费一个 Web 字节流，每次只保留一个未完成的读取，`options` 支持 `{ signal?, expectedBytes? }`。`readBoundedBytes(response, maxBytes, options?)` 同时检查响应声明长度和收到的解码字节，压缩长度只做上限检查。`readBoundedText(response, maxBytes, options?)` 在相同限制下解码 UTF-8。超限抛出带有 `code: 'byte_limit_exceeded'`、`maxBytes` 和 `actualBytes` 的 `ByteLimitError`，取消保留原始原因。未准备读取的响应可交给 `discardBody(response)`，它发起取消并立即返回。`BodySource`、`ResponseBody` 与 `ReadBoundedOptions` 同时从本子路径导出。

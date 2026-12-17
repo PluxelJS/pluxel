@@ -16,7 +16,10 @@ export type PluxelVitestToolchainConfig = Pick<
 	'root' | 'packageJsonPath' | 'sourceSpaces' | 'target' | 'lint' | 'database'
 > &
 	Readonly<{
-		/** Include patterns for Pluxel semantic lowering and config extraction (default: src/tests). */
+		/**
+		 * Include patterns for Pluxel semantic lowering and config extraction.
+		 * Defaults to TypeScript files under `src/` and `tests/` (`.ts` and `.tsx`).
+		 */
 		include?: string | readonly string[]
 		/** Exclude patterns for Pluxel semantic lowering and config extraction. */
 		exclude?: string | readonly string[]
@@ -66,12 +69,6 @@ const COMPILE_ONLY_TYPECHECK_EXCLUDES = [
 	'**/*.typecheck.cts',
 ] as const
 
-// Service test harnesses contain no Pluxel declarations and do not need semantic lowering.
-const INTERNAL_TEST_HARNESS_EXCLUDES = [
-	'**/packages/services/src/testing/**',
-	'**/packages/services/src/internal-test.ts',
-] as const
-
 /**
  * Resolve the shared default Vitest worker cap proportional to CPU cores under concurrent
  * workspace task execution (`vp run` runs up to 4 packages at once) while honoring
@@ -108,6 +105,22 @@ function uniqStrings(values: string[]): string[] {
 	return Array.from(new Set(values))
 }
 
+function sameStringArray(left: readonly string[], right: readonly string[]): boolean {
+	return left.length === right.length && left.every((value, index) => value === right[index])
+}
+
+function assertCompatibleConditions(
+	field: string,
+	provided: readonly string[] | undefined,
+	expected: readonly string[],
+): void {
+	if (provided === undefined) return
+	if (Array.isArray(provided) && sameStringArray(provided, expected)) return
+	throw new TypeError(
+		`[pluxel/test/vitest] Conflicting ${field}: ${JSON.stringify(provided)}. Pluxel owns test module resolution conditions (${JSON.stringify(expected)}) and does not allow overriding them.`,
+	)
+}
+
 function normalizeGlob(pattern: string): string {
 	if (pattern.startsWith('**/') || pattern.startsWith('/') || pattern.startsWith('!'))
 		return pattern
@@ -127,7 +140,7 @@ function normalizeGlobs(patterns: string[]): string[] {
 }
 
 /**
- * Opinionated Vitest preset for Pluxel monorepo tests:
+ * Opinionated Vitest preset for Pluxel tests:
  * - resolves plugin, neutral-development, then framework-source entries in that order
  * - installs the source compiler and database metadata extraction
  */
@@ -144,9 +157,24 @@ export function definePluxelVitestConfig(config: PluxelVitestConfig = {}): ViteU
 	const exclude = normalizeGlobs([
 		...(toArray(toolchain.exclude) ?? ['**/node_modules/**', '**/.pluxel/**', '**/*.d.ts']),
 		...COMPILE_ONLY_TYPECHECK_EXCLUDES,
-		...INTERNAL_TEST_HARNESS_EXCLUDES,
 	])
 	const baseConditions = buildPluxelResolveConditions()
+	assertCompatibleConditions('resolve.conditions', overrides.resolve?.conditions, baseConditions)
+	assertCompatibleConditions(
+		'resolve.externalConditions',
+		overrides.resolve?.externalConditions,
+		DEFAULT_NODE_EXTERNAL_RESOLVE_CONDITIONS,
+	)
+	assertCompatibleConditions(
+		'ssr.resolve.conditions',
+		overrides.ssr?.resolve?.conditions,
+		baseConditions,
+	)
+	assertCompatibleConditions(
+		'ssr.resolve.externalConditions',
+		overrides.ssr?.resolve?.externalConditions,
+		DEFAULT_NODE_EXTERNAL_RESOLVE_CONDITIONS,
+	)
 	const cacheRoot = resolve(overrides.root ?? toolchain.root ?? process.cwd())
 	const defaultCacheDir = resolve(
 		tmpdir(),

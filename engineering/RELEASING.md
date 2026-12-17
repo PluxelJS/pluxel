@@ -33,7 +33,7 @@ package versions、内部依赖版本和 `.tegami/publish-lock.yaml` 由 Tegami 
 ## 自动流程
 
 1. PR CI 的 `governance:check` 校验已有 pending metadata、公开目标和版本一致性；有发布计划时检查新包初发 intent。
-2. 合并到 main 后，CI 执行 `workspace:ci`，范围见[工作区工具链](../docs/development/workspace-toolchain.md#github-actions)。
+2. 合并到 main 后，CI 执行 `workspace:ci`，范围见[工作区工具链](../docs/development/workspace-toolchain.md#github-actions-ci-配置)。
 3. `.github/workflows/release.yml` 接收成功 CI 的 `workflow_run`，执行 `vp run tegami ci`。
 4. 有 pending changelog 时，Tegami 更新 versions、包 changelog 与 lockfile，创建或更新 `tegami/version-packages` PR，此阶段不构建或发布。
 5. 版本 PR 合并且同一提交 CI 成功后，从提交的 publish lock 发布 npm、创建 tags 与 GitHub Releases。

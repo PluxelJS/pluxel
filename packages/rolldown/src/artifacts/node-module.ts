@@ -63,7 +63,7 @@ export type NodeModuleSourceAnalysis = Readonly<{
 
 const forbiddenRuntimeImport = /^@pluxel\/(?:core|runtime|services|host)(?:\/|$)/
 const forbiddenDeclaration =
-	/\b(?:defineNodeModule|defineWorkerTask|workbench\s*\.\s*(?:attachment|define|entry|route|tab|view)|Plugin)\s*\(/
+	/\b(?:defineNodeModule|defineWorkerTask|workbench\s*\.\s*(?:attachment|define|entry|route|stateView|tab|view)|Plugin)\s*\(/
 const sourceExtensions = ['.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json', '.cts', '.cjs']
 const nodeJsx = { development: false }
 const nodeArtifactMainFields = ['module', 'jsnext:main', 'jsnext', 'main']

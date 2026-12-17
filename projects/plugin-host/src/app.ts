@@ -1,5 +1,6 @@
 import * as nativeFs from 'node:fs'
-import { plugin, defineHostApplication, type HostApplication } from '@pluxel/host'
+import { definePluginRef } from '@pluxel/core'
+import { defineApplication, plugin, type HostApplication } from '@pluxel/host'
 import { resolveHostEnv } from '@pluxel/host/environment'
 import { servicesPreset } from '@pluxel/services/preset'
 import { permissions } from '@pluxel/services/permissions'
@@ -13,16 +14,26 @@ import { BotWorkspacePlugin } from './bot-lab/BotWorkspacePlugin'
 import { TelegramBotPlugin, DiscordBotPlugin, WeComBotPlugin } from './bot-lab/BotSources'
 import { VaultAdminPlugin } from '@pluxel/services/plugins'
 import { AuthPlugin } from '@pluxel/plugin-auth'
-import { Cache, CacheBackend, CachePlugin, MemoryCacheBackendPlugin } from '@pluxel/plugin-cache'
+import {
+	type Cache,
+	type CacheBackend,
+	CachePlugin,
+	MemoryCacheBackendPlugin,
+} from '@pluxel/plugin-cache'
 import { CanvasPlugin } from '@pluxel/plugin-canvas'
 import { EChartsPlugin } from '@pluxel/plugin-echarts'
 import { FontsPlugin } from '@pluxel/plugin-fonts'
 import { OtelPlugin } from '@pluxel/plugin-otel'
 import { PackageManagerPlugin } from '@pluxel/plugin-package-manager'
 import { PermissionsPlugin } from '@pluxel/plugin-permissions'
-import { MemoryRatesBackendPlugin, Rates, RatesBackend, RatesPlugin } from '@pluxel/plugin-rates'
+import {
+	MemoryRatesBackendPlugin,
+	type Rates,
+	type RatesBackend,
+	RatesPlugin,
+} from '@pluxel/plugin-rates'
 import { RedisCacheBackendPlugin, RedisPlugin, RedisRatesBackendPlugin } from '@pluxel/plugin-redis'
-import { S3, S3Plugin } from '@pluxel/plugin-storage'
+import { type S3, S3Plugin } from '@pluxel/plugin-storage'
 import { TakumiPlugin } from '@pluxel/plugin-takumi'
 import { TakumiMarkdownPlugin } from '@pluxel/plugin-takumi-markdown'
 import { TypstPlugin } from '@pluxel/plugin-typst'
@@ -45,7 +56,13 @@ export const product = defineProduct({
 	copyright: 'Runnable architecture showcase and official plugin host',
 })
 
-export default defineHostApplication(async (startup): Promise<HostApplication> => {
+const CacheRef = definePluginRef<Cache>()
+const CacheBackendRef = definePluginRef<CacheBackend>()
+const RatesRef = definePluginRef<Rates>()
+const RatesBackendRef = definePluginRef<RatesBackend>()
+const S3Ref = definePluginRef<S3>()
+
+export default defineApplication(async (startup): Promise<HostApplication> => {
 	const environment = resolveHostEnv(startup.env)
 	const dataRoot = resolve(startup.deployment?.root ?? startup.root, environment.dataRoot)
 	const managedPackagesRoot = resolve(dataRoot, 'managed-plugins')
@@ -144,11 +161,11 @@ export default defineHostApplication(async (startup): Promise<HostApplication> =
 							? {
 									service: {
 										initialShortcuts: [
-											{ target: ReportStudioPlugin.nodeAddress(), entryKey: 'studio' },
-											{ target: BotWorkspacePlugin.nodeAddress(), entryKey: 'home' },
-											{ target: VaultAdminPlugin.nodeAddress(), entryKey: 'overview' },
-											{ target: PackageManagerPlugin.nodeAddress(), entryKey: 'marketplace' },
-											{ target: PermissionsPlugin.nodeAddress(), entryKey: 'manager' },
+											{ target: ReportStudioPlugin, entryKey: 'studio' },
+											{ target: BotWorkspacePlugin, entryKey: 'home' },
+											{ target: VaultAdminPlugin, entryKey: 'overview' },
+											{ target: PackageManagerPlugin, entryKey: 'marketplace' },
+											{ target: PermissionsPlugin, entryKey: 'manager' },
 										],
 									},
 								}
@@ -165,14 +182,14 @@ export default defineHostApplication(async (startup): Promise<HostApplication> =
 		},
 		config: { mode: 'saved-first' },
 		policy: {
-			execution: { startTimeoutMs: 30_000 },
+			startTimeoutMs: 30_000,
 			modes: { autoStart: 'saved-first', providerDefaults: 'saved-first' },
 			providerDefaults: [
-				{ token: Cache.address(), provider: CachePlugin.nodeAddress() },
-				{ token: CacheBackend.address(), provider: MemoryCacheBackendPlugin.nodeAddress() },
-				{ token: Rates.address(), provider: RatesPlugin.nodeAddress() },
-				{ token: RatesBackend.address(), provider: MemoryRatesBackendPlugin.nodeAddress() },
-				{ token: S3.address(), provider: S3Plugin.nodeAddress() },
+				{ token: CacheRef, provider: CachePlugin },
+				{ token: CacheBackendRef, provider: MemoryCacheBackendPlugin },
+				{ token: RatesRef, provider: RatesPlugin },
+				{ token: RatesBackendRef, provider: MemoryRatesBackendPlugin },
+				{ token: S3Ref, provider: S3Plugin },
 			],
 		},
 		coreConfig: {

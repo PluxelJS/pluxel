@@ -32,7 +32,7 @@ it('admits one native snapshot and leaves later publications for a fresh process
 	await writeFile(join(root, 'reexport.mjs'), "export {Dynamic} from './initial.mjs'")
 	await writeFile(
 		join(root, 'app.mjs'),
-		`export default () => ({name:'production-source',sources:[{directory:'.',include:['initial.mjs','reexport.mjs','added.mjs','after-close.mjs']}],pluginNodes:${JSON.stringify(['initial', 'added'].map((name) => ({ definition: address(name).definition, autoStart: true })))},acceptStartup:({status})=>status.statuses.some(node=>node.address.definition.entry.packageName==='@fixture/initial'&&node.lifecycleState==='running')})`,
+		`export default () => ({name:'production-source',sources:[{directory:'.',include:['initial.mjs','reexport.mjs','added.mjs','after-close.mjs']}],externalPlugins:${JSON.stringify(['initial', 'added'].map((name) => ({ definition: address(name).definition, autoStart: true })))},acceptStartup:({status})=>status.statuses.some(node=>node.address.definition.entry.packageName==='@fixture/initial'&&node.lifecycleState==='running')})`,
 	)
 	const result = await runNodeModule(`
 import assert from 'node:assert/strict';
@@ -41,7 +41,7 @@ const {runHostApplication}=await import(${JSON.stringify(new URL('dist/index.mjs
 const {readPluginSourceImpact}=await import(${JSON.stringify(new URL('dist/sources.mjs', hostPackage).href)});
 const {requirePluginService}=await import('@pluxel/core/internal');
 const root=${JSON.stringify(root)};
-const runtime=await runHostApplication('app.mjs',{startup:{root,mode:'production',env:{},bindings:{}}});
+const runtime=await runHostApplication({entry:'app.mjs',startup:{root,mode:'production',env:{},bindings:{}}});
 const initial=${JSON.stringify(address('initial'))},added=${JSON.stringify(address('added'))};
 const service=requirePluginService(runtime.ctx);
 try{
@@ -70,7 +70,7 @@ it('preserves startup and cleanup failures while draining resources and releasin
 	await writeFile(
 		join(root, 'app.mjs'),
 		`export const unused=import.meta.resolve('./late.mjs');
-export default () => ({plugins:[],document: false,prepare({host,startup}){
+export default () => ({plugins:[],document: 'session',prepare({host,startup}){
  const {cleanup,failure,cleanupFailure}=startup.bindings;
  host.ctx.effects.defer(()=>cleanup.push('final'),{phase:'final'});
  host.ctx.effects.defer(()=>{cleanup.push('shutdown');if(cleanupFailure)throw cleanupFailure},{phase:'shutdown'});
@@ -79,17 +79,17 @@ export default () => ({plugins:[],document: false,prepare({host,startup}){
 	)
 	await writeFile(
 		join(root, 'repaired.mjs'),
-		`import {value} from './late.mjs';export default()=>({plugins:[],document: false,prepare({startup}){startup.bindings.values.push(value)}})`,
+		`import {value} from './late.mjs';export default()=>({plugins:[],document: 'session',prepare({startup}){startup.bindings.values.push(value)}})`,
 	)
 	const result = await runNodeModule(`
 import assert from 'node:assert/strict';
 const {runHostApplication}=await import(${JSON.stringify(new URL('dist/index.mjs', hostPackage).href)});
 const root=${JSON.stringify(root)},cleanup=[],failure=new Error('prepare failed'),cleanupFailure=new Error('cleanup failed');
 const startup={root,mode:'production',env:{},bindings:{cleanup,failure}};
-await assert.rejects(runHostApplication('app.mjs',{startup}),error=>error===failure);
+await assert.rejects(runHostApplication({entry:'app.mjs',startup}),error=>error===failure);
 assert.deepEqual(cleanup,['shutdown','final']);
 cleanup.length=0;
-await assert.rejects(runHostApplication('app.mjs',{startup:{...startup,bindings:{cleanup,failure,cleanupFailure}}}),error=>{
+await assert.rejects(runHostApplication({entry:'app.mjs',startup:{...startup,bindings:{cleanup,failure,cleanupFailure}}}),error=>{
  assert.ok(error instanceof AggregateError);
  assert.equal(error.cause,failure);
  const leaves=error=>error instanceof AggregateError?error.errors.flatMap(leaves):[error];
@@ -98,7 +98,7 @@ await assert.rejects(runHostApplication('app.mjs',{startup:{...startup,bindings:
 });
 assert.deepEqual(cleanup,['shutdown','final']);
 const values=[];
-const repaired=await runHostApplication('repaired.mjs',{startup:{...startup,bindings:{values}},sharedPackages:['private-extra']});
+const repaired=await runHostApplication({entry:'repaired.mjs',startup:{...startup,bindings:{values}},sharedPackages:['private-extra']});
 await repaired.close();
 assert.deepEqual(values,[42]);
 console.log('NATIVE_CLEANUP_OK');

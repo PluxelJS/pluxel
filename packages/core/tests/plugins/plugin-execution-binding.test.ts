@@ -1,5 +1,5 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { BasePlugin, Plugin, pluginNodeIndexKey } from '@pluxel/core'
+import { BasePlugin, PLUXEL_SPEC, Plugin, pluginNodeIndexKey, type PluginInit } from '@pluxel/core'
 import {
 	assertPluginLifecycleIssue,
 	createCoreInternalTestHost,
@@ -12,10 +12,11 @@ function waitForAbort(signal: AbortSignal): Promise<void> {
 	return new Promise((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))
 }
 
-@Plugin({ forkable: true, startTimeoutMs: 25 })
+@Plugin({ startTimeoutMs: 25 })
 class TimedPlugin extends BasePlugin {
-	override init(signal: AbortSignal) {
-		return waitForAbort(signal)
+	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	override init(init: PluginInit) {
+		return waitForAbort(init.signal)
 	}
 }
 
@@ -23,9 +24,9 @@ let onDefaultPluginInit: ((signal: AbortSignal) => void) | undefined
 
 @Plugin()
 class DefaultTimeoutPlugin extends BasePlugin {
-	override init(signal: AbortSignal) {
-		const aborted = waitForAbort(signal)
-		onDefaultPluginInit?.(signal)
+	override init(init: PluginInit) {
+		const aborted = waitForAbort(init.signal)
+		onDefaultPluginInit?.(init.signal)
 		return aborted
 	}
 }
@@ -108,7 +109,7 @@ it('pins node, definition and Host deadlines for each starting generation', asyn
 	): NonNullable<CoreInternalTestHostOptions['createRootContext']> {
 		const nodeTimeouts = new Map([
 			[pluginNodeIndexKey(TimedPlugin.nodeAddress()), defaultNodeMs],
-			[pluginNodeIndexKey(TimedPlugin.nodeAddress('east')), 20],
+			[pluginNodeIndexKey(TimedPlugin.fork('east').nodeAddress()), 20],
 		])
 		const executionBinding = createCorePluginExecutionBinding(nodeTimeouts)
 		nodeTimeouts.clear()

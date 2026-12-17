@@ -15,8 +15,8 @@ description: 用 PluginRef 声明、绑定与调用插件业务命令，通过�
 
 ```ts no-twoslash
 import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
-import { Commands, defineCommandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
-import { Result, TaggedError } from '@pluxel/core/better-result'
+import { Commands, defineCommandSpec, definePluginCommands, Result } from '@pluxel/commands/pluxel'
+import { TaggedError } from '@pluxel/core/better-result'
 import { Type } from '@pluxel/commands/typebox'
 
 class NoteNotFound extends TaggedError('note_not_found')<{
@@ -88,7 +88,7 @@ export const packageManagerCommands = definePluginCommands(PackageManagerRef, {
 })
 ```
 
-可以绑定整树、子树或单个定义。同一个 Plugin 和它的 Parts 可在初始化时分批登记，各命令 ID 唯一，任一登记失败会回滚该批。`register(...)` 返回 `Disposable`。需要提前撤回时保留并调用 `[Symbol.dispose]()`，已接纳的工作可以结算。插件停止时目录自动撤回本代命令，Host 取消并等待本代在途调用。
+可以绑定 `definePluginCommands(...)` 生成的整树、子树或单个定义。`Commands.register(...)` 仅可在 Plugin 或 Part 的 `init()` 窗口内调用（构造期或运行期调用会抛出 `CommandConfigError`）。同一个 Plugin 和它的 Parts 可在初始化时分批登记，各命令 ID 唯一，任一登记失败会回滚该批。`register(...)` 返回 `Disposable`。需要提前撤回时保留并调用 `[Symbol.dispose]()`，已接纳的工作可以结算。插件停止时目录自动撤回本代命令，Host 取消并等待本代在途调用。`@pluxel/commands/pluxel` 同时重导出了 `Result` 与 `AnyTaggedError`，减少跨入口导入。
 
 输入必须为对象 schema，输出可以是任意 JSON schema。无参命令用 `Type.Object({})`，无返回值命令用 `Type.Null()` 并返回 `Result.ok(null)`。对象默认封闭。允许额外字段时写 `Type.Object(properties, { additionalProperties: true })`，带类型的字符串字典用 `Type.Record(Type.String(), valueSchema)`。
 
@@ -114,17 +114,17 @@ console.log(res.value.text)
 
 发布 npm 包并公开静态定义时，把 `@sinclair/typebox` 声明为直接依赖，让生成的声明和调用方引用同一份 schema 类型。
 
-`directory.snapshot()` 返回已提交的 `revision` 和 `descriptors`。`directory.subscribe(listener)` 返回取消订阅函数。`annotations` 可提供读写、幂等与弃用提示。配置控制命令集合时，在 `configs.onUpdate` 中返回 `{ restartRequired: true }`。重启后按新配置登记，目录随整个代提交。
+`directory.snapshot()` 返回已提交的 `revision` 和 `descriptors`。`directory.subscribe(listener)` 返回取消订阅函数。`annotations` 可提供读写、幂等与弃用提示。配置控制命令集合时，在 `init.onConfigUpdate` 中返回 `{ restartRequired: true }`。重启后按新配置登记，目录随整个代提交。
 
 ### 延后执行选中的命令
 
 列表、工具选择器或审批队列中，选择和执行可能相隔几分钟。假设用户选中某条命令后，提供方重启并用相同的地址和参数重新登记。调用方需要先决定这次选择是否还有效。
 
-| 调用意图               | 使用方式                                                           | 提供方重启后的行为                                        |
-| ---------------------- | ------------------------------------------------------------------ | --------------------------------------------------------- |
-| 调用此刻提供服务的成员 | `directory.execute(address, input)`                                | 使用当前实现，已下线时返回 `CommandNotFoundError`         |
-| 使用带类型的命令定义   | `directory.execute(def, input)`                                    | 校验规格对象的身份。换了规格会返回 `PublicationGoneError` |
-| 只执行选中时的那次登记 | `directory.capture(def \| address)` 后调用 `selected.execute(...)` | 旧引用失效，调用方需要重新选择                            |
+| 调用意图               | 使用方式                                                          | 提供方重启后的行为                                        |
+| ---------------------- | ----------------------------------------------------------------- | --------------------------------------------------------- |
+| 调用此刻提供服务的成员 | `directory.execute(target, input)`                                | 使用当前实现，已下线时返回 `CommandNotFoundError`         |
+| 使用带类型的命令定义   | `directory.execute(def, input)`                                   | 校验规格对象的身份。换了规格会返回 `PublicationGoneError` |
+| 只执行选中时的那次登记 | `directory.capture(def \| target)` 后调用 `selected.execute(...)` | 旧引用失效，调用方需要重新选择                            |
 
 沿用上面的 `directory` 和 `noteCommands`。下面的函数在展示确认界面前固定登记，确认后仍通过原强类型引用执行：
 
@@ -137,18 +137,17 @@ async function readAfterConfirmation(confirm: (description: string) => Promise<b
 }
 ```
 
-`capture` 接受静态 `CommandDef` 或动态 `CommandAddress`（含快照中的 descriptor），按调用时刻查找已提交的登记并统一返回 `Result`：未登记返回 `CommandNotFoundError`，静态定义对应的同名命令已换规格返回 `PublicationGoneError`。`captured.value.current` 可用于刷新界面，执行时仍会再次核对私有登记身份。即使新旧契约相同、目录版本没有变化，撤回前的引用也会失效。收到 `PublicationGoneError` 后应提示调用方重新选择，避免把旧确认交给新实现。
+`capture` 与 `execute` 接受静态 `CommandDef` 或动态 `CommandTarget`（`{ definition: PluginDefinitionTarget, name }`，可直接传入快照中的 descriptor，或传入插件类、`PluginRef`、`/control` 描述符及纯 `PluginDefinitionAddress`），按调用时刻查找已提交的登记并统一返回 `Result`：未登记返回 `CommandNotFoundError`，静态定义对应的同名命令已换规格返回 `PublicationGoneError`。`captured.value.current` 可用于刷新界面，执行时仍会再次核对私有登记身份。即使新旧契约相同、目录版本没有变化，撤回前的引用也会失效。收到 `PublicationGoneError` 后应提示调用方重新选择，避免把旧确认交给新实现。
 
 引用仅在本进程内使用，不会阻止插件停止，也不会保留调用权限。命令需要的可信上下文和取消信号仍在 `selected.execute(input, call)` 时传入。
 
 ### 在多个 Plugin 中复用 Part
 
-Part 可以直接登记纯规格树。宿主 Plugin 将同一份 `healthSpecs` 放在 `definePluginCommands(OwnerRef, { health: healthSpecs })` 的对应路径，调用方即可通过静态定义访问该登记。`prefix` 可用点分隔多层路径，省略时从命令树根开始。
+`Commands.register()` 只接受归属明确、由 `definePluginCommands(OwnerRef, ...)` 生成的命令定义或子树。跨插件复用同一组命令规格时，先用 `defineCommandSpec` 定义共享的 `healthSpecs`，再由各宿主插件在自己的 `definePluginCommands(OwnerRef, { health: healthSpecs })` 中挂载，并将该归属分支交给 `HealthPart` 在 `init()` 中登记：
 
 ```ts no-twoslash
-import { PluginPart } from '@pluxel/core'
-import { Result } from '@pluxel/core/better-result'
-import { Commands, defineCommandSpec } from '@pluxel/commands/pluxel'
+import { BasePlugin, definePluginRef, Plugin, PluginPart } from '@pluxel/core'
+import { Commands, defineCommandSpec, definePluginCommands, Result } from '@pluxel/commands/pluxel'
 import { Type } from '@pluxel/commands/typebox'
 
 export const healthSpecs = {
@@ -159,12 +158,20 @@ export const healthSpecs = {
 	}),
 }
 
-export class HealthPart extends PluginPart {
+const WorkerRef = definePluginRef<WorkerPlugin>()
+export const workerCommands = definePluginCommands(WorkerRef, {
+	health: healthSpecs,
+})
+
+export class HealthPart extends PluginPart<WorkerPlugin> {
 	protected override init() {
-		this.ctx
-			.service(Commands)
-			.register(healthSpecs, { ping: () => Result.ok('pong') }, { prefix: 'health' })
+		this.ctx.service(Commands).register(workerCommands.health, { ping: () => Result.ok('pong') })
 	}
+}
+
+@Plugin()
+export class WorkerPlugin extends BasePlugin {
+	private readonly health = this.$use.part(HealthPart)
 }
 ```
 
@@ -358,19 +365,19 @@ const { digest, declarations } = await rpc.catalog.declarations({
 
 ## 向 Chimel 机器人提供聊天命令
 
-在 Chimel 应用中，插件在 `init()` 用 `attachTo` 向机器人登记。下面的命令接受 `/echo hello`，也接受平台传来的 `{ route: 'echo', input: { text: 'hello' } }`。两种入口共用 schema 和回复逻辑。
+在 Chimel 应用中，插件在 `init(init: PluginInit)` 用 `init.attachTo` 向机器人登记。下面的命令接受 `/echo hello`，也接受平台传来的 `{ route: 'echo', input: { text: 'hello' } }`。两种入口共用 schema 和回复逻辑。
 
 ```ts no-twoslash
 import { defineChatCommand } from '@chimel/commands'
 import type { ChimelHubPlugin } from '@chimel/core'
 import { Type } from '@pluxel/commands/typebox'
-import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
+import { BasePlugin, definePluginRef, Plugin, type PluginInit } from '@pluxel/core'
 
 const Chat = definePluginRef<ChimelHubPlugin>()
 
 @Plugin()
 export class EchoPlugin extends BasePlugin {
-	protected override init() {
+	protected override init(init: PluginInit) {
 		const echo = defineChatCommand({
 			name: 'echo',
 			description: '回复一段文本',
@@ -378,7 +385,7 @@ export class EchoPlugin extends BasePlugin {
 			cli: { positionals: ['text'] },
 			execute: ({ text }, chat) => chat.reply(text),
 		})
-		this.plugins.attachTo(Chat, (bot) => bot.registerCommands(echo))
+		init.attachTo(Chat, (bot) => bot.registerCommands(echo))
 	}
 }
 ```

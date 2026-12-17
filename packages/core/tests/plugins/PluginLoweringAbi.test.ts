@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { BasePlugin } from '../../src/plugins/composition/BasePlugin'
+import { PLUXEL_SPEC } from '../../src/plugins/composition/symbols'
 import { Plugin } from '../../src/plugins/decorators/PluginDecorator'
 import {
 	checkPluginDecorator,
@@ -44,12 +45,20 @@ function captureLoweringError(action: () => unknown): PluginLoweringError {
 	throw new Error('Expected PluginLoweringError')
 }
 
-describe('Plugin lowering ABI v3', () => {
+describe('Plugin lowering ABI v4', () => {
 	it('ingests one immutable candidate with forkability and a definition-local Part tree', () => {
 		abstract class CacheToken extends BasePlugin {}
-		class CachePart {}
-		class CachePlugin extends CacheToken {}
-		Plugin(CacheToken, { displayName: 'Cache', forkable: true })(CachePlugin)
+		class CachePart {
+			static readonly [PLUXEL_SPEC] = { config: objectSchema }
+		}
+		class CachePlugin extends CacheToken {
+			static readonly [PLUXEL_SPEC] = {
+				forkable: true,
+				config: objectSchema,
+				parts: { cache: CachePart, cacheAgain: CachePart },
+			} as const
+		}
+		Plugin({ provides: CacheToken, displayName: 'Cache' })(CachePlugin)
 
 		__setPluginDefinition(CacheToken, {
 			abiVersion: PLUGIN_LOWERING_ABI_VERSION,
@@ -64,6 +73,7 @@ describe('Plugin lowering ABI v3', () => {
 			optional: [address('SharedRequired'), address('DirectOptional')],
 			attachments: [address('SharedRequired')],
 			provides: address('CacheToken'),
+			forkable: true,
 		})
 		__setPluginParts(CachePlugin, {
 			abiVersion: PLUGIN_LOWERING_ABI_VERSION,
@@ -150,7 +160,7 @@ describe('Plugin lowering ABI v3', () => {
 		expect(Object.isFrozen(candidate.declaration)).toBe(true)
 		expect(Object.isFrozen(candidate.declaration.parts)).toBe(true)
 		expect(Object.isFrozen(candidate.declaration.parts[0])).toBe(true)
-		expect(CacheToken.address()).toEqual(address('CacheToken'))
+		expect(CacheToken.definitionAddress()).toEqual(address('CacheToken'))
 		expect(CachePlugin.nodeAddress()).toMatchObject({ variant: 'default' })
 		expect(checkPluginDecorator(CachePlugin)).toBe(true)
 
@@ -216,9 +226,15 @@ describe('Plugin lowering ABI v3', () => {
 	})
 
 	it('seals reusable Part facts without a process-wide revision or clone path', () => {
-		class SharedPart {}
-		class FirstPlugin extends BasePlugin {}
-		class SecondPlugin extends BasePlugin {}
+		class SharedPart {
+			static readonly [PLUXEL_SPEC] = { config: objectSchema }
+		}
+		class FirstPlugin extends BasePlugin {
+			static readonly [PLUXEL_SPEC] = { parts: { shared: SharedPart } }
+		}
+		class SecondPlugin extends BasePlugin {
+			static readonly [PLUXEL_SPEC] = { parts: { shared: SharedPart } }
+		}
 		Plugin()(FirstPlugin)
 		Plugin()(SecondPlugin)
 		for (const [PluginClass, exportName] of [
@@ -255,17 +271,56 @@ describe('Plugin lowering ABI v3', () => {
 		).toBe('plugin_declaration_invalid')
 	})
 
-	it('rejects non-true runtime forkability values', () => {
-		expect(() => Plugin({ forkable: false } as never)).toThrow('literal true')
+	it('rejects non-true runtime forkability values and [PLUXEL_SPEC] drift', () => {
+		expect(() => Plugin({ forkable: true } as never)).toThrow('unknown field forkable')
+		class BadForkFlag extends BasePlugin {}
+		expect(
+			captureLoweringError(() =>
+				__setPluginDefinition(BadForkFlag, {
+					abiVersion: PLUGIN_LOWERING_ABI_VERSION,
+					kind: 'plugin',
+					definition: address('BadForkFlag'),
+					forkable: false as never,
+				}),
+			).code,
+		).toBe('plugin_declaration_invalid')
+
+		class MissingSpec extends BasePlugin {}
+		Plugin()(MissingSpec)
+		__setPluginDefinition(MissingSpec, {
+			abiVersion: PLUGIN_LOWERING_ABI_VERSION,
+			kind: 'plugin',
+			definition: address('MissingSpec'),
+			forkable: true,
+		})
+		expect(captureLoweringError(() => consumePluginDefinitionCandidate(MissingSpec)).code).toBe(
+			'plugin_declaration_invalid',
+		)
+
+		abstract class AbstractWithSpec extends BasePlugin {
+			static readonly [PLUXEL_SPEC] = { config: objectSchema }
+		}
+		expect(
+			captureLoweringError(() =>
+				__setPluginDefinition(AbstractWithSpec, {
+					abiVersion: PLUGIN_LOWERING_ABI_VERSION,
+					kind: 'abstract',
+					definition: address('AbstractWithSpec'),
+				}),
+			).code,
+		).toBe('plugin_declaration_invalid')
 	})
 
 	it('reuses one lowered candidate identity across independent hosts and node variants', async () => {
-		class CrossHostPlugin extends BasePlugin {}
-		Plugin({ forkable: true })(CrossHostPlugin)
+		class CrossHostPlugin extends BasePlugin {
+			static readonly [PLUXEL_SPEC] = { forkable: true } as const
+		}
+		Plugin()(CrossHostPlugin)
 		__setPluginDefinition(CrossHostPlugin, {
 			abiVersion: PLUGIN_LOWERING_ABI_VERSION,
 			kind: 'plugin',
 			definition: address('CrossHostPlugin'),
+			forkable: true,
 		})
 		const candidate = consumePluginDefinitionCandidate(CrossHostPlugin)
 		const first = createCoreInternalTestHost()

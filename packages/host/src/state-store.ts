@@ -366,15 +366,15 @@ export function resolveHostPolicyValues(
 		dependencyOverrides: resolveNodeChoices(
 			declared.dependencyOverrides,
 			saved.dependencyOverrides,
-			({ consumer, requirement }) => ({
+			({ consumer, token }) => ({
 				field: 'dependencyOverrides',
 				consumer,
-				requirement,
+				token,
 			}),
 			selections,
 			modeForNode,
-		).flatMap(({ consumer, requirement, provider }) =>
-			provider === null ? [] : [{ consumer, requirement, provider }],
+		).flatMap(({ consumer, token, provider }) =>
+			provider === null ? [] : [{ consumer, token, provider }],
 		),
 		providerDefaults: globalChoice('providerDefaults'),
 	})
@@ -499,10 +499,10 @@ function applyManagedPolicyAction(
 				break
 			}
 			case 'set-dependency-override': {
-				const { consumer, requirement, provider } = operation
+				const { consumer, token, provider } = operation
 				const key = pluginNodeIndexKey(consumer)
 				const choices = assignments.get(key) ?? []
-				choices.push({ consumer, requirement, provider })
+				choices.push({ consumer, token, provider })
 				assignments.set(key, choices)
 				break
 			}

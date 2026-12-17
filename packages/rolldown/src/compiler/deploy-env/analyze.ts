@@ -136,7 +136,7 @@ export async function parseStaticRuntimeDeclaration(
 				})
 				if (projection.ok && projection.secret && input.source === 'literal')
 					error(
-						`Literal secret at ${at} is not allowed in code configuration; provide it via fromEnv(), fromFile(), or fromSecret().`,
+						`Literal secret at ${at} is not allowed in code configuration; provide it via fromEnv(), fromFile(), or inlineSecret().`,
 						{
 							code: 'literal_secret_in_config',
 							node: input.node,
@@ -144,17 +144,20 @@ export async function parseStaticRuntimeDeclaration(
 						},
 					)
 				if (projection.ok && !projection.secret && input.source === 'code')
-					error(`[static-application] fromSecret() requires a secret() path at ${at}`, {
+					error(`[static-application] inlineSecret() requires a secret() path at ${at}`, {
 						node: input.node,
 						file,
 					})
 				continue
 			}
 			if (kind === 'config' && !configDecl && path.length > 0 && owner.kind !== 'literal')
-				error(`[static-application] ${file} ${node.label} cannot resolve configs.use() at ${at}`, {
-					node: input.node,
-					file,
-				})
+				error(
+					`[static-application] ${file} ${node.label} cannot resolve this.$use.config() at ${at}`,
+					{
+						node: input.node,
+						file,
+					},
+				)
 			const projection =
 				configDecl && path.length > 0
 					? await projectStaticConfigInput(sourceResolver, configDecl, { path: configDecl.path })
@@ -202,7 +205,7 @@ export async function parseStaticRuntimeDeclaration(
 type ObjectFields = ReturnType<typeof directObjectProperties>
 type SchemaModule = ReturnType<typeof collectConfigSchemaModule>
 export type ApplicationNode = Readonly<{
-	role: 'plugins' | 'pluginNodes'
+	role: 'plugins' | 'externalPlugins'
 	module: SchemaModule
 	label: string
 	selector: AstNode
@@ -234,7 +237,7 @@ export async function readApplicationNodes({
 	checkImmutable?: boolean
 }): Promise<ApplicationNode[]> {
 	const nodes: ApplicationNode[] = []
-	for (const role of ['plugins', 'pluginNodes'] as const) {
+	for (const role of ['plugins', 'externalPlugins'] as const) {
 		const expression = fields.get(role)?.value
 		if (!expression) continue
 		try {
@@ -254,8 +257,8 @@ export async function readApplicationNodes({
 					let selector: AstNode | undefined
 					if (role === 'plugins') {
 						const helper = item.type === 'CallExpression' && hostHelper(array.module, item)
-						if (helper !== 'plugin' && helper !== 'portablePlugin')
-							error(`[static-application] ${file} ${label} must use plugin() or portablePlugin()`, {
+						if (helper !== 'plugin')
+							error(`[static-application] ${file} ${label} must use plugin()`, {
 								code: 'unsupported_expression',
 								node: item,
 								file,
@@ -304,8 +307,6 @@ export async function readApplicationNodes({
 									},
 								)
 							const forkFields = directObjectProperties(fork, forkLabel, file, error)
-							const inherited = entryFields.get('config')
-							if (!forkFields.has('config') && inherited) forkFields.set('config', inherited)
 							nodes.push({ ...node, label: forkLabel, forkId, fields: forkFields })
 						} catch (failure) {
 							if (!recover) throw failure
@@ -325,6 +326,47 @@ export async function readApplicationNodes({
 	return nodes
 }
 
+const CORE_ENTRIES = new Set(['@pluxel/core', '@pluxel/core/internal/test'])
+
+function coreHelper(module: SchemaModule, call: AstNode): string | undefined {
+	const callee = unwrapExpression(call.callee as AstNode)
+	const name = readIdentifier(callee)
+	const binding = name && module.imports.get(name)
+	if (binding && !binding.namespace && CORE_ENTRIES.has(binding.source)) return binding.imported
+	if (callee.type === 'MemberExpression' && !callee.computed) {
+		const receiver = readIdentifier(callee.object)
+		const namespace = receiver && module.imports.get(receiver)
+		if (namespace?.namespace && CORE_ENTRIES.has(namespace.source))
+			return readIdentifier(callee.property)
+	}
+	return undefined
+}
+
+function pluginRefTargetType(module: SchemaModule, name: string): string | undefined {
+	if (module.mutableBindings.has(name)) return undefined
+	const init = module.declarations.get(name)
+	if (!init) return undefined
+	const call = unwrapExpression(init)
+	if (call.type !== 'CallExpression' || coreHelper(module, call) !== 'definePluginRef')
+		return undefined
+	if (arrayOf(call.arguments).length > 0) return undefined
+	const params = arrayOf((call.typeArguments as AstNode | undefined)?.params)
+	if (params.length !== 1) return undefined
+	const typeNode = params[0] as AstNode | undefined
+	if (typeNode?.type !== 'TSTypeReference' || typeNode.typeArguments) return undefined
+	return readIdentifier(typeNode.typeName)
+}
+
+function packageNameOf(source: string): string {
+	const clean = source.split(/[?#]/, 1)[0] ?? source
+	const parts = clean.split('/')
+	return clean.startsWith('@') ? `${parts[0]}/${parts[1]}` : parts[0]!
+}
+
+function isBareSpecifier(source: string): boolean {
+	return !source.startsWith('.') && !source.startsWith('/') && !source.startsWith('\0')
+}
+
 export async function resolveApplicationNodeOwner(
 	node: ApplicationNode,
 	sourceResolver: ConfigSchemaSourceResolver,
@@ -333,79 +375,179 @@ export async function resolveApplicationNodeOwner(
 	const { module, label } = node
 	const file = module.id
 	const selector = unwrapExpression(node.selector)
-	let receiver = selector
-	if (node.role === 'pluginNodes') {
-		if (selector.type === 'ObjectExpression') {
-			const record = (expression: AstNode, at: string): Record<string, unknown> =>
-				Object.fromEntries(
-					[...directObjectProperties(expression, at, file, error)].map(([key, { value }]) => [
-						key,
-						key === 'entry' && value.type === 'ObjectExpression'
-							? record(value, `${at}.entry`)
-							: readLiteralString(value),
-					]),
-				)
-			try {
-				const definition = parsePluginDefinitionAddress(record(selector, label))
-				return { name: definition.exportName, kind: 'literal', definition }
-			} catch (failure) {
-				error(
-					`[static-application] ${file} ${label}.definition has an invalid literal Plugin address: ${String(failure)}`,
-					{
-						code: 'invalid_declaration',
-						node: selector,
-						file,
-					},
-				)
-			}
-		}
-		const callee = selector.callee as AstNode | undefined
-		if (
-			selector.type !== 'CallExpression' ||
-			callee?.type !== 'MemberExpression' ||
-			callee.computed ||
-			readIdentifier(callee.property) !== 'address' ||
-			arrayOf(selector.arguments).length > 0
-		)
-			error(
-				`[static-application] ${file} ${label}.definition must be a literal Plugin address or call Plugin.address() directly`,
-				{
-					code: 'unsupported_expression',
-					node: selector,
-					file,
-				},
-			)
-		receiver = callee!.object as AstNode
+
+	if (node.role === 'externalPlugins') {
+		return resolveExternalDefinitionTarget(selector, module, label, file, sourceResolver, error)
 	}
-	const name = readIdentifier(receiver)
+
+	const name = readIdentifier(selector)
 	if (!name)
 		error(`[static-application] ${file} ${label} must use a direct Plugin identifier`, {
 			code: 'unsupported_expression',
-			node: receiver,
+			node: selector,
 			file,
 		})
-	const symbol = await sourceResolver.resolveSymbol(module, receiver)
+	const symbol = await sourceResolver.resolveSymbol(module, selector)
 	if (!symbol)
 		error(`[static-application] ${file} cannot resolve ${label} Plugin ${name}`, {
 			code: 'unresolved_symbol',
-			node: receiver,
+			node: selector,
 			file,
 		})
-	return { name, kind: node.role === 'plugins' ? 'symbol' : 'reference', symbol }
+	return { name, kind: 'symbol', symbol }
 }
 
-const PORTABLE_HOST_ENTRIES = new Set([
+async function resolveExternalDefinitionTarget(
+	rawTarget: AstNode,
+	module: SchemaModule,
+	label: string,
+	file: string,
+	sourceResolver: ConfigSchemaSourceResolver,
+	error: DeclarationError,
+): Promise<ApplicationNodeOwner> {
+	const target = unwrapExpression(rawTarget)
+	if (target.type === 'ObjectExpression') {
+		const record = (expression: AstNode, at: string): Record<string, unknown> =>
+			Object.fromEntries(
+				[...directObjectProperties(expression, at, file, error)].map(([key, { value }]) => [
+					key,
+					key === 'entry' && value.type === 'ObjectExpression'
+						? record(value, `${at}.entry`)
+						: readLiteralString(value),
+				]),
+			)
+		try {
+			const definition = parsePluginDefinitionAddress(record(target, label))
+			return { name: definition.exportName, kind: 'literal', definition }
+		} catch (failure) {
+			error(
+				`[static-application] ${file} ${label}.definition has an invalid literal Plugin address: ${String(failure)}`,
+				{
+					code: 'invalid_declaration',
+					node: target,
+					file,
+				},
+			)
+		}
+	}
+
+	if (target.type === 'CallExpression' && target.optional !== true) {
+		if (coreHelper(module, target) === 'resolvePluginDefinitionAddress') {
+			const args = directCallArguments(target, 'resolvePluginDefinitionAddress', file, error)
+			if (args.length !== 1 || !args[0]) {
+				error(
+					`[static-application] ${file} ${label}.definition resolvePluginDefinitionAddress() requires one argument`,
+					{ code: 'invalid_declaration', node: target, file },
+				)
+			}
+			return resolveExternalDefinitionTarget(args[0], module, label, file, sourceResolver, error)
+		}
+		const callee = unwrapExpression(target.callee as AstNode)
+		if (
+			callee.type === 'MemberExpression' &&
+			callee.computed !== true &&
+			callee.optional !== true
+		) {
+			const method = readIdentifier(callee.property)
+			const args = arrayOf(target.arguments) as AstNode[]
+			if (method === 'definitionAddress' && args.length === 0) {
+				return resolveExternalDefinitionTarget(
+					callee.object as AstNode,
+					module,
+					label,
+					file,
+					sourceResolver,
+					error,
+				)
+			}
+			if (method === 'fork' && args.length === 1 && args[0]?.type !== 'SpreadElement') {
+				return resolveExternalDefinitionTarget(
+					callee.object as AstNode,
+					module,
+					label,
+					file,
+					sourceResolver,
+					error,
+				)
+			}
+		}
+		error(
+			`[static-application] ${file} ${label}.definition must be a PluginRef, literal PluginDefinitionAddress, Plugin.definitionAddress(), resolvePluginDefinitionAddress(), or Plugin identifier`,
+			{
+				code: 'unsupported_expression',
+				node: target,
+				file,
+			},
+		)
+	}
+
+	const name = readIdentifier(target)
+	if (!name) {
+		error(
+			`[static-application] ${file} ${label}.definition must be a PluginRef, literal PluginDefinitionAddress, Plugin.definitionAddress(), resolvePluginDefinitionAddress(), or Plugin identifier`,
+			{
+				code: 'unsupported_expression',
+				node: target,
+				file,
+			},
+		)
+	}
+
+	const refTarget = pluginRefTargetType(module, name)
+	if (refTarget) {
+		if (module.classes.has(refTarget)) {
+			return {
+				name: refTarget,
+				kind: 'reference',
+				symbol: { moduleId: module.id, local: refTarget },
+			}
+		}
+		const symbol = await sourceResolver.resolveTypeSymbol(module, refTarget)
+		if (symbol) return { name: refTarget, kind: 'reference', symbol }
+		const binding = module.typeImports.get(refTarget) ?? module.imports.get(refTarget)
+		if (binding && !binding.namespace && isBareSpecifier(binding.source)) {
+			const packageName = packageNameOf(binding.source)
+			const definition = parsePluginDefinitionAddress({
+				entry:
+					binding.source === packageName
+						? { kind: 'package-root', packageName }
+						: {
+								kind: 'package-subpath',
+								packageName,
+								subpath: `.${binding.source.slice(packageName.length)}`,
+							},
+				exportName: binding.imported,
+			})
+			return { name: definition.exportName, kind: 'literal', definition }
+		}
+		error(`[static-application] ${file} cannot resolve ${label} PluginRef target ${refTarget}`, {
+			code: 'unresolved_symbol',
+			node: target,
+			file,
+		})
+	}
+
+	const symbol = await sourceResolver.resolveSymbol(module, target)
+	if (!symbol) {
+		error(`[static-application] ${file} cannot resolve ${label} Plugin ${name}`, {
+			code: 'unresolved_symbol',
+			node: target,
+			file,
+		})
+	}
+	return { name, kind: 'reference', symbol }
+}
+
+const HOST_APP_ENTRIES = new Set([
+	'@pluxel/host',
 	'@pluxel/host/application',
 	'@pluxel/host/embedded',
 	'@pluxel/host/cloudflare',
 ])
-const HOST_ENTRIES = new Set(['@pluxel/host', '@pluxel/host/bindings', ...PORTABLE_HOST_ENTRIES])
+const HOST_ENTRIES = new Set(['@pluxel/host/bindings', ...HOST_APP_ENTRIES])
 
 function readHostHelper(source: string, name: string | undefined): string | undefined {
 	if (!HOST_ENTRIES.has(source)) return undefined
-	const portable = PORTABLE_HOST_ENTRIES.has(source)
-	if (name === 'plugin' && portable) return undefined
-	if (name === 'portablePlugin' && !portable) return undefined
 	return name
 }
 
@@ -461,38 +603,117 @@ export async function readApplicationInputs(
 			const options: Record<string, 'env' | 'file' | 'code'> = {
 				fromEnv: 'env',
 				fromFile: 'file',
-				fromSecret: 'code',
+				inlineSecret: 'code',
 			}
 			const selected = helper && options[helper]
 			if (selected) {
 				const args = directCallArguments(expression, helper, file, error)
+				if (selected === 'code') {
+					if (
+						args.length !== 1 ||
+						!args[0] ||
+						readIdentifier(unwrapExpression(args[0])) === 'undefined'
+					) {
+						error(
+							`[static-application] ${file} inlineSecret() requires one defined value argument`,
+							{ code: 'invalid_declaration', node: expression, file },
+						)
+					}
+					found.push({ kind, path, source: 'code', node: ref.node })
+					return
+				}
+				if (args.length === 0 || args.length > 2) {
+					error(`[static-application] ${file} ${helper}() expects 1 or 2 arguments`, {
+						code: 'invalid_declaration',
+						node: expression,
+						file,
+					})
+				}
 				const name = readLiteralString(args[0])
 				if (
-					selected !== 'code' &&
-					(name === undefined ||
-						!name ||
-						name.includes('\0') ||
-						(selected === 'env' && !ENVIRONMENT_NAME.test(name)))
+					name === undefined ||
+					!name ||
+					name.includes('\0') ||
+					(selected === 'env' && !ENVIRONMENT_NAME.test(name))
 				)
 					error(`[static-application] ${file} ${helper}() requires a literal input name`, {
 						code: 'unsupported_expression',
 						node: expression,
 						file,
 					})
+				let format: 'json' | 'text' | 'binary' | undefined
 				const settings = args[1] && unwrapExpression(args[1])
-				const format =
-					settings && settings.type === 'ObjectExpression'
-						? readLiteralString(
-								directObjectProperties(settings, helper, file, error).get('format')?.value,
+				if (settings && readIdentifier(settings) !== 'undefined') {
+					if (settings.type !== 'ObjectExpression') {
+						error(`[static-application] ${file} ${helper}() options must be an object literal`, {
+							code: 'unsupported_expression',
+							node: settings,
+							file,
+						})
+					}
+					const allowedKeys =
+						selected === 'file'
+							? new Set(['format', 'optional', 'trimTrailingNewline'])
+							: new Set(['format', 'optional'])
+					const optionProps = directObjectProperties(settings, helper, file, error)
+					for (const [optKey, prop] of optionProps) {
+						if (!allowedKeys.has(optKey)) {
+							error(
+								`[static-application] ${file} ${helper}() has unsupported option ${JSON.stringify(optKey)}`,
+								{ code: 'invalid_declaration', node: prop, file },
 							)
-						: undefined
+						}
+					}
+					const formatProp = optionProps.get('format')
+					if (formatProp) {
+						const rawFormat = readLiteralString(unwrapExpression(formatProp.value))
+						if (rawFormat !== 'text' && rawFormat !== 'json' && rawFormat !== 'binary') {
+							error(
+								`[static-application] ${file} ${helper}() format must be "text", "json", or "binary"`,
+								{ code: 'invalid_declaration', node: formatProp.value, file },
+							)
+						}
+						format = rawFormat
+					}
+					const optionalProp = optionProps.get('optional')
+					if (optionalProp) {
+						const optionalVal = unwrapExpression(optionalProp.value)
+						if (optionalVal.type !== 'Literal' || typeof optionalVal.value !== 'boolean') {
+							error(`[static-application] ${file} ${helper}() optional must be a boolean literal`, {
+								code: 'invalid_declaration',
+								node: optionalProp.value,
+								file,
+							})
+						}
+					}
+					const trimProp = optionProps.get('trimTrailingNewline')
+					if (trimProp) {
+						const trimVal = unwrapExpression(trimProp.value)
+						if (trimVal.type !== 'Literal' || typeof trimVal.value !== 'boolean') {
+							error(
+								`[static-application] ${file} fromFile() trimTrailingNewline must be a boolean literal`,
+								{ code: 'invalid_declaration', node: trimProp.value, file },
+							)
+						}
+						if (
+							format === 'json' ||
+							format === 'binary' ||
+							(kind === 'config' && path.length === 0)
+						) {
+							error(
+								`[static-application] ${file} fromFile() trimTrailingNewline is not allowed for JSON/binary format or JSON config layers`,
+								{ code: 'invalid_declaration', node: trimProp, file },
+							)
+						}
+					}
+				}
 				found.push({
 					kind,
 					path,
 					source: selected,
 					node: ref.node,
 					name,
-					...(format === 'json' || format === 'binary' || format === 'text' ? { format } : {}),
+					...(format ? { format } : {}),
 				})
 				return
 			}
@@ -561,13 +782,11 @@ export function readApplicationDeclaration(options: {
 	if (
 		!configBinding ||
 		configBinding.namespace ||
-		!(configBinding.source === '@pluxel/host'
-			? configBinding.imported === 'defineHostApplication'
-			: PORTABLE_HOST_ENTRIES.has(configBinding.source) &&
-				configBinding.imported === 'definePortableApplication')
+		!HOST_APP_ENTRIES.has(configBinding.source) ||
+		configBinding.imported !== 'defineApplication'
 	) {
 		error(
-			`[application] ${id} must default-export an application declared with defineHostApplication() or definePortableApplication()`,
+			`[application] ${id} must default-export an application declared with defineApplication()`,
 		)
 	}
 	const helper = configBinding.imported

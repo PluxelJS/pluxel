@@ -132,7 +132,8 @@ it('records verified Workbench transport in modules deployments and omits it fro
 export class Workbench { static access = 'owner' }
 export const workbench = Object.freeze({
  view: (value) => value,
- define: (_base, value) => Object.freeze(value),
+ stateView: (value) => value,
+ define: ({ entries }) => Object.freeze(entries),
 })
 `,
 					'index.d.ts': `
@@ -142,7 +143,8 @@ export declare class Workbench {
 }
 export declare const workbench: {
  view<Api = unknown>(value: Record<string, unknown>): unknown
- define<const Entries extends Record<string, unknown>>(base: string, value: Entries): Readonly<Entries>
+ stateView<State = unknown, Api = never>(value: Record<string, unknown>): unknown
+ define<const Entries extends Record<string, unknown>>(input: { owner: unknown; moduleUrl: string | URL; entries: Entries }): Readonly<Entries>
 }
 `,
 					'internal/react.js':
@@ -192,13 +194,18 @@ export declare const workbench: {
 		)
 		await writeFile(
 			resolve(root, 'src/owner.ts'),
-			`import { defineServiceRef, BasePlugin, Plugin } from '@pluxel/core'
+			`import { definePluginRef, defineServiceRef, BasePlugin, Plugin } from '@pluxel/core'
 import { workbench } from '@pluxel/workbench'
 import { RpcTarget } from 'capnweb'
 import type { Workbench } from '@pluxel/workbench'
 const WorkbenchRef = defineServiceRef<Workbench>()
-export const OwnerWorkbench = workbench.define(import.meta.url, {
- panel: workbench.view({ renderer: './panel.tsx', placement: { kind: 'tab', label: 'Peer' } }),
+const OwnerRef = definePluginRef<Owner>()
+export const OwnerWorkbench = workbench.define({
+ owner: OwnerRef,
+ moduleUrl: import.meta.url,
+ entries: {
+  panel: workbench.view({ renderer: './panel.tsx', placement: { kind: 'tab', label: 'Peer' } }),
+ },
 })
 @Plugin()
 export class Owner extends BasePlugin {
@@ -207,7 +214,7 @@ export class Owner extends BasePlugin {
 		)
 		await writeFile(
 			resolve(root, 'src/app.ts'),
-			`import { plugin, defineHostApplication } from '@pluxel/host'; import { Owner } from './owner'; export default defineHostApplication(() => ({ plugins: [plugin(Owner)] }))`,
+			`import { plugin, defineApplication } from '@pluxel/host'; import { Owner } from './owner'; export default defineApplication(() => ({ plugins: [plugin(Owner)] }))`,
 		)
 		const buildVariant = (variant: 'workbench' | 'headless') =>
 			runPack({
@@ -280,7 +287,7 @@ it('preserves public/private identities, package-owned and local workers via ser
 			resolve(owner, 'src/external.ts'),
 			`import { BasePlugin, Plugin } from '@pluxel/core'
 import { Workers, defineWorkerTask } from '@pluxel/services/workers'
-const task = defineWorkerTask<number, { value: number; url: string }>(import.meta.url, './external-task.ts')
+const task = defineWorkerTask<number, { value: number; url: string }>({ moduleUrl: import.meta.url, entry: './external-task.ts' })
 @Plugin()
 export class External extends BasePlugin {
  async init() {
@@ -326,7 +333,7 @@ export class External extends BasePlugin {
 				resolve(application, 'src/private.ts'),
 				`import { BasePlugin, Plugin } from '@pluxel/core'
 import { Workers, defineWorkerTask } from '@pluxel/services/workers'
-const task = defineWorkerTask<number, { value: number; url: string }>(import.meta.url, './task.ts')
+const task = defineWorkerTask<number, { value: number; url: string }>({ moduleUrl: import.meta.url, entry: './task.ts' })
 @Plugin()
 export class Private extends BasePlugin {
  async init() {
@@ -339,18 +346,18 @@ export class Private extends BasePlugin {
 			),
 			writeFile(
 				resolve(application, 'src/app.ts'),
-				`import { plugin, defineHostApplication } from '@pluxel/host'
+				`import { plugin, defineApplication } from '@pluxel/host'
 import { servicesPreset } from '@pluxel/services/preset'
 import { External } from 'fixture-worker-owner'
 import { Public } from './public'
 import { Feature } from './feature'
 import { Private } from './private'
 export const product = { title: 'Modules probe' }
-export default defineHostApplication(async startup => ({
+export default defineApplication(async startup => ({
  plugins: [plugin(Public), plugin(Feature), plugin(External, { autoStart: true }), plugin(Private, { autoStart: true })],
  services: await servicesPreset(startup, { workbench: false }),
  coreConfig: { vault: { backend: 'bindings' } },
- document: false,
+ document: 'session',
  prepare({ host, startup }) { startup.bindings.capture?.(host) },
 }))
 `,
@@ -461,7 +468,7 @@ export default defineHostApplication(async startup => ({
 				.filter((line) => line.startsWith('WORKER_RESULT '))
 				.map((line) => JSON.parse(line.slice('WORKER_RESULT '.length)))
 
-		const shared = `const {default:assert}=await import('node:assert/strict'); const app=await import(${JSON.stringify(pathToFileURL(resolve(deployed, 'app.mjs')).href)}); assert.equal(app.product.title,'Modules probe'); const startup={root:${JSON.stringify(root)},mode:'production',env:{},bindings:{}}; const declared=await app.default(startup); const [pub,feature,_external,local]=declared.plugins.map(({plugin})=>plugin); assert.deepEqual(pub.address(),{entry:{kind:'package-root',packageName:'@fixture/modules'},exportName:'Public'}); assert.deepEqual(feature.address(),{entry:{kind:'package-subpath',packageName:'@fixture/modules',subpath:'./feature'},exportName:'Feature'}); assert.equal(local.address().entry.kind,'source-entry'); assert.equal((await import(${JSON.stringify(pathToFileURL(resolve(deployed, 'index.mjs')).href)})).Public,pub);`
+		const shared = `const {default:assert}=await import('node:assert/strict'); const app=await import(${JSON.stringify(pathToFileURL(resolve(deployed, 'app.mjs')).href)}); assert.equal(app.product.title,'Modules probe'); const startup={root:${JSON.stringify(root)},mode:'production',env:{},bindings:{}}; const declared=await app.default(startup); const [pub,feature,_external,local]=declared.plugins.map(({plugin})=>plugin); assert.deepEqual(pub.definitionAddress(),{entry:{kind:'package-root',packageName:'@fixture/modules'},exportName:'Public'}); assert.deepEqual(feature.definitionAddress(),{entry:{kind:'package-subpath',packageName:'@fixture/modules',subpath:'./feature'},exportName:'Feature'}); assert.equal(local.definitionAddress().entry.kind,'source-entry'); assert.equal((await import(${JSON.stringify(pathToFileURL(resolve(deployed, 'index.mjs')).href)})).Public,pub);`
 
 		const listener = createServer()
 		await new Promise<void>((ready) => listener.listen(0, '127.0.0.1', ready))
@@ -474,7 +481,7 @@ export default defineHostApplication(async startup => ({
 				[
 					'--input-type=module',
 					'-e',
-					`const {runHostApplication}=await import('@pluxel/host'); const host=await runHostApplication(${JSON.stringify(resolve(deployed, 'app.mjs'))},{startup:{root:${JSON.stringify(root)},mode:'production',env:{},bindings:{}},sharedPackages:['@pluxel/services','@pluxel/commands']}); try{` +
+					`const {runHostApplication}=await import('@pluxel/host'); const host=await runHostApplication({entry:${JSON.stringify(resolve(deployed, 'app.mjs'))},startup:{root:${JSON.stringify(root)},mode:'production',env:{},bindings:{}},sharedPackages:['@pluxel/services','@pluxel/commands']}); try{` +
 						shared +
 						`assert.equal((await import(${JSON.stringify(pathToFileURL(resolve(deployed, '__proto__.mjs')).href)})).value,'Prototype public module');assert.equal(host.catalog().entries.length,4)}finally{await host.close()}`,
 				],
@@ -519,7 +526,7 @@ export default defineHostApplication(async startup => ({
 				[
 					'--input-type=module',
 					'-e',
-					`const {runHostApplication}=await import('@pluxel/host'); await runHostApplication(${JSON.stringify(resolve(deployed, 'app.mjs'))},{startup:{root:${JSON.stringify(root)},mode:'production',env:{},bindings:{}}})`,
+					`const {runHostApplication}=await import('@pluxel/host'); await runHostApplication({entry:${JSON.stringify(resolve(deployed, 'app.mjs'))},startup:{root:${JSON.stringify(root)},mode:'production',env:{},bindings:{}}})`,
 				],
 				{ cwd: root },
 			),
@@ -561,7 +568,7 @@ it('compiles package-local imports and records actual entry names in relocatable
 		await writeFile(resolve(root, 'src/value.ts'), 'export const value = 42')
 		await writeFile(
 			resolve(root, 'src/app.ts'),
-			"import {defineHostApplication} from '@pluxel/host'; import {value} from '#value'; import {extra} from '#external'; export const product={title:String(value+extra)}; export default defineHostApplication(()=>({plugins:[]}))",
+			"import {defineApplication} from '@pluxel/host'; import {value} from '#value'; import {extra} from '#external'; export const product={title:String(value+extra)}; export default defineApplication(()=>({plugins:[]}))",
 		)
 		await expect(
 			runPack({

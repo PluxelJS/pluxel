@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import * as v from 'valibot'
-import { BasePlugin, parsePluginNodeAddress, Plugin } from '@pluxel/core'
+import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
 import { createCoreTestHost } from '@pluxel/core/internal/test'
 
 const QueueConfig = v.object({ connected: v.boolean() })
@@ -9,7 +9,8 @@ let failingGeneration: 'construction' | 'config' | 'init' | undefined
 
 @Plugin()
 export class JobQueue extends BasePlugin {
-	private readonly config = this.configs.use(QueueConfig)
+	static readonly [PLUXEL_SPEC] = { config: QueueConfig }
+	private readonly config = this.$use.config(QueueConfig)
 	private open = false
 
 	constructor() {
@@ -52,38 +53,34 @@ export class Dispatcher extends BasePlugin {
 @Plugin()
 export class StatusPage extends BasePlugin {}
 
-const queue = JobQueue.nodeAddress()
-const dispatcher = Dispatcher.nodeAddress()
-const statusPage = StatusPage.nodeAddress()
-
 async function launch(host: ReturnType<typeof createCoreTestHost>) {
 	failingGeneration = undefined
 	await host.commit((change) => {
-		change.add(queue, { initialConfig: { connected: true } })
-		return change.add([dispatcher, statusPage])
+		change.add(JobQueue, { initialConfig: { connected: true } })
+		return change.add([Dispatcher, StatusPage])
 	})
 }
 
 it('rejects an invalid dependency edit before restarting the active queue', async () => {
 	await using host = createCoreTestHost()
 	await launch(host)
-	const active = host.require(queue)
-	const worker = host.require(dispatcher)
+	const active = host.require(JobQueue)
+	const worker = host.require(Dispatcher)
 	expect(worker.firstJob).toBe('send invoice')
 
 	await expect(
 		host.commit((change) => {
-			change.restart(queue)
+			change.restart(JobQueue)
 			return change.dependencies.setOverride({
-				consumer: dispatcher,
-				requirement: JobQueue,
-				provider: statusPage,
+				consumer: Dispatcher,
+				token: JobQueue,
+				provider: StatusPage,
 			})
 		}),
 	).rejects.toThrow(/override|provider/i)
 
-	expect(host.require(queue)).toBe(active)
-	expect(host.require(dispatcher)).toBe(worker)
+	expect(host.require(JobQueue)).toBe(active)
+	expect(host.require(Dispatcher)).toBe(worker)
 	expect(worker.work()).toBe('send invoice')
 })
 
@@ -96,44 +93,45 @@ it.each([
 	async ({ phase, connected, kind }) => {
 		await using host = createCoreTestHost()
 		await launch(host)
-		const oldWorker = host.require(dispatcher)
-		const monitoring = host.require(statusPage)
+		const oldWorker = host.require(Dispatcher)
+		const monitoring = host.require(StatusPage)
 		expect(oldWorker.work()).toBe('send invoice')
 		expect(allocatedQueues.size).toBe(1)
 
 		failingGeneration = phase
 		const failure = await host.commitExpectFail((change) => {
-			change.config.patch(queue, { connected })
-			return change.restart(queue)
+			// Intentionally exercise runtime schema validation failure with an invalid raw value.
+			change.config.patch(JobQueue, { connected } as never)
+			return change.restart(JobQueue)
 		})
 		expect(failure.lifecycleReport.issues).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({
-					plugin: parsePluginNodeAddress(queue),
+					plugin: JobQueue.nodeAddress(),
 					kind,
 				}),
 				expect.objectContaining({
-					plugin: parsePluginNodeAddress(queue),
+					plugin: JobQueue.nodeAddress(),
 					kind: 'drain_failed',
 					message: expect.stringContaining('queue release failed'),
 				}),
 				expect.objectContaining({
-					plugin: parsePluginNodeAddress(dispatcher),
+					plugin: Dispatcher.nodeAddress(),
 					kind: 'dependency_blocked',
-					blockedBy: parsePluginNodeAddress(queue),
+					blockedBy: JobQueue.nodeAddress(),
 				}),
 			]),
 		)
-		expect(host.isRunning(queue)).toBe(false)
-		expect(host.isRunning(dispatcher)).toBe(false)
+		expect(host.isRunning(JobQueue)).toBe(false)
+		expect(host.isRunning(Dispatcher)).toBe(false)
 		expect(allocatedQueues.size).toBe(0)
 		expect(() => oldWorker.work()).toThrow(/stopped|withdrawn/i)
-		expect(host.require(statusPage)).toBe(monitoring)
+		expect(host.require(StatusPage)).toBe(monitoring)
 
 		failingGeneration = undefined
-		await host.commit((change) => change.config.patch(queue, { connected: true }))
-		const repaired = host.require(dispatcher)
+		await host.commit((change) => change.config.patch(JobQueue, { connected: true }))
+		const repaired = host.require(Dispatcher)
 		expect(repaired.work()).toBe('send invoice')
-		expect(host.require(statusPage)).toBe(monitoring)
+		expect(host.require(StatusPage)).toBe(monitoring)
 	},
 )

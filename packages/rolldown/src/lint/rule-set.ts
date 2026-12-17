@@ -8,19 +8,31 @@ import {
 	type PluxelLintGroups,
 } from './lint-groups.ts'
 import { configsRules } from './rules/configs.ts'
+import { externalPluginsRules } from './rules/external-plugins.ts'
 import { importsRules } from './rules/imports.ts'
 import { loggingRules } from './rules/logging.ts'
 import { pluginPartsRules } from './rules/plugin-parts.ts'
+import { pluginSpecSyncRules } from './rules/plugin-spec-sync.ts'
 import { pluginsRules } from './rules/plugins.ts'
 import type { SourceLintRule } from './shared/rule.ts'
 
 export type { ConfigurableLintGroup, PluxelLintGroups }
 
 const ruleGroups: {
-	correctness: typeof configsRules & typeof pluginsRules & typeof pluginPartsRules
+	correctness: typeof configsRules &
+		typeof pluginsRules &
+		typeof pluginPartsRules &
+		typeof pluginSpecSyncRules &
+		typeof externalPluginsRules
 	logging: typeof loggingRules & typeof importsRules
 } = {
-	correctness: { ...configsRules, ...pluginsRules, ...pluginPartsRules },
+	correctness: {
+		...configsRules,
+		...pluginsRules,
+		...pluginPartsRules,
+		...pluginSpecSyncRules,
+		...externalPluginsRules,
+	},
 	logging: { ...loggingRules, ...importsRules },
 }
 

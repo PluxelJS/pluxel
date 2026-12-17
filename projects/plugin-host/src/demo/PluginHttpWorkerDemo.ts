@@ -16,10 +16,10 @@ type SquareResult = {
 	mode: WorkerStatus['mode']
 }
 
-const squareWorker = defineWorkerTask<{ value: number }, { squared: number }>(
-	import.meta.url,
-	'./PluginHttpWorkerDemo/ui/worker.ts',
-)
+const squareWorker = defineWorkerTask<{ value: number }, { squared: number }>({
+	moduleUrl: import.meta.url,
+	entry: './PluginHttpWorkerDemo/ui/worker.ts',
+})
 @Plugin()
 export class PluginHttpWorkerDemo extends BasePlugin {
 	override async init(): Promise<void> {

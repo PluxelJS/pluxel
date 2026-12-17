@@ -1,6 +1,6 @@
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { sealVault } from '@pluxel/core/vault'
-import { plugin, defineHostApplication } from '@pluxel/host'
+import { defineApplication, plugin } from '@pluxel/host'
 import { VaultAdminPlugin } from '@pluxel/services/plugins'
 import { servicesPreset } from '@pluxel/services/preset'
 
@@ -18,7 +18,7 @@ export class ExistingVaultConsumer extends BasePlugin {
 @Plugin({ displayName: 'New Vault Consumer' })
 export class NewVaultConsumer extends BasePlugin {}
 
-export default defineHostApplication(async (startup) => {
+export default defineApplication(async (startup) => {
 	const readonlyRecipient = startup.bindings.readonlyRecipient
 	const readOnly = typeof readonlyRecipient === 'string'
 	return {

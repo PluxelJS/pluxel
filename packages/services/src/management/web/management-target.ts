@@ -169,7 +169,7 @@ export interface RuntimeManagementTarget extends RpcTarget, Disposable {
 			config?: ConfigWireInput
 			selectFor?: {
 				consumer: PluginNodeAddress
-				requirement: PluginDefinitionAddress
+				token: PluginDefinitionAddress
 			}
 		},
 		options?: ForkMutationOptions,

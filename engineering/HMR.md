@@ -18,9 +18,9 @@ HMR 以 definition replacement 切换模块、Core generation、effects 和制�
 
 dev console 直接控制调度器，不经脚本 loader/Host ready/scope；模式跨 Host replacement 保留，随 Vite 关闭释放。状态提供 mode/running/有界 pending/观察与尝试 revision，候选结果由 `application.latestUpdate` 提供。attempted revision 仅代表尝试；脚本遇运行时 pending 报 `hmr_pending`，不越过暂停。用法见[批次控制](../docs/development/dev-console.md#hmr-批次控制)。
 
-`host-vite.ts` 在源码筛选和模块失效后开始应用报告计时，候选结算时结束。开发模式接纳候选时同步固定不可变的已求值模块元数据快照（延迟内联 sourcemap 解析至真正需要时），默认暂存本版的控制分析任务。仅当使用者请求材料时才启动 Worker。自动接纳新版本丢弃旧任务，保留上次分析的类型观察路径。已使用当前材料的暂停窗口在后续手动批次继续生成，恢复自动后结束。结果按 revision 进入原队列发布并刷新依赖观察。控制操作的等待边界见[批次控制](../docs/development/dev-console.md#hmr-批次控制)。
+`host-vite.ts` 在源码筛选和模块失效后开始应用报告计时，候选结算时结束。开发模式接纳候选时同步固定不可变的已求值模块元数据快照（延迟内联 sourcemap 解析至真正需要时），`HostViteOptions.controls` 默认 `'on-demand'`（暂存本版控制分析任务，仅当使用者请求材料时启动 Worker；设为 `'eager'` 时在启动和更新前预先生成）。自动接纳新版本丢弃旧任务，保留上次分析的类型观察路径。已使用当前材料的暂停窗口在后续手动批次继续生成，恢复自动后结束。结果按 revision 进入原队列发布并刷新依赖观察。控制操作的等待边界见[批次控制](../docs/development/dev-console.md#hmr-批次控制)。
 
-`onUpdateSettled` 订阅路由拥有的同一报告，首次接纳前可用，排空后随 Vite 会话释放。异步 observer 的失败由开发诊断记录，候选事务独立结算。
+`onUpdateSettled` 订阅路由拥有的同一报告，首次接纳前可用；异步 observer 回调由会话追踪并在 `close()` 时排空。异步 observer 的失败由开发诊断记录，候选事务独立结算。
 
 来源可能先求值最新字节、后收到 SDK 通知。仅普通 update 已对应被接纳入口，且 physical owner/完整 entry/模块及已知依赖摘要均未变时可消费通知；新增/删除/rescan/失败恢复仍重新验证，相同字节不能绕过失败后的重新接纳。
 
@@ -77,7 +77,7 @@ Host internal `PluginRecentUpdateTracker` 保存 route 的进程内历史，Host
 
 普通源码更新时，直接变动的模块与控制材料指定的入口总是重新转换。Host 编译器在预处理后标记无需跨文件分析的普通模块。若 Vite 已向这类 importer 传播失效，保留 Vite 选定的转换复用方式。声明与配置分析、失败恢复、增删文件及重新发布时发现的依赖变化继续重新转换。ModuleRunner 仍对整个受影响闭包重新求值。回归见 [vite.test.ts](../packages/host-vite/tests/vite.test.ts)。
 
-Core/Host 是通用 singleton。`serviceSingletons` 另外固定 Services/Workbench，并在核验消费者精确 peer、dev 声明和实际安装后将 Cap’n Web 绑定至 Host。插件通过 Core 的 `@pluxel/core/store` 入口共享其 Store 运行时。共享校验归 Host internal/shared-runtime，Workbench 启动时还核对[应用入口所属包的直接依赖](WORKBENCH.md#definition-与-publication)。public/internal/workspace path 按 import 条件命中 ESM，Context 仅在 Host 直接安装时 bridge。
+Core/Host 是通用 singleton（`hostViteSingletons({ sharedPackages })` 支持显式追加共享包并校验未知键）。`serviceSingletons` 另外固定 Services/Workbench，并在核验消费者精确 peer、dev 声明和实际安装后将 Cap’n Web 绑定至 Host。插件通过 Core 的 `@pluxel/core/store` 入口共享其 Store 运行时。共享校验归 Host internal/shared-runtime，Workbench 启动时还核对[应用入口所属包的直接依赖](WORKBENCH.md#definition-与-publication)。public/internal/workspace path 按 import 条件命中 ESM，Context 仅在 Host 直接安装时 bridge。
 
 物理分类顺序为 singleton→CJS/native/纯第三方 Node ESM 交 Node→workspace、Pluxel 包及受保护依赖 ESM 交 Vite。纯第三方 ESM 须物理位于 `node_modules/`、满足 Node 原生 ESM（`.mjs` 或最近 `package.json` 为 `type: "module"` 的 `.js`，排除资源 query 与 `exports.module` 等 bundler-only 入口），且直接与传递依赖均不涉及 `@pluxel/*`、`capnweb`、已注册 singleton 或工作区源码。bare、alias、/@fs 同用 classifier，Vite 拥有解析，Host 不另设 resolver 或可配置 bridge policy。factory 返回前装配 fetchModule，复用 Vite 已解析的模块图 URL 再分类；只登记 canonical 物理身份，保持公开 runnable 工厂/方法边界，不替换 server.close 或私有 transport。pluxel 工厂名由 Host 独占。
 
@@ -91,7 +91,7 @@ transform/evaluate/classification 在候选 artifact generation 的异步 scope 
 
 ## 固定 catalog 与可选动态来源
 
-开发时，`hostVite({ entry })` 用同一 ModuleRunner 加载应用。编译器在 TypeScript 擦除后复用已有的应用声明分析。对于内联箭头工厂中直接列出的 `plugin(具名导入, options)`，入口保留原始静态导入顺序并按列表顺序绑定当前构造器。原模块体和工厂由同文件的 `?pluxel-assembly` 模块持有。只有专用于 `plugin()` 第一参数的导入会从装配模块移除，由工厂参数提供。其他导入留在装配模块，包括预先读取地址或在回调中使用的插件类。`nodeAddress()` 能携带构造器证据，复用旧快照会保留上一代实现。
+开发时，`hostVite({ entry })` 用同一 ModuleRunner 加载应用。编译器在 TypeScript 擦除后复用已有的应用声明分析（`splitApplication()`）。对于内联箭头工厂直接返回对象字面量中列出的 `plugin(具名导入, options)`，入口保留原始静态导入顺序并按列表顺序绑定当前构造器；原模块体和工厂由同文件的 `?pluxel-assembly` 模块持有。由于 `*Address()` 不再携带构造器证据且 `snapshotHostDeclarations()` 在启动时同步将声明槽位归一化为纯 canonical 地址，白名单放行同一返回字面量内的纯身份槽位（`dependencyOverrides[*].{token, provider}`、子 `forks.*` 对应字段、`policy.providerDefaults[*].{token, provider}`、`externalPlugins[*].definition`、`vaultInventory[*].owner`，含直接类、`.fork(id)` 及 `*Address()`）仍可保持剥离，只修改已装配插件实现即可走局部 `updateCatalog` 热替换。其他位置（顶层提升变量、`prepare`/`launch`/`acceptStartup`/`services` 回调、以及与抽象令牌混在同一条 import 语句中的实现类）仍保守留在装配模块，推荐使用 `import type` + `definePluginRef<T>()` 避免触发整宿主重建。
 
 直接编辑应用文件会使两个模块同时失效，两次预处理输入须一致。间接变化沿实际模块 ID 及当前导入关系传播。一条 `import` 同时引入装配所需的其他符号时，装配模块完整保留这条导入。同一文件的其他导入和重导出也会使该文件的变更触发装配重建。独立文件中仅用于注册的插件仍可单独换代。动态导入、计算列表或没有可分离导入时保留完整入口。
 
@@ -103,7 +103,7 @@ transform/evaluate/classification 在候选 artifact generation 的异步 scope 
 
 ### 来源发现与资源所有权
 
-初次启动时，`plugins` 提供的构造器和 `sources` 发现的实现提交到同一 catalog，图解析可见全部 required provider。应用工厂可以计算 `{ file }` 或 `{ directory, include }` 列表，Host 接纳时验证并快照，Vite 私有会话持有 watcher 并合并重复入口。来源文件变化按本次接纳的规则处理，工厂重求值可切换整组来源规则。按地址的 `pluginNodes` 在实现缺席期间保留节点输入。
+初次启动时，`plugins` 提供的构造器和 `sources` 发现的实现提交到同一 catalog，图解析可见全部 required provider。应用工厂可以计算 `{ file }` 或 `{ directory, include }` 列表，Host 接纳时验证并快照，Vite 私有会话持有 watcher 并合并重复入口。来源文件变化按本次接纳的规则处理，工厂重求值可切换整组来源规则。按定义引用或地址预置的 `externalPlugins` 在实现缺席期间保留节点输入。
 
 SDK 初始 epoch 收入口事件，ready 后在原队列验证完整来源。后续通知按路径合并最多 4096，25 ms 窗口，同来源单个校验；溢出比对 Chokidar 实际观察与已校验集合。raw/discovery 通知只请求校验，不凭它接纳 SDK 未观察文件。
 
@@ -123,7 +123,7 @@ resolution/扫描以 application root 为基准，不 process.chdir；Plugin 明
 
 附件 `prepareCandidate` 可异步，`commit/rollback/afterStart` 必须同步返回 undefined，`tracks` 必须同步 boolean。坏返回附附件/文件失败；已经产生的异步工作由原 effects 排空并保留 rejection。接纳时捕获方法/receiver，后来改方法别名不改变已接纳操作。
 
-生产 /run 先关 Host，再插件 hooks 和 runner/server，持续清理并聚合原错，重复关闭同 Promise，startup/abort 同一路径。自有开发 bootstrap 用 `closeHostViteSession(server)` 关闭同 owner，再关 Vite/借用 bindings；无会话返回 undefined。
+生产 /run 先关 Host，再插件 hooks 和 runner/server，持续清理并聚合原错，重复关闭同 Promise，startup/abort 同一路径。内部开发适配器通过 `@pluxel/host-vite/internal` 的 `closeHostViteSession(server)` 关闭同 owner，再关 Vite/借用 bindings；无会话返回 undefined。
 
 Native 每次启动仅扫描预编译来源，next-start，无 watcher。Vite /run 为 live production profile，强制发布条件，HTTP 由 Services，不公开 Vite middleware；拒绝 dev console/source Shell。production 用 native config loader，保持 token 身份且不写 .vite-temp。browser HMR 关闭后 dependency watcher 继续覆盖已求值普通 ESM，不扫未知插件/改变来源；built public 由已验证 factory 的 Elysia dispatcher 提供。
 

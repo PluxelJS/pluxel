@@ -1,11 +1,6 @@
-import {
-	definePortableApplication,
-	portablePlugin,
-	fromEnv,
-	InputBindingError,
-} from '@pluxel/host/application'
+import { defineApplication, plugin, fromEnv, InputBindingError } from '@pluxel/host/application'
 
-import { createWorkerHost, startWorkerHost } from '@pluxel/host/cloudflare'
+import { createWorkerApp, startWorkerHost } from '@pluxel/host/cloudflare'
 import { RequestConsumer } from './consumer'
 import { ExtraProvider, RequestProvider } from './provider'
 
@@ -23,12 +18,12 @@ async function barrier(path: string) {
 	await response.text()
 }
 
-const application = definePortableApplication(() => ({
+const application = defineApplication(() => ({
 	plugins: [
-		portablePlugin(RequestProvider, {
+		plugin(RequestProvider, {
 			vault: { probe: fromEnv('HOST_PROBE') },
 		}),
-		portablePlugin(RequestConsumer, { autoStart: true }),
+		plugin(RequestConsumer, { autoStart: true }),
 	],
 	services: [
 		{
@@ -51,12 +46,12 @@ const application = definePortableApplication(() => ({
 		},
 	},
 }))
-const worker = createWorkerHost(application)
+const worker = createWorkerApp(application)
 
 let launches = 0
 const fixed = await startWorkerHost(
-	definePortableApplication(({ env }) => ({
-		plugins: [portablePlugin(ExtraProvider, { autoStart: env.FEATURE === 'on' })],
+	defineApplication(({ env }) => ({
+		plugins: [plugin(ExtraProvider, { autoStart: env.FEATURE === 'on' })],
 		acceptStartup: ({ status }) => status.summary.running === 1,
 		launch() {
 			launches++
@@ -86,18 +81,18 @@ function load(request: Request, env: Env, ctx: WorkerContext, id: string) {
 	}
 	const reply = worker.run({ env: deployment, signal: request.signal, ctx }, async (sdk) => {
 		if (id === 'storage-limits') {
-			const { instance } = await sdk.plugin(RequestProvider.nodeAddress()).instance()
+			const { instance } = await sdk.plugin(RequestProvider).instance()
 			return Response.json(await instance.storageLimits())
 		}
 		if (id.startsWith('vault-')) {
-			const { instance } = await sdk.plugin(RequestProvider.nodeAddress()).instance()
+			const { instance } = await sdk.plugin(RequestProvider).instance()
 			const before = await instance.deploymentProbe()
 			if (id !== 'vault-hold') return Response.json(before)
 			await barrier('hold-vault')
 			return Response.json({ before, after: await instance.deploymentProbe() })
 		}
 		const admittedRevision = revision
-		const { instance } = await sdk.plugin(RequestConsumer.nodeAddress()).instance()
+		const { instance } = await sdk.plugin(RequestConsumer).instance()
 		if (id === 'cancelled') return Response.json(await instance.checkCancelledFetch(id))
 		const backend = request.headers.get('x-binding') === 'right' ? env.RIGHT : env.LEFT
 		const loaded = instance.load(id, request.signal)
@@ -128,7 +123,7 @@ function stream(request: Request, bindings: Env, ctx: WorkerContext, id: string)
 		sdk.ctx.effects.defer(() => {
 			settled[id] = { calls: (settled[id]?.calls ?? 0) + 1, cancelled }
 		})
-		const { instance } = await sdk.plugin(RequestConsumer.nodeAddress()).instance()
+		const { instance } = await sdk.plugin(RequestConsumer).instance()
 		const text = new TextEncoder()
 		let chunks = 0
 		return new Response(
@@ -171,7 +166,7 @@ export default {
 		const id = new URL(request.url).pathname.slice(1)
 		if (id === 'fixed') {
 			return fixed.run({ ctx }, async (sdk) => {
-				const { instance } = await sdk.plugin(ExtraProvider.nodeAddress()).instance()
+				const { instance } = await sdk.plugin(ExtraProvider).instance()
 				const config = await sdk.deployment.status()
 				const policy = await sdk.policy.get()
 				return Response.json({

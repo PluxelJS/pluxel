@@ -2,7 +2,7 @@ import { installOwnerViewService } from '@pluxel/core/host'
 import { app, BrowserWindow } from 'electron'
 import { fileURLToPath } from 'node:url'
 import { createScriptScope } from '@pluxel/agent-sdk/host'
-import { startHost, defineHostApplication, defineHostService, plugin } from '@pluxel/host'
+import { startHost, defineApplication, defineHostService, plugin } from '@pluxel/host'
 import {
 	inspectHost,
 	probeEnvironment,
@@ -12,7 +12,7 @@ import { DesktopApp, DesktopInfo } from '@pluxel-example/host-electron'
 
 const sourceUrl = 'https://electron.example.test/greeting'
 const expectedSource = 'Electron main process'
-const application = defineHostApplication(() => ({
+const application = defineApplication(() => ({
 	coreConfig: {
 		logtape: {},
 		vault: { backend: 'bindings' },
@@ -49,7 +49,7 @@ async function run() {
 	await using host = await startHost(application, { env: probeEnvironment })
 	await using scope = createScriptScope({ ctx: host.ctx })
 	const shared = await inspectHost(scope.sdk, { sourceUrl, expectedSource })
-	const { instance } = await scope.sdk.plugin(DesktopInfo.nodeAddress()).instance()
+	const { instance } = await scope.sdk.plugin(DesktopInfo).instance()
 	const desktop = instance.inspect()
 	if (desktop.name !== app.getName() || desktop.version !== app.getVersion())
 		throw new Error('DesktopInfo did not return the native application name and version')

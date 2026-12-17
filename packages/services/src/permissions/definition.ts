@@ -4,7 +4,7 @@ import {
 	parsePluginDefinitionReference,
 	type PluginDefinitionAddress,
 } from '@pluxel/core'
-import type { ScopeCodec } from './codec.ts'
+import { requireRecord, type ScopeCodec } from './codec.ts'
 import type { Perm } from './token.ts'
 
 const namePattern = /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*$/
@@ -31,11 +31,15 @@ export function parsePermissionActionPattern(value: unknown): string {
 	return value
 }
 
-/** Format a canonical permission scope identifier from an optional plugin owner and scope key. */
-export function formatPermissionScopeId(
-	definition: PluginDefinitionAddress | undefined,
-	key: string,
-): string {
+/** Format a canonical permission scope identifier from its scope address. Exact inverse of parsePermissionScopeId. */
+export function formatPermissionScopeId(address: Perm.ScopeAddress): string {
+	requireRecord(address, 'Permission scope address')
+	for (const field of Reflect.ownKeys(address)) {
+		if (field !== 'definition' && field !== 'key') {
+			throw new TypeError(`Unexpected permission scope address field: ${String(field)}`)
+		}
+	}
+	const { definition, key } = address
 	if (!isPermissionName(key)) {
 		throw new TypeError(`Invalid permission scope key: ${String(key)}`)
 	}

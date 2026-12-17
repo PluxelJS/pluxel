@@ -34,10 +34,14 @@ export function selectPluginRequirement(
 	view: HostPluginGraphCommittedState,
 	consumer: PluginNodeAddress,
 	requirement: PluginDefinitionAddress,
-) {
+): Readonly<{
+	override: PluginNodeAddress | undefined
+	inherited: PluginNodeAddress | undefined
+	direct: boolean
+}> {
 	const policy = indexHostGraphPolicy(view.graphPolicy.snapshot)
 	const key = pluginDefinitionIndexKey(requirement)
-	const override = policy.dependencyOverrides.get(nodePolicyKey({ consumer, requirement }))
+	const override = policy.dependencyOverrides.get(nodePolicyKey({ consumer, token: requirement }))
 	const direct = view.catalog.declarations.has(key)
 	const inherited = direct
 		? parsePluginNodeAddress({ definition: requirement, variant: 'default' })
@@ -113,7 +117,7 @@ export async function setPluginConsumerOverride(
 			hostGraphPolicyPatch({
 				type: 'set-dependency-override',
 				consumer,
-				requirement,
+				token: requirement,
 				provider,
 			}),
 			'dependency-override',

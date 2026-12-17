@@ -119,10 +119,15 @@ try {
 	await write('view.ts', viewSource('first renderer'))
 	await write(
 		'definition.ts',
-		`import { workbench } from '@pluxel/workbench';
-export const UI = workbench.define(import.meta.url, {
- guide: workbench.content({document: './guide.md',placement: { kind: 'tab',label:'Guide'}}),
- page: workbench.view({renderer:'./view.ts',placement:{ kind: 'tab',label:'Page'}})
+		`import { definePluginRef } from '@pluxel/core';import { workbench } from '@pluxel/workbench';import type { Viewer } from './plugin';
+const ViewerRef = definePluginRef<Viewer>();
+export const UI = workbench.define({
+ owner: ViewerRef,
+ moduleUrl: import.meta.url,
+ entries: {
+  guide: workbench.content({document: './guide.md',placement: { kind: 'tab',label:'Guide'}}),
+  page: workbench.view({renderer:'./view.ts',placement:{ kind: 'tab',label:'Page'}})
+ },
 });`,
 	)
 	await write(
@@ -148,8 +153,8 @@ class Page extends RpcTarget {released=false;value(){return 42}isReleased(){retu
 	)
 	await write(
 		'host/app.ts',
-		`import { plugin, defineHostApplication } from '@pluxel/host';import { Viewer } from '../plugin';import { workbenchService } from '@pluxel/workbench/service';import { workbenchShellHttp } from '@pluxel/workbench/shell';import { elysia } from '@pluxel/services/elysia';
-export default defineHostApplication(({bindings}) => ({plugins:[plugin(Viewer, {autoStart:true})],coreConfig:{logtape:{input:{
+		`import { plugin, defineApplication } from '@pluxel/host';import { Viewer } from '../plugin';import { workbenchService } from '@pluxel/workbench/service';import { workbenchShellHttp } from '@pluxel/workbench/shell';import { elysia } from '@pluxel/services/elysia';
+export default defineApplication(({bindings}) => ({plugins:[plugin(Viewer, {autoStart:true})],coreConfig:{logtape:{input:{
  sinks:{capture:bindings.captureLog},
  loggers:[{category:['pluxel','runtime'],sinks:['capture'],lowestLevel:'error'},{category:['logtape','meta'],lowestLevel:null}]
 },options:{profile:'fixture'}}},services:[elysia(),workbenchService(),workbenchShellHttp({uiBasePath:'/admin'})]}))`,
@@ -181,10 +186,19 @@ export default defineHostApplication(({bindings}) => ({plugins:[plugin(Viewer, {
 	const listenAddress = server.httpServer?.address()
 	assert.ok(listenAddress && typeof listenAddress === 'object')
 	const origin = `http://127.0.0.1:${listenAddress.port}`
+	const readLayout = (hostInstance, addr) => {
+		const backend = hostInstance.ctx.service(WorkbenchHost)
+		const s = backend.createSession({ provider: 'fixture', subject: 'reader' }, () => {})
+		try {
+			return s.target.layoutDto({ target: addr })
+		} finally {
+			s.dispose()
+		}
+	}
 	await until(
 		() =>
 			instance &&
-			instance.ctx.service(WorkbenchHost).registry.getLayout({
+			readLayout(instance, {
 				definition: instance.catalog().entries[0].address,
 				variant: 'default',
 			}).entries.length === 2,
@@ -232,20 +246,21 @@ export default defineHostApplication(({bindings}) => ({plugins:[plugin(Viewer, {
 		descriptor: guide.descriptor,
 	})
 	assert.equal(opened.ok, true)
-	const firstRevision = backend.artifactCoordinator.revision
 	await delay(150)
 	await write('guide.md', '# Updated guide\n')
-	await until(() => backend.artifactCoordinator.revision > firstRevision)
+	await until(() => session.signal.aborted === true)
 	assert.equal(instance, original, 'artifact-only updates keep the same Host')
 	assert.equal(session.signal.aborted, true, 'new artifact invalidates old sessions')
 	await until(() =>
-		backend.registry
-			.getLayout({ definition: instance.catalog().entries[0].address, variant: 'default' })
-			.entries.some((entry) => entry.federatedViewRef),
+		readLayout(instance, {
+			definition: instance.catalog().entries[0].address,
+			variant: 'default',
+		}).entries.some((entry) => entry.federatedViewRef),
 	)
-	const firstPage = backend.registry
-		.getLayout({ definition: instance.catalog().entries[0].address, variant: 'default' })
-		.entries.find((entry) => entry.federatedViewRef)
+	const firstPage = readLayout(instance, {
+		definition: instance.catalog().entries[0].address,
+		variant: 'default',
+	}).entries.find((entry) => entry.federatedViewRef)
 	// Opening a source Plugin's RpcTarget must use the backend's native Cap'n Web identity.
 	const viewSession = backend.createSession({ provider: 'fixture', subject: 'reader' }, () => {})
 	const viewLayout = viewSession.target.layoutDto({ target: address })
@@ -288,8 +303,8 @@ export default defineHostApplication(({bindings}) => ({plugins:[plugin(Viewer, {
 	assert.match(rejected.error.message, /cannot verify renderer dependency.*view\.ts/)
 	assert.equal(instance, original)
 	assert.equal(
-		backend.registry.getLayout(address).entries.find((entry) => entry.federatedViewRef)
-			?.federatedViewRef.buildRevision,
+		readLayout(instance, address).entries.find((entry) => entry.federatedViewRef)?.federatedViewRef
+			.buildRevision,
 		pageRevision,
 	)
 	assert.ok(
@@ -301,9 +316,9 @@ export default defineHostApplication(({bindings}) => ({plugins:[plugin(Viewer, {
 	// A valid semantic plan with an unavailable CSS import fails in the background producer instead.
 	await write('view.ts', "import './missing.css'\n" + viewSource('unbuildable renderer'))
 	await until(() =>
-		backend.registry
-			.getLayout(address)
-			.entries.some((entry) => entry.federatedViewUnavailable?.reason === 'failed'),
+		readLayout(instance, address).entries.some(
+			(entry) => entry.federatedViewUnavailable?.reason === 'failed',
+		),
 	)
 	const previousArtifact = await handler(
 		new Request(new URL(firstPage.federatedViewRef.manifestUrl, 'http://fixture')),
@@ -315,16 +330,17 @@ export default defineHostApplication(({bindings}) => ({plugins:[plugin(Viewer, {
 	)
 	await write('view.ts', viewSource('second renderer'))
 	await until(() =>
-		backend.registry
-			.getLayout({ definition: instance.catalog().entries[0].address, variant: 'default' })
-			.entries.some(
-				(entry) => entry.federatedViewRef?.buildRevision !== pageRevision && entry.federatedViewRef,
-			),
+		readLayout(instance, {
+			definition: instance.catalog().entries[0].address,
+			variant: 'default',
+		}).entries.some(
+			(entry) => entry.federatedViewRef?.buildRevision !== pageRevision && entry.federatedViewRef,
+		),
 	)
 	assert.equal(instance, original)
 	const viewRevision = () =>
-		backend.registry.getLayout(address).entries.find((entry) => entry.federatedViewRef)
-			?.federatedViewRef.buildRevision
+		readLayout(instance, address).entries.find((entry) => entry.federatedViewRef)?.federatedViewRef
+			.buildRevision
 	const untranslated = viewRevision()
 	assert.ok(untranslated)
 	const localized = 'locales/zh-CN.json'

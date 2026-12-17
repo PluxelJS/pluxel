@@ -1,6 +1,7 @@
 import { availableParallelism } from 'node:os'
 import { resolve } from 'pathe'
 import { i18nVitePlugin } from '@pluxel/rolldown/internal/i18n'
+import { pluxelVite } from '@pluxel/rolldown/vite'
 import { PLUXEL_UI_DEDUPE_PACKAGES } from './shell/ui-vite-config'
 import { definePluxelVitestConfig } from '@pluxel/test/vitest'
 import { configDefaults, defineConfig, type ViteUserConfig } from 'vitest/config'
@@ -25,12 +26,13 @@ function createShellProject(options: {
 	isolate: boolean
 	include: string[]
 	exclude?: string[]
+	extraPlugins?: NonNullable<ViteUserConfig['plugins']>
 }): ViteUserConfig & { extends: false } {
 	return {
 		extends: false,
 		root: SHELL_ROOT,
 		cacheDir: resolve(WORKSPACE_ROOT, `node_modules/.vite/workbench-${options.name}`),
-		plugins: [i18nVitePlugin({ root: PACKAGE_ROOT })],
+		plugins: [i18nVitePlugin({ root: PACKAGE_ROOT }), ...(options.extraPlugins ?? [])],
 		resolve: {
 			conditions: SHELL_CONDITIONS,
 			dedupe: [...PLUXEL_UI_DEDUPE_PACKAGES],
@@ -93,6 +95,11 @@ export default defineConfig({
 				environment: 'jsdom',
 				isolate: false,
 				include: ['tests/**/*.ui.test.tsx'],
+				extraPlugins: pluxelVite({
+					root: resolve(WORKSPACE_ROOT, 'packages/services'),
+					packageJsonPath: resolve(WORKSPACE_ROOT, 'packages/services/package.json'),
+					include: ['**/src/plugins/vault/workbench.ts'],
+				}),
 			}),
 			createShellProject({
 				name: 'shell-ui-integration',

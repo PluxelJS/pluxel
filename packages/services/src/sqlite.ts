@@ -1,12 +1,15 @@
+import type { SERVICE_ACCESS } from '@pluxel/core'
 import { defineHostService, installScopeService, type HostService } from '@pluxel/host/application'
 import {
 	freezeDatabaseDefinition,
 	databaseSchema,
-	type DatabaseArtifact,
 	type DatabaseEvolutionMode,
 } from './database/artifact'
 import { bindDatabaseOwner, runDatabaseOperation } from './database/owner'
-import type { DriverDatabase, SqliteDatabaseHandle } from './database/sqlite/handle'
+import { readSqliteDriver, type SqliteDriver } from './database/sqlite/driver'
+import type { SqliteDatabaseHandle } from './database/sqlite/handle'
+
+export type { SqliteDriver } from './database/sqlite/driver'
 
 export declare namespace Sqlite {
 	export interface Definition<Schema extends Record<string, unknown> = Record<string, unknown>> {
@@ -28,6 +31,11 @@ export function defineSqliteDatabase<const Schema extends Record<string, unknown
 }
 
 /** SQLite access scoped to the calling plugin. The Host installs the driver. */
+export interface Sqlite {
+	readonly [SERVICE_ACCESS]?: 'owner'
+}
+
+/** SQLite access scoped to the calling plugin. The Host installs the driver. */
 export abstract class Sqlite {
 	static readonly access = 'owner' as const
 
@@ -36,20 +44,9 @@ export abstract class Sqlite {
 	): Promise<Sqlite.Handle<Definition>>
 }
 
-/** Open a database for one plugin owner and its migration history. */
-export type SqliteDriver = <Schema extends Record<string, unknown>>(
-	ownerId: string,
-	definition: Sqlite.Definition<Schema>,
-	artifact: DatabaseArtifact,
-) => Promise<{
-	db: DriverDatabase<Schema>
-	supportsInteractiveTransactions: boolean
-	close?(): void | Promise<void>
-}>
-
 /** Install the owner-scoped Sqlite service with the selected driver. */
-export function sqlite(open: SqliteDriver): HostService {
-	if (typeof open !== 'function') throw new TypeError('[pluxel/sqlite] sqlite() requires a driver')
+export function sqlite(driver: SqliteDriver): HostService {
+	const open = readSqliteDriver(driver)
 	const scope = installScopeService(Sqlite, {
 		create(owner) {
 			const acquire = bindDatabaseOwner(owner, 'sqlite')

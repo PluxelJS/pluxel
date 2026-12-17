@@ -1,7 +1,9 @@
+import { resolvePluginNodeAddress } from '../internal/plugin-target'
 import { formatPluginNodeReference, parsePluginNodeReference } from '../plugins/runtime/identity'
 import { VaultError } from './error'
+import { checkVaultSignal } from './operation'
 import { ownerNamespace, validateKey } from './paths'
-import type { VaultReleaseMetadata, VaultReleaseRecord } from './types'
+import type { VaultOperationOptions, VaultReleaseMetadata, VaultReleaseRecord } from './types'
 import { cloneJson, freezeJson } from './value'
 import { ageRecipients, encryptAge, parseAgeIdentities } from './age'
 
@@ -121,7 +123,9 @@ function indexRelease(data: unknown, metadata?: VaultReleaseMetadata[]): Release
 export async function sealVault(
 	records: readonly VaultReleaseRecord[],
 	recipients: readonly string[],
+	options?: VaultOperationOptions,
 ): Promise<Uint8Array> {
+	checkVaultSignal(options?.signal)
 	if (!Array.isArray(records) || !Array.isArray(recipients) || recipients.length === 0)
 		throw new VaultError('invalid_config', 'Vault sealing requires records and age recipients.')
 	let estimatedBytes = 0
@@ -151,8 +155,14 @@ export async function sealVault(
 				])
 			)
 				invalid()
+			let ownerAddress
+			try {
+				ownerAddress = resolvePluginNodeAddress(row.owner)
+			} catch {
+				invalid()
+			}
 			const scope = {
-				owner: formatPluginNodeReference(row.owner),
+				owner: formatPluginNodeReference(ownerAddress),
 				namespace: row.namespace,
 				key: row.key,
 			}
@@ -171,11 +181,13 @@ export async function sealVault(
 		}),
 	}
 	indexRelease(release)
+	checkVaultSignal(options?.signal)
 	const bytes = new TextEncoder().encode(JSON.stringify(release))
 	try {
 		if (bytes.byteLength > MAX_RELEASE_PLAIN_BYTES)
 			throw new VaultError('invalid_format', 'Vault release exceeds 16 MiB.')
 		const ciphertext = await encryptAge(recipients, bytes)
+		checkVaultSignal(options?.signal)
 		if (ciphertext.length > MAX_RELEASE_CIPHER_BYTES)
 			throw new VaultError('invalid_format', 'Vault ciphertext exceeds size limit.')
 		return ciphertext
@@ -188,14 +200,18 @@ export async function openRelease(
 	ciphertext: Uint8Array,
 	identity?: string,
 	metadata?: VaultReleaseMetadata[],
+	signal?: AbortSignal,
 ): Promise<ReleaseData> {
+	checkVaultSignal(signal)
 	const identities = parseAgeIdentities(identity)
 	if (identities.length === 0)
 		throw new VaultError('missing_identity', 'Vault release needs a deployment identity.')
 	await ageRecipients(identities)
+	checkVaultSignal(signal)
 	if (!(ciphertext instanceof Uint8Array) || ciphertext.byteLength > MAX_RELEASE_CIPHER_BYTES)
 		throw new VaultError('invalid_format', 'Vault ciphertext exceeds size limit.')
 	const { Decrypter } = await import('age-encryption')
+	checkVaultSignal(signal)
 	const dec = new Decrypter()
 	let plain: Uint8Array
 	try {
@@ -207,6 +223,7 @@ export async function openRelease(
 		})
 	}
 	try {
+		checkVaultSignal(signal)
 		if (plain.length > MAX_RELEASE_PLAIN_BYTES) invalid()
 		return indexRelease(
 			JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(plain)),
@@ -214,6 +231,7 @@ export async function openRelease(
 		)
 	} catch (cause) {
 		if (cause instanceof VaultError && cause.code === 'invalid_format') throw cause
+		if (signal?.aborted && Object.is(cause, signal.reason)) throw cause
 		throw new VaultError('invalid_format', 'Invalid Vault release data.')
 	} finally {
 		plain.fill(0)
@@ -224,8 +242,9 @@ export async function openRelease(
 export async function inspectVaultRelease(
 	ciphertext: Uint8Array,
 	identity: string,
+	options?: VaultOperationOptions,
 ): Promise<readonly VaultReleaseMetadata[]> {
 	const metadata: VaultReleaseMetadata[] = []
-	await openRelease(ciphertext, identity, metadata)
+	await openRelease(ciphertext, identity, metadata, options?.signal)
 	return Object.freeze(metadata)
 }

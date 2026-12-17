@@ -1,5 +1,9 @@
+import { definePluginRef } from '@pluxel/core'
 import type { RpcTarget } from 'capnweb'
 import { workbench } from '@pluxel/workbench'
+import type { DiscordBotPlugin } from './BotSources'
+
+const DiscordBotRef = definePluginRef<DiscordBotPlugin>()
 
 export type DiscordChannelChange = Readonly<{
 	channelId: string | null
@@ -16,9 +20,13 @@ export interface DiscordChannelApi extends RpcTarget {
 	): Promise<{ ok: true } | { ok: false; code: 'invalid_input' | 'conflict'; message: string }>
 }
 
-export const DiscordBotWorkbench = workbench.define(import.meta.url, {
-	editor: workbench.view<DiscordChannelApi, DiscordChannelState>({
-		renderer: './ui/discord-channel.tsx',
-		placement: { kind: 'route', path: '/discord/bots/:bot', title: 'Discord 通知频道' },
-	}),
+export const DiscordBotWorkbench = workbench.define({
+	owner: DiscordBotRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		editor: workbench.stateView<DiscordChannelState, DiscordChannelApi>({
+			renderer: './ui/discord-channel.tsx',
+			placement: { kind: 'route', path: '/discord/bots/:bot', title: 'Discord 通知频道' },
+		}),
+	},
 })

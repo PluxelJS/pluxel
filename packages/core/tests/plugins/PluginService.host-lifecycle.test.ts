@@ -1,4 +1,4 @@
-import type { CoreHostConfig } from '@pluxel/core'
+import type { CoreHostConfig, PluginInit } from '@pluxel/core'
 import type { CoreCommitPublication, CorePluginLifecycleHooks } from '@pluxel/core/internal'
 import { createCoreContextHost } from '@pluxel/core/host'
 import {
@@ -31,7 +31,7 @@ class OrderedPart extends PluginPart<Provider> {
 
 @Plugin()
 class Provider extends BasePlugin {
-	readonly part = this.parts.use(OrderedPart)
+	readonly part = this.$use.part(OrderedPart)
 
 	override init() {
 		events.push('plugin:init')
@@ -53,9 +53,9 @@ let optionalCleanups: number
 class Optional extends BasePlugin {
 	connected = false
 
-	override init() {
+	override init(init: PluginInit) {
 		optionalStarts++
-		const provider = this.plugins.optional(ProviderRef)
+		const provider = init.optional(ProviderRef)
 		this.connected = provider !== undefined
 		if (provider)
 			this.ctx.effects.defer(() => {
@@ -248,8 +248,8 @@ const FailedLinkRef = definePluginRef<FailedLink>()
 
 @Plugin()
 class LinkObserver extends BasePlugin {
-	override init() {
-		this.plugins.optional(FailedLinkRef)
+	override init(init: PluginInit) {
+		init.optional(FailedLinkRef)
 	}
 }
 

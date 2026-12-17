@@ -3,7 +3,7 @@
 配置以 Plugin node 为单位，Host 保存原始输入，Core 校验并向 generation 注入 output：
 
 ```text
-configs.use(ObjectSchema) / owned PluginPart declarations
+static readonly [PLUXEL_SPEC] + this.$use.config(ObjectSchema) / this.$use.part(Part)
   → toolchain owner/path metadata
   → Host 合并声明与保存输入
   → Core composite validation / immutable output
@@ -25,7 +25,7 @@ configs.use(ObjectSchema) / owned PluginPart declarations
 | PostgreSQL/PGlite | 原生 driver 配置或借用实例，Pg 拥有 owner schema、migration 和 scheduler；[Pg](DATABASE.md)                                                                             |
 | OpenTelemetry     | `Otel` 接收原生 providers，`OtelPlugin` 提供可保存预设，generation 拥有交付 providers 的 flush/shutdown；[OTel](../docs/plugins/otel.md)                                |
 | Playwright        | 原生连接 hook 保留 connect/connectOverCDP 参数，Plugin 拥有连接、caller 拥有 BrowserContext、部署者拥有浏览器进程；[Browser](../docs/plugins/browser.md)                |
-| srvx/Elysia       | `listenElysia()` 保留 TCP/TLS、middleware、plugin 和 error options，Host 拥有 dispatch/关闭；[接线](../docs/host/configuration.md#独立-http-host)                       |
+| srvx/Elysia       | `listenElysia()` 保留 TCP/TLS、middleware、plugin 和 error options，Host 拥有 dispatch/关闭；[接线](../docs/host/configuration.md#独立轻量-host)                        |
 | Vite/tsdown       | 原生配置文件和插件，Pluxel 增加 lowering/共享身份/制品检查；[Artifact Build](ARTIFACT_BUILD.md)                                                                         |
 | Workers           | 原生 WorkerOptions，Services 拥有固定 entry、message/transfer、stdio、admission 和退出结算；[Node artifacts](../docs/plugin-development/node-artifacts.md#选择安装能力) |
 | 出站 HTTP         | `coreConfig.http` 提供部署限制和传输，Core 持有已应用策略，插件借用原生 Wretch 或 Fetch。 [出站 HTTP](OUTBOUND_HTTP.md)                                                 |
@@ -35,7 +35,7 @@ Vault envelope/轮换和渲染预算属于各领域，不复制为 SDK 参数镜
 
 ## Host 管理用例
 
-`host.config` 提供 get、validate、patch、reset、apply、previewPendingDeployment、reload 和同步 status。Host coordinator 统一节点可用性、fork 查询及读写队列，避免异步校验跨越 config/catalog 事务读取混合状态。
+`host.config` 提供单节点 `get`、`validate`、`patch`、`reset`、`apply`；整份部署文档（`pluxel.yaml`）的 `status`、`previewPendingDeployment`、`reload` 收口在 `host.deployment`（与 `sdk.deployment` 完全对称）。Host coordinator 统一节点可用性、fork 查询及读写队列，避免异步校验跨越 config/catalog 事务读取混合状态。在 `host.start()` 完成之前，只读查询直接读取已准备的初始状态而不静默启动插件，写入与重载操作则明确 fail-fast。
 
 | 所有者             | 持有内容                                                                                  |
 | ------------------ | ----------------------------------------------------------------------------------------- |
@@ -50,7 +50,7 @@ Host-vite 与 Management 委托同一 Host 用例。共享 report 投影将 Slot
 
 ## 不变量
 
-- 每个具体 Plugin/direct PluginPart subclass 最多一个普通 field 调用 `this.configs.use(ObjectSchema)`，且不能是 `#private`。
+- 每个具体 Plugin/direct PluginPart subclass 最多一个普通 field 调用 `this.$use.config(ObjectSchema)`（构造结束即闭闸），且不能是 `#private`，并与本类 `static readonly [PLUXEL_SPEC]` 保持一致。
 - Plugin schema 为 flat root，Part schema 按 occurrence field path 嵌套；owner output 不与直接 Part field 重名。
 - schema 同时拥有默认值和展示 metadata。注入字段是 `ConfigHandle<S>`，值按 `ConfigSnapshot<InferOutput<S>>` 冻结或隔离复制。普通对象和 array/tuple 深冻结，富类型按原生值拷贝到各运行代与监听器。
 - 配置在构造后、init 前注入；constructor/其他 field initializer 不读取配置值。
@@ -63,29 +63,29 @@ Host-vite 与 Management 委托同一 Host 用例。共享 report 投影将 Slot
 
 ## 存储与创建边界
 
-应用的 `document?: false | { readOnly?, storage? }` 为所有节点和策略选择同一个后端。同步 storage factory 在 root 创建后、文档 I/O 前求值一次；插件配置和策略各自保留输入优先级。默认 Node/浏览器后端读写 ZenFS 的 `services/host/deployment/pluxel.yaml`，Cloudflare 默认使用根寿命内的会话文档。`false` 表示会话输入，`readOnly` 允许读取及采用外部更新。缺文件时按无保存覆盖准备，首次显式保存时才创建。 [文档存储](FS.md#host-文档与关闭)
+应用的 `document?: 'session' | { readOnly?, storage? }` 为所有节点和策略选择同一个后端。同步 storage factory 在 root 创建后、文档 I/O 前求值一次；插件配置和策略各自保留输入优先级。默认 Node/浏览器后端读写 ZenFS 的 `services/host/deployment/pluxel.yaml`，Cloudflare 默认使用根寿命内的会话文档。`'session'` 表示纯内存会话输入（关闭文档 I/O），`readOnly` 允许读取及采用外部更新。缺文件时按无保存覆盖准备，首次显式保存时才创建。 [文档存储](FS.md#host-文档与关闭)
 
-`DeploymentFile` 持有已接纳的源文本、文档修订和持久化确认边界。重新读取的原文与已接纳文本完全相等时复用该修订。`HostConfigStore` 按 canonical owner 索引稀疏原始记录及验证输入，`HostPolicyStore` 管理原始策略、有效图及修订。根级 `policy` 保存执行参数及 `providerDefaults`，后者以定义引用为键、节点引用为值。每个 `pluginNodes` 条目可含 `config`、`deploy`、`autoStart`、`dependencyOverrides`。依赖覆盖以 requirement 引用为键，值为 provider 引用或清除选择的 null。文件版本固定为 1。`vault-inventory.json` 由 Host 在独立写入队列中发布，可使用同一文档后端。Vault 清单以 root invocation lease 保持生命周期，已有枚举进行时，新请求等待一次后续枚举。
+`DeploymentFile` 持有已接纳的源文本、文档修订和持久化确认边界。重新读取的原文与已接纳文本完全相等时复用该修订。`HostConfigStore` 按 canonical owner 索引稀疏原始记录及验证输入，`HostPolicyStore` 管理原始策略、有效图及修订。根级 `policy` 保存执行参数及 `providerDefaults`，后者以定义引用为键、节点引用为值。YAML 中每个 `pluginNodes` 条目可含 `config`、`deploy`、`autoStart`、`dependencyOverrides`。依赖覆盖以 `token` 引用为键，值为 provider 引用或清除选择的 null。文件版本固定为 1。`vault-inventory.json` 由 Host 在独立写入队列中发布，可使用同一文档后端。Vault 清单以 root invocation lease 保持生命周期，已有枚举进行时，新请求等待一次后续枚举。
 
 `js-yaml` 用 YAML 1.2 Core 和显式标签读取值。普通映射要求安全字符串键。八种扩展为 `!!timestamp`、`!!set`、`!!omap`、`!!binary`、`!bigint`、`!undefined`、`!blob` 和 `!file`。运行值仍经过原 schema。
 
 第一次查询行列时，文档快照为自己的原文构造完整的 YAML 具体语法树。后续查询和编辑复用这棵树。直接保存已有节点时，如果仅修改一个既有的顶层 `config` 字段，编辑器优先处理该字段的块映射条目。单行标量的解析范围明确时，仅替换标量本身。缺文件时，首次保存可从 Host 的标准空文档直接生成候选。多节点文档也可按整个节点编辑。两种片段都从解析器取得原文边界，沿用整份原文的换行约定。边界不明确时使用完整语法树。离线批改按顺序验证每条修改，所有目标最终恢复原值时直接复用原文。确有变更时，写入前重新解析整份候选，核对所有节点和策略，并再次检查底层文档修订。成功后原子替换整个文件。候选和外部修改各自使用新原文的位置。 [部署编解码器](../packages/host/src/deployment-yaml.ts) · [源文编辑](../packages/host/src/deployment-edit.ts)
 
-`host.forks.ensure(node, {config, autoStart})` 在图协调队列里验证整个 fork 输入，把初始配置和部署策略一次写入，再在图提交时发布确认快照。移除时先停止节点并结算其他服务的清理，随后一次写入 config 与策略的删除；声明的部署意图需要显式覆盖时，文件保留相应布尔禁用记录。创建或移除 fork 时，`expectedManagedRevision` 核验策略域，`expectedConfigManagedRevision` 核验通过 `host.config.status(node)` 取得的节点修订。两个条件在副作用前核对。其他服务的清理失败保留已停止的 fork，部署文档写入未确认时返回 `persistence_failed/unknown`。已部署 fork 的初始配置相同时可以重试，后续编辑使用配置用例。
+`host.forks.ensure(node, {config, autoStart})` 在图协调队列里验证整个 fork 输入，把初始配置和部署策略一次写入，再在图提交时发布确认快照。移除时先停止节点并结算其他服务的清理，随后一次写入 config 与策略的删除；声明的部署意图需要显式覆盖时，文件保留相应布尔禁用记录。创建或移除 fork 时，`expectedManagedRevision` 核验策略域（冲突返回 `policy_revision_conflict`），`expectedConfigManagedRevision` 核验通过 `host.deployment.status(node)` 取得的节点修订（冲突返回 `config_revision_conflict`），与已部署 fork 配置不匹配返回 `fork_config_mismatch`。两个条件在副作用前核对。其他服务的清理失败保留已停止的 fork，部署文档写入未确认时返回 `persistence_failed/unknown`。已部署 fork 的初始配置相同时可以重试，后续编辑使用配置用例。
 
 ## Static startup config
 
-每次启动重新执行 `NodeApplication(startup)`。startup 提供 mode、root、env、platform bindings 和 deployment facts，工厂据此选择完整应用。
+每次启动重新执行 `defineApplication(startup)` 工厂。startup 提供 mode、root、env、platform bindings 和 deployment facts，工厂据此选择完整应用。
 
-每个节点以 `plugin(PluginClass, options?)` 声明。Host 读取 Core 注册的 Plugin 和 Part schema，对 `config` 单层或数组中出现的 `fromEnv`、`fromFile`、`fromSecret` 做路径分流。层从左到右合并。代码节点只在其所属作用域接纳，动态地址在实现接纳后读取 schema。 [绑定格式与平台入口](HOST.md#部署绑定的类型契约)
+每个节点以 `plugin(PluginClass, options?)` 声明。Host 读取 Core 注册的 Plugin 和 Part schema，对 `config` 单层或数组中出现的 `fromEnv`、`fromFile`、`inlineSecret` 做路径分流。层从左到右合并。代码节点只在其所属作用域接纳，外部动态节点在 `externalPlugins` 预置，在实现接纳后读取 schema。 [绑定格式与平台入口](HOST.md#部署绑定的类型契约)
 
 ### TypeScript 声明与路径
 
-`configs.use(schema)` 通过 `ConfigHandle<S>` 在注入字段的类型上携带 schema。`get` 和 `onUpdate` 从 schema 取得输出类型，监听器收到干净的 `ConfigSnapshot`。`patch` 使用转换前的输入类型，`patch.remove` 和 `reset.paths` 使用 `ConfigPath<S>`。具名 schema 和内联配置字段都能保留这些约束。擦除 schema 的只读快照及按地址调用的 Host 操作由运行时校验字符串路径。
+`this.$use.config(schema)` 通过 `ConfigHandle<S>` 在注入字段的类型上携带私有 phantom schema 标记。`init.onConfigUpdate` 与 `init.configControl` 仅接受 `ConfigHandle<S>` 或 `S extends StandardSchemaV1`（传入非本 owner 配置同步抛错），`get` 和监听器收到干净的 `ConfigSnapshot`，`patch` 使用转换前的输入类型，`patch.remove` 和 `reset.paths` 使用 `ConfigPath<S>`。具名 schema 和 `ClassName[PLUXEL_SPEC].config` 内联 schema 都能保留这些约束。擦除 schema 的只读快照及按地址调用的 Host 操作由运行时校验字符串路径。
 
 `ConfigPath<T>` 从 schema 输入或对象类型推导非空的属性元组。动态 record 键使用字符串。原子凭据、数组、元组和原生 Date、Map、Set、Uint8Array、Blob 只生成字段本身的路径。开放值及超过六层的对象子路径交给运行时校验。
 
-`[CONFIG_SCHEMA]` 可声明 `typeof OwnerSchema`、`CompositeConfigSchema<Owner, Parts>` 或 `never`。Composite 的 Owner 可为 `never`，Parts 的键取自 `this.parts.use()` 的字段名，类型取自相应 Part 类。Owner 输入键与 Part 键重名会在类型声明处报错。Host 递归推导配置层并略过声明为 `never` 的 Part。整个 Plugin 声明为 `never` 时，默认节点和 fork 都禁用 `config`。省略类型声明时，Host 接受通用配置对象。 [插件作者写法](../docs/plugin-development/configuration.md#嵌套相关设置与-part-config)
+唯一类级静态契约槽 `static readonly [PLUXEL_SPEC]` 统一承接 `{ forkable?: true, config?: StandardSchemaV1, parts?: Record<string, PluginPartClass> }`（`PluginPart` 禁止 `forkable`；抽象类禁止声明 `[PLUXEL_SPEC]`；不沿原型链继承）。Owner 输入键与 Part 字段名重名会在类型层报错。具体空类（无 `[PLUXEL_SPEC]`）自动拒绝 `config` 与 `forks`；擦除态 `PluginConstructor`（`[PLUXEL_SPEC]?` 可选）自动回退到动态 `HostConfigDeclaration` 并允许 `forks`。`pluxel/plugin-spec-sync` 规则及 `pluxel lint --fix` 自动补齐、提升内联 schema 并同步 `[PLUXEL_SPEC]`。 [插件作者写法](../docs/plugin-development/configuration.md#嵌套相关设置与-part-config)
 
 每个 node mode 按 `节点.configMode → config.mode → declared-first` 选择：
 
@@ -95,27 +95,27 @@ Host-vite 与 Management 委托同一 Host 用例。共享 report 投影将 Slot
 | saved-first    | 保存输入优先，声明补缺 |
 | declared-only  | 只用声明               |
 
-fork 省略 `config` 时沿用默认节点的声明层，显式空对象从空输入开始。其他节点字段、保存值和校验结果分别归属各自节点。按地址声明可以先于实现接纳，Host 保留输入并投影 unavailable。Part 归入所在节点的聚合输入。
+fork 不隐式继承默认节点的 `config`（显式共享公共层使用 `config: [shared, override]`），避免凭据或默认设置意外泄漏；其他节点字段、保存值和校验结果分别归属各自节点。`externalPlugins` 中的动态声明可以先于实现接纳，Host 保留输入并投影 unavailable。Part 归入所在节点的聚合输入。
 
 原始来源先通过可移植数据树校验；普通对象递归合并，数组、Map、Set、日期及二进制字段整项替换。只有最终 effective input 执行完整 schema。被遮盖值仅验证结构，在取消遮盖或 definition 改变时重新验证。env/file 不建立管理写锁，mode、权限、文档 readOnly 独立。来源证明保存在内部 WeakMap，与 shadowedPaths 在同一协调查询投影。
 
 `patch/validate({ set?, remove? })` 先按字符串属性路径删除 saved fields，再递归合并 set，最后校验一次。删除末尾子项会清理空祖先，需显式保存空对象时在同一 patch 的 `set` 写回 `{}`。`reset(owner)` 删除保存记录，带 paths 时只删指定嵌套字段，`[]` 只读。reset 恢复继承。路径非空、有界、安全、互不重叠，数组按整项写入。Core mutation 不能绕过 Host 事务。
 
-Host 按节点选择自动启动与 fork 可用性，按 consumer 和 requirement 选择 provider override。保存输入分别用 `false` 或 `null` 表达禁用或清除。原始 `patch` 按键写入，`reset` 删除目标，批量撤销可同时写入先前记录并删除原先缺失的键。有效策略再投影为协调器所需的启动根、可用 fork 和依赖覆盖，并核验 fork 引用。应用的 provider defaults 整项选择，execution 独立选择各字段。节点级 `policyMode` 优先于 `policy.modes[field]` 和 `policy.mode`。原始策略编辑可以保存被遮盖值。要求实际生效的命令在副作用前报告 `policy_shadowed`。已保存但待切换的执行参数以 `requires-host-recreation` 报告。
+Host 按节点选择自动启动与 fork 可用性，按 consumer 和 `token` 选择 provider override。单点策略写入统一收口至 `host.policy.{setAutoStart, setProviderDefault, setDependencyOverride}` 并返回一致的 `HostPolicyResult`。保存输入分别用 `false` 或 `null` 表达禁用或清除。原始 `patch` 按键写入，`reset` 删除目标，批量撤销可同时写入先前记录并删除原先缺失的键。有效策略再投影为协调器所需的启动根、可用 fork 和依赖覆盖，并核验 fork 引用。应用的 `providerDefaults` 整项选择，扁平化的四个执行字段（`startTimeoutMs`、`drainTimeoutMs`、`startConcurrency`、`stopConcurrency`）各自独立选择。节点级 `policyMode` 优先于 `policy.modes[field]` 和 `policy.mode`。原始策略编辑可以保存被遮盖值。要求实际生效的命令在副作用前报告 `policy_shadowed`。已保存但待切换的执行参数以 `requires-host-recreation` 报告。
 
 协调器固定目录版本后，[按顺序校验并应用图操作](../packages/host/src/mutation.ts)。校验时维护的索引直接生成目标图。整份策略替换按地址索引计算差异，先满足新绑定所需的 fork，再撤回旧 fork。[图快照](../packages/host/src/state.ts)只复用 Host 已按字段冻结和排序的数组。批量清除节点策略会撤销该节点此前的自动启动与依赖覆盖选择，清除后的赋值继续生效。[策略存储](../packages/host/src/state-store.ts)据此准备稀疏保存输入并核对实际生效的图。用 `vp run @pluxel/host#bench:state` 复测批量清除与整份策略重读。
 
 ## 配置凭据
 
-`secret()` 在类型输入打品牌，校验输出沿用原类型。`secret()` 和 `configs.use()` 通过 Standard Schema 的输入类型及 schema 结构检查凭据位置、嵌套和显式默认值。递归检查有十层上限，Core 注册与插件 lint 继续校验动态 schema 和能够绕过类型的组合。Host 以完整 Part occurrence 路径标识原子节点，并用 RFC 6901 JSON Pointer 作为 `$config` KV 键。外部绑定和 saved 凭据按普通配置的模式选择，管理查询只发送 `HostConfigSecret` 和遮盖路径。解锁状态由 `VaultAdminState` 提供。
+`secret()` 在类型输入打品牌，校验输出沿用原类型。`secret()` 和 `this.$use.config()` 通过 Standard Schema 的输入类型及 schema 结构检查凭据位置、嵌套和显式默认值。递归检查有十层上限，Core 注册与插件 lint 继续校验动态 schema 和能够绕过类型的组合。Host 以完整 Part occurrence 路径标识原子节点，并用 RFC 6901 JSON Pointer 作为 `$config` KV 键。外部绑定和 saved 凭据按普通配置的模式选择，管理查询只发送 `HostConfigSecret` 和遮盖路径。解锁状态由 `VaultAdminState` 提供。
 
 协调队列先校验候选、条件修订和写入权限。纯凭据变更使用一次 Vault batch。混合变更先保存新凭据，再确认原子 YAML 写入，随后清理失效路径。YAML 失败时回滚已写入的凭据。Vault 变化推进同一节点的 managed revision，并由正常配置采用流程通知当前运行代。外部文档可独立重载普通输入，分支切换和记录删除后清理对应孤儿。
 
 ## 外部保存配置
 
-Host 订阅部署文档后补读一次。同一时刻只运行一次观察，期间到达的通知合并为下一次读取。纯配置变化经统一独占队列校验，全部可用目标通过后发布，随后通知受影响运行代。未知定义保留原输入到接纳时处理。文件删除按清空保存输入处理。只改注释不推进配置修订。候选策略变化时，`previewPendingDeployment()` 给出保存策略的前后值和受影响配置路径，`reload({ expectedRevision })` 重新核对来源并接纳。外部策略与已验证配置在图确认回调一起发布。 [文件观察](FS.md#共享文件与观察)
+Host 订阅部署文档后补读一次。同一时刻只运行一次观察，期间到达的通知合并为下一次读取。纯配置变化经统一独占队列校验，全部可用目标通过后发布，随后通知受影响运行代。未知定义保留原输入到接纳时处理。文件删除按清空保存输入处理。只改注释不推进配置修订。候选策略变化时，`host.deployment.previewPendingDeployment()` 给出保存策略的前后值和受影响配置路径，`host.deployment.reload({ expectedRevision })` 重新核对来源并接纳。外部策略与已验证配置在图确认回调一起发布。 [文件观察](FS.md#共享文件与观察)
 
-`host.config.status().document` 提供文件状态与源修订。运行中坏文件报告拒绝和诊断，保留最后接纳的输入。启动遇语法或结构错误时拒绝准备。选择 `config.startupValidation: 'isolate'` 时，保留 schema 校验失败节点的原始记录，Core 启动报告标记该节点及其依赖方，默认应用启动判定允许管理面继续运行。关闭先取消订阅，再排空在途观察和已接纳提交。
+`host.deployment.status().document` 提供文件状态与源修订。运行中坏文件报告拒绝和诊断，保留最后接纳的输入。启动遇语法或结构错误时拒绝准备。选择 `config.startupValidation: 'isolate'` 时，保留 schema 校验失败节点的原始记录，Core 启动报告标记该节点及其依赖方，默认应用启动判定允许管理面继续运行。关闭先取消订阅，再排空在途观察和已接纳提交。
 
 多个 Host 是否共享文件由实际 backend 决定。完整替换防止半文件读取，并发读改写仍可能丢失修改；expectedManagedRevision 只作用于本 Host，跨实例一致性业务使用数据库。公开说明见[共享文件](../docs/host/configuration.md#共享文件与外部修改)。
 
@@ -142,11 +142,11 @@ Management catalog.policy 附带同一 committed view 的 managedRevision。auto
 
 ## Running generation notification
 
-Plugin/Part 在自己的 `init()` 用 `configs.onUpdate(this.config, listener)` 注册一次 generation-bound listener。每个 owner 的注入字段有独立的顶层对象身份，包括 schema 返回同一份只读预设的情况。不可变的 Part 子键按声明复用；字段、listener 和撤回信号归属具体运行代。registration 随 rollback/stop/restart/replacement/shutdown 撤销。
+Plugin/Part 在自己的 `init(init: PluginInit)` 用 `init.onConfigUpdate(this.config, listener)` 注册一次 generation-bound listener（需要业务方法自写时用 `init.configControl(this.config)` 获取强类型 `ConfigControl`）。每个 owner 的注入字段有独立的顶层对象身份，包括 schema 返回同一份只读预设的情况。不可变的 Part 子键按声明复用；字段、listener 和撤回信号归属具体运行代。registration 随 rollback/stop/restart/replacement/shutdown 撤销。
 
 Core 先计算变化 slices、检查 listener 齐全；缺少一个即全部不调用。齐全时 children-before-owner 顺序传入隔离的 applied/desired slice 和 generation withdrawal signal。全部 resolve 且 generation 有效后，统一替换 config fields、推进 owner applied revision。normalized slice 未变时仅确认 revision。
 
-监听器可用 `createKeyedReconciler` 按配置键更新独立资源。整批比较成功后统一更新期望状态并撤回旧句柄，再发出 abort，确保同步回调能看到完整更新。每次尝试由插件的子 effects scope 托管，成功释放即撤销登记，失败留给插件排空时汇总。
+监听器可用 `createKeyedReconciler` 按配置键更新独立资源，`reconcile(desired, { signal })` 与 `retry(id, { signal })` 原生支持取消。整批比较成功后统一更新期望状态并撤回旧句柄，再发出 abort，确保同步回调能看到完整更新。每次尝试由插件的子 effects scope 托管，成功释放即撤销登记，失败留给插件排空时汇总。
 
 `run` 的 spec 参数和返回值可提供 spec、handle 和 summary 的类型。需要在同一回调内用 `itemCtx.setStatus()` 上报类型化 summary 时，可在 `run` 的返回类型声明 summary 形状。
 
@@ -160,22 +160,22 @@ Core revision cache 按 owner 索引；Host 按节点索引代码声明。冷启
 
 ## Toolchain metadata
 
-`configSchemaPlugin()` 在 class field lowering 前写入 field name、schema object 和可选 diagnostic source；Plugin semantic pass 写入 Part occurrence paths。Core 按 path 划分 raw input，分别执行 owner/Part defaults、transform 和 validation，冻结 aggregate，仅向各 field 注入所属 slice。
+`configSchemaPlugin()` 在 class field lowering 前写入 field name、schema object 和可选 diagnostic source（`ConfigSchemaSourceResolver` 同步解析 `ClassName[PLUXEL_SPEC].config`）；Plugin semantic pass 写入 Part occurrence paths。Core 按 path 划分 raw input，分别执行 owner/Part defaults、transform 和 validation，冻结 aggregate，仅向各 field 注入所属 slice。
 
-构建和 `pluxel lint` 对 Plugin 和 PluginPart 核对显式 `[CONFIG_SCHEMA]`。Owner 的 `typeof` 引用须指向同一份 `configs.use()` schema，`never` 对应没有自身配置。Composite 的 Parts 以内联对象类型列出直接 Part 字段及其 `typeof PartClass`。校验器沿源码定位带配置的 Part，检查声明已覆盖这些字段并匹配实际类。
+构建、运行期（`consumePluginDefinitionCandidate`）和 `pluxel lint`（`pluxel/plugin-spec-sync`）对 Plugin 和 PluginPart 核对 `Object.hasOwn(ctor, PLUXEL_SPEC)` 与 lowered 树（`forkable`、`config` schema 引用、`parts` 映射）100% 一致；`pluxel lint --fix` 可确定性自动补齐、提升内联 schema 并同步 `[PLUXEL_SPEC]`。
 
 输入和 normalized output 均以普通对象为根。Core 递归复制并冻结普通对象和稠密数组，按值隔离原生日期、集合及二进制字段。Map/Set 比较顺序和递归值，Blob/File 比较字节与元数据；函数、symbol、访问器、自定义原型和循环引用在快照边界拒绝。文件标记及实际支持范围见[配置文件中的类型](../docs/plugin-development/configuration.md#配置文件中的类型)。
 
 Management 从 owner 和每个 Part occurrence 的原声明生成 version 3 presentation plan，其中 `sections` 包含 `path`、`fieldName` 和 `fields`。通用字段读取由 `valibot-form` 的 `parseFormFields` 执行。无法表达的 node 带只读原因。General/Part sections 独立编辑并共用一次节点保存与验证。校验路径保留数字数组下标，Shell 以最长 occurrence 前缀定位分区。
 
-Core 的 `configs.use()` 接受 Standard Schema。Workbench 读取 Valibot 的对象属性、原始类型、字面量和 transform 之前的输入约束，Host 用作者的原声明执行默认值、业务谓词和转换。`formMeta()` 补充标题、说明、分组和控件偏好。工具链定位配置使用处与离线解释部署绑定的职责见[工具链](TOOLCHAIN.md)。
+Core 的 `this.$use.config()` 接受 Standard Schema。Workbench 读取 Valibot 的对象属性、原始类型、字面量和 transform 之前的输入约束，Host 用作者的原声明执行默认值、业务谓词和转换。`formMeta()` 补充标题、说明、分组和控件偏好。工具链定位配置使用处与离线解释部署绑定的职责见[工具链](TOOLCHAIN.md)。
 
 配置页以稀疏的 `managedInput` 为基线。布尔属性区分缺键、`false` 和 `true`，有效值与来源由 Host 独立返回。写入和恢复继承共用同一可写范围。集合或分支包含隐藏、只读或未呈现的保存值时，整项替换会丢失这些数据，编辑器保留原值。Record 的键顺序属于本地展示，数组顺序参与保存。[配置表单所有权](../packages/workbench/shell/src/app/plugins/config/README.md)
 
 ## 实现入口
 
 - `packages/core/src/services/config/`：output、revision、validation cache。
-- `packages/core/src/plugins/composition/{PluginConfigs,ConfigUpdate}.ts`、`plugins/runtime/plugin-service/ConfigUpdate.ts`：声明与 generation listener。
+- `packages/core/src/plugins/composition/{PluginInit,ConfigUpdate}.ts`、`plugins/runtime/plugin-service/ConfigUpdate.ts`：声明与 generation listener。
 - `packages/host/src/{config-store,config-records,config-paths,input-mode,persistence,input-bindings,config}.ts`：原始输入、事务、来源和保存。
 - [离线文件编辑](../packages/host/src/deployment-file.ts)按 YAML 顺序建立节点快照，`nodes` 和按定义筛选的 `nodesFor` 返回同一组节点对象。Host 与离线编辑共用配置 patch 语义和部署文本编辑器。[SDK 预检](../packages/agent-sdk/src/validation.ts)可读取文件或草稿，装入应用时解析目标项目的 Host。整文件预检将已保存配置与有效部署策略对照，未部署 fork 的配置列为未验证，仅含停用策略的 fork 由策略报告覆盖。
 - 离线 SDK 写入者在独占暂存文件后复查基线并原子发布。跨进程竞争和遗留暂存都使用 `revision_conflict`；后者的错误包含恢复路径。其他写入端的协调由部署方负责。 [写入与恢复](../docs/development/agent-sdk.md#预览校验和保存一批修改)
@@ -193,7 +193,7 @@ Host 通过 [配置操作](../packages/host/tests/config/operations.test.ts) 验
 
 保存回归重点是冲突先于副作用、flush 失败不发布、schema 只执行一次、snapshot identity 正确；[监听器通知](../packages/host/tests/config/listeners.test.ts) 覆盖监听器缺失或拒绝、实例撤回、Part 先于 owner、fork 隔离及保留 desired。在线验证从现有 [devconsole](../docs/development/dev-console.md) 检查 persistence/application/applyFailure。
 
-[Bot、配置和凭据联调](../packages/services/tests/management/vault.test.ts) 以 `secret()` 和 `createKeyedReconciler` 模拟多条目业务连接。某条配置缺少 token 时仅隔离该条目并保留健康连接，远端可停用条目或补齐凭据，插件自写也可轮换凭据并通过 `configs.onUpdate` 增量收敛。刷新 Vault 清单、编辑其他 bot 和校验脱敏快照均保留健康连接与插件实例。
+[Bot、配置和凭据联调](../packages/services/tests/management/vault.test.ts) 以 `secret()` 和 `createKeyedReconciler` 模拟多条目业务连接。某条配置缺少 token 时仅隔离该条目并保留健康连接，远端可停用条目或补齐凭据，插件自写也可轮换凭据并通过 `init.onConfigUpdate` 增量收敛。刷新 Vault 清单、编辑其他 bot 和校验脱敏快照均保留健康连接与插件实例。
 
 [部署文件回归](../packages/host/tests/config/deployment-yaml.test.ts)验证局部编辑时保留相邻节点、注释和流式映射。离线预检需要加载应用 schema 才能确认字段有效。
 

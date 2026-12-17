@@ -1,4 +1,9 @@
-import { defineServiceRef, parsePluginNodeAddress } from '@pluxel/core'
+import {
+	PLUXEL_SPEC,
+	definePluginRef,
+	defineServiceRef,
+	parsePluginNodeAddress,
+} from '@pluxel/core'
 import { BasePlugin, Plugin } from '@pluxel/core/internal/test'
 import { createServiceInternalTestHarness } from '@pluxel/services/internal/test'
 import {
@@ -9,30 +14,36 @@ import {
 } from '@pluxel/workbench'
 import { readWorkbenchEntryLink, readWorkbenchShortcuts } from '@pluxel/workbench/client'
 import { WorkbenchHost } from '@pluxel/workbench/server'
+import { workbenchService } from '@pluxel/workbench/service'
 import { RpcTarget } from 'capnweb'
 import { describe, expect, it } from 'vitest'
 
 const WorkbenchRef = defineServiceRef<Workbench>()
+const EditorRef = definePluginRef<EditorPlugin>()
 const renderer = './editor.tsx'
-const EditorWorkbench = workbench.define(import.meta.url, {
-	editor: workbench.view<RpcTarget>({
-		renderer,
-		placement: { kind: 'route', path: '/bots/:bot/documents/:doc', title: 'Edit' },
-	}),
-	list: workbench.view<RpcTarget>({
-		renderer,
-		placement: { kind: 'route', path: '/documents', title: 'Documents' },
-	}),
-	latest: workbench.view<RpcTarget>({
-		renderer,
-		placement: { kind: 'route', path: '/bots/site/documents/latest', title: 'Latest' },
-	}),
-	settings: workbench.view<RpcTarget>({ renderer, placement: { kind: 'tab' } }),
-	tools: workbench.view<RpcTarget>({
-		renderer,
-		placement: { kind: 'panel', label: 'Tools', region: 'right' },
-	}),
-	attachment: workbench.attachment<RpcTarget>({ renderer }),
+const EditorWorkbench = workbench.define({
+	owner: EditorRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		editor: workbench.view<RpcTarget>({
+			renderer,
+			placement: { kind: 'route', path: '/bots/:bot/documents/:doc', title: 'Edit' },
+		}),
+		list: workbench.view<RpcTarget>({
+			renderer,
+			placement: { kind: 'route', path: '/documents', title: 'Documents' },
+		}),
+		latest: workbench.view<RpcTarget>({
+			renderer,
+			placement: { kind: 'route', path: '/bots/site/documents/latest', title: 'Latest' },
+		}),
+		settings: workbench.view<RpcTarget>({ renderer, placement: { kind: 'tab' } }),
+		tools: workbench.view<RpcTarget>({
+			renderer,
+			placement: { kind: 'panel', label: 'Tools', region: 'right' },
+		}),
+		attachment: workbench.attachment<RpcTarget>({ renderer }),
+	},
 })
 
 const bindings = {
@@ -44,8 +55,9 @@ const bindings = {
 	attachment: () => new RpcTarget(),
 }
 
-@Plugin({ forkable: true })
+@Plugin()
 class EditorPlugin extends BasePlugin {
+	static readonly [PLUXEL_SPEC] = { forkable: true } as const
 	publication?: WorkbenchPublication<typeof EditorWorkbench>
 	initialLink?: WorkbenchEntryLink
 
@@ -165,14 +177,14 @@ describe('Workbench publication links', () => {
 		)
 	})
 
-	it('allows only one publication per generation and revokes a retained handle after restart', async () => {
+	it('rejects post-init publication and revokes a retained handle after restart', async () => {
 		await using host = await createServiceInternalTestHarness({ workbench: true })
 		host.add(EditorPlugin).start(EditorPlugin)
 		await host.commit()
 		const owner = host.require(EditorPlugin)
 		const first = owner.publication!
 		expect(() => owner.ctx.service(WorkbenchRef)!.publish(EditorWorkbench, bindings)).toThrow(
-			'only once',
+			/during Plugin init/,
 		)
 		const link = first.link('settings')
 		host.stop(EditorPlugin)
@@ -182,5 +194,28 @@ describe('Workbench publication links', () => {
 		await host.commit()
 		expect(() => first.link('settings')).toThrow('owner stopped')
 		expect(host.require(EditorPlugin).publication!.link('settings')).toEqual(link)
+	})
+
+	it('normalizes PluginNodeTarget values in WorkbenchServiceOptions.initialShortcuts', async () => {
+		const fork = EditorPlugin.fork('east')
+		await using host = await createServiceInternalTestHarness({
+			workbench: false,
+			services: [
+				workbenchService({
+					initialShortcuts: [
+						{ target: EditorPlugin, entryKey: 'settings' },
+						{ target: fork, entryKey: 'list' },
+					],
+				}),
+			],
+		})
+		using session = host.ctx
+			.service(WorkbenchHost)
+			.createSession({ provider: 'local', subject: 'shortcuts' }, () => {})
+		const layout = session.target.layoutDto({ target: null })
+		expect(layout.initialShortcuts).toEqual([
+			{ target: EditorPlugin.nodeAddress(), entryKey: 'settings' },
+			{ target: fork.nodeAddress(), entryKey: 'list' },
+		])
 	})
 })

@@ -8,7 +8,8 @@
 Plugin 只用一个普通 class field 声明配置：
 
 ```ts
-private readonly config = this.configs.use(PluginConfig)
+static readonly [PLUXEL_SPEC] = { config: PluginConfig } as const
+private readonly config = this.$use.config(PluginConfig)
 ```
 
 工具链将 field name、Standard Schema 对象和可选 source 注册到 Plugin definition facts。Core 负责注入时机和校验；runtime

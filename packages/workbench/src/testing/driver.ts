@@ -63,6 +63,7 @@ export function createWorkbenchTestDriver({
 				const stack = new Error('Workbench entry created').stack
 				lease = Object.freeze({
 					...opened,
+					dispose,
 					[Symbol.dispose]: dispose,
 				}) as unknown as WorkbenchOpenedLocalEntry<Entry>
 				leases.set(

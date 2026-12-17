@@ -218,8 +218,14 @@ it('keeps logging through service and Plugin cleanup, and commits policy before 
 				}),
 			],
 		})
-		await host.startNode(LifecycleLogger.nodeAddress())
-		host.ctx.logging!.policy.setDefaultLevel('debug')
+		try {
+			await host.start()
+			await host.startNode(LifecycleLogger.nodeAddress())
+			host.ctx.logging!.policy.setDefaultLevel('debug')
+		} catch (error) {
+			await host.close()
+			throw error
+		}
 		const closing = host.close()
 		try {
 			await Promise.all([pendingPolicy, pendingFinal])

@@ -129,6 +129,7 @@ function readShellFacade(input: unknown): WorkbenchShellFacade {
 	}
 	const host = input as Partial<WorkbenchShellFacade>
 	if (
+		(host.management !== null && typeof host.management !== 'object') ||
 		typeof host.locale !== 'string' ||
 		(host.colorScheme !== 'light' && host.colorScheme !== 'dark') ||
 		typeof host.notify !== 'function' ||

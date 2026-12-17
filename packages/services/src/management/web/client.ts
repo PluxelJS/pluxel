@@ -1,12 +1,12 @@
 import { decodeConfigResult, encodeConfigMutation } from './config-wire'
 import type {
-	ConfigRevisionNotice,
 	HostConfigState,
 	HostPendingDeployment,
 	HostPolicyPatch,
 	HostPolicyResetTarget,
 	RuntimeUpdateSnapshot,
 } from '@pluxel/host'
+import type { ConfigRevisionNotice } from '@pluxel/host/internal'
 import type {
 	PluginControlFileChunk,
 	PluginControlFileRequest,
@@ -217,7 +217,7 @@ export type RuntimeManagementClient = Readonly<{
 				config?: Readonly<Record<string, unknown>>
 				selectFor?: {
 					consumer: PluginNodeAddress
-					requirement: PluginDefinitionAddress
+					token: PluginDefinitionAddress
 				}
 			},
 			options?: ForkMutationOptions,

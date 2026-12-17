@@ -26,7 +26,7 @@ Pluxel 借鉴了 [Cordis v3](https://github.com/cordiverse/cordis) 与 [Koishi](
 ## 快速浏览
 
 ```ts
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
 import { AccountsPlugin } from '@acme/accounts'
 import * as v from 'valibot'
 
@@ -36,7 +36,8 @@ const BillingConfig = v.object({
 
 @Plugin({ displayName: 'Billing' })
 export class BillingPlugin extends BasePlugin {
-	private readonly config = this.configs.use(BillingConfig)
+	static readonly [PLUXEL_SPEC] = { config: BillingConfig } as const
+	private readonly config = this.$use.config(BillingConfig)
 
 	// 1. 在构造函数中声明强类型依赖
 	constructor(private readonly accounts: AccountsPlugin) {

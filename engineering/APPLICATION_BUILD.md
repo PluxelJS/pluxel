@@ -12,17 +12,17 @@
 
 pluxelApplication({ delivery }) 要求显式指定 `delivery: 'standalone' | 'modules'`；modules 保留真实包边界和目录来源。delivery 与 headless/workbench variant 独立，创建插件时校验并复制选项，后续修改原对象不影响异步构建。residualDependencies 只用于 standalone；生产启动由应用 launch 选择。
 
-modules 复用共享 pipeline，不执行工厂。相对模块和 `package.json`#imports 指向的本地模块参与编译，外部 #imports/bare import 保持真实 package boundary，public source export 输出对应 ESM entry。app.mjs 默认导出应用工厂并保留 product/named exports，启动显式调用 `runHostApplication`。自定义 entryFileNames 需保持 .mjs；exports/server entry 来自真实 chunk。共享解析器读取应用的节点声明和绑定以生成环境模板，启动时以工厂计算的 `sources` 发现 Node ESM 入口。
+modules 复用共享 pipeline，不执行工厂。相对模块和 `package.json`#imports 指向的本地模块参与编译，外部 #imports/bare import 保持真实 package boundary，public source export 输出对应 ESM entry。app.mjs 默认导出应用工厂并保留 product/named exports，启动显式调用 `runHostApplication({ entry, startup, sharedPackages?, signal? })`。自定义 entryFileNames 需保持 .mjs；exports/server entry 来自真实 chunk。共享解析器读取应用的节点声明和绑定以生成环境模板，启动时以工厂计算的 `sources` 发现 Node ESM 入口。
 
 manifest 声明 `artifactRoot`、Node/Workbench 能力和 modules 版本；`pluxel-modules.json` 记录本包编译的 definition、chunk/SHA-256。Native 在工厂解析时验证文件、边界与摘要，按实际已求值 owner 为本地 source-entry 绑定输出，canonical identity 保持原值。能力声明的 inventory 缺失/损坏则失败，运行期不回源码编译。
 
-含 View/Attachment target 的 modules 按发布包规则验证 capnweb peer/dev/实际安装版，部署清单写 `pluxel.workbenchCapnweb`；headless 或无 target 不继承来源 marker。deployment kind 为 pluxel-modules-application、runtimeClosure 为 packages，经同一 finalizer 完成。依赖显式安装，runtime data 放在发行目录外；产物可搬移、删源码并只读运行。startup.root/sharedPackages 与持续更新的 Vite /run 用法见[生产构建](../docs/host/configuration.md#生产构建)。
+含 View/Attachment target 的 modules 按发布包规则验证 capnweb peer/dev/实际安装版，部署清单写 `pluxel.workbenchCapnweb`；headless 或无 target 不继承来源 marker。deployment kind 为 pluxel-modules-application、runtimeClosure 为 packages，经同一 finalizer 完成。依赖显式安装，runtime data 放在发行目录外；产物可搬移、删源码并只读运行。startup.root/sharedPackages 与持续更新的 Vite /run 用法见[生产构建](../docs/host/configuration.md#生产构建与启动判定)。
 
 ## Static application freezer
 
 standalone 由 pluxelApplication() 在普通 tsdown entry/output 上生成 platform bootstrap。bootstrap 加载应用、装配 Host、绑定 provenance 后调用共享 `startHostApplication`，导出 host/ctx/start/stop 和应用显式 named exports。保留名冲突（含 alias/export *）在启动时检查 namespace，并在读取 deployment/求值工厂前拒绝。HTTP fetch/address/publicDir 由应用选择；prepare/start/close 逻辑仍归 Host。
 
-freezer 从 `@pluxel/host/application` 或 Node 根入口识别同一声明，接受直接默认导出的 `defineHostApplication(factory)`。工厂为同步或异步函数表达式，以对象字面量或块中唯一无条件顶层 return 返回对象，返回对象无 spread。构建从 `plugins` 的 `plugin(Constructor, options?)` 条目读取固定闭包，支持直接数组和模块级导入数组。构造器是可解析的直接类标识符，节点的业务配置和 Core 设施选项由工厂在运行期决定。省略 `plugins` 表示空闭包。standalone 接受省略的 `sources` 或直接的空数组。需要动态来源的应用选择 modules。
+freezer 从 `@pluxel/host`、`@pluxel/host/application`、`@pluxel/host/embedded` 或 `@pluxel/host/cloudflare` 识别同一声明，接受直接默认导出的 `defineApplication(factory)`。工厂为同步或异步函数表达式，以对象字面量或块中唯一无条件顶层 return 返回对象，返回对象无 spread。构建从 `plugins` 的 `plugin(Constructor, options?)` 条目读取固定闭包，支持直接数组和模块级导入数组。构造器是可解析的直接类标识符，节点的业务配置和 Core 设施选项由工厂在运行期决定。省略 `plugins` 表示空闭包。standalone 接受省略的 `sources` 或直接的空数组。需要动态来源的应用选择 modules。
 
 跨平台应用从 `@pluxel/host/application` 导入 `installRootService`、`installScopeService` 和 `installOwnerViewService`。三者直接导出同一份服务安装实现。语义编译器在安装调用处为服务声明绑定身份，应用工厂只负责选择安装项。编译器按词法作用域核对安装器、声明和已编译的绑定调用。压缩后内层变量复用导入名时，内层调用保留原义。 [服务语义编译](../packages/rolldown/src/service-semantics.ts)
 
@@ -36,7 +36,7 @@ HTTP 真正进入闭包才配置 Elysia：从 Services HTTP 的 manifest 读取 
 
 ### 环境绑定与无求值投影
 
-模板解析器沿 `plugin(...)` 和地址声明的 `pluginNodes` 读取节点及 fork 中 `config`、`vault` 的显式来源。config 的形状来自插件和 Part 的 `configs.use()`，按动态 record 键定位 `fromEnv()` 或 `fromFile()` 的目标，凭据以整个节点为单位。私有 Vault 的变量和文件默认为文本，JSON 由调用点选择。
+模板解析器沿 `plugin(...)` 和 `externalPlugins` 读取节点及 fork 中 `config`、`vault` 的显式来源。config 的形状来自插件和 Part 的 `this.$use.config()`（及 `[PLUXEL_SPEC]`），按动态 record 键定位 `fromEnv()` 或 `fromFile()` 的目标，凭据以整个节点为单位。私有 Vault 的变量和文件默认为文本，JSON 由调用点选择。
 
 两个应用构建格式生成 `.env.example`。插件项包含变量名、输入类型和 schema 描述，值留空。静态投影读取源表达式及惯用的 Valibot 结构，默认值、转换与业务校验由实际 Host 执行。 [配置与保存](CONFIG.md)
 

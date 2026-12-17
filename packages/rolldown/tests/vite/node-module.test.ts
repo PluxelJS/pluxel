@@ -262,8 +262,10 @@ export const value = [active, values.answer]
 			'theme.css': 'body {}',
 			'glob.ts': "export default import.meta.glob('./parts/*.ts', { eager: true })",
 			'parts/a.ts': 'export default 1',
-			'nested.ts': "export const nested = defineNodeModule(import.meta.url, './other.ts')\n",
-			'nested-workbench.ts': 'export const nested = workbench.define(import.meta.url, {})\n',
+			'nested.ts':
+				"export const nested = defineNodeModule({ moduleUrl: import.meta.url, entry: './other.ts' })\n",
+			'nested-workbench.ts':
+				'export const nested = workbench.define({ owner: ref, moduleUrl: import.meta.url, entries: {} })\n',
 		})
 		for (const [entry, message] of [
 			['runtime.ts', 'value import'],

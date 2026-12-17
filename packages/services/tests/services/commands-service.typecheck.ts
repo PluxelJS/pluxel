@@ -78,13 +78,9 @@ async function probe(commands: Commands, caller: Perm.Context) {
 		version: async () => Result.ok(1),
 	})
 	expectTypeOf(registration).toEqualTypeOf<Disposable>()
-	const nested = commands.register(
-		project,
-		{
-			read: ({ project }, ctx) => Result.ok([project, ctx.client]),
-		},
-		{ prefix: 'project' },
-	)
+	const nested = commands.register(defs.project, {
+		read: ({ project }, ctx) => Result.ok([project, ctx.client]),
+	})
 	expectTypeOf(nested).toEqualTypeOf<Disposable>()
 
 	const command = defs.project.read

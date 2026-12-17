@@ -151,7 +151,7 @@ export function parseDeploymentDocument(text: string): DeploymentDocument {
 							throw new TypeError('Expected provider reference or null')
 						dependencyOverrides.push({
 							consumer: node,
-							requirement: parseDeploymentDefinitionReference(req),
+							token: parseDeploymentDefinitionReference(req),
 							provider:
 								typeof provider === 'string' ? parseDeploymentNodeReference(provider) : null,
 						})
@@ -270,10 +270,10 @@ function replacePolicy(tree: DocumentTree, input: HostPolicyInput): DocumentTree
 	const at = (node: PluginNodeAddress) => (nodes[formatPluginNodeReference(node)] ??= {})
 	for (const { node, autoStart } of input.autoStart ?? []) at(node).autoStart = autoStart
 	for (const { node, deploy } of input.forks ?? []) at(node).deploy = deploy
-	for (const { consumer, requirement, provider } of input.dependencyOverrides ?? []) {
+	for (const { consumer, token, provider } of input.dependencyOverrides ?? []) {
 		const target = at(consumer)
 		const overrides = (target.dependencyOverrides ??= Object.create(null)) as Fields
-		overrides[formatPluginDefinitionReference(requirement)] =
+		overrides[formatPluginDefinitionReference(token)] =
 			provider && formatPluginNodeReference(provider)
 	}
 	const policy: Fields = {}

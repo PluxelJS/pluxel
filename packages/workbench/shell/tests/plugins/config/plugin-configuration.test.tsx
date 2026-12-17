@@ -947,10 +947,13 @@ it('uses each adoption receipt without replacing it with a stale or failed read'
 		.mockRejectedValue(new Error('Read unavailable'))
 	const apply = vi
 		.fn<RuntimeManagementClient['config']['apply']>()
-		.mockResolvedValueOnce({
-			...pending,
-			applyFailure: { code: 'listener_failed', message: 'Token expired' },
-		})
+		.mockResolvedValueOnce(
+			configSnapshot(initial, {
+				desiredRevision: 2,
+				application: 'saved-not-applied',
+				applyFailure: { code: 'listener_failed', message: 'Token expired' },
+			}),
+		)
 		.mockResolvedValueOnce(configSnapshot(initial, { desiredRevision: 2, appliedRevision: 2 }))
 	const { panel } = await workspaceEditor({ get, apply })
 	await click(panel, '重试采用')

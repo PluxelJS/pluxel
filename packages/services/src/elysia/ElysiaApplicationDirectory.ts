@@ -352,12 +352,14 @@ export class ElysiaApplicationDirectory {
 				rootLease.dispose()
 				throw error
 			}
+			const disposeLease = () => {
+				ownerLease.dispose()
+				rootLease.dispose()
+			}
 			const lease = {
 				signal: ownerLease.signal,
-				dispose() {
-					ownerLease.dispose()
-					rootLease.dispose()
-				},
+				dispose: disposeLease,
+				[Symbol.dispose]: disposeLease,
 			}
 			const ownerRequest = requestWithSignal(request, lease.signal)
 			this.requestSources.set(ownerRequest, request)

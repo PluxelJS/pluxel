@@ -69,11 +69,14 @@ async function writeMinimalCoreStub(directory: string): Promise<void> {
 	)
 	await writeFile(
 		resolve(coreDir, 'index.mjs'),
-		'export class BasePlugin {}\nexport class PluginPart {}\nexport function Plugin() { return () => {} }\nexport function definePluginRef() { return {} }\n',
+		"export const PLUXEL_SPEC = Symbol.for('pluxel.spec')\nexport const SERVICE_ACCESS = Symbol.for('pluxel.serviceAccess')\nexport class BasePlugin {}\nexport class PluginPart {}\nexport function Plugin() { return () => {} }\nexport function definePluginRef() { return {} }\n",
 	)
 	await writeFile(
 		resolve(coreDir, 'index.d.mts'),
-		`export interface StandardSchemaV1<Input = unknown, Output = Input> {
+		`export declare const PLUXEL_SPEC: unique symbol
+export declare const SERVICE_ACCESS: unique symbol
+export type ServiceAccess = 'all' | 'owner' | 'root'
+export interface StandardSchemaV1<Input = unknown, Output = Input> {
  readonly '~standard': {
   readonly version: 1
   readonly vendor: string
@@ -81,28 +84,35 @@ async function writeMinimalCoreStub(directory: string): Promise<void> {
   readonly types?: { readonly input: Input; readonly output: Output }
  }
 }
+export interface PluginInitContext {
+ optional<T>(ref: { readonly type?: T }): T | undefined
+ attachTo<T>(ref: { readonly type?: T }, fn: () => void): void
+}
 export declare class BasePlugin {
- protected init(): void
- protected readonly configs: { use<T extends StandardSchemaV1>(schema: T): NonNullable<T['~standard']['types']>['output'] }
- protected readonly parts: { use<T extends object>(part: abstract new (...args: never[]) => T): T }
- protected readonly plugins: {
-  optional<T>(ref: { readonly type?: T }): T | undefined
-  attachTo<T>(ref: { readonly type?: T }, fn: () => void): void
+ protected init(init: PluginInitContext): void
+ protected readonly $use: {
+  config<T extends StandardSchemaV1>(schema: T): NonNullable<T['~standard']['types']>['output']
+  part<T extends object>(part: abstract new (...args: never[]) => T): T
  }
 }
 export declare class PluginPart<Owner extends BasePlugin = BasePlugin> extends BasePlugin {
  protected readonly parent: Owner
 }
-export declare function Plugin(baseOrOptions?: unknown, options?: unknown): ClassDecorator
+export declare function Plugin(options?: { provides?: unknown; displayName?: string; startTimeoutMs?: number }): ClassDecorator
 export declare function definePluginRef<T>(): { readonly type?: T }
+export interface ServiceDefinition<T extends object = object, Access extends ServiceAccess = ServiceAccess> {
+ readonly __type?: T
+ readonly __access?: Access
+}
 export interface PluginDescriptor<
  I = Record<string, unknown>,
  O extends object = Record<string, unknown>,
  S extends object = object,
+ Forkable extends boolean = boolean,
 > {
- readonly address: () => unknown
- readonly nodeAddress: (forkId?: string) => unknown
- readonly __types?: { input: I; output: O; instance: S }
+ readonly definitionAddress: () => unknown
+ readonly nodeAddress: () => unknown
+ readonly __types?: { input: I; output: O; instance: S; forkable: Forkable }
 }
 `,
 	)
@@ -189,18 +199,19 @@ async function valibotFixture() {
 	)
 	await writeFile(
 		resolve(directory, 'part.ts'),
-		`import { PluginPart } from '@pluxel/core'
+		`import { PLUXEL_SPEC, PluginPart } from '@pluxel/core'
 import * as v from 'valibot'
 import type { Counter } from './counter.ts'
 export class CounterPart extends PluginPart<Counter> {
- private readonly config = this.configs.use(v.object({enabled:v.optional(v.boolean(),true)}))
+ static readonly [PLUXEL_SPEC] = { config: v.object({enabled:v.optional(v.boolean(),true)}) }
+ private readonly config = this.$use.config(CounterPart[PLUXEL_SPEC].config)
  owner(): Counter { return this.parent }
  enabled(): boolean { return this.config.enabled }
 }`,
 	)
 	await writeFile(
 		resolve(directory, 'counter.ts'),
-		`import { BasePlugin, Plugin } from '@pluxel/core'
+		`import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
 import * as v from 'valibot'
 import { CounterPart } from './part.ts'
 import type { Payload } from './payload.ts'
@@ -210,11 +221,12 @@ const DEFAULT_COUNT = 2
 const CounterConfig = v.object({count:v.optional(v.pipe(v.number(),v.minValue(0)),DEFAULT_COUNT),note:v.optional(v.string(),'*/')})
 export abstract class BusinessBase extends BasePlugin { inherited<T>(value:T):T { return value } }
 export class NativeHandle { #brand=0; read():number {return this.#brand} }
-@Plugin(BusinessBase)
+@Plugin({ provides: BusinessBase })
 export class Counter extends BusinessBase {
+ static readonly [PLUXEL_SPEC] = { config: CounterConfig, parts: { part: CounterPart } }
  private brand = 0
- private readonly config = this.configs.use(CounterConfig)
- readonly part = this.parts.use(CounterPart)
+ private readonly config = this.$use.config(CounterConfig)
+ readonly part = this.$use.part(CounterPart)
  same(other:Counter):Counter { this.brand++; return other }
  handle():NativeHandle {return new NativeHandle()}
  self():this { return this }
@@ -628,7 +640,7 @@ export class Plain extends BasePlugin { readonly value = 1n }`,
 			declaration,
 			'// @ts-expect-error optional dependency\n\n// retained comment\n' + body,
 		)
-		await expect(generate()).resolves.toHaveProperty('format', 4)
+		await expect(generate()).resolves.toHaveProperty('format', 5)
 		await writeFile(declaration, ignored)
 		const installed = resolve(directory, 'node_modules/control-test-electron')
 		await mkdir(installed)
@@ -878,14 +890,15 @@ void enabled
 		await writeFile(defaults, '{"count":2}\n')
 		await writeFile(
 			counter,
-			`import { BasePlugin, Plugin } from '@pluxel/core'
+			`import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
 import * as v from 'valibot'
 import defaults from './defaults.json'
 const DEFAULT_COUNT = defaults.count
 const CounterConfig = v.object({ count: v.optional(v.pipe(v.number(), v.minValue(0)), DEFAULT_COUNT) })
 @Plugin()
 export class Counter extends BasePlugin {
- private readonly config = this.configs.use(CounterConfig)
+ static readonly [PLUXEL_SPEC] = { config: CounterConfig }
+ private readonly config = this.$use.config(CounterConfig)
 }
 `,
 		)
@@ -918,27 +931,29 @@ export class Counter extends BasePlugin {
 		)
 		await writeFile(
 			counter,
-			`import { BasePlugin, Plugin } from '@pluxel/core'
+			`import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
 import { record } from './metrics.ts'
 import type { Payload } from './payload.ts'
 ${STANDARD_SCHEMA_HELPER}
 const CounterConfig = schema<{ count?: number }, { count: number }>()
 @Plugin()
 export class Counter extends BasePlugin {
+ static readonly [PLUXEL_SPEC] = { config: CounterConfig }
  private brand = 0
- private readonly config = this.configs.use(CounterConfig)
+ private readonly config = this.$use.config(CounterConfig)
  same(other: Counter): Counter { record(this); this.brand++; return other }
  payload(value: Payload): Payload { return value }
 }
 `,
 		)
-		const independent = `import { BasePlugin, Plugin } from '@pluxel/core'
+		const independent = `import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
 import { record } from './metrics.ts'
 ${STANDARD_SCHEMA_HELPER}
 const SiblingConfig = schema<{ enabled?: boolean }, { enabled: boolean }>()
 @Plugin()
 export class Sibling extends BasePlugin {
- private readonly config = this.configs.use(SiblingConfig)
+ static readonly [PLUXEL_SPEC] = { config: SiblingConfig }
+ private readonly config = this.$use.config(SiblingConfig)
  touch(): void { record(this) }
 }
 `
@@ -1019,8 +1034,8 @@ export class Sibling extends BasePlugin {
 				'/** Author nominal handle contract. */\nexport class NativeHandle',
 			)
 			.replace(
-				'@Plugin(BusinessBase)',
-				`const EXAMPLE_DOCUMENTATION = '/** Not attached author documentation. */'\n${classDocumentation}\n@Plugin(BusinessBase)`,
+				'@Plugin({ provides: BusinessBase })',
+				`const EXAMPLE_DOCUMENTATION = '/** Not attached author documentation. */'\n${classDocumentation}\n@Plugin({ provides: BusinessBase })`,
 			)
 			.replace(
 				'private brand = 0',
@@ -1155,7 +1170,7 @@ export class Sibling extends BasePlugin {
 import type {CounterInstance,CounterConfigInput,CounterConfigOutput} from './index.mjs'
 import type { ScriptSdk } from '@pluxel/agent-sdk/host'
 declare const sdk:ScriptSdk
-const {instance:counter}=await sdk.plugin(Counter.nodeAddress()).instance()
+const {instance:counter}=await sdk.plugin(Counter).instance()
 const same:CounterInstance=counter.same(counter)
 const self:CounterInstance=counter.self()
 counter.part.owner().same(counter)
@@ -1212,12 +1227,13 @@ void [same,self,inherited,exact,text,number,input,output,forged,missing]
 		const file = resolve(directory, 'counter.ts')
 		await writeFile(
 			file,
-			`import { BasePlugin, Plugin } from '@pluxel/core'
+			`import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
 ${STANDARD_SCHEMA_HELPER}
 const CounterConfig = schema<Record<string, never>, string>()
 @Plugin()
 export class Counter extends BasePlugin {
- private readonly config = this.configs.use(CounterConfig)
+ static readonly [PLUXEL_SPEC] = { config: CounterConfig }
+ private readonly config = this.$use.config(CounterConfig)
 }
 `,
 		)
@@ -1293,32 +1309,33 @@ export class Counter extends BasePlugin {
 		await writeFile(
 			resolve(directory, 'parts.ts'),
 			`
-			import { PluginPart, definePluginRef } from '@pluxel/core'
+			import { PluginPart, definePluginRef, type PluginInitContext } from '@pluxel/core'
 			import { Tools } from './tools.ts'
 			import type { Tracking } from './tracking.ts'
 			const OptionalTracking = definePluginRef<Tracking>()
 			class Nested extends PluginPart<Part> {
 				constructor(readonly tools: Tools) { super() }
-				override init() {
-					this.plugins.optional(OptionalTracking)
-					this.plugins.attachTo(OptionalTracking, () => {})
+				override init(init: PluginInitContext) {
+					init.optional(OptionalTracking)
+					init.attachTo(OptionalTracking, () => {})
 				}
 			}
-			export class Part extends PluginPart { readonly child = this.parts.use(Nested) }
+			export class Part extends PluginPart { readonly child = this.$use.part(Nested) }
 		`,
 		)
 		await writeFile(
 			resolve(directory, 'orders.ts'),
 			`
-			import { BasePlugin, Plugin, definePluginRef } from '@pluxel/core'
+			import { BasePlugin, PLUXEL_SPEC, Plugin, definePluginRef, type PluginInitContext } from '@pluxel/core'
 			import { Part } from './parts.ts'
 			import type { Tools } from './tools.ts'
 			const OptionalTools = definePluginRef<Tools>()
 			export abstract class OrdersBackend extends BasePlugin {}
-			@Plugin(OrdersBackend, { forkable: true }) export class Orders extends OrdersBackend {
-				readonly first = this.parts.use(Part)
-				readonly second = this.parts.use(Part)
-				override init() { this.plugins.optional(OptionalTools) }
+			@Plugin({ provides: OrdersBackend }) export class Orders extends OrdersBackend {
+				static readonly [PLUXEL_SPEC] = { forkable: true } as const
+				readonly first = this.$use.part(Part)
+				readonly second = this.$use.part(Part)
+				override init(init: PluginInitContext) { init.optional(OptionalTools) }
 			}
 		`,
 		)
@@ -1341,6 +1358,8 @@ export class Counter extends BasePlugin {
 		const manifest = parsePluginControlManifest(
 			JSON.parse(await readFile(resolve(directory, 'dist/control/manifest.json'), 'utf8')),
 		)
+		expect(manifest.format).toBe(5)
+		expect(manifest.definitions.map((item) => item.forkable)).toEqual([true, false, false])
 		const rootEntry = { kind: 'package-root', packageName }
 		expect(manifest.definitions.map((item) => item.definition)).toEqual([
 			{ entry: rootEntry, exportName: 'Orders' },
@@ -1349,8 +1368,15 @@ export class Counter extends BasePlugin {
 		])
 		const [orders, tracking, tools] = manifest.definitions.map((item) => item.definition)
 		const control = await import(pathToFileURL(resolve(directory, 'dist/control/index.mjs')).href)
-		expect(control.Orders.address()).toEqual(orders)
-		expect(Object.isFrozen(control.Orders.address().entry)).toBe(true)
+		expect(control.Orders.definitionAddress()).toEqual(orders)
+		expect(typeof control.Orders.fork).toBe('function')
+		expect(control.Orders.fork('east').nodeAddress()).toEqual({
+			variant: 'fork',
+			definition: orders,
+			forkId: 'east',
+		})
+		expect('fork' in control.Shipment).toBe(false)
+		expect(Object.isFrozen(control.Orders.definitionAddress().entry)).toBe(true)
 		const dependencies = parsePluginControlDependencies(
 			await readFile(resolve(directory, 'dist/control/dependencies.json'), 'utf8'),
 			manifest,
@@ -1577,6 +1603,116 @@ export class Counter extends BasePlugin {
 		const after = await generate()
 		expect(after.manifest.definitions[0]!.contracts.instance).not.toBe(
 			before.manifest.definitions[0]!.contracts.instance,
+		)
+	}, 30_000)
+
+	it('emits format 5 forkable metadata, hashes forkable changes, and preserves ServiceAccess on restricted service instances', async () => {
+		const directory = await minimalFixture()
+		const counter = resolve(directory, 'counter.ts')
+		const servicesFile = resolve(directory, 'services.ts')
+		await writeFile(
+			servicesFile,
+			`export class OwnerVault {
+ static readonly access = 'owner' as const
+ read(key: string): string { return key }
+}
+export class RootAdmin {
+ static readonly access = 'root' as const
+ status(): boolean { return true }
+}
+export class PublicClock {
+ now(): number { return 0 }
+}
+`,
+		)
+		const services = [
+			{
+				moduleId: servicesFile,
+				className: 'OwnerVault',
+				access: 'owner' as const,
+				definition: {
+					entry: { kind: 'source-entry' as const, sourceSpace: 'app', path: 'services.ts' },
+					exportName: 'OwnerVault',
+				},
+			},
+			{
+				moduleId: servicesFile,
+				className: 'RootAdmin',
+				access: 'root' as const,
+				definition: {
+					entry: { kind: 'source-entry' as const, sourceSpace: 'app', path: 'services.ts' },
+					exportName: 'RootAdmin',
+				},
+			},
+			{
+				moduleId: servicesFile,
+				className: 'PublicClock',
+				access: 'all' as const,
+				definition: {
+					entry: { kind: 'source-entry' as const, sourceSpace: 'app', path: 'services.ts' },
+					exportName: 'PublicClock',
+				},
+			},
+		]
+		const generate = () =>
+			generatePluginControl({
+				root: directory,
+				definitions: [{ moduleId: counter, className: 'Counter', definition }],
+				services,
+			})
+		const nonForkable = await generate()
+		expect(nonForkable.format).toBe(5)
+		expect(nonForkable.manifest.format).toBe(5)
+		expect(nonForkable.manifest.definitions[0]!.forkable).toBe(false)
+		expect(nonForkable.files['index.mjs']).toContain('"forkable":false,"format":3')
+		expect(nonForkable.files['index.d.mts']).toContain(
+			'PluginDescriptor<CounterConfigInput, CounterConfigOutput, CounterInstance, false>',
+		)
+		expect(nonForkable.files['index.d.mts']).toContain(
+			"import type { SERVICE_ACCESS, ServiceDefinition } from '@pluxel/core'",
+		)
+		expect(nonForkable.files['index.d.mts']).toMatch(
+			/export type OwnerVaultInstance = import\("[^"]+"\)\.OwnerVault & \{ readonly \[SERVICE_ACCESS\]\?: "owner" \}/,
+		)
+		expect(nonForkable.files['index.d.mts']).toMatch(
+			/export type RootAdminInstance = import\("[^"]+"\)\.RootAdmin & \{ readonly \[SERVICE_ACCESS\]\?: "root" \}/,
+		)
+		expect(nonForkable.files['index.d.mts']).toMatch(
+			/export type PublicClockInstance = import\("[^"]+"\)\.PublicClock\n/,
+		)
+
+		// Verify openControl().inspectService() does not leak the phantom [SERVICE_ACCESS] brand.
+		const consumer = resolve(directory, 'consumer')
+		await mkdir(consumer)
+		for (const [path, text] of Object.entries(nonForkable.files)) {
+			const target = resolve(consumer, path)
+			await mkdir(dirname(target), { recursive: true })
+			await writeFile(target, text)
+		}
+		using catalog = await openControl(consumer)
+		const inspectedOwner = await catalog.inspectService(services[0]!.definition)
+		expect(inspectedOwner.members.map((m) => m.name)).toEqual(['read'])
+
+		// Flipping forkable to true updates manifest, descriptor format, types, and contracts.instance hash.
+		await writeFile(
+			counter,
+			`import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
+@Plugin()
+export class Counter extends BasePlugin {
+ static readonly [PLUXEL_SPEC] = { forkable: true } as const
+ private brand = 0
+ self(): this { this.brand++; return this }
+}
+`,
+		)
+		const forkable = await generate()
+		expect(forkable.manifest.definitions[0]!.forkable).toBe(true)
+		expect(forkable.files['index.mjs']).toContain('"forkable":true,"format":3')
+		expect(forkable.files['index.d.mts']).toContain(
+			'PluginDescriptor<CounterConfigInput, CounterConfigOutput, CounterInstance, true>',
+		)
+		expect(forkable.manifest.definitions[0]!.contracts.instance).not.toBe(
+			nonForkable.manifest.definitions[0]!.contracts.instance,
 		)
 	}, 30_000)
 })

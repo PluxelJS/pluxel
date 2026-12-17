@@ -1,5 +1,6 @@
 import type { PluginNodeAddress } from '@pluxel/core'
 import { RpcStub, type RpcTarget } from 'capnweb'
+import { readWorkbenchBackend } from './services/workbench'
 import type { WorkbenchHost } from './token'
 import { openWorkbenchEntry, readWorkbenchLayout } from './workbench/client'
 import {
@@ -23,8 +24,22 @@ import type {
 	WorkbenchContentRef,
 	WorkbenchContentRoot,
 	WorkbenchFederatedViewRef,
+	WorkbenchOpenEntryFailureCode,
 } from './workbench/client-protocol'
 import type { WorkbenchContentPlan } from '@pluxel/core/internal'
+
+export type { WorkbenchOpenEntryFailureCode }
+
+export class WorkbenchOpenError extends Error {
+	override readonly name = 'WorkbenchOpenError'
+	readonly code: WorkbenchOpenEntryFailureCode
+	declare readonly cause?: unknown
+
+	constructor(code: WorkbenchOpenEntryFailureCode, message: string, options?: ErrorOptions) {
+		super(message, options)
+		this.code = code
+	}
+}
 
 /** Existential input shape; exact authored descriptor brands are inferred by `open()`. */
 export type WorkbenchOpenableEntry = WorkbenchDefinedEntry &
@@ -42,7 +57,9 @@ export type WorkbenchLocalEntryOptions<Entry extends WorkbenchOpenableEntry> = R
 	signal?: AbortSignal
 }>
 
-type OpenedLocalWorkbenchLease<Value extends object> = Readonly<Value> & Disposable
+type OpenedLocalWorkbenchLease<Value extends object> = Readonly<Value> &
+	Disposable &
+	Readonly<{ dispose(): void }>
 
 type OpenedWorkbenchViewValue<Entry> = Readonly<{
 	kind: 'view'
@@ -101,9 +118,10 @@ export type WorkbenchOpenedLocalEntry<Entry extends WorkbenchOpenableEntry> =
 
 /** Opens a published entry using a local session. The caller owns the returned disposable handle. */
 export async function openLocalWorkbenchEntry<const Entry extends WorkbenchOpenableEntry>(
-	backend: WorkbenchHost,
+	host: WorkbenchHost,
 	options: WorkbenchLocalEntryOptions<Entry>,
 ): Promise<WorkbenchOpenedLocalEntry<Entry>> {
+	const backend = readWorkbenchBackend(host)
 	const { target, signal } = options
 	signal?.throwIfAborted()
 	const metadata = readWorkbenchDescriptor(options.entry)
@@ -204,6 +222,7 @@ export async function openLocalWorkbenchEntry<const Entry extends WorkbenchOpena
 					: viewLeaseValue(handle, metadata.kind)
 			return Object.freeze({
 				...value,
+				dispose,
 				[Symbol.dispose]: dispose,
 			}) as WorkbenchOpenedLocalEntry<Entry>
 		})()
@@ -268,14 +287,12 @@ function contentLeaseValue(handle: WorkbenchOpenedContentHandle) {
 function workbenchSetupError(
 	target: PluginNodeAddress,
 	entry: string,
-	code: string,
+	code: WorkbenchOpenEntryFailureCode,
 	detail: string,
-): Error {
-	return Object.assign(
-		new Error(
-			`[pluxel/workbench] openLocalWorkbenchEntry(${target.definition.exportName}.${entry}) failed (${code}): ${detail}`,
-		),
-		{ code },
+): WorkbenchOpenError {
+	return new WorkbenchOpenError(
+		code,
+		`[pluxel/workbench] openLocalWorkbenchEntry(${target.definition.exportName}.${entry}) failed (${code}): ${detail}`,
 	)
 }
 

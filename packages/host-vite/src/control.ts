@@ -65,7 +65,7 @@ export function captureHostPluginControlInputs(options: {
 	analyzeSources?: boolean
 }): CapturedHostPluginControlInputs {
 	const selected = new Set(
-		options.plugins.map((plugin) => pluginDefinitionIndexKey(plugin.address())),
+		options.plugins.map((plugin) => pluginDefinitionIndexKey(plugin.definitionAddress())),
 	)
 	const sources = Object.freeze(
 		options.semantics
@@ -81,13 +81,14 @@ export function captureHostPluginControlInputs(options: {
 	// Completed controls can outlive many on-demand revisions. The catalog owns classes.
 	const implementations = new Map(
 		options.plugins.map((plugin) => [
-			pluginDefinitionIndexKey(plugin.address()),
+			pluginDefinitionIndexKey(plugin.definitionAddress()),
 			new WeakRef(plugin),
 		]),
 	)
 	for (const plugin of options.plugins) {
 		const loaded = readLoadedPluginModule(plugin)
-		if (loaded) builtMetadata.set(pluginDefinitionIndexKey(plugin.address()), loaded.control)
+		if (loaded)
+			builtMetadata.set(pluginDefinitionIndexKey(plugin.definitionAddress()), loaded.control)
 	}
 	const needsSourceAnalysis = options.analyzeSources !== false && allSources.length > 0
 	const immediateControls: HostPluginControls = {
@@ -351,7 +352,8 @@ export async function prepareHostPluginControls(
 				previous?.state === 'available' &&
 				implementation &&
 				options.previous.implementations.get(key)?.deref() === implementation &&
-				(previous.contracts.config !== item.contracts.config ||
+				(previous.forkable !== item.forkable ||
+					previous.contracts.config !== item.contracts.config ||
 					previous.contracts.instance !== item.contracts.instance)
 			)
 				throw new Error(
@@ -359,7 +361,13 @@ export async function prepareHostPluginControls(
 				)
 			metadata.set(
 				key,
-				Object.freeze({ state: 'available', format: 2, contracts: item.contracts, material }),
+				Object.freeze({
+					state: 'available',
+					format: 3,
+					forkable: item.forkable,
+					contracts: item.contracts,
+					material,
+				}),
 			)
 		}
 		const owners = new Map<string, Set<string>>()

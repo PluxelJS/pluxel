@@ -4,9 +4,15 @@ import {
 	type CorePluginLifecycleHooks,
 	type ServiceInstallation,
 } from '@pluxel/core/host'
-import { Commands, type CommandInvocationEvent, type InvocationObserver } from './pluxel/service'
+import {
+	Commands,
+	createCommandsView,
+	type CommandInvocationEvent,
+	type InvocationObserver,
+} from './pluxel/service'
 import { CommandDirectory } from './pluxel/directory'
 
+export { Result, type AnyTaggedError } from 'better-result'
 export {
 	Commands,
 	type CommandInvocationEvent,
@@ -50,6 +56,7 @@ export type { HostCommandCallOptions, HostCommandContext } from './pluxel/contex
 export type {
 	CommandAddress,
 	CommandPublication,
+	CommandTarget,
 	HostCommandDescriptor,
 	CommandCatalogSnapshot,
 } from './pluxel/directory'
@@ -110,6 +117,32 @@ function createInvocationObserver(
 	}
 }
 
+function readCommandsOptions(options: CommandsOptions | undefined): CommandsOptions['onInvoke'] {
+	if (options === undefined) return undefined
+	if (
+		!options ||
+		typeof options !== 'object' ||
+		Array.isArray(options) ||
+		![Object.prototype, null].includes(Object.getPrototypeOf(options))
+	) {
+		throw new TypeError('commands() options must be a plain object')
+	}
+	for (const key of Reflect.ownKeys(options)) {
+		if (key !== 'onInvoke') {
+			throw new TypeError(`Unknown commands() option: ${String(key)}`)
+		}
+		const descriptor = Object.getOwnPropertyDescriptor(options, key)!
+		if (!descriptor.enumerable || !('value' in descriptor)) {
+			throw new TypeError(`commands() option ${key} must be an enumerable data property`)
+		}
+	}
+	const onInvoke = options.onInvoke
+	if (onInvoke !== undefined && typeof onInvoke !== 'function') {
+		throw new TypeError('Expected a command invocation observer')
+	}
+	return onInvoke
+}
+
 /** Install one definition-scoped catalog published by the Core lifecycle transaction. */
 export function commands(options?: CommandsOptions): Readonly<{
 	name: 'Commands'
@@ -117,9 +150,7 @@ export function commands(options?: CommandsOptions): Readonly<{
 	lifecycle(root: RootContext): CorePluginLifecycleHooks
 }> {
 	const directories = new WeakMap<RootContext, CommandDirectory>()
-	const onInvoke = options?.onInvoke
-	if (onInvoke !== undefined && typeof onInvoke !== 'function')
-		throw new TypeError('Expected a command invocation observer')
+	const onInvoke = readCommandsOptions(options)
 	const observe = onInvoke && createInvocationObserver(onInvoke)
 	function directoryFor(root: RootContext): CommandDirectory {
 		let directory = directories.get(root)
@@ -137,7 +168,7 @@ export function commands(options?: CommandsOptions): Readonly<{
 		provides: Object.freeze([
 			installOwnerViewService(Commands, {
 				createRoot: directoryFor,
-				createView: (directory, owner) => new Commands(owner, directory, observe),
+				createView: (directory, owner) => createCommandsView(owner, directory, observe),
 			}),
 		]),
 		lifecycle: (root: RootContext): CorePluginLifecycleHooks => directoryFor(root).lifecycle,

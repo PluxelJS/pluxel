@@ -33,7 +33,7 @@ async function runLintWorkspace(root: string, fix = false) {
 }
 
 it('checks, fixes and rechecks the authored package through the CLI, without building it', async () => {
-	const source = `import { BasePlugin, definePluginRef } from '@pluxel/core'
+	const source = `import { BasePlugin, definePluginRef, type PluginInit } from '@pluxel/core'
 import { Optional } from '@fixture/extra'
 import type { Provided } from '@fixture/optional-install'
 import type { Required } from '@fixture/shared'
@@ -42,11 +42,11 @@ const extra = definePluginRef<Optional>()
 const provided = definePluginRef<Provided>()
 const shared = definePluginRef<Required>()
 export class Consumer extends BasePlugin {
-	child = this.parts.use(Child)
-	init() {
-		this.plugins.attachTo(extra, () => {})
-		this.plugins.optional(provided)
-		this.plugins.optional(shared)
+	child = this.$use.part(Child)
+	init(init: PluginInit) {
+		init.attachTo(extra, () => {})
+		init.optional(provided)
+		init.optional(shared)
 	}
 }
 `
@@ -100,6 +100,10 @@ export class Child extends PluginPart { constructor(readonly dep: Required) { su
 	const rules = await lint('--rules')
 	expect(rules.stdout).toMatch(/plugin-ref-type-import.*fix/)
 	expect(rules.stdout).toMatch(/plugin-ref-type-import.*correctness.*true/)
+	expect(rules.stdout).toMatch(/plugin-spec-sync.*correctness.*true.*fix/)
+	expect(rules.stdout).toMatch(
+		/external-plugins-no-unregistered-value-import.*correctness.*true.*diagnostic/,
+	)
 	expect(rules.stdout).toMatch(/log-canonical-error-prop.*logging.*false/)
 	await expect(lint()).rejects.toThrow(
 		/plugin-base-class-requires-plugin-registration|plugin-ref-type-import/,
@@ -437,3 +441,63 @@ it('repairs canonical i18n imports together with dependency declarations only on
 	await runLintPackage(root, true)
 	expect(JSON.parse(await readFile(file, 'utf8')).imports).toEqual({ '#keep': './internal.js' })
 }, 30_000)
+
+it('passes through plugin-spec-sync --fix and external-plugins-no-unregistered-value-import diagnostics', async () => {
+	const pluginSource = `import { BasePlugin, Plugin } from '@pluxel/core'
+import * as v from 'valibot'
+
+const CounterConfig = v.object({
+	step: v.optional(v.number(), 1),
+})
+
+@Plugin()
+export class CounterPlugin extends BasePlugin {
+	private readonly config = this.$use.config(CounterConfig)
+}
+`
+	const appSource = `import { defineApplication } from '@pluxel/host'
+import { DynamicPlugin } from '@acme/dynamic-plugin'
+
+export default defineApplication(() => ({
+	externalPlugins: [{ definition: DynamicPlugin, autoStart: true }],
+}))
+`
+	await using tree = await createDiskFixture({
+		'package.json': JSON.stringify({ name: 'spec-and-external-workspace', private: true }),
+		'pnpm-workspace.yaml': "packages: ['plugins/*', 'apps/*']",
+		'plugins/counter/package.json': JSON.stringify({
+			name: '@fixture/counter',
+			type: 'module',
+			exports: { '.': { '@pluxel/hmr': './src/index.ts', default: './dist/index.mjs' } },
+			peerDependencies: { '@pluxel/core': '^1.1.0' },
+			devDependencies: { '@pluxel/core': '^1.1.0' },
+		}),
+		'plugins/counter/src/index.ts': pluginSource,
+		'apps/web/package.json': JSON.stringify({
+			name: '@fixture/web',
+			type: 'module',
+			dependencies: { '@pluxel/host': '^1.1.0' },
+		}),
+		'apps/web/app.ts': appSource,
+	})
+	const scope = join(tree.path, 'node_modules/@pluxel')
+	await mkdir(scope, { recursive: true })
+	await symlink(toolchain, join(scope, 'rolldown'))
+
+	const counterRoot = join(tree.path, 'plugins/counter')
+
+	await expect(
+		exec(process.execPath, [bin, 'lint', '--root', counterRoot], { cwd: tree.path }),
+	).rejects.toThrow(/pluxel\/plugin-spec-sync/)
+	await exec(process.execPath, [bin, 'lint', '--root', counterRoot, '--fix'], { cwd: tree.path })
+	const fixedCounter = await readFile(join(counterRoot, 'src/index.ts'), 'utf8')
+	expect(fixedCounter).toContain('PLUXEL_SPEC')
+	expect(fixedCounter).toContain('static readonly [PLUXEL_SPEC] = { config: CounterConfig }')
+	await exec(process.execPath, [bin, 'lint', '--root', counterRoot], { cwd: tree.path })
+
+	await expect(
+		exec(process.execPath, [bin, 'lint', '--workspace', '--scope', 'applications'], {
+			cwd: tree.path,
+		}),
+	).rejects.toThrow(/pluxel\/external-plugins-no-unregistered-value-import/)
+}, 60_000)

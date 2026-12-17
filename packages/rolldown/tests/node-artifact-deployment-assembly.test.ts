@@ -22,16 +22,16 @@ describe('static Node artifact deployment assembly', () => {
 				'package.json': JSON.stringify({ name: 'application', type: 'module' }),
 				src: {
 					'app.ts':
-						"import { defineHostApplication } from '@pluxel/host'\n" +
-						"export default defineHostApplication(() => ({ name: 'node-artifact-fixture', plugins: [] }))\n",
+						"import { defineApplication } from '@pluxel/host'\n" +
+						"export default defineApplication(() => ({ name: 'node-artifact-fixture', plugins: [] }))\n",
 				},
 				mixed: {
 					'package.json': JSON.stringify({ name: 'mixed-worker-package', version: '1.0.0' }),
 					src: {
 						'source.ts':
 							"import { defineNodeModule } from '@pluxel/services/node'\n" +
-							"export const source = defineNodeModule(import.meta.url, './source-worker.ts')\n" +
-							"export const unused = /* @__PURE__ */ defineNodeModule(import.meta.url, './unused-worker.ts')\n",
+							"export const source = defineNodeModule({ moduleUrl: import.meta.url, entry: './source-worker.ts' })\n" +
+							"export const unused = /* @__PURE__ */ defineNodeModule({ moduleUrl: import.meta.url, entry: './unused-worker.ts' })\n",
 						'source-worker.ts': 'export const answer = 42\n',
 					},
 					dist: { artifacts: { node: {} } },
@@ -53,10 +53,10 @@ describe('static Node artifact deployment assembly', () => {
 			await writeFile(
 				fixture.getPath('mixed/dist/built.mjs'),
 				"import { defineNodeModule } from '@pluxel/services/node'\n" +
-					'export const built = defineNodeModule(import.meta.url, "./built-worker.ts", ' +
+					'export const built = defineNodeModule({ moduleUrl: import.meta.url, entry: "./built-worker.ts" }, ' +
 					JSON.stringify(selectedBuiltKey) +
 					')\n' +
-					'export const unused = /* @__PURE__ */ defineNodeModule(import.meta.url, "./unused.ts", ' +
+					'export const unused = /* @__PURE__ */ defineNodeModule({ moduleUrl: import.meta.url, entry: "./unused.ts" }, ' +
 					JSON.stringify(unusedKey) +
 					')\n',
 			)
@@ -102,7 +102,7 @@ describe('static Node artifact deployment assembly', () => {
 								)
 							}
 							if (id === api) {
-								return 'export function defineNodeModule(base, entry, key) { return Object.freeze({ base, entry, key }) }'
+								return 'export function defineNodeModule(spec, key) { return Object.freeze({ spec, key }) }'
 							}
 							if (id === unusedQueryModule) {
 								// Both IDs lower the same declaration. Transform the unused alias last.
@@ -181,11 +181,11 @@ describe('static Node artifact deployment assembly', () => {
 			}),
 			src: {
 				'app.ts':
-					"import { defineHostApplication } from '@pluxel/host'\n" +
-					"export default defineHostApplication(() => ({ name: 'native-worker-fixture', plugins: [] }))\n",
+					"import { defineApplication } from '@pluxel/host'\n" +
+					"export default defineApplication(() => ({ name: 'native-worker-fixture', plugins: [] }))\n",
 				'entry.ts':
 					"import { defineNodeModule } from '@pluxel/services/node'\n" +
-					"export const task = defineNodeModule(import.meta.url, './worker.ts')\n",
+					"export const task = defineNodeModule({ moduleUrl: import.meta.url, entry: './worker.ts' })\n",
 				'worker.ts':
 					"import { parentPort } from 'node:worker_threads'\n" +
 					"import { value } from 'fake-native/lite'\nparentPort?.postMessage(value)\n",
@@ -271,7 +271,7 @@ const bundle = await rolldown({
 			},
 			load(id) {
 				if (id === bootstrap) return 'export { task } from ' + JSON.stringify(root + '/src/entry.ts')
-				if (id === api) return 'export function defineNodeModule(base, entry, key) { return { base, entry, key } }'
+				if (id === api) return 'export function defineNodeModule(spec, key) { return { spec, key } }'
 				return null
 			},
 		},

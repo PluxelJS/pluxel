@@ -14,20 +14,23 @@ function inspect(body: string) {
 		[
 			entry,
 			`
-			import { defineHostApplication } from '@pluxel/host'
+			import { defineApplication } from '@pluxel/host'
 			import { plugin, fromEnv, fromFile } from '@pluxel/host/bindings'
 			import { Mail } from './mail'
-			export default defineHostApplication(() => ({ ${body} }))
+			export default defineApplication(() => ({ ${body} }))
 		`,
 		],
 		[
 			source,
 			`
-			import { BasePlugin, Plugin } from '@pluxel/core'
+			import { BasePlugin, Plugin, PLUXEL_SPEC } from '@pluxel/core'
 			import * as v from 'valibot'
 			export const Settings = v.object({ endpoint: v.string() })
-			@Plugin({ forkable: true })
-			export class Mail extends BasePlugin { readonly settings = this.configs.use(Settings) }
+			@Plugin()
+			export class Mail extends BasePlugin {
+				static readonly [PLUXEL_SPEC] = { forkable: true, config: Settings } as const
+				readonly settings = this.$use.config(Settings)
+			}
 			throw new Error('Do not execute')
 		`,
 		],
@@ -50,7 +53,7 @@ function inspect(body: string) {
 	})
 }
 
-it('reports default, inherited and independent fork bindings with the original schema location', async () => {
+it('reports default and independent fork bindings without silent fork config inheritance', async () => {
 	const section = await inspect(`plugins: [plugin(Mail, {
 		config: [fromFile('mail.json'), { endpoint: fromEnv('MAIL_ENDPOINT') }],
 		forks: { east: {}, west: { config: { endpoint: fromEnv('WEST_ENDPOINT') } } },
@@ -63,9 +66,7 @@ it('reports default, inherited and independent fork bindings with the original s
 			schema: { declaration: { file: source } },
 			source: { kind: 'file', path: 'mail.json' },
 		},
-		{ configPath: [], forkId: 'east', source: { kind: 'file' } },
 		{ configPath: ['endpoint'], source: { kind: 'env', name: 'MAIL_ENDPOINT' } },
-		{ configPath: ['endpoint'], forkId: 'east', source: { kind: 'env', name: 'MAIL_ENDPOINT' } },
 		{ configPath: ['endpoint'], forkId: 'west', source: { kind: 'env', name: 'WEST_ENDPOINT' } },
 	])
 })

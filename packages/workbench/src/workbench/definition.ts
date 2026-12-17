@@ -1,4 +1,10 @@
-import type { BasePlugin, PluginNodeAddress } from '@pluxel/core'
+import {
+	parsePluginDefinitionAddress,
+	type BasePlugin,
+	type PluginDefinitionAddress,
+	type PluginNodeAddress,
+	type PluginRef,
+} from '@pluxel/core'
 import type { ReadonlyStore, Subscription } from '@pluxel/core/store'
 import type { GenericSchema, GenericSchemaAsync, InferOutput } from 'valibot'
 import type { RpcTarget } from 'capnweb'
@@ -31,10 +37,13 @@ const canonicalContentSlots = new WeakSet<object>()
 
 const ENTRY_KEY = /^[A-Za-z][A-Za-z0-9_]*$/
 const RESERVED_ENTRY_KEYS = new Set(['__proto__', 'constructor', 'prototype', 'then'])
+const PLUGIN_TARGET_MARKER = Symbol.for('@pluxel/core/plugin-target')
+const PLUGIN_REF_MARKER = Symbol.for('@pluxel/core/plugin-ref')
 
 declare const apiType: unique symbol
 declare const consumerApiType: unique symbol
 declare const stateType: unique symbol
+declare const ownerType: unique symbol
 declare const declarationType: unique symbol
 declare const definitionType: unique symbol
 declare const definedEntryType: unique symbol
@@ -79,8 +88,19 @@ type DescriptorBrand<
 	readonly [consumerApiType]: (value: ConsumerApi) => ConsumerApi
 }
 
-export type WorkbenchView<Api extends RpcTarget, State = never> = Readonly<{
+export type WorkbenchView<Api extends RpcTarget> = Readonly<{
 	kind: 'view'
+	hasState: false
+	renderer: string
+	placement: WorkbenchPlacement
+	/** @internal Invariant state type, present only in the TypeScript descriptor. */
+	[stateType]: (value: never) => never
+}> &
+	DescriptorBrand<Api>
+
+export type WorkbenchStateView<State, Api extends RpcTarget | never = never> = Readonly<{
+	kind: 'view'
+	hasState: true
 	renderer: string
 	placement: WorkbenchPlacement
 	/** @internal Invariant state type, present only in the TypeScript descriptor. */
@@ -98,20 +118,28 @@ export interface WorkbenchContent<Slots extends WorkbenchContentSlotMap = {}> ex
 export type WorkbenchAttachment<
 	ProviderApi extends RpcTarget,
 	ConsumerApi extends RpcTarget | never = never,
+	Owner extends BasePlugin = BasePlugin,
 > = Readonly<{
 	kind: 'attachment'
 	renderer: string
-	place(placement: WorkbenchPlacementInput): WorkbenchAttachmentPlacement<ProviderApi, ConsumerApi>
+	place(
+		placement: WorkbenchPlacementInput,
+	): WorkbenchAttachmentPlacement<ProviderApi, ConsumerApi, Owner>
+	/** @internal Covariant owner type, present only in the TypeScript descriptor. */
+	readonly [ownerType]: () => Owner
 }> &
 	DescriptorBrand<ProviderApi, ConsumerApi>
 
 export type WorkbenchAttachmentPlacement<
 	ProviderApi extends RpcTarget,
 	ConsumerApi extends RpcTarget | never = never,
+	Owner extends BasePlugin = BasePlugin,
 > = Readonly<{
 	kind: 'attachment-placement'
-	provider: WorkbenchAttachment<ProviderApi, ConsumerApi> & WorkbenchDefinedEntry
+	provider: WorkbenchAttachment<ProviderApi, ConsumerApi, Owner> & WorkbenchDefinedEntry
 	placement: WorkbenchPlacement
+	/** @internal Covariant owner type, present only in the TypeScript descriptor. */
+	readonly [ownerType]: () => Owner
 }> &
 	DescriptorBrand<ProviderApi, ConsumerApi>
 
@@ -124,6 +152,7 @@ export type WorkbenchRenderableDescriptor = WorkbenchDefinedEntry &
 	(
 		| Readonly<{
 				kind: 'view'
+				hasState: boolean
 				renderer: string
 				placement: WorkbenchPlacement
 		  }>
@@ -139,9 +168,11 @@ export type WorkbenchDescriptorApi<Descriptor> =
 	Descriptor extends Readonly<{
 		readonly [apiType]: (value: infer Api) => unknown
 	}>
-		? Api extends RpcTarget
-			? Api
-			: never
+		? [Api] extends [never]
+			? never
+			: Api extends RpcTarget
+				? Api
+				: never
 		: never
 
 /** @internal Extracts the optional invariant consumer API brand, including `never`. */
@@ -149,9 +180,11 @@ export type WorkbenchDescriptorConsumerApi<Descriptor> =
 	Descriptor extends Readonly<{
 		readonly [consumerApiType]: (value: infer Api) => unknown
 	}>
-		? Api extends RpcTarget
-			? Api
-			: never
+		? [Api] extends [never]
+			? never
+			: Api extends RpcTarget
+				? Api
+				: never
 		: never
 
 /** @internal Extracts the View state brand, including `never` for API-only Views. */
@@ -162,22 +195,37 @@ export type WorkbenchDescriptorState<Descriptor> =
 		? State
 		: never
 
+/** @internal Extracts the owning Plugin type from a Workbench attachment or placement descriptor. */
+export type WorkbenchDescriptorOwner<Descriptor> =
+	Descriptor extends Readonly<{
+		readonly [ownerType]: () => infer Owner
+	}>
+		? Owner extends BasePlugin
+			? Owner
+			: BasePlugin
+		: BasePlugin
+
 export type WorkbenchEntryMap = Readonly<Record<string, WorkbenchEntry>>
 
-export type WorkbenchDefinition<Entries extends WorkbenchEntryMap> = Readonly<{
+export type WorkbenchDefinition<
+	Entries extends WorkbenchEntryMap,
+	Owner extends BasePlugin = BasePlugin,
+> = Readonly<{
 	[Key in keyof Entries]: WorkbenchDefinedEntry<
 		Entries[Key] extends { readonly kind: 'attachment' }
 			? WorkbenchAttachment<
 					WorkbenchDescriptorApi<Entries[Key]>,
-					WorkbenchDescriptorConsumerApi<Entries[Key]>
+					WorkbenchDescriptorConsumerApi<Entries[Key]>,
+					Owner
 				>
 			: Entries[Key]
 	>
 }> & {
 	readonly [definitionType]: true
+	readonly [ownerType]: () => Owner
 }
 
-export type AnyWorkbenchDefinition = WorkbenchDefinition<WorkbenchEntryMap>
+export type AnyWorkbenchDefinition = WorkbenchDefinition<WorkbenchEntryMap, BasePlugin>
 
 export type WorkbenchPrincipal = Readonly<{
 	provider: string
@@ -288,9 +336,9 @@ type BindingFor<Entry extends WorkbenchEntry> =
 			? WorkbenchAttachmentTargetFactory<WorkbenchDescriptorApi<Entry>>
 			: Entry extends Readonly<{ kind: 'attachment-placement' }>
 				? [WorkbenchDescriptorConsumerApi<Entry>] extends [never]
-					? Readonly<{ provider: BasePlugin }>
+					? Readonly<{ provider: WorkbenchDescriptorOwner<Entry> }>
 					: Readonly<{
-							provider: BasePlugin
+							provider: WorkbenchDescriptorOwner<Entry>
 							consumer: WorkbenchTargetFactory<WorkbenchDescriptorConsumerApi<Entry>>
 						}>
 				: Entry extends WorkbenchContent<infer Slots>
@@ -351,6 +399,7 @@ export interface PluginWorkbench {
 type WorkbenchEntryDeclaration =
 	| Readonly<{
 			kind: 'view'
+			hasState: boolean
 			renderer: string
 			placement: WorkbenchPlacement
 	  }>
@@ -374,6 +423,7 @@ export type WorkbenchDescriptorMetadata = WorkbenchEntryDeclaration &
 	Readonly<{ key: string; moduleUrl: string }>
 
 export type WorkbenchDefinitionMetadata = Readonly<{
+	owner: PluginDefinitionAddress
 	entries: readonly WorkbenchDescriptorMetadata[]
 }>
 
@@ -410,7 +460,8 @@ function action(input: {
 function action<const InputSchema extends WorkbenchContentSchema>(input: {
 	label: string
 	input: InputSchema
-	form?: 'embedded'
+	/** Form display mode for input schemas. @defaultValue 'dialog' */
+	form?: 'dialog' | 'embedded'
 	confirm?: string
 }): WorkbenchContentAction<InputSchema>
 function action(input?: {
@@ -444,8 +495,8 @@ function action(input?: {
 		return slot
 	}
 	assertValibotSchema('action', input.input)
-	if (input.form !== undefined && input.form !== 'embedded') {
-		throw new TypeError('[workbench] action(): form must be "embedded"')
+	if (input.form !== undefined && input.form !== 'dialog' && input.form !== 'embedded') {
+		throw new TypeError('[workbench] action(): form must be "dialog" or "embedded"')
 	}
 	const form = input.form === 'embedded' ? 'embedded' : 'dialog'
 	const slot = Object.freeze({
@@ -460,16 +511,30 @@ function action(input?: {
 	return slot
 }
 
-function view<Api extends RpcTarget, State = never>(input: {
+function view<Api extends RpcTarget>(input: {
 	renderer: string
 	placement: WorkbenchPlacementInput
-}): WorkbenchView<Api, State> {
+}): WorkbenchView<Api> {
 	assertExactKeys('view', input, ['renderer', 'placement'])
 	return descriptor({
 		kind: 'view',
+		hasState: false,
 		renderer: parseWorkbenchSourcePath('renderer', input.renderer),
 		placement: parseWorkbenchPlacement(input.placement),
-	}) as WorkbenchView<Api, State>
+	}) as WorkbenchView<Api>
+}
+
+function stateView<State, Api extends RpcTarget | never = never>(input: {
+	renderer: string
+	placement: WorkbenchPlacementInput
+}): WorkbenchStateView<State, Api> {
+	assertExactKeys('stateView', input, ['renderer', 'placement'])
+	return descriptor({
+		kind: 'view',
+		hasState: true,
+		renderer: parseWorkbenchSourcePath('renderer', input.renderer),
+		placement: parseWorkbenchPlacement(input.placement),
+	}) as WorkbenchStateView<State, Api>
 }
 
 function content(input: {
@@ -499,12 +564,14 @@ function content(input: {
 function attachment<
 	ProviderApi extends RpcTarget,
 	ConsumerApi extends RpcTarget | never = never,
->(input: { renderer: string }): Omit<WorkbenchAttachment<ProviderApi, ConsumerApi>, 'place'> {
+>(input: {
+	renderer: string
+}): Omit<WorkbenchAttachment<ProviderApi, ConsumerApi>, 'place' | typeof ownerType> {
 	assertExactKeys('attachment', input, ['renderer'])
 	return descriptor({
 		kind: 'attachment',
 		renderer: parseWorkbenchSourcePath('renderer', input.renderer),
-	}) as Omit<WorkbenchAttachment<ProviderApi, ConsumerApi>, 'place'>
+	}) as Omit<WorkbenchAttachment<ProviderApi, ConsumerApi>, 'place' | typeof ownerType>
 }
 
 function defineAttachment(metadata: Extract<WorkbenchDescriptorMetadata, { kind: 'attachment' }>) {
@@ -526,24 +593,32 @@ function defineAttachment(metadata: Extract<WorkbenchDescriptorMetadata, { kind:
 }
 
 function define<
+	Owner extends BasePlugin,
 	const Entries extends Readonly<
 		Record<
 			string,
 			WorkbenchEntryDeclaration & Declaration & { readonly [definedEntryType]?: never }
 		>
 	>,
->(moduleUrl: string | URL, input: Entries): WorkbenchDefinition<Entries> {
-	const owner = parseModuleUrl(moduleUrl)
-	if (!isPlainRecord(input)) {
+>(input: {
+	owner: PluginRef<Owner>
+	moduleUrl: string | URL
+	entries: Entries
+}): WorkbenchDefinition<Entries, Owner> {
+	assertExactKeys('define', input, ['owner', 'moduleUrl', 'entries'])
+	const owner = parseOwnerRef(input.owner)
+	const moduleUrl = parseModuleUrl(input.moduleUrl)
+	const entriesInput = input.entries
+	if (!isPlainRecord(entriesInput)) {
 		throw new TypeError('[workbench] define(): entries must be a plain record')
 	}
-	if (Object.keys(input).length === 0) {
+	if (Object.keys(entriesInput).length === 0) {
 		throw new TypeError('[workbench] define(): entries must not be empty')
 	}
 
 	const output: Record<string, WorkbenchEntry> = Object.create(null)
 	const entries: WorkbenchDescriptorMetadata[] = []
-	for (const [key, raw] of Object.entries(input)) {
+	for (const [key, raw] of Object.entries(entriesInput)) {
 		assertEntryKey(key)
 		const existing = descriptors.get(raw)
 		if (!existing) {
@@ -554,14 +629,40 @@ function define<
 				`[workbench] define(): entry "${key}" already belongs to a Workbench definition`,
 			)
 		}
-		const metadata = Object.freeze({ ...raw, key, moduleUrl: owner })
+		const metadata = Object.freeze({ ...raw, key, moduleUrl })
 		entries.push(metadata)
 		output[key] =
 			metadata.kind === 'attachment' ? defineAttachment(metadata) : descriptor({ ...raw }, metadata)
 	}
 
-	definitions.set(output, Object.freeze({ entries: Object.freeze(entries) }))
-	return Object.freeze(output) as WorkbenchDefinition<Entries>
+	definitions.set(output, Object.freeze({ owner, entries: Object.freeze(entries) }))
+	return Object.freeze(output) as WorkbenchDefinition<Entries, Owner>
+}
+
+function parseOwnerRef(input: unknown): PluginDefinitionAddress {
+	if (!input || typeof input !== 'object' || Array.isArray(input)) {
+		throw new TypeError('[workbench] define(): owner must be a PluginRef from definePluginRef<T>()')
+	}
+	if (Object.getOwnPropertyDescriptor(input, PLUGIN_TARGET_MARKER)) {
+		throw new TypeError(
+			'[workbench] define(): owner must be a PluginRef, not a Plugin target or descriptor',
+		)
+	}
+	if (Object.getOwnPropertyDescriptor(input, PLUGIN_REF_MARKER)) {
+		const definitionAddress = (input as { definitionAddress?: unknown }).definitionAddress
+		if (typeof definitionAddress !== 'function') {
+			throw new TypeError('[workbench] define(): invalid PluginRef')
+		}
+		return parsePluginDefinitionAddress(definitionAddress.call(input))
+	}
+	if (
+		isPlainRecord(input) &&
+		Object.keys(input).length === 1 &&
+		typeof input.definitionAddress === 'function'
+	) {
+		return parsePluginDefinitionAddress((input.definitionAddress as () => unknown)())
+	}
+	throw new TypeError('[workbench] define(): owner must be a PluginRef from definePluginRef<T>()')
 }
 
 function descriptor<T extends object>(value: T, metadata?: WorkbenchDescriptorMetadata): T {
@@ -682,6 +783,7 @@ export function readWorkbenchContentSlot(slot: WorkbenchContentSlot): WorkbenchC
 export const workbench: Readonly<{
 	define: typeof define
 	view: typeof view
+	stateView: typeof stateView
 	content: typeof content
 	attachment: typeof attachment
 	data: typeof data
@@ -689,6 +791,7 @@ export const workbench: Readonly<{
 }> = Object.freeze({
 	define,
 	view,
+	stateView,
 	content,
 	attachment,
 	data,

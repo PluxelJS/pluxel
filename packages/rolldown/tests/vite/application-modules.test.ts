@@ -34,7 +34,7 @@ function runSplit(code: string) {
 describe('applicationModules (splitApplication)', () => {
 	it('keeps mixed imports intact and detaches independent declarations in catalog order', () => {
 		const code = `
-import { plugin, defineHostApplication } from '@pluxel/host'
+import { plugin, defineApplication } from '@pluxel/host'
 import { Cache, CacheBackend, CachePlugin, MemoryCacheBackendPlugin } from '@pluxel/plugin-cache'
 import defaultExport, { Helper as H, MyPlugin as P } from './local-plugin.js'
 import onlyDefault, { SoloPlugin } from './solo-plugin.js'
@@ -42,7 +42,7 @@ import { PurePlugin } from './pure-plugin.js'
 
 export const meta = { defaultExport, H, onlyDefault }
 
-export default defineHostApplication(async (startup) => ({
+export default defineApplication(async (startup) => ({
 	name: 'mixed-app',
 	plugins: [
 		plugin(CachePlugin, { autoStart: true }),
@@ -53,8 +53,8 @@ export default defineHostApplication(async (startup) => ({
 	],
 	policy: {
 		providerDefaults: [
-			{ token: Cache.address(), provider: CachePlugin.nodeAddress() },
-			{ token: CacheBackend.address(), provider: MemoryCacheBackendPlugin.nodeAddress('primary') },
+			{ token: Cache.definitionAddress(), provider: CachePlugin.nodeAddress() },
+			{ token: CacheBackend.definitionAddress(), provider: MemoryCacheBackendPlugin.fork('primary') },
 		],
 	},
 }))
@@ -78,13 +78,72 @@ export default defineHostApplication(async (startup) => ({
 		)
 	})
 
-	it('retains an imported constructor used outside its selector alongside detached catalog slots', () => {
+	it('keeps partial HMR stripping when registered plugins appear in whitelisted pure-identity slots', () => {
+		const code = `
+import { plugin, defineApplication } from '@pluxel/host'
+import { Provider } from './provider.js'
+import { Consumer } from './consumer.js'
+import { VaultOwner } from './vault-owner.js'
+import { External } from './external.js'
+
+export default defineApplication(() => ({
+	plugins: [
+		plugin(Provider),
+		plugin(Consumer, {
+			dependencyOverrides: [
+				{ token: Provider.definitionAddress(), provider: Provider },
+				{ token: Provider, provider: Provider.fork('east') },
+			],
+			forks: {
+				west: {
+					dependencyOverrides: [
+						{ token: Provider, provider: Provider.nodeAddress() },
+					],
+				},
+			},
+		}),
+		plugin(VaultOwner),
+		plugin(External),
+	],
+	policy: {
+		providerDefaults: [
+			{ token: Provider, provider: Provider },
+		],
+	},
+	externalPlugins: [
+		{
+			definition: External.definitionAddress(),
+			dependencyOverrides: [{ token: Provider, provider: Provider.fork('north') }],
+			forks: {
+				south: {
+					dependencyOverrides: [{ token: Provider, provider: Provider }],
+				},
+			},
+		},
+	],
+	vaultInventory: [
+		{ owner: VaultOwner, kv: true },
+		{ owner: VaultOwner.fork('primary'), blobs: true },
+	],
+}))
+`
+		const result = runSplit(code)
+		expect(result.split).toBe(true)
+		if (!result.split) return
+		expect(result.assemblyCode).not.toContain("'./provider.js'")
+		expect(result.assemblyCode).not.toContain("'./consumer.js'")
+		expect(result.assemblyCode).not.toContain("'./vault-owner.js'")
+		expect(result.assemblyCode).not.toContain("'./external.js'")
+		expect(result.assemblyCode).toContain('([Provider,Consumer,VaultOwner,External]) =>')
+	})
+
+	it('retains an imported constructor used outside whitelisted slots alongside detached catalog slots', () => {
 		const result = runSplit(`
-import { plugin, defineHostApplication } from '@pluxel/host'
+import { plugin, defineApplication } from '@pluxel/host'
 import { Left } from './left.js'
 import { Captured as C } from './captured.js'
 import { Right } from './right.js'
-export default defineHostApplication(() => {
+export default defineApplication(() => {
 	const address = C.nodeAddress()
 	return {
 		plugins: [plugin(Left), plugin(C), plugin(Right)],
@@ -101,12 +160,12 @@ export default defineHostApplication(() => {
 
 	it('keeps same-module import and local re-export edges when a separate plugin can detach', () => {
 		const result = runSplit(`
-import { plugin, defineHostApplication } from '@pluxel/host'
+import { plugin, defineApplication } from '@pluxel/host'
 import { Shared, Other } from './shared.js'
 import { Pure } from './pure.js'
 import './pure.js'
 export { Shared as Exported }
-export default defineHostApplication(() => ({
+export default defineApplication(() => ({
 	plugins: [plugin(Shared), plugin(Other), plugin(Pure)],
 }))
 `)
@@ -122,107 +181,96 @@ export default defineHostApplication(() => ({
 		[
 			're-exporting directly from the selected module',
 			`
-import { plugin, defineHostApplication } from '@pluxel/host'
+import { plugin, defineApplication } from '@pluxel/host'
 import { MyPlugin } from './my-plugin.js'
 export { MyPlugin as Local } from './my-plugin.js'
-export default defineHostApplication(() => ({ plugins: [plugin(MyPlugin)] }))
+export default defineApplication(() => ({ plugins: [plugin(MyPlugin)] }))
 `,
 		],
 		[
 			'reading a node address inside a retained callback',
 			`
-import { plugin, defineHostApplication } from '@pluxel/host'
+import { plugin, defineApplication } from '@pluxel/host'
 import { MyPlugin } from './my-plugin.js'
-export default defineHostApplication(() => ({
+export default defineApplication(() => ({
 	plugins: [plugin(MyPlugin)],
 	prepare() { observe(MyPlugin.nodeAddress()) },
 }))
 `,
 		],
 		[
-			'precomputing a node address before returning a callback',
+			'precomputing a fork target before returning',
 			`
-import { plugin, defineHostApplication } from '@pluxel/host'
+import { plugin, defineApplication } from '@pluxel/host'
 import { MyPlugin } from './my-plugin.js'
-export default defineHostApplication(() => {
-	const address = MyPlugin.nodeAddress('blue')
-	return { plugins: [plugin(MyPlugin)], prepare() { observe(address) } }
+export default defineApplication(() => {
+	const east = MyPlugin.fork('east')
+	return { plugins: [plugin(MyPlugin)], vaultInventory: [{ owner: east }] }
 })
 `,
 		],
 		[
 			'passing plugin constructor as a value',
 			`
-import { plugin, defineHostApplication } from '@pluxel/host'
+import { plugin, defineApplication } from '@pluxel/host'
 import { MyPlugin } from './my-plugin.js'
-export default defineHostApplication(() => ({
+export default defineApplication(() => ({
 	plugins: [plugin(MyPlugin)],
 	services: [register(MyPlugin)],
 }))
 `,
 		],
 		[
+			'using a getter inside a whitelisted slot',
+			`
+import { plugin, defineApplication } from '@pluxel/host'
+import { MyPlugin } from './my-plugin.js'
+export default defineApplication(() => ({
+	plugins: [plugin(MyPlugin)],
+	vaultInventory: [{ get owner() { return MyPlugin } }],
+}))
+`,
+		],
+		[
 			'reading arbitrary static property on plugin',
 			`
-import { plugin, defineHostApplication } from '@pluxel/host'
+import { plugin, defineApplication } from '@pluxel/host'
 import { MyPlugin } from './my-plugin.js'
-export default defineHostApplication(() => ({
+export default defineApplication(() => ({
 	plugins: [plugin(MyPlugin)],
 	name: MyPlugin.name,
 }))
 `,
 		],
 		[
-			'calling non-address static method on plugin',
+			'calling non-address static method on plugin in a whitelisted slot',
 			`
-import { plugin, defineHostApplication } from '@pluxel/host'
+import { plugin, defineApplication } from '@pluxel/host'
 import { MyPlugin } from './my-plugin.js'
-export default defineHostApplication(() => ({
+export default defineApplication(() => ({
 	plugins: [plugin(MyPlugin)],
-	name: MyPlugin.custom(),
+	vaultInventory: [{ owner: MyPlugin.custom() }],
 }))
 `,
 		],
 		[
-			'referencing address method without calling it',
+			'spreading arguments into fork(...args) in a whitelisted slot',
 			`
-import { plugin, defineHostApplication } from '@pluxel/host'
+import { plugin, defineApplication } from '@pluxel/host'
 import { MyPlugin } from './my-plugin.js'
-export default defineHostApplication(() => ({
+export default defineApplication(() => ({
 	plugins: [plugin(MyPlugin)],
-	prepare() { return MyPlugin.address },
-}))
-`,
-		],
-		[
-			'passing arguments to address()',
-			`
-import { plugin, defineHostApplication } from '@pluxel/host'
-import { MyPlugin } from './my-plugin.js'
-export default defineHostApplication(() => ({
-	plugins: [plugin(MyPlugin)],
-	prepare() { return MyPlugin.address('unexpected') },
-}))
-`,
-		],
-		[
-			'spreading arguments into nodeAddress(...args)',
-			`
-import { plugin, defineHostApplication } from '@pluxel/host'
-import { MyPlugin } from './my-plugin.js'
-export default defineHostApplication(() => ({
-	plugins: [plugin(MyPlugin)],
-	prepare() { return MyPlugin.nodeAddress(...forks) },
+	vaultInventory: [{ owner: MyPlugin.fork(...forks) }],
 }))
 `,
 		],
 		[
 			'calling nodeAddress() outside factory at module top level',
 			`
-import { plugin, defineHostApplication } from '@pluxel/host'
+import { plugin, defineApplication } from '@pluxel/host'
 import { MyPlugin } from './my-plugin.js'
 const addr = MyPlugin.nodeAddress()
-export default defineHostApplication(() => ({
+export default defineApplication(() => ({
 	plugins: [plugin(MyPlugin)],
 	prepare() { return addr },
 }))
@@ -231,9 +279,9 @@ export default defineHostApplication(() => ({
 		[
 			'calling nodeAddress() in factory parameter default',
 			`
-import { plugin, defineHostApplication } from '@pluxel/host'
+import { plugin, defineApplication } from '@pluxel/host'
 import { MyPlugin } from './my-plugin.js'
-export default defineHostApplication((startup = MyPlugin.nodeAddress()) => ({
+export default defineApplication((startup = MyPlugin.nodeAddress()) => ({
 	plugins: [plugin(MyPlugin)],
 }))
 `,
@@ -241,31 +289,31 @@ export default defineHostApplication((startup = MyPlugin.nodeAddress()) => ({
 		[
 			'shadowing plugin identifier inside factory',
 			`
-import { plugin, defineHostApplication } from '@pluxel/host'
+import { plugin, defineApplication } from '@pluxel/host'
 import { MyPlugin } from './my-plugin.js'
-export default defineHostApplication(() => {
-	const fn = (MyPlugin) => MyPlugin.address()
+export default defineApplication(() => {
+	const fn = (MyPlugin) => MyPlugin.definitionAddress()
 	return { plugins: [plugin(MyPlugin)], prepare() { return fn(other) } }
 })
 `,
 		],
 		[
-			'optional chaining on nodeAddress()',
+			'optional chaining on nodeAddress() in a whitelisted slot',
 			`
-import { plugin, defineHostApplication } from '@pluxel/host'
+import { plugin, defineApplication } from '@pluxel/host'
 import { MyPlugin } from './my-plugin.js'
-export default defineHostApplication(() => ({
+export default defineApplication(() => ({
 	plugins: [plugin(MyPlugin)],
-	prepare() { return MyPlugin?.nodeAddress() },
+	vaultInventory: [{ owner: MyPlugin?.nodeAddress() }],
 }))
 `,
 		],
 		[
 			'default-imported plugin constructor',
 			`
-import { plugin, defineHostApplication } from '@pluxel/host'
+import { plugin, defineApplication } from '@pluxel/host'
 import MyPlugin from './my-plugin.js'
-export default defineHostApplication(() => ({
+export default defineApplication(() => ({
 	plugins: [plugin(MyPlugin)],
 }))
 `,

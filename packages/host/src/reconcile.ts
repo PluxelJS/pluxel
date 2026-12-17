@@ -6,6 +6,7 @@ import {
 	pluginDefinitionIndexKey,
 	pluginNodeAddressEqual,
 	pluginNodeIndexKey,
+	type PluginDefaultNodeAddress,
 	type PluginDefinitionAddress,
 	type PluginNodeAddress,
 } from '@pluxel/core'
@@ -25,7 +26,7 @@ export type PluginReconciliationIssue =
 			kind: 'requirement_removed'
 			binding: 'dependency-override'
 			consumer: PluginNodeAddress
-			requirement: PluginDefinitionAddress
+			token: PluginDefinitionAddress
 			provider: PluginNodeAddress
 			message: string
 	  }>
@@ -33,7 +34,7 @@ export type PluginReconciliationIssue =
 			kind: 'provider_unavailable' | 'provider_incompatible'
 			binding: 'provider-default' | 'dependency-override'
 			consumer?: PluginNodeAddress
-			requirement: PluginDefinitionAddress
+			token: PluginDefinitionAddress
 			provider: PluginNodeAddress
 			message: string
 	  }>
@@ -44,13 +45,13 @@ export type PluginReconciliationIssue =
 	  }>
 	| Readonly<{
 			kind: 'fork_default_forbidden'
-			requirement: PluginDefinitionAddress
+			token: PluginDefinitionAddress
 			provider: PluginNodeAddress
 			message: string
 	  }>
 	| Readonly<{
 			kind: 'provider_default_requires_abstract'
-			requirement: PluginDefinitionAddress
+			token: PluginDefinitionAddress
 			provider: PluginNodeAddress
 			message: string
 	  }>
@@ -58,14 +59,14 @@ export type PluginReconciliationIssue =
 			kind: 'explicit_binding_invalid'
 			binding: 'provider-default' | 'dependency-override'
 			consumer?: PluginNodeAddress
-			requirement: PluginDefinitionAddress
+			token: PluginDefinitionAddress
 			provider: PluginNodeAddress
 			message: string
 	  }>
 	| Readonly<{
 			kind: 'missing_required_provider'
 			consumer: PluginNodeAddress
-			requirement: PluginDefinitionAddress
+			token: PluginDefinitionAddress
 			message: string
 	  }>
 
@@ -96,7 +97,7 @@ export type CorePluginOperation =
 	| Readonly<{
 			type: 'set-dependency-override'
 			consumer: PluginNodeAddress
-			requirement: PluginDefinitionAddress
+			token: PluginDefinitionAddress
 			provider: PluginNodeAddress | null
 	  }>
 
@@ -255,14 +256,14 @@ export function selectPluginGraph(input: {
 			blocked.add(consumerKey)
 			continue
 		}
-		if (!hasRequirement(consumer.declaration, override.requirement)) {
+		if (!hasRequirement(consumer.declaration, override.token)) {
 			addIssue(issues, issueKeys, {
 				kind: 'requirement_removed',
 				binding: 'dependency-override',
 				consumer: override.consumer,
-				requirement: override.requirement,
+				token: override.token,
 				provider: override.provider,
-				message: `Dependency requirement no longer exists: ${formatPluginDefinitionReference(override.requirement)}`,
+				message: `Dependency token no longer exists: ${formatPluginDefinitionReference(override.token)}`,
 			})
 			blocked.add(consumerKey)
 			continue
@@ -272,12 +273,12 @@ export function selectPluginGraph(input: {
 			state: input.graphPolicy,
 			binding: 'dependency-override',
 			consumer: override.consumer,
-			requirement: override.requirement,
+			token: override.token,
 			provider: override.provider,
 		})
 		const resolvedOverride = {
 			consumer: override.consumer,
-			requirement: override.requirement,
+			token: override.token,
 			provider: override.provider,
 		}
 		if (providerIssue) {
@@ -399,7 +400,7 @@ type ResolvedOverride = Readonly<HostDependencyOverride>
 type RequiredProviderEdge = Readonly<{
 	consumerKey: string
 	consumer: PluginNodeAddress
-	requirement: PluginDefinitionAddress
+	token: PluginDefinitionAddress
 }>
 
 function expandRequiredProviders(input: {
@@ -429,35 +430,35 @@ function expandRequiredProviders(input: {
 		}
 		const node = input.candidates.get(consumerKey)
 		if (!node) continue
-		for (const requirement of node.declaration.requires) {
+		for (const token of node.declaration.requires) {
 			const explicit = input.validOverrides.get(
-				nodePolicyKey({ consumer: node.address, requirement }),
+				nodePolicyKey({ consumer: node.address, token }),
 			)?.provider
-			const requirementKey = pluginDefinitionIndexKey(requirement)
-			if (!explicit && !input.catalog.get(requirementKey)) {
-				const invalidDefault = input.invalidProviderDefaults.get(requirementKey)
+			const tokenKey = pluginDefinitionIndexKey(token)
+			if (!explicit && !input.catalog.get(tokenKey)) {
+				const invalidDefault = input.invalidProviderDefaults.get(tokenKey)
 				if (invalidDefault) {
 					if (invalidDefault.kind === 'provider_unavailable') {
 						addDependencyDesired(input, desiredQueue, invalidDefault.provider)
 					}
-					blockMissingProvider(input, consumerKey, node.address, requirement)
+					blockMissingProvider(input, consumerKey, node.address, token)
 					break
 				}
 			}
 			const selected =
-				explicit ?? resolveImplicitProvider(requirement, input.catalog, input.providerDefaults)
+				explicit ?? resolveImplicitProvider(token, input.catalog, input.providerDefaults)
 			const providerKey = selected ? pluginNodeIndexKey(selected) : undefined
 			if (!selected || !providerKey || input.explicitStops.has(providerKey)) {
-				blockMissingProvider(input, consumerKey, node.address, requirement)
+				blockMissingProvider(input, consumerKey, node.address, token)
 				break
 			}
 			addDependencyDesired(input, desiredQueue, selected)
 			if (!input.candidates.has(providerKey)) {
-				blockMissingProvider(input, consumerKey, node.address, requirement)
+				blockMissingProvider(input, consumerKey, node.address, token)
 				break
 			}
 			const dependents = dependentsByProvider.get(providerKey) ?? []
-			dependents.push({ consumerKey, consumer: node.address, requirement })
+			dependents.push({ consumerKey, consumer: node.address, token })
 			dependentsByProvider.set(providerKey, dependents)
 		}
 	}
@@ -467,7 +468,7 @@ function expandRequiredProviders(input: {
 		const providerKey = blockedQueue[cursor]!
 		for (const edge of dependentsByProvider.get(providerKey) ?? []) {
 			if (input.blocked.has(edge.consumerKey)) continue
-			blockMissingProvider(input, edge.consumerKey, edge.consumer, edge.requirement)
+			blockMissingProvider(input, edge.consumerKey, edge.consumer, edge.token)
 			blockedQueue.push(edge.consumerKey)
 		}
 	}
@@ -496,14 +497,14 @@ function blockMissingProvider(
 	},
 	consumerKey: string,
 	consumer: PluginNodeAddress,
-	requirement: PluginDefinitionAddress,
+	token: PluginDefinitionAddress,
 ): void {
 	input.blocked.add(consumerKey)
 	addIssue(input.issues, input.issueKeys, {
 		kind: 'missing_required_provider',
 		consumer,
-		requirement,
-		message: `Missing required Plugin provider ${formatPluginDefinitionReference(requirement)} for ${formatPluginNodeReference(consumer)}`,
+		token,
+		message: `Missing required Plugin provider ${formatPluginDefinitionReference(token)} for ${formatPluginNodeReference(consumer)}`,
 	})
 }
 
@@ -556,7 +557,7 @@ function resolveProviderDefaults(input: {
 			catalog: input.catalog,
 			state: input.state,
 			binding: 'provider-default',
-			requirement: binding.token,
+			token: binding.token,
 			provider: binding.provider,
 		})
 		if (issue) {
@@ -571,7 +572,10 @@ function resolveProviderDefaults(input: {
 		if (!token) continue
 		const key = pluginDefinitionIndexKey(token)
 		if (explicit.has(key)) continue
-		const provider = parsePluginNodeAddress({ definition: declaration.address, variant: 'default' })
+		const provider = parsePluginNodeAddress({
+			definition: declaration.address,
+			variant: 'default',
+		}) as PluginDefaultNodeAddress
 		const previous = effective.get(key)
 		if (
 			!previous ||
@@ -588,13 +592,13 @@ function validateProvider(input: {
 	state: HostGraphPolicySnapshot
 	binding: 'provider-default' | 'dependency-override'
 	consumer?: PluginNodeAddress
-	requirement: PluginDefinitionAddress
+	token: PluginDefinitionAddress
 	provider: PluginNodeAddress
 }): PluginReconciliationIssue | undefined {
 	if (input.binding === 'provider-default' && input.provider.variant === 'fork') {
 		return {
 			kind: 'fork_default_forbidden',
-			requirement: input.requirement,
+			token: input.token,
 			provider: input.provider,
 			message: 'A fork cannot be selected as a global provider default',
 		}
@@ -616,17 +620,16 @@ function validateProvider(input: {
 	}
 	if (
 		input.binding === 'provider-default' &&
-		(!declaration.provides ||
-			!pluginDefinitionAddressEqual(declaration.provides, input.requirement))
+		(!declaration.provides || !pluginDefinitionAddressEqual(declaration.provides, input.token))
 	) {
 		return {
 			kind: 'provider_default_requires_abstract',
-			requirement: input.requirement,
+			token: input.token,
 			provider: input.provider,
 			message: 'Global provider default must publish the requested abstract token',
 		}
 	}
-	if (!providerCompatible(declaration, input.requirement)) {
+	if (!providerCompatible(declaration, input.token)) {
 		return bindingIssue(
 			'provider_incompatible',
 			input,
@@ -641,7 +644,7 @@ function bindingIssue(
 	input: {
 		binding: 'provider-default' | 'dependency-override'
 		consumer?: PluginNodeAddress
-		requirement: PluginDefinitionAddress
+		token: PluginDefinitionAddress
 		provider: PluginNodeAddress
 	},
 	message: string,
@@ -650,7 +653,7 @@ function bindingIssue(
 		kind,
 		binding: input.binding,
 		...(input.consumer ? { consumer: input.consumer } : {}),
-		requirement: input.requirement,
+		token: input.token,
 		provider: input.provider,
 		message,
 	} as PluginReconciliationIssue
@@ -658,29 +661,26 @@ function bindingIssue(
 
 function providerCompatible(
 	declaration: PolicyDeclaration,
-	requirement: PluginDefinitionAddress,
+	token: PluginDefinitionAddress,
 ): boolean {
 	return (
-		pluginDefinitionAddressEqual(declaration.address, requirement) ||
-		(!!declaration.provides && pluginDefinitionAddressEqual(declaration.provides, requirement))
+		pluginDefinitionAddressEqual(declaration.address, token) ||
+		(!!declaration.provides && pluginDefinitionAddressEqual(declaration.provides, token))
 	)
 }
 
-function hasRequirement(
-	declaration: PolicyDeclaration,
-	requirement: PluginDefinitionAddress,
-): boolean {
-	return declaration.requires.some((address) => pluginDefinitionAddressEqual(address, requirement))
+function hasRequirement(declaration: PolicyDeclaration, token: PluginDefinitionAddress): boolean {
+	return declaration.requires.some((address) => pluginDefinitionAddressEqual(address, token))
 }
 
 function resolveImplicitProvider(
-	requirement: PluginDefinitionAddress,
+	token: PluginDefinitionAddress,
 	catalog: Declarations,
 	providerDefaults: ReadonlyMap<string, Readonly<HostProviderDefault>>,
 ): PluginNodeAddress | undefined {
-	const concrete = catalog.get(pluginDefinitionIndexKey(requirement))
+	const concrete = catalog.get(pluginDefinitionIndexKey(token))
 	if (concrete) return { definition: concrete.address, variant: 'default' }
-	return providerDefaults.get(pluginDefinitionIndexKey(requirement))?.provider
+	return providerDefaults.get(pluginDefinitionIndexKey(token))?.provider
 }
 
 /** Required bindings for materializable nodes, using the same override and implicit selection as reconciliation. */
@@ -693,12 +693,12 @@ export function selectedRequiredBindings(
 	const bindings = new Map<string, ResolvedOverride>()
 	for (const { address: consumer } of graph.nodes.values()) {
 		const declaration = catalog.get(pluginDefinitionIndexKey(consumer.definition))!
-		for (const requirement of declaration.requires) {
-			const key = nodePolicyKey({ consumer, requirement })
+		for (const token of declaration.requires) {
+			const key = nodePolicyKey({ consumer, token })
 			const provider =
 				graph.dependencyOverrides.get(key)?.provider ??
-				resolveImplicitProvider(requirement, catalog, graph.providerDefaults)
-			if (provider) bindings.set(key, { consumer, requirement, provider })
+				resolveImplicitProvider(token, catalog, graph.providerDefaults)
+			if (provider) bindings.set(key, { consumer, token, provider })
 		}
 	}
 	return bindings
@@ -736,7 +736,7 @@ function diffAppliedGraph(
 		operations.push({
 			type: 'set-dependency-override',
 			consumer: binding.consumer,
-			requirement: binding.requirement,
+			token: binding.token,
 			provider: null,
 		})
 	}
@@ -787,10 +787,10 @@ function addIssue(
 export function pluginReconciliationIssueKey(issue: PluginReconciliationIssue): string {
 	const consumer =
 		'consumer' in issue && issue.consumer !== undefined ? pluginNodeIndexKey(issue.consumer) : ''
-	const requirement = 'requirement' in issue ? pluginDefinitionIndexKey(issue.requirement) : ''
+	const token = 'token' in issue ? pluginDefinitionIndexKey(issue.token) : ''
 	const provider = 'provider' in issue ? pluginNodeIndexKey(issue.provider) : ''
 	const node = 'node' in issue ? pluginNodeIndexKey(issue.node) : ''
-	return `${issue.kind}:${consumer}:${requirement}:${provider}:${node}`
+	return `${issue.kind}:${consumer}:${token}:${provider}:${node}`
 }
 
 function sortIssues(issues: PluginReconciliationIssue[]): PluginReconciliationIssue[] {

@@ -1,14 +1,17 @@
 import { enterOwnerInvocation } from '@pluxel/core/invocation'
 import {
 	BasePlugin,
+	formatPluginDefinitionReference,
 	formatPluginNodeReference,
 	parsePluginNodeAddress,
+	pluginDefinitionAddressEqual,
 	pluginNodeIndexKey,
 	type Context,
 	type PluginContext,
 	type PluginNodeAddress,
 	type PluginNodeSlot,
 } from '@pluxel/core'
+import type { CoreCommitPublication, CorePluginLifecycleHooks } from '@pluxel/core/host'
 import { randomUUID } from 'node:crypto'
 import {
 	parseWorkbenchDeclarationIdentity,
@@ -23,6 +26,7 @@ import {
 import {
 	assertOwnerInvocationOpen,
 	getPluginGenerationContext,
+	isPluginInitializing,
 	requirePluginService,
 } from '@pluxel/core/internal'
 import { RpcTarget } from 'capnweb'
@@ -150,6 +154,7 @@ type WorkbenchFederatedAvailability =
 export type WorkbenchRegistryRevisionCause = 'publication' | 'producer-status'
 
 export class WorkbenchRegistry {
+	readonly lifecycleHooks: CorePluginLifecycleHooks
 	private revisionValue = 0
 	private structuralRevisionValue = 0
 	private readonly publicationsByContext = new WeakMap<PluginContext, PublishedTarget>()
@@ -158,7 +163,6 @@ export class WorkbenchRegistry {
 		Map<PluginContext, PublishedTarget>
 	>()
 	private readonly activeBySlot = new Map<PluginNodeSlot, PublishedTarget>()
-	private readonly slotWatches = new Map<PluginNodeSlot, () => void>()
 	private readonly listeners = new Set<
 		(revision: number, cause: WorkbenchRegistryRevisionCause) => void
 	>()
@@ -170,6 +174,12 @@ export class WorkbenchRegistry {
 		private readonly content: WorkbenchContentArtifactLookup,
 		private readonly producerStatus: WorkbenchProducerStatusLookup,
 	) {
+		this.lifecycleHooks = Object.freeze({
+			publishCommit: (publication) => {
+				this.commitPublication(publication)
+				return undefined
+			},
+		})
 		this.producerStatus.subscribe(() => this.bump('producer-status'))
 	}
 
@@ -195,6 +205,9 @@ export class WorkbenchRegistry {
 	): WorkbenchPublication<Definition> {
 		const pluginOwner = requirePluginContext(owner)
 		assertOwnerInvocationOpen(pluginOwner)
+		if (!isPluginInitializing(pluginOwner)) {
+			throw new Error('[workbench] Workbench.publish() can only be called during Plugin init()')
+		}
 		if (this.publicationsByContext.has(pluginOwner)) {
 			throw new Error('[workbench] a Plugin generation can publish only once')
 		}
@@ -206,19 +219,10 @@ export class WorkbenchRegistry {
 		if (!byContext) {
 			byContext = new Map()
 			this.publicationsBySlot.set(publication.ownerSlot, byContext)
-			const disposeWatch = requirePluginService(this.root).watchInstance(
-				publication.ownerSlot,
-				(instance) => this.refreshActive(publication.ownerSlot, instance),
-			)
-			this.slotWatches.set(publication.ownerSlot, disposeWatch)
 		}
 
 		byContext.set(pluginOwner, publication)
 		this.publicationsByContext.set(pluginOwner, publication)
-		this.refreshActive(
-			publication.ownerSlot,
-			requirePluginService(this.root).getInstance(publication.ownerSlot),
-		)
 
 		try {
 			owner.effects.defer(() => this.withdraw(publication))
@@ -397,26 +401,30 @@ export class WorkbenchRegistry {
 				})
 			}
 			if (candidate.entry.kind === 'view') {
+				const viewEntry = candidate.entry
 				const ownerLease = enterOwnerInvocation(candidate.target.owner, lease.signal)
 				lease.adoptOwner(ownerLease)
 				const publisher = pluginNodeIndexKey(candidate.target.owner.pluginInfo.nodeAddress)
 				const owner = candidate.target.owner
-				const entryKey = candidate.entry.metadata.key
+				const entryKey = viewEntry.metadata.key
 				const view = await this.invokeFactory(
-					candidate.entry.factory,
+					viewEntry.factory,
 					Object.freeze({ principal, params: candidate.params, signal: lease.signal }),
 					lease,
 					(value): WorkbenchOpenedViewRoots => {
-						if (
-							value instanceof RpcTarget ||
-							!value ||
-							typeof value !== 'object' ||
-							!Object.hasOwn(value, 'store')
-						)
+						if (!viewEntry.metadata.hasState) {
 							return { api: this.reserveApi(value, publisher, lease) }
-						const result = readPlainRecord(value, 'View factory result')
-						if (Object.keys(result).some((key) => key !== 'store' && key !== 'api'))
-							throw new TypeError('[workbench] View factory must return { api?, store }')
+						}
+						if (value instanceof RpcTarget) {
+							throw new TypeError('[workbench] State View factory must return { store, api? }')
+						}
+						const result = readPlainRecord(value, 'State View factory result')
+						if (
+							!Object.hasOwn(result, 'store') ||
+							Object.keys(result).some((key) => key !== 'store' && key !== 'api')
+						) {
+							throw new TypeError('[workbench] State View factory must return { store, api? }')
+						}
 						const api = Object.hasOwn(result, 'api')
 							? this.reserveApi(result.api, publisher, lease)
 							: undefined
@@ -552,6 +560,11 @@ export class WorkbenchRegistry {
 		bindings: readonly unknown[],
 	): PublishedTarget {
 		const metadata = readWorkbenchDefinition(definition)
+		if (!pluginDefinitionAddressEqual(owner.pluginInfo.definitionAddress, metadata.owner)) {
+			throw new TypeError(
+				`[workbench] definition owner ${formatPluginDefinitionReference(metadata.owner)} does not match publishing Plugin ${formatPluginDefinitionReference(owner.pluginInfo.definitionAddress)}`,
+			)
+		}
 		const expectedKeys = metadata.entries
 			.filter((entry) => entry.kind !== 'content' || Object.keys(entry.slots).length > 0)
 			.map((entry) => entry.key)
@@ -762,10 +775,15 @@ export class WorkbenchRegistry {
 			}
 		}
 
-		const publications = [...this.activeBySlot.values()].filter(
-			(publication) => publication.ownerSlot !== candidate.ownerSlot,
-		)
-		publications.push(candidate)
+		const publications = new Set<PublishedTarget>()
+		for (const publication of this.activeBySlot.values()) {
+			if (publication.ownerSlot !== candidate.ownerSlot) publications.add(publication)
+		}
+		for (const [slot, byContext] of this.publicationsBySlot) {
+			if (slot === candidate.ownerSlot) continue
+			for (const publication of byContext.values()) publications.add(publication)
+		}
+		publications.add(candidate)
 		const groups = new Map<string, Readonly<{ label: string; icon?: string }>>()
 		for (const publication of publications) {
 			for (const entry of publication.entries.values()) {
@@ -1014,15 +1032,26 @@ export class WorkbenchRegistry {
 		return target
 	}
 
-	private refreshActive(slot: PluginNodeSlot, instance: BasePlugin | undefined): void {
-		const next = instance
-			? this.publicationsBySlot.get(slot)?.get(requirePluginContext(instance.ctx))
-			: undefined
-		const previous = this.activeBySlot.get(slot)
-		if (previous === next) return
-		if (next) this.activeBySlot.set(slot, next)
-		else this.activeBySlot.delete(slot)
-		this.bump('publication')
+	private commitPublication(publication: CoreCommitPublication): void {
+		let changed = false
+		for (const stoppedOwner of publication.stopped) {
+			const slot = stoppedOwner.pluginInfo.nodeSlot
+			const previous = this.activeBySlot.get(slot)
+			if (previous?.owner === stoppedOwner) {
+				this.activeBySlot.delete(slot)
+				changed = true
+			}
+		}
+		for (const startedOwner of publication.started) {
+			const slot = startedOwner.pluginInfo.nodeSlot
+			const next = this.publicationsByContext.get(startedOwner)
+			const previous = this.activeBySlot.get(slot)
+			if (previous === next) continue
+			if (next) this.activeBySlot.set(slot, next)
+			else this.activeBySlot.delete(slot)
+			changed = true
+		}
+		if (changed) this.bump('publication')
 	}
 
 	private withdraw(publication: PublishedTarget): void {
@@ -1031,14 +1060,12 @@ export class WorkbenchRegistry {
 		publication.lifetime.abort(new Error('Workbench publication withdrawn'))
 		const byContext = this.publicationsBySlot.get(publication.ownerSlot)
 		byContext?.delete(publication.owner)
-		this.refreshActive(
-			publication.ownerSlot,
-			requirePluginService(this.root).getInstance(publication.ownerSlot),
-		)
 		if (byContext && byContext.size === 0) {
 			this.publicationsBySlot.delete(publication.ownerSlot)
-			this.slotWatches.get(publication.ownerSlot)?.()
-			this.slotWatches.delete(publication.ownerSlot)
+		}
+		if (this.activeBySlot.get(publication.ownerSlot) === publication) {
+			this.activeBySlot.delete(publication.ownerSlot)
+			this.bump('publication')
 		}
 	}
 

@@ -63,7 +63,7 @@ export interface CorePluginUpdateDraft<TSummary = unknown> {
 	setProviderDefault(token: PluginDefinitionAddress, provider: PluginNodeAddress | null): void
 	setDependencyOverride(
 		consumer: PluginNodeAddress,
-		requirement: PluginDefinitionAddress,
+		token: PluginDefinitionAddress,
 		provider: PluginNodeAddress | null,
 	): void
 	prepare(): Promise<CorePluginPreparedUpdate<TSummary>> | CorePluginPreparedUpdate<TSummary>
@@ -961,6 +961,6 @@ function applyCoreOperation<TSummary>(
 			draft.setProviderDefault(operation.token, operation.provider)
 			return
 		case 'set-dependency-override':
-			draft.setDependencyOverride(operation.consumer, operation.requirement, operation.provider)
+			draft.setDependencyOverride(operation.consumer, operation.token, operation.provider)
 	}
 }

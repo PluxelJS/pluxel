@@ -1,29 +1,36 @@
 import { snapshotHostDocument, type HostDocumentOptions } from './document-storage'
 import {
+	DetachedPluginTargetError,
 	formatPluginDefinitionReference,
-	parsePluginDefinitionAddress,
 	parsePluginNodeAddress,
 	pluginDefinitionIndexKey,
 	pluginNodeIndexKey,
 	type CoreFacilitiesConfig,
 	type PluginConstructor,
 	type PluginDefinitionAddress,
+	type PluginDefinitionTarget,
 	type PluginForkNodeAddress,
 	type PluginNodeAddress,
+	type PluginNodeTarget,
 } from '@pluxel/core'
-import { CONFIG_SCHEMA, type ConfigSchemaCarrier } from '@pluxel/core/toolchain'
 import {
 	assertStartTimeoutMs,
 	consumePluginDefinitionCandidate,
+	resolveDefinitionTarget,
+	resolveNodeTarget,
+	type IsErasedPluginConstructor,
+	type IsForkablePlugin,
+	type PluginSpecConfigInput,
 	type PreparedCoreFacilities,
 } from '@pluxel/core/internal'
 import { snapshotVaultInventory } from './vault-inventory'
-import type { VaultMetadataScope } from '@pluxel/core/vault'
+import type { VaultMetadataScope, VaultMetadataScopeInput } from '@pluxel/core/vault'
 import type {
 	ConfigDeclarationInput,
 	FileValueRef,
 	HostConfigDeclaration,
 	InputValueRef,
+	JsonFileValueRef,
 } from './input-refs'
 import { snapshotNodeInputs, type NodeInputs } from './input-bindings'
 import {
@@ -44,9 +51,7 @@ import type {
 } from './policy'
 import { snapshotHostPolicy, snapshotPolicyArray, type ResolvedHostPolicy } from './policy-input'
 
-type FileLayer<AllowFile extends boolean> = AllowFile extends false
-	? never
-	: FileValueRef<'auto' | 'json'>
+type FileLayer<AllowFile extends boolean> = AllowFile extends false ? never : JsonFileValueRef
 type ConfigLayers<Declaration, AllowFile extends boolean> = [Declaration] extends [never]
 	? never
 	: Declaration | FileLayer<AllowFile> | readonly (Declaration | FileLayer<AllowFile>)[]
@@ -64,7 +69,10 @@ export type HostPluginNodeOptions<
 	policyMode?: HostInputMode
 	startTimeoutMs?: number
 	vault?: Readonly<Record<string, VaultInputRef<AllowFile>>>
-	dependencyOverrides?: readonly Pick<HostDependencyOverrideChoice, 'requirement' | 'provider'>[]
+	dependencyOverrides?: readonly Readonly<{
+		token: PluginDefinitionTarget
+		provider: PluginNodeTarget | null
+	}>[]
 }>
 
 type HostPluginForkOptions<Node> = Omit<Node, 'autoStart' | 'dependencyOverrides'> &
@@ -73,16 +81,19 @@ type HostPluginForkOptions<Node> = Omit<Node, 'autoStart' | 'dependencyOverrides
 				Readonly<{ deploy?: true }>)
 		| Readonly<{ deploy: boolean; autoStart?: false; dependencyOverrides?: never }>
 	)
-type WithForks<Node> = Node &
-	Readonly<{ forks?: Readonly<Record<string, HostPluginForkOptions<Node>>> }>
+type WithForks<Node, Forkable extends boolean = boolean> = Node &
+	([Forkable] extends [false]
+		? Readonly<{ forks?: never }>
+		: Readonly<{ forks?: Readonly<Record<string, HostPluginForkOptions<Node>>> }>)
 
 type PluginNodeOptionsFor<P extends PluginConstructor, AllowFile extends boolean> = WithForks<
 	HostPluginNodeOptions<
-		P extends ConfigSchemaCarrier
-			? ConfigDeclarationInput<P[typeof CONFIG_SCHEMA], AllowFile>
-			: HostConfigDeclaration<AllowFile>,
+		IsErasedPluginConstructor<P> extends true
+			? HostConfigDeclaration<AllowFile>
+			: ConfigDeclarationInput<PluginSpecConfigInput<P>, AllowFile>,
 		AllowFile
-	>
+	>,
+	IsForkablePlugin<P>
 >
 export type PortablePluginNodeOptionsFor<P extends PluginConstructor> = PluginNodeOptionsFor<
 	P,
@@ -119,15 +130,15 @@ export function plugin<P extends PluginConstructor>(
 	return declaration as HostPluginDeclaration<P>
 }
 
-export type HostPluginNodesDeclaration<Node = HostPluginNodeOptions> = WithForks<Node> &
-	Readonly<{ definition: PluginDefinitionAddress }>
+export type HostExternalPluginDeclaration<Node = HostPluginNodeOptions> = WithForks<Node> &
+	Readonly<{ definition: PluginDefinitionTarget }>
 
 export type HostDeclarations<AllowFile extends boolean = boolean> = Readonly<{
 	name?: string
-	document?: false | HostDocumentOptions
-	vaultInventory?: readonly VaultMetadataScope[]
+	document?: 'session' | HostDocumentOptions
+	vaultInventory?: readonly VaultMetadataScopeInput[]
 	plugins?: readonly HostPluginDeclaration<PluginConstructor, AllowFile>[]
-	pluginNodes?: readonly HostPluginNodesDeclaration<
+	externalPlugins?: readonly HostExternalPluginDeclaration<
 		HostPluginNodeOptions<HostConfigDeclaration<AllowFile>, AllowFile>
 	>[]
 	services?: readonly HostService[]
@@ -145,7 +156,7 @@ export type SnapshotCoreFacilities = (input?: CoreFacilitiesConfig) => PreparedC
 
 export type ResolvedHostOptions = Readonly<{
 	name?: string
-	document?: false | HostDocumentOptions
+	document?: 'session' | HostDocumentOptions
 	vaultInventory?: readonly VaultMetadataScope[]
 	plugins: readonly PluginConstructor[]
 	declaredNodes: readonly PluginNodeAddress[]
@@ -160,7 +171,7 @@ export const HOST_DECLARATION_FIELDS = [
 	'name',
 	'document',
 	'plugins',
-	'pluginNodes',
+	'externalPlugins',
 	'vaultInventory',
 	'services',
 	'coreConfig',
@@ -241,8 +252,32 @@ export function snapshotHostDeclarations(input: HostDeclarations): {
 			declaration.dependencyOverrides,
 			`${label}.dependencyOverrides`,
 		)) {
-			assertDataObject(entry, `${label}.dependencyOverrides entry`, ['requirement', 'provider'])
-			dependencyOverrides.push({ consumer: owner, ...entry })
+			assertDataObject(entry, `${label}.dependencyOverrides entry`, ['token', 'provider'])
+			let token: PluginDefinitionAddress
+			try {
+				token = resolveDefinitionTarget(entry.token)
+			} catch (cause) {
+				if (cause instanceof DetachedPluginTargetError) throw cause
+				throw new TypeError(
+					`[host] ${label}.dependencyOverrides.token must be a Plugin definition target`,
+					{ cause },
+				)
+			}
+			let provider: PluginNodeAddress | null
+			if (entry.provider === null) {
+				provider = null
+			} else {
+				try {
+					provider = resolveNodeTarget(entry.provider).address
+				} catch (cause) {
+					if (cause instanceof DetachedPluginTargetError) throw cause
+					throw new TypeError(
+						`[host] ${label}.dependencyOverrides.provider must be a Plugin node target or null`,
+						{ cause },
+					)
+				}
+			}
+			dependencyOverrides.push({ consumer: owner, token, provider })
 		}
 	}
 
@@ -280,7 +315,7 @@ export function snapshotHostDeclarations(input: HostDeclarations): {
 				forkId,
 			}) as PluginForkNodeAddress
 			if (fork.deploy !== false) forks.push({ node: owner, deploy: true })
-			addNode(owner, fork, forkLabel, fork.config === undefined ? entry.config : fork.config)
+			addNode(owner, fork, forkLabel, fork.config)
 		}
 	}
 
@@ -297,14 +332,15 @@ export function snapshotHostDeclarations(input: HostDeclarations): {
 			throw new TypeError(`[host] ${label}.forks requires a forkable Plugin`)
 		plugins.push(ctor)
 	}
-	for (const [index, entry] of optionalArray(input.pluginNodes, 'pluginNodes').entries()) {
-		const label = `pluginNodes[${index}]`
+	for (const [index, entry] of optionalArray(input.externalPlugins, 'externalPlugins').entries()) {
+		const label = `externalPlugins[${index}]`
 		assertDataObject(entry, label, ['definition', 'forks', ...nodeFields])
 		let definition: PluginDefinitionAddress
 		try {
-			definition = parsePluginDefinitionAddress(entry.definition)
+			definition = resolveDefinitionTarget(entry.definition)
 		} catch (cause) {
-			throw new TypeError(`[host] ${label}.definition must be a Plugin definition address`, {
+			if (cause instanceof DetachedPluginTargetError) throw cause
+			throw new TypeError(`[host] ${label}.definition must be a Plugin definition target`, {
 				cause,
 			})
 		}

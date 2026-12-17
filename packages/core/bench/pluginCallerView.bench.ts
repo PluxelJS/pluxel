@@ -2,7 +2,11 @@ import assert from 'node:assert/strict'
 import { BasePlugin, Plugin, type PluginDefinitionAddress } from '@pluxel/core'
 import { consumePluginDefinitionCandidate, requirePluginService } from '@pluxel/core/internal'
 import { createCoreInternalTestContext } from '@pluxel/core/internal/test'
-import { __definePluginRef, __setPluginDefinition } from '@pluxel/core/toolchain'
+import {
+	__definePluginRef,
+	__setPluginDefinition,
+	PLUGIN_LOWERING_ABI_VERSION,
+} from '@pluxel/core/toolchain'
 import { Bench } from 'tinybench'
 
 const numberFromEnv = (key: string, fallback: number): number => {
@@ -69,19 +73,19 @@ class CallerViewBenchConsumer extends BasePlugin {
 Plugin()(CallerViewBenchProvider)
 Plugin()(CallerViewBenchConsumer)
 __setPluginDefinition(CallerViewBenchProvider, {
-	abiVersion: 3,
+	abiVersion: PLUGIN_LOWERING_ABI_VERSION,
 	kind: 'plugin',
 	definition: providerDefinition,
 })
 __setPluginDefinition(CallerViewBenchConsumer, {
-	abiVersion: 3,
+	abiVersion: PLUGIN_LOWERING_ABI_VERSION,
 	kind: 'plugin',
 	definition: consumerDefinition,
 	constructorRequires: [providerDefinition],
 	optional: [providerDefinition],
 })
 const providerRef = __definePluginRef<CallerViewBenchProvider>({
-	abiVersion: 3,
+	abiVersion: PLUGIN_LOWERING_ABI_VERSION,
 	definition: providerDefinition,
 })
 

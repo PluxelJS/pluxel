@@ -1,10 +1,22 @@
 import { basename } from 'node:path'
 import MagicString from 'magic-string'
 import type { Plugin } from 'vite'
-import { parseStandaloneWithLang, readIdentifier, walkAst, type AstNode } from '../compiler/ast'
+import {
+	parseStandaloneWithLang,
+	readIdentifier,
+	readLiteralString,
+	walkAst,
+	type AstNode,
+} from '../compiler/ast'
 import { readApplicationDeclaration, unwrapExpression } from '../compiler/deploy-env/analyze'
 
 const query = '?pluxel-assembly'
+const HOST_APP_ENTRIES = new Set([
+	'@pluxel/host',
+	'@pluxel/host/application',
+	'@pluxel/host/embedded',
+	'@pluxel/host/cloudflare',
+])
 
 /**
  * Keep the normal ESM import order in the entry. Its sibling owns the actual
@@ -56,22 +68,76 @@ function splitApplication(code: string, id: string) {
 	if (factory.type !== 'ArrowFunctionExpression' || plugins?.type !== 'ArrayExpression')
 		return undefined
 	const names = new Map<string, AstNode>()
+	const whitelistedRefs = new Set<AstNode>()
+	const pluginOptionsObjects: AstNode[] = []
 	for (const item of plugins.elements as (AstNode | null)[]) {
 		if (!item || item.type !== 'CallExpression' || item.optional) return undefined
 		const helper = module.imports.get(readIdentifier(item.callee) ?? '')
-		if (helper?.source !== '@pluxel/host' || helper.imported !== 'plugin') return undefined
-		const arg = (item.arguments as AstNode[])[0]
+		if (!helper || !HOST_APP_ENTRIES.has(helper.source) || helper.imported !== 'plugin')
+			return undefined
+		const args = item.arguments as AstNode[]
+		const arg = args[0]
 		if (!arg) return undefined
 		const selector = unwrapExpression(arg)
 		const name = readIdentifier(selector)
 		if (!name || names.has(name) || !module.imports.has(name)) return undefined
 		names.set(name, selector)
+		whitelistedRefs.add(selector)
+		if (args[1]) {
+			const optionsObject = unwrapExpression(args[1])
+			if (optionsObject.type === 'ObjectExpression') pluginOptionsObjects.push(optionsObject)
+		}
 	}
 	if (names.size === 0) return undefined
+	// Collect pure-identity AST slots strictly inside the factory's direct returned object literal.
+	// Any reference outside these slots (or behind getters/closures/variables) remains non-whitelisted
+	// and conservatively cancels partial HMR stripping.
+	for (const optionsObject of pluginOptionsObjects) {
+		collectOverrideAndForkWhitelist(optionsObject, names, whitelistedRefs)
+	}
+	const policyValue = fields.get('policy')?.value
+	if (policyValue) {
+		const policyObject = unwrapExpression(policyValue)
+		if (policyObject.type === 'ObjectExpression') {
+			const providerDefaults = directPlainPropertyValue(policyObject, 'providerDefaults')
+			if (providerDefaults) {
+				collectTokenProviderArrayWhitelist(providerDefaults, names, whitelistedRefs)
+			}
+		}
+	}
+	const externalPluginsValue = fields.get('externalPlugins')?.value
+	if (externalPluginsValue) {
+		const externalArray = unwrapExpression(externalPluginsValue)
+		if (externalArray.type === 'ArrayExpression') {
+			for (const rawEntry of externalArray.elements as (AstNode | null)[]) {
+				if (!rawEntry || rawEntry.type === 'SpreadElement') continue
+				const entryObject = unwrapExpression(rawEntry)
+				if (entryObject.type !== 'ObjectExpression') continue
+				const definitionValue = directPlainPropertyValue(entryObject, 'definition')
+				if (definitionValue) {
+					collectPureIdentityRef(definitionValue, names, whitelistedRefs)
+				}
+				collectOverrideAndForkWhitelist(entryObject, names, whitelistedRefs)
+			}
+		}
+	}
+	const vaultInventoryValue = fields.get('vaultInventory')?.value
+	if (vaultInventoryValue) {
+		const vaultArray = unwrapExpression(vaultInventoryValue)
+		if (vaultArray.type === 'ArrayExpression') {
+			for (const rawEntry of vaultArray.elements as (AstNode | null)[]) {
+				if (!rawEntry || rawEntry.type === 'SpreadElement') continue
+				const entryObject = unwrapExpression(rawEntry)
+				if (entryObject.type !== 'ObjectExpression') continue
+				const ownerValue = directPlainPropertyValue(entryObject, 'owner')
+				if (ownerValue) {
+					collectPureIdentityRef(ownerValue, names, whitelistedRefs)
+				}
+			}
+		}
+	}
 	const assembly = new MagicString(code)
 	const entry = new MagicString(code)
-	// Keep any additional use in the assembly's static import graph. Even a
-	// nodeAddress() can carry constructor evidence into the startup snapshot.
 	const detached = new Set(names.keys())
 	for (const statement of ast.body) {
 		if (statement.type === 'ImportDeclaration') continue
@@ -97,7 +163,7 @@ function splitApplication(code: string, id: string) {
 				unsafe = true
 				return
 			}
-			if (names.has(name) && names.get(name) !== node) detached.delete(name)
+			if (names.has(name) && !whitelistedRefs.has(node)) detached.delete(name)
 		})
 		if (unsafe || detached.size === 0) return undefined
 		entry.remove(statement.start, statement.end)
@@ -146,4 +212,115 @@ export default __pluxelBind(__pluxelAssembly, [${args.join(',')}])
 		map: result.generateMap({ hires: true }),
 	})
 	return { entry: output(entry), assembly: output(assembly) }
+}
+
+function directPlainPropertyValue(objectNode: AstNode, key: string): AstNode | undefined {
+	if (objectNode.type !== 'ObjectExpression') return undefined
+	for (const rawProp of (objectNode.properties as AstNode[] | undefined) ?? []) {
+		if (
+			rawProp.type !== 'Property' ||
+			rawProp.computed === true ||
+			rawProp.kind !== 'init' ||
+			rawProp.method === true
+		)
+			continue
+		const name = readIdentifier(rawProp.key) ?? readLiteralString(rawProp.key)
+		if (name === key) return rawProp.value as AstNode | undefined
+	}
+	return undefined
+}
+
+function collectOverrideAndForkWhitelist(
+	containerObject: AstNode,
+	names: ReadonlyMap<string, AstNode>,
+	whitelistedRefs: Set<AstNode>,
+): void {
+	const overrides = directPlainPropertyValue(containerObject, 'dependencyOverrides')
+	if (overrides) collectTokenProviderArrayWhitelist(overrides, names, whitelistedRefs)
+	const forksValue = directPlainPropertyValue(containerObject, 'forks')
+	if (!forksValue) return
+	const forksObject = unwrapExpression(forksValue)
+	if (forksObject.type !== 'ObjectExpression') return
+	for (const rawFork of (forksObject.properties as AstNode[] | undefined) ?? []) {
+		if (
+			rawFork.type !== 'Property' ||
+			rawFork.computed === true ||
+			rawFork.kind !== 'init' ||
+			rawFork.method === true
+		)
+			continue
+		const forkBody = rawFork.value ? unwrapExpression(rawFork.value as AstNode) : undefined
+		if (forkBody?.type !== 'ObjectExpression') continue
+		const forkOverrides = directPlainPropertyValue(forkBody, 'dependencyOverrides')
+		if (forkOverrides) collectTokenProviderArrayWhitelist(forkOverrides, names, whitelistedRefs)
+	}
+}
+
+function collectTokenProviderArrayWhitelist(
+	arrayValue: AstNode,
+	names: ReadonlyMap<string, AstNode>,
+	whitelistedRefs: Set<AstNode>,
+): void {
+	const array = unwrapExpression(arrayValue)
+	if (array.type !== 'ArrayExpression') return
+	for (const rawItem of (array.elements as (AstNode | null)[] | undefined) ?? []) {
+		if (!rawItem || rawItem.type === 'SpreadElement') continue
+		const itemObject = unwrapExpression(rawItem)
+		if (itemObject.type !== 'ObjectExpression') continue
+		const tokenValue = directPlainPropertyValue(itemObject, 'token')
+		if (tokenValue) collectPureIdentityRef(tokenValue, names, whitelistedRefs)
+		const providerValue = directPlainPropertyValue(itemObject, 'provider')
+		if (providerValue) collectPureIdentityRef(providerValue, names, whitelistedRefs)
+	}
+}
+
+function collectPureIdentityRef(
+	expression: AstNode,
+	names: ReadonlyMap<string, AstNode>,
+	whitelistedRefs: Set<AstNode>,
+): void {
+	const node = unwrapExpression(expression)
+	if (node.type === 'Identifier') {
+		const name = readIdentifier(node)
+		if (name && names.has(name)) whitelistedRefs.add(node)
+		return
+	}
+	if (node.type !== 'CallExpression' || node.optional === true) return
+	const callee = unwrapExpression(node.callee as AstNode)
+	if (callee.type !== 'MemberExpression' || callee.computed === true || callee.optional === true)
+		return
+	const method = readIdentifier(callee.property)
+	const args = (node.arguments as AstNode[] | undefined) ?? []
+	const receiver = unwrapExpression(callee.object as AstNode)
+	if ((method === 'definitionAddress' || method === 'nodeAddress') && args.length === 0) {
+		collectPureIdentityBaseOrFork(receiver, names, whitelistedRefs)
+		return
+	}
+	if (method === 'fork' && args.length === 1 && args[0]?.type !== 'SpreadElement') {
+		const name = readIdentifier(receiver)
+		if (name && names.has(name)) whitelistedRefs.add(receiver)
+	}
+}
+
+function collectPureIdentityBaseOrFork(
+	receiver: AstNode,
+	names: ReadonlyMap<string, AstNode>,
+	whitelistedRefs: Set<AstNode>,
+): void {
+	if (receiver.type === 'Identifier') {
+		const name = readIdentifier(receiver)
+		if (name && names.has(name)) whitelistedRefs.add(receiver)
+		return
+	}
+	if (receiver.type !== 'CallExpression' || receiver.optional === true) return
+	const callee = unwrapExpression(receiver.callee as AstNode)
+	if (callee.type !== 'MemberExpression' || callee.computed === true || callee.optional === true)
+		return
+	const method = readIdentifier(callee.property)
+	const args = (receiver.arguments as AstNode[] | undefined) ?? []
+	if (method === 'fork' && args.length === 1 && args[0]?.type !== 'SpreadElement') {
+		const target = unwrapExpression(callee.object as AstNode)
+		const name = readIdentifier(target)
+		if (name && names.has(name)) whitelistedRefs.add(target)
+	}
 }

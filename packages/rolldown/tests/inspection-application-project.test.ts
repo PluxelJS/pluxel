@@ -12,12 +12,16 @@ import {
 
 const reference = 'package:@fixture/mail::MailPlugin'
 const plugin = `
-import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
+import { BasePlugin, PLUXEL_SPEC, Plugin, PluginPart } from '@pluxel/core'
 export const Schema = (() => { throw new Error('SCHEMA_MUST_NOT_EXECUTE') })()
-export class Retry extends PluginPart { settings = this.configs.use(Schema) }
+export class Retry extends PluginPart {
+  static readonly [PLUXEL_SPEC] = { config: Schema }
+  settings = this.$use.config(Schema)
+}
 @Plugin() export class MailPlugin extends BasePlugin {
-  settings = this.configs.use(Schema)
-  retry = this.parts.use(Retry)
+  static readonly [PLUXEL_SPEC] = { config: Schema, parts: { retry: Retry } }
+  settings = this.$use.config(Schema)
+  retry = this.$use.part(Retry)
 }
 throw new Error('PLUGIN_MUST_NOT_EXECUTE')
 `
@@ -28,10 +32,10 @@ const manifest = JSON.stringify({
 })
 function application(source: string, name: string, mapping = `{ endpoint: '${name}' }`) {
 	return `
-import { defineHostApplication, fromEnv, fromFile, plugin } from '@pluxel/host'
+import { defineApplication, fromEnv, fromFile, plugin } from '@pluxel/host'
 import { MailPlugin, Schema } from '${source}'
 throw new Error('ENTRY_MUST_NOT_EXECUTE')
-export default defineHostApplication(() => ({
+export default defineApplication(() => ({
   plugins: [plugin(MailPlugin, {
     config: [computeConfig(), ${mapping.replaceAll(/:\s*([^,}]+)/g, (_, value) => `: fromEnv(${value.trim()})`)}, fromFile('./private/config.json')],
   })],

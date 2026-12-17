@@ -4,6 +4,7 @@ export {
 	closeOwnerInvocations,
 	ownerInvocationLifetime,
 	ownerInvocationSignal,
+	ownerLifetimeSignal,
 	releaseOwnerInvocation,
 	type OwnerInvocationLifetime,
 } from './internal/owner-invocations'
@@ -156,12 +157,26 @@ export { validateKey as validateVaultKey } from './vault/paths'
 export { snapshotVaultConfig } from './vault/options'
 
 export { coreContextScope } from './context/core-context'
-export { isPluginInitializing } from './plugins/composition/init-window'
+export { isPluginInitializing } from './plugins/composition/PluginInit'
 export {
 	installPluginConfigAccess,
 	type PluginConfigAccess,
 	type PluginConfigOperation,
 } from './plugins/composition/ConfigUpdate'
+export type {
+	IsErasedPluginConstructor,
+	IsForkablePlugin,
+	PluginSpecConfigInput,
+	PluginSpecConfigOutput,
+	PluginSpecGuard,
+} from './plugins/spec'
+export {
+	resolveDefinitionTarget,
+	resolveNodeTarget,
+	resolveSourceTestTarget,
+	type ResolvedPluginNodeTarget,
+	type ResolvedSourceTestTarget,
+} from './internal/plugin-target'
 
 export { MAX_DOCUMENT_BYTES } from './storage/documents'
 

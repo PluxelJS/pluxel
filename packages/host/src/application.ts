@@ -1,4 +1,5 @@
 import { declareApplication, type ApplicationDefinition } from './application-factory'
+import type { HostEnvironmentVariables } from './environment'
 import type { HostApplication, HostOptions } from './host'
 import type { PluginConstructor } from '@pluxel/core'
 import {
@@ -9,14 +10,14 @@ import {
 } from './node-declarations'
 
 export type ApplicationEnvironment = Readonly<{
-	env: Readonly<Record<string, string | undefined>>
+	env: HostEnvironmentVariables
 }>
 
 export type HostStartInputs = Readonly<{
-	env?: ApplicationEnvironment['env']
+	env?: Readonly<Record<string, string | undefined>>
 }>
 
-export type PortableApplicationDeclaration<F = HostOptions['coreConfig']> = Omit<
+export type PortableApplication<F = HostOptions['coreConfig']> = Omit<
 	HostDeclarations<false>,
 	'coreConfig'
 > &
@@ -26,23 +27,43 @@ export type PortableApplicationDeclaration<F = HostOptions['coreConfig']> = Omit
 	}
 
 /** A portable factory receives the deployment environment for this root. */
-export type PortableApplication<F = HostOptions['coreConfig']> = (
+export type PortableApplicationFactory<F = HostOptions['coreConfig']> = (
 	startup: ApplicationEnvironment,
-) => PortableApplicationDeclaration<F> | Promise<PortableApplicationDeclaration<F>>
+) => PortableApplication<F> | Promise<PortableApplication<F>>
 
-export const definePortableApplication: ApplicationDefinition<PortableApplication> =
+export const defineApplication: ApplicationDefinition<PortableApplicationFactory> =
 	declareApplication
 
-export { defineHostService, type HostService, type HostServiceDependencies } from './services'
 export {
+	defineHostService,
+	HostServicePlanError,
 	installOwnerViewService,
 	installRootService,
 	installScopeService,
-} from '@pluxel/core/internal'
-export { HostApplicationStartupError } from './application-start'
+	type HostService,
+	type HostServiceDependencies,
+} from './services'
+export { HostApplicationStartupError, type HostApplicationStartup } from './application-start'
+export type { HostEnvironmentVariables } from './environment'
 
-export { fromEnv, fromSecret, InputBindingError } from './bindings'
-export const portablePlugin: <P extends PluginConstructor>(
+export {
+	fromEnv,
+	inlineSecret,
+	InputBindingError,
+	type EnvInputFormat,
+	type EnvOptions,
+	type EnvValueRef,
+	type SecretValueRef,
+	type HostConfigDeclaration,
+	type ConfigDeclarationInput,
+	type PortablePluginNodeOptionsFor,
+} from './bindings'
+export type {
+	HostPluginDeclaration,
+	HostExternalPluginDeclaration,
+	HostPluginNodeOptions,
+} from './node-declarations'
+export const plugin: <P extends PluginConstructor>(
 	target: P,
 	options?: PortablePluginNodeOptionsFor<NoInfer<P>>,
 ) => HostPluginDeclaration<P, false> = nodePlugin

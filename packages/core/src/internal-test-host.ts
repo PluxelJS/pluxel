@@ -24,6 +24,8 @@ import {
 	PluginTestOperationGate,
 	projectPluginTestCommitSummary,
 	resolvePluginTestTarget,
+	type PluginConstructorOf,
+	type PluginTestConfigInput,
 	type PluginTestFailureCommitSummary,
 	type PluginInstanceFor,
 	type PluginInstances,
@@ -48,6 +50,8 @@ export type {
 } from './index'
 export { PluginLifecycleAssertionError }
 export type {
+	PluginConstructorOf,
+	PluginTestConfigInput,
 	PluginTestFailureCommitSummary,
 	PluginInstanceFor,
 	PluginInstances,
@@ -60,36 +64,47 @@ export type {
 
 export type PluginTestDependencyOverrideTarget = Readonly<{
 	consumer: PluginTestTarget
-	requirement: PluginToken
+	token: PluginToken
 }>
 
 export type PluginTestDependencyOverride = PluginTestDependencyOverrideTarget &
 	Readonly<{ provider: PluginTestTarget }>
 
 export type PluginTestProviderDefault = Readonly<{
-	requirement: PluginToken
+	token: PluginToken
 	provider: PluginConstructor
 }>
 
-export type PluginInitialConfigOptions = Readonly<{
-	/** Bootstrap config, accepted only before this node first enters lifecycle. */
-	initialConfig?: PluginTestRawConfig
-}>
+export type PluginInitialConfigOptions<TTarget extends PluginTestTarget = PluginTestTarget> = [
+	PluginTestConfigInput<TTarget>,
+] extends [never]
+	? Readonly<{ initialConfig?: never }>
+	: Readonly<{
+			/** Bootstrap config, accepted only before this node first enters lifecycle. */
+			initialConfig?: PluginTestConfigInput<TTarget>
+		}>
 
-export type CorePluginAddOptions = PluginInitialConfigOptions
+export type CorePluginAddOptions<TTarget extends PluginTestTarget = PluginTestTarget> =
+	PluginInitialConfigOptions<TTarget>
 
 export interface CorePluginTestChange {
-	add(target: PluginTestTarget, options?: CorePluginAddOptions): undefined
+	add<TTarget extends PluginTestTarget>(
+		target: TTarget,
+		options?: CorePluginAddOptions<TTarget>,
+	): undefined
 	add(targets: readonly PluginTestTarget[]): undefined
 	remove(target: PluginTestTarget): undefined
 	restart(target: PluginTestTarget): undefined
 	replaceDefinition(current: PluginConstructor, next: PluginConstructor): undefined
 	readonly config: {
-		patch(target: PluginTestTarget, value: PluginTestRawConfig): undefined
+		patch<TTarget extends PluginTestTarget>(
+			target: TTarget,
+			value: PluginTestConfigInput<TTarget>,
+		): undefined
 	}
 	readonly dependencies: {
 		setDefault(input: PluginTestProviderDefault): undefined
-		clearDefault(requirement: PluginToken): undefined
+		clearDefault(token: PluginToken): undefined
 		setOverride(input: PluginTestDependencyOverride): undefined
 		clearOverride(input: PluginTestDependencyOverrideTarget): undefined
 	}
@@ -98,7 +113,7 @@ export interface CorePluginTestChange {
 export interface CoreTestHost extends AsyncDisposable {
 	add<TTarget extends PluginTestTarget>(
 		target: TTarget,
-		options?: CorePluginAddOptions,
+		options?: CorePluginAddOptions<TTarget>,
 	): Promise<PluginInstanceFor<TTarget>>
 	add<const TTargets extends readonly PluginTestTarget[]>(
 		targets: TTargets,
@@ -112,7 +127,7 @@ export interface CoreTestHost extends AsyncDisposable {
 	): Promise<PluginTestFailureCommitSummary>
 	require<TTarget extends PluginTestTarget>(target: TTarget): PluginInstanceFor<TTarget>
 	isRunning(target: PluginTestTarget): boolean
-	dispose(): Promise<void>
+	close(): Promise<void>
 }
 
 /** Core-only test host configuration uses the same facilities and execution as a Core root. */
@@ -136,22 +151,22 @@ type ReplacementCommand = Readonly<{
 type DefaultCommand =
 	| Readonly<{
 			kind: 'set'
-			requirement: PluginToken
+			token: PluginToken
 			provider: PluginConstructor
 	  }>
-	| Readonly<{ kind: 'clear'; requirement: PluginToken }>
+	| Readonly<{ kind: 'clear'; token: PluginToken }>
 
 type OverrideCommand =
 	| Readonly<{
 			kind: 'set'
 			consumer: PluginTestTarget
-			requirement: PluginToken
+			token: PluginToken
 			provider: PluginTestTarget
 	  }>
 	| Readonly<{
 			kind: 'clear'
 			consumer: PluginTestTarget
-			requirement: PluginToken
+			token: PluginToken
 	  }>
 
 type CoreDraftPlan = {
@@ -289,8 +304,8 @@ export function createCoreTestHost(config: CoreTestHostConfig = {}): CoreTestHos
 
 		const replaceDefinition = (current: PluginConstructor, next: PluginConstructor): undefined => {
 			authority.recordCommand('change.replaceDefinition()')
-			const currentAddress = current.address()
-			const nextAddress = next.address()
+			const currentAddress = current.definitionAddress()
+			const nextAddress = next.definitionAddress()
 			if (!pluginDefinitionAddressEqual(currentAddress, nextAddress)) {
 				throw new TypeError(
 					'[pluxel/test] replaceDefinition() constructors must have the same canonical definition address',
@@ -303,17 +318,20 @@ export function createCoreTestHost(config: CoreTestHostConfig = {}): CoreTestHos
 				throw conflictError('replaceDefinition', current, 'two different replacements')
 			}
 			plan.replacements.set(key, Object.freeze({ current, next, definition: currentAddress }))
-			plan.targets.set(pluginNodeIndexKey(current.nodeAddress()), current.nodeAddress())
+			plan.targets.set(pluginNodeIndexKey(current.nodeAddress()), current)
 			return undefined
 		}
 
-		const patch = (target: PluginTestTarget, input: PluginTestRawConfig): undefined => {
+		const patch = <TTarget extends PluginTestTarget>(
+			target: TTarget,
+			input: PluginTestConfigInput<TTarget>,
+		): undefined => {
 			authority.recordCommand('change.config.patch()')
 			const command = recordTarget(target)
 			const key = pluginNodeIndexKey(command.address)
 			assertNoReplacementConflict(plan, command.address.definition, 'config.patch')
 			if (plan.removes.has(key)) throw conflictError('config.patch/remove', target)
-			const value = immutableConfigRecord(input)
+			const value = immutableConfigRecord(input as PluginTestRawConfig)
 			const previous = plan.configs.get(key)
 			if (previous && !configValuesEqual(previous.value, value)) {
 				throw conflictError('config.patch', target, 'two different values')
@@ -328,32 +346,31 @@ export function createCoreTestHost(config: CoreTestHostConfig = {}): CoreTestHos
 
 		const setDefault = (input: PluginTestProviderDefault): undefined => {
 			authority.recordCommand('change.dependencies.setDefault()')
-			const key = pluginDefinitionIndexKey(input.requirement.address())
+			const key = pluginDefinitionIndexKey(input.token.definitionAddress())
 			const previous = plan.defaults.get(key)
 			if (previous && (previous.kind !== 'set' || previous.provider !== input.provider)) {
-				throw conflictError('dependencies.setDefault', input.requirement)
+				throw conflictError('dependencies.setDefault', input.token)
 			}
 			plan.defaults.set(key, Object.freeze({ kind: 'set', ...input }))
-			const target = input.provider.nodeAddress()
-			const provider = resolvePluginTestTarget(target)
-			plan.targets.set(pluginNodeIndexKey(provider.address), target)
+			const provider = resolvePluginTestTarget(input.provider)
+			plan.targets.set(pluginNodeIndexKey(provider.address), input.provider)
 			return undefined
 		}
 
-		const clearDefault = (requirement: PluginToken): undefined => {
+		const clearDefault = (token: PluginToken): undefined => {
 			authority.recordCommand('change.dependencies.clearDefault()')
-			const key = pluginDefinitionIndexKey(requirement.address())
+			const key = pluginDefinitionIndexKey(token.definitionAddress())
 			const previous = plan.defaults.get(key)
 			if (previous && previous.kind !== 'clear') {
-				throw conflictError('dependencies.setDefault/clearDefault', requirement)
+				throw conflictError('dependencies.setDefault/clearDefault', token)
 			}
-			plan.defaults.set(key, Object.freeze({ kind: 'clear', requirement }))
+			plan.defaults.set(key, Object.freeze({ kind: 'clear', token }))
 			return undefined
 		}
 
 		const overrideKey = (input: PluginTestDependencyOverrideTarget) => {
 			const consumer = resolvePluginTestTarget(input.consumer).address
-			return `${pluginNodeIndexKey(consumer)}\0${pluginDefinitionIndexKey(input.requirement.address())}`
+			return `${pluginNodeIndexKey(consumer)}\0${pluginDefinitionIndexKey(input.token.definitionAddress())}`
 		}
 
 		const setOverride = (input: PluginTestDependencyOverride): undefined => {
@@ -434,9 +451,9 @@ export function createCoreTestHost(config: CoreTestHostConfig = {}): CoreTestHos
 			if (!committed) throw new Error('[pluxel/test] Core commit completed without a summary')
 			for (const key of plan.adds.keys()) enteredLifecycle.add(key)
 			for (const command of plan.defaults.values()) {
-				const requirement = command.requirement.address()
-				const key = pluginDefinitionIndexKey(requirement)
-				if (command.kind === 'set') explicitProviderDefaults.set(key, requirement)
+				const token = command.token.definitionAddress()
+				const key = pluginDefinitionIndexKey(token)
+				if (command.kind === 'set') explicitProviderDefaults.set(key, token)
 				else explicitProviderDefaults.delete(key)
 			}
 			return Object.freeze({
@@ -475,7 +492,7 @@ export function createCoreTestHost(config: CoreTestHostConfig = {}): CoreTestHos
 
 	function add<TTarget extends PluginTestTarget>(
 		target: TTarget,
-		options?: CorePluginAddOptions,
+		options?: CorePluginAddOptions<TTarget>,
 	): Promise<PluginInstanceFor<TTarget>>
 	function add<const TTargets extends readonly PluginTestTarget[]>(
 		targets: TTargets,
@@ -494,7 +511,7 @@ export function createCoreTestHost(config: CoreTestHostConfig = {}): CoreTestHos
 				: Object.freeze({ initialConfig: immutableConfigRecord(options.initialConfig) })
 		return runBuild(
 			'add',
-			(change) => (batch ? change.add(targets) : change.add(targets[0]!, optionsSnapshot)),
+			(change) => (batch ? change.add(targets) : change.add(targets[0]!, optionsSnapshot as never)),
 			(commit) => {
 				assertStrict('add', commit, targets)
 				const instances = targets.map((target) => readRequired(target))
@@ -632,7 +649,7 @@ export function createCoreTestHost(config: CoreTestHostConfig = {}): CoreTestHos
 		commitExpectFail,
 		require: requirePlugin,
 		isRunning,
-		dispose,
+		close: dispose,
 		[Symbol.asyncDispose]: dispose,
 	})
 	coreTestRoots.set(host, root)
@@ -668,13 +685,9 @@ function validatePlan(
 			invalidTarget('restart', command.target, 'is not running')
 	}
 	for (const replacement of plan.replacements.values()) {
-		assertPluginTestTargetCurrent(registry, replacement.current.nodeAddress())
+		assertPluginTestTargetCurrent(registry, replacement.current)
 		if (!findDefinitionImplementation(registry, replacement.definition)) {
-			invalidTarget(
-				'replaceDefinition',
-				replacement.current.nodeAddress(),
-				'definition is not materialized',
-			)
+			invalidTarget('replaceDefinition', replacement.current, 'definition is not materialized')
 		}
 	}
 	for (const config of plan.configs.values()) {
@@ -684,15 +697,11 @@ function validatePlan(
 	}
 	for (const command of plan.defaults.values()) {
 		if (command.kind === 'clear') continue
-		const provider = resolvePluginTestTarget(command.provider.nodeAddress())
+		const provider = resolvePluginTestTarget(command.provider)
 		if (!willExist(plan, registry, provider.address)) {
-			invalidTarget(
-				'dependencies.setDefault',
-				command.provider.nodeAddress(),
-				'provider is not materialized',
-			)
+			invalidTarget('dependencies.setDefault', command.provider, 'provider is not materialized')
 		}
-		assertCurrentOrPlanned(plan, registry, command.provider.nodeAddress())
+		assertCurrentOrPlanned(plan, registry, command.provider)
 	}
 	for (const command of plan.overrides.values()) {
 		const consumer = resolvePluginTestTarget(command.consumer)
@@ -727,14 +736,14 @@ function applyGraphPlan(
 	}
 	for (const command of plan.defaults.values()) {
 		update.setProviderDefault(
-			command.requirement.address(),
+			command.token.definitionAddress(),
 			command.kind === 'set' ? command.provider.nodeAddress() : null,
 		)
 	}
 	for (const command of plan.overrides.values()) {
 		update.setDependencyOverride(
 			resolvePluginTestTarget(command.consumer).address,
-			command.requirement.address(),
+			command.token.definitionAddress(),
 			command.kind === 'set' ? resolvePluginTestTarget(command.provider).address : null,
 		)
 	}
@@ -896,7 +905,7 @@ function conflictError(
 ): Error {
 	if (typeof target === 'function') {
 		return new Error(
-			`[pluxel/test] Conflicting ${operation} commands for ${target.address().exportName}${detail ? `: ${detail}` : ''}`,
+			`[pluxel/test] Conflicting ${operation} commands for ${target.definitionAddress().exportName}${detail ? `: ${detail}` : ''}`,
 		)
 	}
 	const resolved = resolvePluginTestTarget(target)

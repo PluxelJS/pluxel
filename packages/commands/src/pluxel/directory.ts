@@ -1,10 +1,12 @@
 import {
+	DetachedPluginTargetError,
 	comparePluginDefinitionAddress,
 	formatPluginDefinitionReference,
-	parsePluginDefinitionAddress,
 	pluginDefinitionIndexKey,
+	resolvePluginDefinitionAddress,
 	type Context,
 	type PluginDefinitionAddress,
+	type PluginDefinitionTarget,
 } from '@pluxel/core'
 import {
 	coreContextScope,
@@ -23,8 +25,16 @@ import {
 	type commandDefinitionBrand,
 } from './definition'
 
+/** Pure canonical command address (serializable). */
 export interface CommandAddress {
 	readonly definition: PluginDefinitionAddress
+	readonly name: string
+	readonly [commandDefinitionBrand]?: never
+}
+
+/** Dynamic command lookup target accepting any PluginDefinitionTarget. */
+export interface CommandTarget {
+	readonly definition: PluginDefinitionTarget
 	readonly name: string
 	readonly [commandDefinitionBrand]?: never
 }
@@ -45,14 +55,16 @@ export interface CommandPublication {
 	execute(input: unknown, call?: HostCommandCallOptions): Promise<Result<unknown, AnyTaggedError>>
 }
 
-type CommandTarget = CommandAddress | AnyCommandDef
+type CommandLookupTarget = CommandTarget | AnyCommandDef
 
-function readAddress(target: CommandTarget): CommandAddress | undefined {
+function readAddress(target: CommandLookupTarget): CommandAddress | undefined {
+	if (!target || typeof target !== 'object') return undefined
 	try {
-		const definition = parsePluginDefinitionAddress(target.definition)
+		const definition = resolvePluginDefinitionAddress(target.definition)
 		const name = target.name
 		if (typeof name === 'string' && name) return { definition, name }
-	} catch {
+	} catch (error) {
+		if (error instanceof DetachedPluginTargetError) throw error
 		// Invalid dynamic addresses have no published member.
 	}
 	return undefined
@@ -151,7 +163,9 @@ export class CommandDirectory {
 		return this.#snapshot
 	}
 
-	#resolve(target: CommandTarget): Result<Member, CommandNotFoundError | PublicationGoneError> {
+	#resolve(
+		target: CommandLookupTarget,
+	): Result<Member, CommandNotFoundError | PublicationGoneError> {
 		const metadata = readCommandDefinition(target)
 		const address = metadata ?? readAddress(target)
 		if (!address) return Result.err(new CommandNotFoundError({ message: 'Invalid command target' }))
@@ -171,13 +185,13 @@ export class CommandDirectory {
 	}
 
 	capture(
-		target: CommandTarget,
+		target: CommandLookupTarget,
 	): Result<CommandPublication, CommandNotFoundError | PublicationGoneError> {
 		return this.#resolve(target).map(publication)
 	}
 
 	async execute(
-		target: CommandTarget,
+		target: CommandLookupTarget,
 		input: unknown,
 		context?: HostCommandCallOptions,
 	): Promise<Result<unknown, AnyTaggedError>> {

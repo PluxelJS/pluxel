@@ -1,7 +1,8 @@
+import { PLUXEL_SPEC } from '@pluxel/core'
 import { BasePlugin, Plugin, createCoreInternalTestHost } from '@pluxel/core/internal/test'
 import { expect, it } from 'vitest'
 import * as v from 'valibot'
-import { lowerTestReplacement } from '@pluxel/test/unsafe'
+import { lowerTestReplacement } from './lowering-helper'
 
 const configSchema = v.object({ value: v.number() })
 let enteredInit: ReturnType<typeof Promise.withResolvers<void>>
@@ -9,7 +10,8 @@ let finishInit: ReturnType<typeof Promise.withResolvers<void>>
 
 @Plugin()
 class ConfiguredProvider extends BasePlugin {
-	readonly config = this.configs.use(configSchema)
+	static readonly [PLUXEL_SPEC] = { config: configSchema }
+	readonly config = this.$use.config(configSchema)
 
 	override async init() {
 		enteredInit.resolve()

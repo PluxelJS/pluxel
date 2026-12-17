@@ -14,11 +14,11 @@ vp add @pluxel/plugin-auth
 在应用入口中注册 `AuthPlugin` 并设置认证模式：
 
 ```ts no-twoslash
-import { defineHostApplication, plugin } from '@pluxel/host'
+import { defineApplication, plugin } from '@pluxel/host'
 import { servicesPreset } from '@pluxel/services/preset'
 import { AuthPlugin } from '@pluxel/plugin-auth'
 
-export default defineHostApplication(async (startup) => ({
+export default defineApplication(async (startup) => ({
 	name: 'my-app',
 	coreConfig: {
 		vault: { backend: 'encrypted', deployIdentity: startup.env.PLUXEL_VAULT_DEPLOY_IDENTITY },
@@ -33,7 +33,7 @@ export default defineHostApplication(async (startup) => ({
 }))
 ```
 
-使用上例首次设置密码时，先为加密 Vault 配置部署密钥和持久挂载，再从应用所在机器通过物理回环地址打开 Workbench 的 `/auth/setup` 页面。已有部署凭据时，也可用插件导出的 `AuthVaultSchema` 绑定完整密码账号或 OIDC 客户端密钥。TOTP 每次验证成功都要写入防重放计数，因此其账号记录须可写。[Vault 配置](../host/configuration.md#部署凭据与-vault-绑定)
+使用上例首次设置密码时，先为加密 Vault 配置部署密钥和持久挂载，再从应用所在机器通过物理回环地址打开 Workbench 的 `/auth/setup` 页面。已有部署凭据时，也可用插件导出的 `AuthVaultSchema` 绑定完整密码账号或 OIDC 客户端密钥。TOTP 每次验证成功都要写入防重放计数，因此其账号记录须可写。[Vault 配置](../host/configuration.md#配置凭据与-vault)
 
 新密码凭据使用 WebCrypto PBKDF2-HMAC-SHA256。Node 仍可验证已有 scrypt 凭据。将账号迁往缺少原生 scrypt 的引擎前，请重新供应 PBKDF2 凭据，并在目标部署验证密码派生所需的 CPU 预算。
 

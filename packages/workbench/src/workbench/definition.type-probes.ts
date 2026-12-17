@@ -6,7 +6,8 @@ import {
 	type WorkbenchPublication,
 } from './definition.ts'
 import { createWorkbenchRenderer, type WorkbenchHookValue } from './react.tsx'
-import type { BasePlugin } from '@pluxel/core'
+import type { BasePlugin, PluginRef } from '@pluxel/core'
+import type { ReadonlyStore } from '@pluxel/core/store'
 import * as v from 'valibot'
 
 interface LocalApi extends RpcTarget {
@@ -33,20 +34,44 @@ class ConsumerTarget extends RpcTarget implements ConsumerApi {
 	}
 }
 
+declare class ProviderPlugin extends BasePlugin {
+	readonly providerBrand: 'provider'
+}
+declare class ConsumerPlugin extends BasePlugin {
+	readonly consumerBrand: 'consumer'
+}
+declare class OtherPlugin extends BasePlugin {
+	readonly otherBrand: 'other'
+}
+declare const ProviderRef: PluginRef<ProviderPlugin>
+declare const ConsumerRef: PluginRef<ConsumerPlugin>
+
 const renderer = './definition.type-probes.ts'
 
-const ProviderWorkbench = workbench.define(import.meta.url, {
-	settings: workbench.attachment<ProviderApi>({ renderer }),
-	picker: workbench.attachment<ProviderApi, ConsumerApi>({ renderer }),
+const ProviderWorkbench = workbench.define({
+	owner: ProviderRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		settings: workbench.attachment<ProviderApi>({ renderer }),
+		picker: workbench.attachment<ProviderApi, ConsumerApi>({ renderer }),
+	},
 })
 
 const rawView = workbench.view<LocalApi>({ renderer, placement: { kind: 'tab' } })
 // @ts-expect-error Only a descriptor in a definition can bind a renderer.
 createWorkbenchRenderer(rawView)
-// @ts-expect-error Plain records lack the declaration returned by a builder.
-workbench.define(import.meta.url, { fake: { kind: 'view' } })
-// @ts-expect-error A definition-owned descriptor cannot be rebound to another definition.
-workbench.define(import.meta.url, { duplicate: ProviderWorkbench.settings })
+workbench.define({
+	owner: ProviderRef,
+	moduleUrl: import.meta.url,
+	// @ts-expect-error Plain records lack the declaration returned by a builder.
+	entries: { fake: { kind: 'view' } },
+})
+workbench.define({
+	owner: ProviderRef,
+	moduleUrl: import.meta.url,
+	// @ts-expect-error A definition-owned descriptor cannot be rebound to another definition.
+	entries: { duplicate: ProviderWorkbench.settings },
+})
 // @ts-expect-error A reusable attachment is placeable after its provider definition owns it.
 workbench.attachment<ProviderApi>({ renderer }).place({ kind: 'tab' })
 
@@ -57,46 +82,73 @@ workbench.content<{ refresh: typeof refresh }>({
 	placement: { kind: 'tab' },
 })
 
-const ConsumerWorkbench = workbench.define(import.meta.url, {
-	local: workbench.view<LocalApi>({
-		renderer,
-		placement: { kind: 'tab' },
-	}),
-	settings: ProviderWorkbench.settings.place({ kind: 'tab' }),
-	picker: ProviderWorkbench.picker.place({ kind: 'tab' }),
+const ConsumerWorkbench = workbench.define({
+	owner: ConsumerRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		local: workbench.view<LocalApi>({
+			renderer,
+			placement: { kind: 'tab' },
+		}),
+		stateOnly: workbench.stateView<Readonly<{ count: number }>>({
+			renderer,
+			placement: { kind: 'tab' },
+		}),
+		stateWithApi: workbench.stateView<Readonly<{ count: number }>, LocalApi>({
+			renderer,
+			placement: { kind: 'tab' },
+		}),
+		settings: ProviderWorkbench.settings.place({ kind: 'tab' }),
+		picker: ProviderWorkbench.picker.place({ kind: 'tab' }),
+	},
 })
 
-const ContentWorkbench = workbench.define(import.meta.url, {
-	guide: workbench.content({
-		document: './guide.md',
-		placement: { kind: 'tab' },
-	}),
+const ContentWorkbench = workbench.define({
+	owner: ConsumerRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		guide: workbench.content({
+			document: './guide.md',
+			placement: { kind: 'tab' },
+		}),
+	},
 })
 
-const InteractiveContentWorkbench = workbench.define(import.meta.url, {
-	status: workbench.content({
-		document: './guide.md',
-		slots: {
-			state: workbench.data(v.object({ ready: v.boolean() })),
-			history: workbench.data(
-				v.object({ entries: v.array(v.object({ labels: v.array(v.string()) })) }),
-			),
-			refresh: workbench.action({ label: 'Refresh' }),
-			probe: workbench.action({
-				label: 'Probe',
-				input: v.object({ timeoutMs: v.number(), labels: v.array(v.string()) }),
-			}),
-		},
-		placement: { kind: 'tab' },
-	}),
+const InteractiveContentWorkbench = workbench.define({
+	owner: ConsumerRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		status: workbench.content({
+			document: './guide.md',
+			slots: {
+				state: workbench.data(v.object({ ready: v.boolean() })),
+				history: workbench.data(
+					v.object({ entries: v.array(v.object({ labels: v.array(v.string()) })) }),
+				),
+				refresh: workbench.action({ label: 'Refresh' }),
+				probe: workbench.action({
+					label: 'Probe',
+					input: v.object({ timeoutMs: v.number(), labels: v.array(v.string()) }),
+					form: 'dialog',
+				}),
+			},
+			placement: { kind: 'tab' },
+		}),
+	},
 })
 
-const MixedWorkbench = workbench.define(import.meta.url, {
-	guide: workbench.content({ document: './guide.md', placement: { kind: 'tab' } }),
-	local: workbench.view<LocalApi>({ renderer, placement: { kind: 'tab' } }),
+const MixedWorkbench = workbench.define({
+	owner: ConsumerRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		guide: workbench.content({ document: './guide.md', placement: { kind: 'tab' } }),
+		local: workbench.view<LocalApi>({ renderer, placement: { kind: 'tab' } }),
+	},
 })
 
-declare const provider: BasePlugin
+declare const provider: ProviderPlugin
+declare const wrongProvider: OtherPlugin
+declare const stateStore: ReadonlyStore<Readonly<{ count: number }>>
 declare const pluginWorkbench: PluginWorkbench
 const detachedHistory = { entries: [{ labels: ['ready'] }] } as const
 
@@ -150,6 +202,8 @@ pluginWorkbench.publish(InteractiveContentWorkbench, {
 
 const validBindings = {
 	local: () => new LocalTarget(),
+	stateOnly: () => ({ store: stateStore }),
+	stateWithApi: () => ({ store: stateStore, api: new LocalTarget() }),
 	settings: { provider },
 	picker: {
 		provider,
@@ -194,11 +248,20 @@ const invalidProviderOnly: WorkbenchBindings<typeof ConsumerWorkbench> = {
 	settings: { provider, consumer: () => new ConsumerTarget() },
 }
 
+const wrongProviderOwner: WorkbenchBindings<typeof ConsumerWorkbench> = {
+	...validBindings,
+	// @ts-expect-error Attachment placement provider must match the attachment definition owner.
+	settings: { provider: wrongProvider },
+}
+
 // @ts-expect-error Every definition key must be bound exactly once.
 const missingBinding: WorkbenchBindings<typeof ConsumerWorkbench> = {
+	stateOnly: () => ({ store: stateStore }),
+	stateWithApi: () => ({ store: stateStore, api: new LocalTarget() }),
 	settings: { provider },
 	picker: { provider, consumer: () => new ConsumerTarget() },
 }
 
 void invalidProviderOnly
+void wrongProviderOwner
 void missingBinding

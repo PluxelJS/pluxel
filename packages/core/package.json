@@ -55,9 +55,9 @@
 			"@pluxel/source": "./src/internal/control-reference.ts",
 			"default": "./dist/internal/control-reference.mjs"
 		},
-		"./internal/plugin-address-evidence": {
-			"@pluxel/source": "./src/internal/plugin-address-evidence.ts",
-			"default": "./dist/internal/plugin-address-evidence.mjs"
+		"./internal/plugin-target": {
+			"@pluxel/source": "./src/internal/plugin-target.ts",
+			"default": "./dist/internal/plugin-target.mjs"
 		},
 		"./internal/test": {
 			"@pluxel/source": "./src/internal-test.ts",
@@ -117,7 +117,7 @@
 			"./internal/config-values": "./dist/internal/config-values.mjs",
 			"./internal/control-manifest": "./dist/internal/control-manifest.mjs",
 			"./internal/control-reference": "./dist/internal/control-reference.mjs",
-			"./internal/plugin-address-evidence": "./dist/internal/plugin-address-evidence.mjs",
+			"./internal/plugin-target": "./dist/internal/plugin-target.mjs",
 			"./internal/test": "./dist/internal/test.mjs",
 			"./internal/zenfs": "./dist/internal/zenfs.mjs",
 			"./invocation": "./dist/invocation.mjs",

@@ -1,5 +1,9 @@
 import { assertDataObject } from './config-records'
-import type { ApplicationEnvironment, HostStartInputs, PortableApplication } from './application'
+import type {
+	ApplicationEnvironment,
+	HostStartInputs,
+	PortableApplicationFactory,
+} from './application'
 import { startApplicationRoot } from './embedded-application'
 import { captureEnv } from './input-refs'
 import type { CoreFacilitiesConfig, PluginConstructor } from '@pluxel/core'
@@ -11,8 +15,13 @@ import type { ScriptSdk } from './agent/sdk-types'
 import type { PluginHost } from './host'
 
 export type { PluginHost } from './host'
-export { defineHostService, type HostService, type HostServiceDependencies } from './services'
-export { HostApplicationStartupError } from './application-start'
+export {
+	defineHostService,
+	HostServicePlanError,
+	type HostService,
+	type HostServiceDependencies,
+} from './services'
+export { HostApplicationStartupError, type HostApplicationStartup } from './application-start'
 
 export type WorkerCoreConfig = Omit<CoreFacilitiesConfig, 'zenfs' | 'logtape' | 'vault'> &
 	Readonly<{
@@ -21,7 +30,7 @@ export type WorkerCoreConfig = Omit<CoreFacilitiesConfig, 'zenfs' | 'logtape' | 
 		vault?: Exclude<NonNullable<CoreFacilitiesConfig['vault']>, { backend: 'encrypted' }>
 	}>
 
-type Env = ApplicationEnvironment['env']
+type Env = Readonly<Record<string, string | undefined>>
 type EventContext = { waitUntil(promise: Promise<unknown>): void }
 export type WorkerHostEventOptions = Readonly<{
 	env?: Env
@@ -57,7 +66,10 @@ export interface WorkerHost extends AsyncDisposable {
 		select: (
 			startup: ApplicationEnvironment,
 		) => readonly PluginConstructor[] | Promise<readonly PluginConstructor[]>,
-		options: { readonly onGraphCommitted: () => undefined },
+		options?: Readonly<{
+			onGraphCommitted?: () => undefined
+			signal?: AbortSignal
+		}>,
 	): Promise<PluginApplyReport | undefined>
 	close(): Promise<void>
 }
@@ -93,10 +105,10 @@ function untilAbort<T>(task: Promise<T>, signal?: AbortSignal): Promise<T> {
 /**
  * Await at Worker module top level for an in-memory application with a fixed deployment.
  * All startup hooks run under the module loader's deadline, without I/O, timers or randomness.
- * Use createWorkerHost if the application needs an event to start.
+ * Use createWorkerApp if the application needs an event to start.
  */
 export async function startWorkerHost(
-	application: PortableApplication<WorkerCoreConfig>,
+	application: PortableApplicationFactory<WorkerCoreConfig>,
 	input: HostStartInputs = {},
 ): Promise<WorkerHost> {
 	if (typeof application !== 'function') throw new TypeError('[host] Application must be a factory')
@@ -126,13 +138,13 @@ export async function startWorkerHost(
 }
 
 /** Create once in module scope. The first event starts the application inside a live I/O context. */
-export function createWorkerHost(
-	application: PortableApplication<WorkerCoreConfig>,
+export function createWorkerApp(
+	application: PortableApplicationFactory<WorkerCoreConfig>,
 	options: WorkerHostOptions = {},
 ): WorkerHost {
 	if (typeof application !== 'function') throw new TypeError('[host] Application must be a factory')
 	if (arguments.length > 2)
-		throw new TypeError('[host] createWorkerHost expects an application and optional options')
+		throw new TypeError('[host] createWorkerApp expects an application and optional options')
 
 	assertDataObject(options, 'WorkerHost options', ['documents'])
 	const documents = options.documents
@@ -148,7 +160,7 @@ export function createWorkerHost(
 }
 
 function workerDriver(
-	application: PortableApplication<WorkerCoreConfig>,
+	application: PortableApplicationFactory<WorkerCoreConfig>,
 	documents?: HostDocumentProvider,
 	initial?: Resident,
 ): WorkerHost {
@@ -331,21 +343,50 @@ function workerDriver(
 
 	return {
 		run,
-		async updateCatalog(select, { onGraphCommitted }) {
+		async updateCatalog(select, options = {}) {
 			if (shutdown) throw new Error('[host] WorkerHost is closed')
-			if (typeof select !== 'function' || typeof onGraphCommitted !== 'function')
+			if (typeof select !== 'function')
+				throw new TypeError('[host] Worker catalog updates require a select callback')
+			assertDataObject(options, 'WorkerHost.updateCatalog options', ['onGraphCommitted', 'signal'])
+			const { onGraphCommitted, signal } = options
+			if (onGraphCommitted !== undefined && typeof onGraphCommitted !== 'function')
 				throw new TypeError(
-					'[host] Worker catalog updates require select and onGraphCommitted callbacks',
+					'[host] WorkerHost.updateCatalog options.onGraphCommitted must be a function',
 				)
+			signal?.throwIfAborted()
+			const notifyCommitted = onGraphCommitted
+				? (): undefined => {
+						if (onGraphCommitted() !== undefined)
+							throw new TypeError(
+								'[host] WorkerHost.updateCatalog onGraphCommitted must return undefined',
+							)
+						return undefined
+					}
+				: undefined
 			return exclusive(async () => {
-				await Promise.all(Array.from(roots, (root) => Promise.all(root.events)))
+				signal?.throwIfAborted()
+				await untilAbort(Promise.all(Array.from(roots, (root) => Promise.all(root.events))), signal)
 				// Aborting the last cold waiter leaves its boot alive under waitUntil.
-				if (pending) await pending.ready.catch(() => {})
+				if (pending)
+					await untilAbort(
+						pending.ready.catch(() => {}),
+						signal,
+					)
+				signal?.throwIfAborted()
 				if (current) {
-					const plugins = await select(Object.freeze({ env: current.env }))
-					return current.host!.updateCatalog(plugins, { onGraphCommitted })
+					const plugins = await untilAbort(
+						Promise.resolve(
+							select(Object.freeze({ env: current.env as ApplicationEnvironment['env'] })),
+						),
+						signal,
+					)
+					signal?.throwIfAborted()
+					return current.host!.updateCatalog(plugins, {
+						...(notifyCommitted ? { onGraphCommitted: notifyCommitted } : {}),
+						...(signal ? { signal } : {}),
+					})
 				}
-				onGraphCommitted()
+				notifyCommitted?.()
 				return undefined
 			})
 		},
@@ -418,5 +459,152 @@ function retainResponseBody(
 	return wrapped
 }
 
-export { definePortableApplication, portablePlugin, type PortableApplication } from './application'
-export { fromEnv, fromSecret, InputBindingError } from './bindings'
+export {
+	defineApplication,
+	plugin,
+	type ApplicationEnvironment,
+	type PortableApplication,
+	type PortableApplicationFactory,
+	type HostStartInputs,
+	type HostEnvironmentVariables,
+	type HostPluginDeclaration,
+	type HostExternalPluginDeclaration,
+	type HostPluginNodeOptions,
+	type PortablePluginNodeOptionsFor,
+	type HostConfigDeclaration,
+	type ConfigDeclarationInput,
+	type EnvInputFormat,
+	type EnvOptions,
+	type EnvValueRef,
+	type SecretValueRef,
+	fromEnv,
+	inlineSecret,
+	InputBindingError,
+} from './application'
+export {
+	HostPolicyPersistenceError,
+	PluginGraphRejectedError,
+	PluginRestartUnavailableError,
+	PluginStartUnavailableError,
+	type HostOperationOptions,
+	type PluginApplyReport,
+} from './coordinator'
+export {
+	PluginCatalogError,
+	type PluginCatalogErrorCode,
+	type PluginCatalogSnapshot,
+} from './catalog'
+export type {
+	HostPluginControlSnapshot,
+	HostPluginStatusOverview,
+	HostPluginStatusSnapshot,
+	HostPluginStatusIssue,
+	HostPluginReconciliationCode,
+} from './status'
+export type {
+	HostDeployment,
+	HostPluginConfig,
+	HostConfigState,
+	HostConfigReloadOptions,
+	HostConfigReloadApplication,
+	HostConfigReloadResult,
+	HostPendingDeployment,
+	HostConfigInputSnapshot,
+	HostConfigSecret,
+	HostPluginConfigResult,
+	HostPluginConfigResultOk,
+	HostPluginConfigResultErr,
+	ConfigAdoptionSource,
+} from './config'
+export type { HostConfigOptions } from './config-records'
+export type { HostConfigSource } from './config-store'
+export type {
+	HostGraphPolicySnapshot,
+	HostForkPolicy,
+	HostProviderDefault,
+	HostDependencyOverride,
+	HostPolicyOptions,
+	HostPolicyInput,
+	HostPolicyPatch,
+	HostPolicyResetTarget,
+	HostPolicyResetTargetInput,
+	HostGlobalPolicyField,
+	HostNodePolicyTarget,
+	HostNodePolicyTargetInput,
+	HostNodePolicyMode,
+	HostAutoStartChoice,
+	HostAutoStartChoiceInput,
+	HostForkChoice,
+	HostForkChoiceInput,
+	HostProviderDefaultInput,
+	HostDependencyOverrideChoice,
+	HostDependencyOverrideInput,
+	HostPolicyValues,
+	HostPolicyField,
+	HostPolicyModes,
+	HostExecutionPolicy,
+	HostExecutionPolicyField,
+} from './policy'
+export type { HostPolicySnapshot, HostNodePolicySelection } from './state-store'
+export type { HostPolicy, HostPolicyResult } from './policy-management'
+export type {
+	HostForkEnsureOptions,
+	HostForkEnsureResult,
+	HostForkRemoveOptions,
+	HostForkRemoveResult,
+} from './forks'
+export {
+	ConfigMutationRejectedError,
+	HostPolicyMutationRejectedError,
+	type HostPolicyMutationRejection,
+} from './mutation'
+export type { PluginReconciliationIssue } from './reconcile'
+export type { HostVaultInventory, HostVaultInventoryStatus } from './vault-inventory'
+export type { HostInputMode } from './input-mode'
+export type { HostPersistenceResult, HostPersistenceRetention } from './persistence'
+export type { HostDocumentProvider, HostDocumentStorage } from '@pluxel/core/host'
+export { DeploymentRevisionConflict, type HostDocumentOptions } from './document-storage'
+export { DeploymentDocumentError, type DeploymentObservation } from './deployment-document'
+export type {
+	DeploymentReloadFailure,
+	DeploymentReloadSnapshot,
+	PluginApplyReportSnapshot,
+	PluginApplyCommitSummary,
+	PluginApplyLifecycleIssue,
+	PluginApplyLifecycleErrorInfo,
+} from './apply-report'
+export type {
+	PluginArtifactSnapshot,
+	PluginExecutionSnapshot,
+	PluginRecentUpdateSnapshot,
+	PluginUpdateBatchSnapshot,
+	PluginUpdateLifecycleIssue,
+	RuntimeUpdateError,
+	RuntimeUpdateSnapshot,
+} from './execution'
+export { ScriptError } from './agent/sdk-outcomes'
+export type {
+	PluginControlTarget,
+	Script,
+	ScriptContext,
+	ScriptSdk,
+	ScriptPlugin,
+	ScriptPluginConfig,
+	ScriptPluginSnapshot,
+	ScriptPluginListOptions,
+	ScriptPluginListError,
+	ScriptLogWaitOptions,
+	ScriptRunError,
+	ScriptOperationError,
+	ScriptTargetError,
+	ScriptControlError,
+	ScriptConfigSnapshot,
+	ScriptConfigError,
+	ScriptPolicySnapshot,
+	ScriptPolicyError,
+	ScriptInstanceError,
+	ScriptLifecycleError,
+	ScriptLogSnapshot,
+	ScriptLogError,
+	ScriptErrorDetails,
+} from './agent'

@@ -1,4 +1,4 @@
-import { formatPluginNodeReference, BasePlugin, Plugin } from '@pluxel/core'
+import { formatPluginNodeReference, BasePlugin, Plugin, PLUXEL_SPEC } from '@pluxel/core'
 import { createPluginLogPolicyStore } from '@pluxel/core/logging'
 import { plugin, createHost, type HostDocumentStorage } from '@pluxel/host'
 import { RpcStub } from 'capnweb'
@@ -11,9 +11,12 @@ import { createHostManagementTarget } from '@pluxel/services/management/endpoint
 
 let restored: string | undefined
 
-@Plugin({ forkable: true })
+const ArchiveConfig = v.object({ restore: v.optional(v.boolean(), false) })
+
+@Plugin()
 class Archive extends BasePlugin {
-	readonly config = this.configs.use(v.object({ restore: v.optional(v.boolean(), false) }))
+	static readonly [PLUXEL_SPEC] = { forkable: true, config: ArchiveConfig } as const
+	readonly config = this.$use.config(ArchiveConfig)
 
 	async init() {
 		const files = await this.ctx.fs()
@@ -22,7 +25,7 @@ class Archive extends BasePlugin {
 	}
 }
 
-const fork = Archive.nodeAddress('customer')
+const fork = Archive.fork('customer').nodeAddress()
 const start = { address: fork, command: 'start' } as const
 
 it('keeps a running fork in place when its configuration document is read-only', async () => {
@@ -188,8 +191,9 @@ it('rejects a configuration write queued during removal before the same fork is 
 	expect(await operator.config.get(fork)).toMatchObject({ ok: true, managedInput: null })
 })
 
-@Plugin({ forkable: true })
+@Plugin()
 class FailingDrain extends BasePlugin {
+	static readonly [PLUXEL_SPEC] = { forkable: true } as const
 	init() {
 		return () => {
 			throw new Error('closing report stream failed')
@@ -205,7 +209,7 @@ it('returns a removed fork with its drain issue still present in the receipt', a
 	await host.start()
 	using remote = new RpcStub(createHostManagementTarget(host.ctx))
 	const operator = createRuntimeManagementClient(remote)
-	const address = FailingDrain.nodeAddress('customer')
+	const address = FailingDrain.fork('customer').nodeAddress()
 	await operator.forks.ensure({ fork: address })
 	await operator.plugins.applyLifecycleCommands([{ address, command: 'start' }])
 	expect(await operator.forks.remove(address)).toMatchObject({

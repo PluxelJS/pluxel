@@ -1,5 +1,9 @@
 import { startHostApplication } from './application-start'
-import type { ApplicationEnvironment, HostStartInputs, PortableApplication } from './application'
+import type {
+	ApplicationEnvironment,
+	HostStartInputs,
+	PortableApplicationFactory,
+} from './application'
 import { assertDataObject } from './config-records'
 import { createResolvedHost, type PluginHost } from './host'
 import { captureEnv } from './input-refs'
@@ -10,14 +14,16 @@ import {
 	type SnapshotCoreFacilities,
 } from './node-declarations'
 
-type Env = ApplicationEnvironment['env']
+type Env = Readonly<Record<string, string | undefined>>
 export async function startApplicationRoot(
-	application: PortableApplication,
+	application: PortableApplicationFactory,
 	facilities: SnapshotCoreFacilities,
 	env: Env,
 	hasPlatformDeadline?: () => boolean,
 ): Promise<PluginHost> {
-	const startup = Object.freeze({ env })
+	const startup: ApplicationEnvironment = Object.freeze({
+		env: env as ApplicationEnvironment['env'],
+	})
 	const declaration = await application(startup)
 	assertApplicationShape(declaration, 'direct')
 	const { options, bindings } = snapshotHostDeclarations(declaration)
@@ -36,7 +42,7 @@ export async function startApplicationRoot(
 }
 
 export async function startEmbeddedApplication(
-	application: PortableApplication,
+	application: PortableApplicationFactory,
 	facilities: SnapshotCoreFacilities,
 	input: HostStartInputs = {},
 ): Promise<PluginHost> {

@@ -63,7 +63,11 @@ it('passes run cancellation explicitly to a borrowed service', async () => {
 		const script: Script = (sdk, run) =>
 			sdk.ctx
 				.service(Commands)
-				.execute({ definition: Health.address(), name: 'pending' }, {}, { signal: run.signal })
+				.execute(
+					{ definition: Health.definitionAddress(), name: 'pending' },
+					{},
+					{ signal: run.signal },
+				)
 		const pending = script(scope.sdk, { id: 'test', input: undefined, signal: controller.signal })
 		expect(await entered.promise).toBe(controller.signal)
 		controller.abort()

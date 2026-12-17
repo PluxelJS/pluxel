@@ -1,9 +1,23 @@
-import { BasePlugin, Plugin, formatPluginNodeReference, parsePluginNodeAddress } from '@pluxel/core'
 import {
-	createPluginNodeAddressEvidence,
-	DetachedPluginNodeAddressError,
-	readPluginNodeAddressEvidence,
-} from '@pluxel/core/internal/plugin-address-evidence'
+	BasePlugin,
+	DetachedPluginTargetError,
+	PLUXEL_SPEC,
+	Plugin,
+	definePluginRef,
+	formatPluginNodeReference,
+	parsePluginNodeAddress,
+	resolvePluginDefinitionAddress,
+	resolvePluginNodeAddress,
+} from '@pluxel/core'
+import {
+	createPluginControlReference,
+	type PluginDescriptor,
+} from '@pluxel/core/internal/control-reference'
+import {
+	resolveDefinitionTarget,
+	resolveNodeTarget,
+	resolveSourceTestTarget,
+} from '@pluxel/core/internal/plugin-target'
 import { requirePluginService } from '@pluxel/core/internal'
 import { expect, it } from 'vitest'
 import { createCoreTestHost } from '../../src/internal-test'
@@ -11,8 +25,9 @@ import { createCoreTestHost } from '../../src/internal-test'
 let constructions = 0
 abstract class AddressToken extends BasePlugin {}
 
-@Plugin(AddressToken, { forkable: true })
+@Plugin({ provides: AddressToken })
 class AddressOwner extends AddressToken {
+	static readonly [PLUXEL_SPEC] = { forkable: true } as const
 	constructor() {
 		super()
 		constructions++
@@ -22,35 +37,50 @@ class AddressOwner extends AddressToken {
 @Plugin()
 class SingleNode extends BasePlugin {}
 
-it('projects lowered default and fork addresses before any instance exists', async () => {
+const AddressOwnerRef = definePluginRef<AddressOwner>()
+const AddressTokenRef = definePluginRef<AddressToken>()
+
+it('projects pure canonical addresses and evidence-bearing fork targets before any instance exists', async () => {
 	const defaultNode = AddressOwner.nodeAddress()
-	const fork = AddressOwner.nodeAddress('east')
+	const east = AddressOwner.fork('east')
+	const eastNode = east.nodeAddress()
 	expect(constructions).toBe(0)
-	expect(AddressOwner.address()).toBe(defaultNode.definition)
-	expect(fork.definition).toBe(defaultNode.definition)
-	expect(AddressToken.address().exportName).toBe('AddressToken')
-	expect(AddressToken.address()).toBe(AddressToken.address())
-	expect(Object.isFrozen(AddressToken.address())).toBe(true)
+	expect(AddressOwner.definitionAddress()).toBe(defaultNode.definition)
+	expect(east.definitionAddress()).toBe(defaultNode.definition)
+	expect(eastNode.definition).toBe(defaultNode.definition)
+	expect(AddressToken.definitionAddress().exportName).toBe('AddressToken')
+	expect(AddressToken.definitionAddress()).toBe(AddressToken.definitionAddress())
+	expect(Object.isFrozen(AddressToken.definitionAddress())).toBe(true)
 	expect(AddressOwner.nodeAddress()).toBe(defaultNode)
-	expect(parsePluginNodeAddress(fork)).toEqual({
+
+	// Pure canonical addresses hit the identity cache with zero reallocation and carry no symbols.
+	expect(parsePluginNodeAddress(defaultNode)).toBe(defaultNode)
+	expect(parsePluginNodeAddress(eastNode)).toBe(eastNode)
+	expect(Object.getOwnPropertySymbols(defaultNode)).toHaveLength(0)
+	expect(Object.getOwnPropertySymbols(eastNode)).toHaveLength(0)
+	expect(eastNode).toEqual({
 		definition: defaultNode.definition,
 		variant: 'fork',
 		forkId: 'east',
 	})
-	expect(Object.isFrozen(fork)).toBe(true)
-	expect(formatPluginNodeReference(fork)).toContain('east')
+	expect(Object.isFrozen(east)).toBe(true)
+	expect(Object.isFrozen(eastNode)).toBe(true)
+	expect(Object.isFrozen(defaultNode.definition)).toBe(true)
+	expect(Object.isFrozen(defaultNode.definition.entry)).toBe(true)
+	expect(formatPluginNodeReference(eastNode)).toContain('east')
+
 	await using host = createCoreTestHost()
-	const instance = await host.add(AddressOwner.nodeAddress())
-	expect(instance.ctx.pluginInfo.nodeAddress).toEqual(parsePluginNodeAddress(defaultNode))
-	const forkInstance = await host.add(AddressOwner.nodeAddress('east'))
-	expect(forkInstance.ctx.pluginInfo.nodeAddress).toEqual(parsePluginNodeAddress(fork))
+	const instance = await host.add(AddressOwner)
+	expect(instance.ctx.pluginInfo.nodeAddress).toEqual(defaultNode)
+	const forkInstance = await host.add(east)
+	expect(forkInstance.ctx.pluginInfo.nodeAddress).toEqual(eastNode)
 	const runtime = requirePluginService(instance.ctx)
 	const adjacency = runtime.readCommittedDependencyAdjacency()
 	expect(adjacency.nodes).toHaveLength(2)
 	expect(runtime.nodeAddressOf(runtime.resolvePluginNode(defaultNode)!)).toBe(
 		instance.ctx.pluginInfo.nodeAddress,
 	)
-	expect(runtime.nodeAddressOf(runtime.resolvePluginNode(fork)!)).toBe(
+	expect(runtime.nodeAddressOf(runtime.resolvePluginNode(eastNode)!)).toBe(
 		forkInstance.ctx.pluginInfo.nodeAddress,
 	)
 	for (const node of [
@@ -59,66 +89,142 @@ it('projects lowered default and fork addresses before any instance exists', asy
 		...adjacency.nodes,
 	]) {
 		expect(Object.getOwnPropertySymbols(node)).toHaveLength(0)
-		expect(readPluginNodeAddressEvidence(node)).toBeUndefined()
 	}
 	expect(constructions).toBe(2)
 })
 
-it('rejects abstract, unlowered, inherited and malformed identities without constructing', () => {
+it('projects zero-load PluginRef pure addresses without constructing', () => {
+	expect(AddressOwnerRef.definitionAddress()).toEqual(AddressOwner.definitionAddress())
+	expect(AddressTokenRef.definitionAddress()).toEqual(AddressToken.definitionAddress())
+	const refDefault = AddressOwnerRef.nodeAddress()
+	expect(AddressOwnerRef.nodeAddress()).toBe(refDefault)
+	expect(parsePluginNodeAddress(refDefault)).toBe(refDefault)
+	expect(refDefault).toEqual(AddressOwner.nodeAddress())
+	const refFork = AddressOwnerRef.forkNodeAddress('east')
+	expect(parsePluginNodeAddress(refFork)).toBe(refFork)
+	expect(refFork).toEqual(AddressOwner.fork('east').nodeAddress())
+	expect(resolvePluginDefinitionAddress(AddressOwnerRef)).toEqual(AddressOwner.definitionAddress())
+	expect(() => resolvePluginNodeAddress(AddressOwnerRef as never)).toThrow(/PluginRef/)
+	expect(resolvePluginNodeAddress(refDefault)).toBe(refDefault)
+	expect(resolvePluginNodeAddress(refFork)).toBe(refFork)
+})
+
+it('rejects abstract, unlowered, inherited, non-forkable, and malformed identities without constructing', () => {
 	class Unlowered extends BasePlugin {}
 	class UnloweredChild extends AddressOwner {}
-	expect(() => AddressToken.nodeAddress()).toThrow('Abstract Plugin tokens')
+	expect(() => (AddressToken as any).nodeAddress()).toThrow('Abstract Plugin tokens')
+	expect(() => (AddressToken as any).fork('east')).toThrow('Abstract Plugin tokens')
+	expect(() => (SingleNode as any).fork('east')).toThrow(/forkable/i)
 	expect(() => Unlowered.nodeAddress()).toThrow('was not lowered')
 	expect(() => UnloweredChild.nodeAddress()).toThrow('was not lowered')
-	expect(() => Unlowered.address()).toThrow('was not lowered')
-	expect(() => UnloweredChild.address()).toThrow('was not lowered')
-	for (const forkId of ['', 'bad/id', 'a'.repeat(65)])
-		expect(() => AddressOwner.nodeAddress(forkId)).toThrow('fork id')
-})
-
-it('rejects a fork admission for a non-forkable definition', async () => {
-	await using host = createCoreTestHost()
-	await host.add(SingleNode.nodeAddress())
-	await expect(host.add(SingleNode.nodeAddress('east'))).rejects.toThrow(/fork/i)
-})
-
-it('binds implementation evidence to exact frozen address values without changing identity', () => {
-	for (const node of [AddressOwner.nodeAddress(), AddressOwner.nodeAddress('east')]) {
-		expect(readPluginNodeAddressEvidence(node)).toEqual({
-			kind: 'constructor',
-			implementation: AddressOwner,
-		})
-		const pure = parsePluginNodeAddress(node)
-		expect(pure).toEqual(JSON.parse(JSON.stringify(node)))
-		expect(Object.getOwnPropertySymbols(pure)).toHaveLength(0)
-		expect(readPluginNodeAddressEvidence(pure)).toBeUndefined()
-		expect(readPluginNodeAddressEvidence(JSON.parse(JSON.stringify(node)))).toBeUndefined()
-		expect(() => readPluginNodeAddressEvidence({ ...node })).toThrow('copied or detached')
-		expect(() => readPluginNodeAddressEvidence(Object.assign({}, node))).toThrow(
-			'copied or detached',
-		)
-		expect(Object.isFrozen(node)).toBe(true)
-		expect(Object.isFrozen(node.definition)).toBe(true)
-		expect(Object.isFrozen(node.definition.entry)).toBe(true)
-		const first = Object.freeze({ revision: 1 })
-		const second = Object.freeze({ revision: 2 })
-		const a = createPluginNodeAddressEvidence(pure, first)
-		const b = createPluginNodeAddressEvidence(a, second)
-		expect(a).not.toBe(b)
-		expect(formatPluginNodeReference(a)).toBe(formatPluginNodeReference(b))
-		expect(readPluginNodeAddressEvidence(a)).toBe(first)
-		expect(readPluginNodeAddressEvidence(b)).toBe(second)
-		expect(readPluginNodeAddressEvidence(pure)).toBeUndefined()
+	expect(() => Unlowered.definitionAddress()).toThrow('was not lowered')
+	expect(() => UnloweredChild.definitionAddress()).toThrow('was not lowered')
+	for (const forkId of ['', 'bad/id', 'a'.repeat(65)]) {
+		expect(() => AddressOwner.fork(forkId)).toThrow('fork id')
 	}
 })
 
-it('rejects foreign runtime evidence without treating the address as a dynamic target', () => {
-	const foreignAddress = Object.freeze({
-		...parsePluginNodeAddress(AddressOwner.nodeAddress()),
-		[Symbol.for('@pluxel/core/plugin-node-address-evidence')]: Object.freeze({}),
+it('normalizes target unions and fails closed with DetachedPluginTargetError on copied or foreign targets', () => {
+	const digest = `sha256:${'a'.repeat(64)}`
+	const forkableDescriptor = createPluginControlReference({
+		format: 3,
+		definition: AddressOwner.definitionAddress(),
+		forkable: true,
+		contracts: { config: null, instance: digest },
 	})
-	expect(() => readPluginNodeAddressEvidence(foreignAddress)).toThrow(
-		DetachedPluginNodeAddressError,
+	const singleDescriptor = createPluginControlReference({
+		format: 3,
+		definition: SingleNode.definitionAddress(),
+		forkable: false,
+		contracts: { config: null, instance: digest },
+	})
+
+	expect('fork' in forkableDescriptor).toBe(true)
+	expect('fork' in singleDescriptor).toBe(false)
+
+	const sourceFork = AddressOwner.fork('east')
+	const controlFork = (
+		forkableDescriptor as unknown as PluginDescriptor<
+			Record<string, unknown>,
+			Record<string, unknown>,
+			object,
+			true
+		>
+	).fork('east')
+
+	expect(resolveNodeTarget(AddressOwner)).toEqual({
+		kind: 'constructor',
+		implementation: AddressOwner,
+		address: AddressOwner.nodeAddress(),
+	})
+	expect(resolveNodeTarget(sourceFork)).toEqual({
+		kind: 'constructor',
+		implementation: AddressOwner,
+		address: sourceFork.nodeAddress(),
+	})
+	expect(resolveNodeTarget(forkableDescriptor)).toMatchObject({
+		kind: 'control',
+		address: forkableDescriptor.nodeAddress(),
+	})
+	expect(resolveNodeTarget(controlFork)).toMatchObject({
+		kind: 'control',
+		address: controlFork.nodeAddress(),
+	})
+	expect(resolveNodeTarget(sourceFork.nodeAddress())).toEqual({
+		kind: 'address',
+		address: sourceFork.nodeAddress(),
+	})
+	expect(resolveSourceTestTarget(AddressOwner)).toEqual({
+		implementation: AddressOwner,
+		address: AddressOwner.nodeAddress(),
+	})
+	expect(resolveSourceTestTarget(sourceFork)).toEqual({
+		implementation: AddressOwner,
+		address: sourceFork.nodeAddress(),
+	})
+	expect(() => resolveSourceTestTarget(forkableDescriptor as never)).toThrow(
+		/concrete Plugin class/,
 	)
-	expect(readPluginNodeAddressEvidence(parsePluginNodeAddress(foreignAddress))).toBeUndefined()
+	expect(() => resolveSourceTestTarget(AddressOwner.nodeAddress() as never)).toThrow(
+		/concrete Plugin class/,
+	)
+
+	// Pure canonical addresses survive JSON round-trip without throwing.
+	const defaultNode = AddressOwner.nodeAddress()
+	expect(resolvePluginNodeAddress(JSON.parse(JSON.stringify(defaultNode)))).toEqual(defaultNode)
+	expect(resolveDefinitionTarget(sourceFork)).toEqual(AddressOwner.definitionAddress())
+	expect(resolveDefinitionTarget(controlFork)).toEqual(AddressOwner.definitionAddress())
+
+	// Copying or shallow-cloning any marked target fails closed with DetachedPluginTargetError.
+	for (const original of [sourceFork, forkableDescriptor, controlFork]) {
+		for (const copied of [{ ...original }, Object.assign({}, original)]) {
+			expect(() => resolvePluginNodeAddress(copied as never)).toThrow(DetachedPluginTargetError)
+			expect(() => resolvePluginDefinitionAddress(copied as never)).toThrow(
+				DetachedPluginTargetError,
+			)
+			let caught: unknown
+			try {
+				resolveNodeTarget(copied as never)
+			} catch (error) {
+				caught = error
+			}
+			expect(caught).toBeInstanceOf(DetachedPluginTargetError)
+			expect((caught as DetachedPluginTargetError).code).toBe('detached_plugin_target')
+		}
+	}
+
+	// Copied PluginRef also fails closed with DetachedPluginTargetError.
+	for (const copiedRef of [{ ...AddressOwnerRef }, Object.assign({}, AddressOwnerRef)]) {
+		expect(() => resolvePluginDefinitionAddress(copiedRef as never)).toThrow(
+			DetachedPluginTargetError,
+		)
+	}
+
+	// Cross-realm / foreign marked objects fail closed instead of falling back to pure addresses.
+	const foreignTarget = Object.freeze({
+		...AddressOwner.nodeAddress(),
+		[Symbol.for('@pluxel/core/plugin-target')]: Object.freeze({}),
+	})
+	expect(() => resolveNodeTarget(foreignTarget as never)).toThrow(DetachedPluginTargetError)
+	expect(() => resolvePluginNodeAddress(foreignTarget as never)).toThrow(DetachedPluginTargetError)
 })

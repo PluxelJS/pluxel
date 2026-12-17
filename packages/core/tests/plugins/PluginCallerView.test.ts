@@ -1,3 +1,4 @@
+import type { PluginInit } from '@pluxel/core'
 import { closeOwnerInvocations } from '@pluxel/core/internal'
 import {
 	BasePlugin,
@@ -6,7 +7,7 @@ import {
 	createCoreInternalTestHost,
 } from '@pluxel/core/internal/test'
 import { expect, it } from 'vitest'
-import { lowerTestReplacement } from '@pluxel/test/unsafe'
+import { lowerTestReplacement } from './lowering-helper'
 
 let getterWait: Promise<void>
 
@@ -50,8 +51,8 @@ class Consumer extends BasePlugin {
 		super()
 	}
 
-	override init() {
-		const provider = this.plugins.optional(ProviderRef)
+	override init(init: PluginInit) {
+		const provider = init.optional(ProviderRef)
 		this.optional = provider
 	}
 }
@@ -94,6 +95,8 @@ it('keeps late fields and functions off the dependency surface', async () => {
 
 	expect(raw).toHaveProperty('late', 1)
 	expect(provider).not.toHaveProperty('late')
+	expect(Reflect.get(provider, '$use')).toBeUndefined()
+	expect(Reflect.get(provider, 'init')).toBeUndefined()
 	expect(() => Object.defineProperty(provider, 'value', { value: 9 })).toThrow(TypeError)
 	expect(() => provider.callable).toThrow(/plugin_caller_view_callable_field_unsupported/)
 	expect(() => provider.callableGetter).toThrow(/plugin_caller_view_callable_field_unsupported/)

@@ -1,5 +1,6 @@
 import {
 	BasePlugin,
+	PLUXEL_SPEC,
 	Plugin,
 	pluginDefinitionIndexKey,
 	pluginNodeIndexKey,
@@ -305,8 +306,10 @@ it.each(['policy', 'declared', 'session', 'desired', 'applied'] as const)(
 	},
 )
 
-@Plugin({ forkable: true })
-class Discoverable extends BasePlugin {}
+@Plugin()
+class Discoverable extends BasePlugin {
+	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+}
 
 it('captures caller-owned filters before admission and rejects the original invalid query asynchronously', async () => {
 	await using host = await createHost({
@@ -317,11 +320,11 @@ it('captures caller-owned filters before admission and rejects the original inva
 				},
 			}),
 		],
-		document: false,
+		document: 'session',
 	})
 	await host.start()
 	await using scope = createScriptScope({ ctx: host.ctx })
-	const original = Discoverable.address()
+	const original = Discoverable.definitionAddress()
 	const definition = { entry: { ...original.entry }, exportName: original.exportName }
 	const query = {
 		definition,
@@ -357,7 +360,7 @@ it('paginates across script scopes on one real Host and feeds discovered address
 				},
 			}),
 		],
-		document: false,
+		document: 'session',
 	})
 	await host.start()
 	const registry = requirePluginService(host.ctx)
@@ -365,7 +368,7 @@ it('paginates across script scopes on one real Host and feeds discovered address
 	using running = vi.spyOn(registry, 'isRunning')
 	const scope = createScriptScope({ ctx: host.ctx })
 	const first = await scope.sdk.plugins.list({
-		definition: Discoverable.address(),
+		definition: Discoverable.definitionAddress(),
 		limit: 1,
 	})
 	expect(first.nodes).toHaveLength(1)
@@ -373,7 +376,7 @@ it('paginates across script scopes on one real Host and feeds discovered address
 	await scope.dispose()
 	await using next = createScriptScope({ ctx: host.ctx })
 	const second = await next.sdk.plugins.list({
-		definition: Discoverable.address(),
+		definition: Discoverable.definitionAddress(),
 		limit: 1,
 		cursor: first.nextCursor!,
 	})

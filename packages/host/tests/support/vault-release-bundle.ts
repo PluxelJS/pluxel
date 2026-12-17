@@ -10,8 +10,8 @@ import { createWorkspace } from './workspace'
 export async function buildSealedVaultReleaseBundle() {
 	await using source = await createWorkspace('sealed-vault', ['core', 'host'])
 	await using buildHost = await createHost({ plugins: [] })
-	const pair = await requireVaultHost(buildHost.ctx).admin.generateVaultDeployKey()
-	const wrong = await requireVaultHost(buildHost.ctx).admin.generateVaultDeployKey()
+	const pair = await requireVaultHost(buildHost.ctx).admin.generateDeployKey()
+	const wrong = await requireVaultHost(buildHost.ctx).admin.generateDeployKey()
 	const owner = parsePluginNodeReference('package:vault-release-fixture::Credentials')
 	const value = crypto.randomUUID()
 	const ciphertext = await sealVault(
@@ -26,7 +26,7 @@ export async function buildSealedVaultReleaseBundle() {
 		`
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { __setPluginDefinition, PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
-import { createWorkerHost, portablePlugin } from '@pluxel/host/cloudflare'
+import { createWorkerApp, plugin } from '@pluxel/host/cloudflare'
 class Credentials extends BasePlugin {
  async read(){
   try {
@@ -39,9 +39,9 @@ class Credentials extends BasePlugin {
 Plugin()(Credentials)
 __setPluginDefinition(Credentials,{abiVersion:PLUGIN_LOWERING_ABI_VERSION,kind:'plugin',definition:{entry:{kind:'package-root',packageName:'vault-release-fixture'},exportName:'Credentials'}})
 const ciphertext=Uint8Array.from(atob('${Buffer.from(ciphertext).toString('base64')}'), c=>c.charCodeAt(0))
-const host=createWorkerHost(startup=>({plugins:[portablePlugin(Credentials,{autoStart:true})],coreConfig:{vault:{backend:'sealed',ciphertext,deployIdentity:startup.env.PLUXEL_VAULT_DEPLOY_IDENTITY}}}))
+const host=createWorkerApp(startup=>({plugins:[plugin(Credentials,{autoStart:true})],coreConfig:{vault:{backend:'sealed',ciphertext,deployIdentity:startup.env.PLUXEL_VAULT_DEPLOY_IDENTITY}}}))
 export async function read(env,ctx={waitUntil(){}}) {
- return host.run({env,ctx},async sdk=>(await sdk.plugin(Credentials.nodeAddress()).instance()).instance.read())
+ return host.run({env,ctx},async sdk=>(await sdk.plugin(Credentials).instance()).instance.read())
 }
 export default {async fetch(req,env,ctx){return Response.json(await read(env,ctx))}}
 `,

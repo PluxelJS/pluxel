@@ -1,4 +1,10 @@
-import { BasePlugin, Plugin, parsePluginNodeAddress, type PluginNodeAddress } from '@pluxel/core'
+import {
+	BasePlugin,
+	PLUXEL_SPEC,
+	Plugin,
+	parsePluginNodeAddress,
+	type PluginNodeAddress,
+} from '@pluxel/core'
 import { CorePluginGraphVerificationError, requirePluginService } from '@pluxel/core/internal'
 import { runInNewContext } from 'node:vm'
 import { expect, it, vi } from 'vitest'
@@ -13,7 +19,7 @@ const configHash = `sha256:${'a'.repeat(64)}`
 const instanceHash = `sha256:${'b'.repeat(64)}`
 const wrongHash = `sha256:${'c'.repeat(64)}`
 const contracts = { config: configHash, instance: instanceHash }
-const availableControl = { state: 'available', format: 2, contracts } as const
+const availableControl = { state: 'available', format: 3, forkable: true, contracts } as const
 const schema = {
 	'~standard': {
 		version: 1 as const,
@@ -29,9 +35,10 @@ const schema = {
 }
 let cleanups = 0
 let thenReads = 0
-@Plugin({ forkable: true })
+@Plugin()
 class Counter extends BasePlugin {
-	readonly config = this.configs.use(schema)
+	static readonly [PLUXEL_SPEC] = { forkable: true, config: schema } as const
+	readonly config = this.$use.config(schema)
 	count = 2
 	private secret = 7
 	readonly described = Object.assign(
@@ -74,12 +81,13 @@ class Counter extends BasePlugin {
 		return value
 	}
 }
-type CounterControl = PluginDescriptor<{ count?: number }, { count: number }, Counter>
+type CounterControl = PluginDescriptor<{ count?: number }, { count: number }, Counter, true>
 
 function counterControl(overrides: Partial<typeof contracts> = {}): CounterControl {
 	return createPluginControlReference({
-		format: 2,
-		definition: Counter.address(),
+		format: 3,
+		definition: Counter.definitionAddress(),
+		forkable: true,
 		contracts: { ...contracts, ...overrides },
 	}) as unknown as CounterControl
 }
@@ -91,13 +99,13 @@ async function setup() {
 	const host = resources.use(
 		await createHost({
 			plugins: [plugin(Counter)],
-			document: false,
+			document: 'session',
 		}),
 	)
 	setHostCatalogProvenance(host.ctx, new Map([[Counter, { control: availableControl }]]))
 	await host.start()
 	const scope = resources.use(createScriptScope({ ctx: host.ctx }))
-	await scope.sdk.plugin(Counter.nodeAddress()).start()
+	await scope.sdk.plugin(Counter).start()
 	const lifetime = resources.move()
 	return { host, scope, [Symbol.asyncDispose]: () => lifetime.disposeAsync() }
 }
@@ -107,17 +115,16 @@ it('keeps JSON identities dynamic and refuses copied typed address evidence', as
 	await using fixture = await setup()
 	const { scope } = fixture
 	const address = CounterDescriptor.nodeAddress()
-	expect(() => scope.sdk.plugin({ ...address })).toThrow('copied or detached')
-	const serialized = JSON.parse(JSON.stringify(address)) as typeof address
+	expect(() => scope.sdk.plugin({ ...CounterDescriptor } as never)).toThrow('copied or detached')
+	const serialized = JSON.parse(JSON.stringify(address)) as PluginNodeAddress
 	const dynamic = scope.sdk.plugin(serialized)
-	await expect(dynamic.instance()).rejects.toMatchObject({
-		details: { code: 'control_evidence_missing' },
-	})
+	expect('instance' in dynamic).toBe(false)
 	expect(await dynamic.config.get()).toMatchObject({ config: { count: 2 } })
-	const { instance: original } = await scope.sdk.plugin(address).instance()
-	const selected = scope.sdk.plugin(address)
-	expect(selected.address).toBe(address)
-	const { instance: reselected } = await scope.sdk.plugin(selected.address).instance()
+	const selected = scope.sdk.plugin(CounterDescriptor)
+	const { instance: original } = await selected.instance()
+	expect(selected.address).toEqual(address)
+	expect('instance' in scope.sdk.plugin(selected.address)).toBe(false)
+	const { instance: reselected } = await scope.sdk.plugin(CounterDescriptor).instance()
 	expect(reselected).toBe(original)
 	expect(original.add(1)).toBe(3)
 	const snapshot = await scope.sdk.plugins.list()
@@ -132,7 +139,7 @@ it('borrows a plugin and captures script revisions without projecting the Core g
 	await using fixture = await setup()
 	const { host, scope } = fixture
 	using projectGraph = vi.spyOn(requirePluginService(host.ctx), 'readCommittedDependencyAdjacency')
-	const selected = scope.sdk.plugin(CounterDescriptor.nodeAddress())
+	const selected = scope.sdk.plugin(CounterDescriptor)
 	const before = await scope.snapshot()
 	const { instance } = await selected.instance()
 	const context = await selected.context()
@@ -150,23 +157,23 @@ it('captures immutable targets and applies extracted operations to one deployed 
 	const { plugin: selectPlugin } = scope.sdk
 	const before = await scope.sdk.plugins.list()
 	const descriptorData = {
-		format: 2 as const,
+		format: 3 as const,
 		definition: {
-			...Counter.address(),
-			entry: { ...Counter.address().entry },
+			...Counter.definitionAddress(),
+			entry: { ...Counter.definitionAddress().entry },
 		},
+		forkable: true,
 		contracts: { config: configHash, instance: instanceHash },
 	}
 	const descriptor = createPluginControlReference(
 		descriptorData,
 	) as unknown as typeof CounterDescriptor
-	const { nodeAddress } = descriptor
-	const selected = selectPlugin(nodeAddress('east'))
+	const selected = selectPlugin(descriptor.fork('east'))
 	const { config, status, start, stop, instance } = selected
-	const west = selectPlugin(nodeAddress('west'))
+	const west = selectPlugin(descriptor.fork('west'))
 	const dynamicAddress = {
 		...parsePluginNodeAddress(Counter.nodeAddress()),
-		definition: { ...Counter.address() },
+		definition: { ...Counter.definitionAddress() },
 	}
 	const dynamic = selectPlugin(dynamicAddress)
 	descriptorData.definition.exportName = 'Changed'
@@ -176,19 +183,15 @@ it('captures immutable targets and applies extracted operations to one deployed 
 	descriptorData.contracts.config = wrongHash
 	descriptorData.contracts.instance = wrongHash
 	dynamicAddress.definition.exportName = 'Changed'
-	expect(parsePluginNodeAddress(selected.address)).toEqual(
-		parsePluginNodeAddress(Counter.nodeAddress('east')),
-	)
-	expect(parsePluginNodeAddress(west.address)).toEqual(
-		parsePluginNodeAddress(Counter.nodeAddress('west')),
-	)
-	expect(dynamic.address).toEqual(parsePluginNodeAddress(Counter.nodeAddress()))
+	expect(selected.address).toEqual(Counter.fork('east').nodeAddress())
+	expect(west.address).toEqual(Counter.fork('west').nodeAddress())
+	expect(dynamic.address).toEqual(Counter.nodeAddress())
 	expect(Object.isFrozen(dynamic.address)).toBe(true)
 	expect(Object.isFrozen(dynamic.address.definition)).toBe(true)
 	expect(await scope.sdk.plugins.list()).toEqual(before)
-	expect(requirePluginService(host.ctx).isRunning(Counter.nodeAddress('east'))).toBe(false)
-	expect(requirePluginService(host.ctx).isRunning(Counter.nodeAddress('west'))).toBe(false)
-	expect(await host.forks.ensure(Counter.nodeAddress('east'))).toMatchObject({ ok: true })
+	expect(requirePluginService(host.ctx).isRunning(Counter.fork('east').nodeAddress())).toBe(false)
+	expect(requirePluginService(host.ctx).isRunning(Counter.fork('west').nodeAddress())).toBe(false)
+	expect(await host.forks.ensure(Counter.fork('east'))).toMatchObject({ ok: true })
 	await start()
 	expect(await status()).toMatchObject({ lifecycleState: 'running' })
 	const { instance: borrowed } = await instance()
@@ -214,7 +217,7 @@ it('refreshes a current generation through the same ref and closes cached select
 	await using fixture = await setup()
 	const { scope } = fixture
 	const { plugin: selectPlugin } = scope.sdk
-	const ref = selectPlugin(CounterDescriptor.nodeAddress())
+	const ref = selectPlugin(CounterDescriptor)
 	const { status, restart, instance, config } = ref
 	const { get, patch } = config
 	const { instance: first } = await instance()
@@ -225,7 +228,7 @@ it('refreshes a current generation through the same ref and closes cached select
 	expect(Object.is(current, first)).toBe(false)
 	expect(current.add(1)).toBe(3)
 	await scope.dispose()
-	expect(() => selectPlugin(CounterDescriptor.nodeAddress())).toThrow(/closing or closed/)
+	expect(() => selectPlugin(CounterDescriptor)).toThrow(/closing or closed/)
 	const calls: (() => Promise<unknown>)[] = [
 		status,
 		restart,
@@ -254,7 +257,7 @@ it('drains an admitted expected failure without reporting a second cleanup rejec
 it('classifies a pre-aborted mutation before its error details and leaves Host state unchanged', async () => {
 	await using fixture = await setup()
 	const { plugin: selectPlugin, policy } = fixture.scope.sdk
-	const { get, patch, reset } = selectPlugin(CounterDescriptor.nodeAddress()).config
+	const { get, patch, reset } = selectPlugin(CounterDescriptor).config
 	const before = await get()
 	const policyBefore = await policy.get()
 	const signal = AbortSignal.abort(
@@ -285,7 +288,7 @@ it('classifies a queued cancellation by signal identity before a known control e
 	const blocker = coordinator.runExclusive('cancel-control-blocker', () => gate.promise)
 	const enqueued = vi.spyOn(coordinator, 'runExclusive')
 	try {
-		const { get } = scope.sdk.plugin(CounterDescriptor.nodeAddress()).config
+		const { get } = scope.sdk.plugin(CounterDescriptor).config
 		const accepted = get()
 		await Promise.resolve()
 		expect(enqueued).toHaveBeenCalledWith(
@@ -372,16 +375,14 @@ it('retains a known Core graph rejection cause in the lifecycle error without re
 	const failure = vi.spyOn(coordinator, 'restartNode').mockRejectedValueOnce(rejected)
 	try {
 		const original = requirePluginService(host.ctx).getInstance(Counter.nodeAddress())
-		await expect(scope.sdk.plugin(CounterDescriptor.nodeAddress()).restart()).rejects.toMatchObject(
-			{
-				details: {
-					code: 'graph_rejected',
-					state: 'unchanged',
-					issues: [],
-					message: expect.stringContaining(detail),
-				},
+		await expect(scope.sdk.plugin(CounterDescriptor).restart()).rejects.toMatchObject({
+			details: {
+				code: 'graph_rejected',
+				state: 'unchanged',
+				issues: [],
+				message: expect.stringContaining(detail),
 			},
-		)
+		})
 		expect(requirePluginService(host.ctx).getInstance(Counter.nodeAddress())).toBe(original)
 	} finally {
 		failure.mockRestore()
@@ -396,16 +397,17 @@ it('checks config and instance contracts independently after address type erasur
 	for (const address of [sourceAddress, controlAddress])
 		expect(await selectPlugin(address).config.get()).toMatchObject({ config: { count: 2 } })
 
-	const wrongInstance = selectPlugin(counterControl({ instance: wrongHash }).nodeAddress())
+	const wrongInstance = selectPlugin(counterControl({ instance: wrongHash }))
 	expect(await wrongInstance.config.get()).toMatchObject({ config: { count: 2 } })
 	await expect(wrongInstance.instance()).rejects.toMatchObject({
 		details: { code: 'control_contract_mismatch' },
 	})
 
-	const wrongConfig = selectPlugin(counterControl({ config: wrongHash }).nodeAddress())
+	const wrongConfig = selectPlugin(counterControl({ config: wrongHash }))
 	const erasedAddress: PluginNodeAddress = wrongConfig.address
 	const reselected = selectPlugin(selectPlugin(erasedAddress).address)
-	await expect(reselected.config.get()).rejects.toMatchObject({
+	expect(await reselected.config.get()).toMatchObject({ config: { count: 2 } })
+	await expect(wrongConfig.config.get()).rejects.toMatchObject({
 		details: { code: 'control_contract_mismatch' },
 	})
 	await expect(wrongConfig.config.patch({ set: { count: 8 } })).rejects.toMatchObject({
@@ -420,7 +422,7 @@ it('checks config and instance contracts independently after address type erasur
 it('reports committed control preparation failures through ordinary SDK status issues without disabling the Plugin', async () => {
 	await using fixture = await setup()
 	const { host, scope } = fixture
-	const selected = scope.sdk.plugin(CounterDescriptor.nodeAddress())
+	const selected = scope.sdk.plugin(CounterDescriptor)
 	for (const reason of ['analysis_failed', 'missing'] as const) {
 		const message = `control ${reason}: fixture input cannot be represented`
 		const previousStatus = await selected.status()
@@ -458,7 +460,7 @@ it('admits actual instance members, preserves JavaScript receivers and never pro
 	await using fixture = await setup()
 	const { host, scope } = fixture
 	thenReads = 0
-	const { instance } = await scope.sdk.plugin(CounterDescriptor.nodeAddress()).instance()
+	const { instance } = await scope.sdk.plugin(CounterDescriptor).instance()
 	const raw = requirePluginService(host.ctx).getInstance(Counter.nodeAddress())
 	expect(instance).not.toBe(raw)
 	expect(thenReads).toBe(0)
@@ -503,9 +505,7 @@ it('checks typed configuration against the catalog actually admitted on the orig
 		setHostCatalogProvenance(host.ctx, new Map([[Counter, { control }]]))
 		const replacement = host.updateCatalog([Counter])
 		await tick()
-		const mutation = scope.sdk
-			.plugin(CounterDescriptor.nodeAddress())
-			.config.patch({ set: { count: 100 } })
+		const mutation = scope.sdk.plugin(CounterDescriptor).config.patch({ set: { count: 100 } })
 		gate.resolve()
 		await replacement
 		await expect(mutation).rejects.toMatchObject({
@@ -523,7 +523,7 @@ it('checks typed configuration against the catalog actually admitted on the orig
 it('preserves native Promise subclasses and leaves lazy business thenables untouched', async () => {
 	await using fixture = await setup()
 	const { scope } = fixture
-	const { instance } = await scope.sdk.plugin(CounterDescriptor.nodeAddress()).instance()
+	const { instance } = await scope.sdk.plugin(CounterDescriptor).instance()
 	let calls = 0
 	const lazy = {
 		// Admission must preserve a lazy business thenable without invoking it.
@@ -541,9 +541,9 @@ it('preserves native Promise subclasses and leaves lazy business thenables untou
 	})
 	try {
 		expect(instance.returnValue(native)).toBe(native)
-		await expect(
-			scope.sdk.plugin(CounterDescriptor.nodeAddress()).config.get(),
-		).rejects.toMatchObject({ details: { code: 'borrowed_generation_conflict' } })
+		await expect(scope.sdk.plugin(CounterDescriptor).config.get()).rejects.toMatchObject({
+			details: { code: 'borrowed_generation_conflict' },
+		})
 	} finally {
 		resolve(9)
 	}
@@ -551,7 +551,7 @@ it('preserves native Promise subclasses and leaves lazy business thenables untou
 	const foreign = runInNewContext('Promise.resolve(13)') as Promise<number>
 	expect(instance.returnValue(foreign)).toBe(foreign)
 	expect(await foreign).toBe(13)
-	expect(await scope.sdk.plugin(CounterDescriptor.nodeAddress()).config.get()).toMatchObject({
+	expect(await scope.sdk.plugin(CounterDescriptor).config.get()).toMatchObject({
 		config: { count: 2 },
 	})
 })
@@ -561,7 +561,7 @@ it('reports unsupported native Promise species without silently accepting or lea
 	const { scope } = fixture
 	let settle!: () => void
 	try {
-		const { instance } = await scope.sdk.plugin(CounterDescriptor.nodeAddress()).instance()
+		const { instance } = await scope.sdk.plugin(CounterDescriptor).instance()
 		const failure = new Error('custom species cannot create a reaction')
 		class BrokenResult extends Promise<void> {
 			static get [Symbol.species](): PromiseConstructor {
@@ -572,7 +572,7 @@ it('reports unsupported native Promise species without silently accepting or lea
 			settle = resolve
 		})
 		expect(() => instance.returnValue(original)).toThrow(failure)
-		expect(await scope.sdk.plugin(CounterDescriptor.nodeAddress()).config.get()).toMatchObject({
+		expect(await scope.sdk.plugin(CounterDescriptor).config.get()).toMatchObject({
 			config: { count: 2 },
 		})
 		settle()
@@ -587,8 +587,8 @@ it('rejects Promise.all queue/member cycles without leaving the provider admitte
 	const { scope } = fixture
 	const gate = Promise.withResolvers<void>()
 	try {
-		const { instance } = await scope.sdk.plugin(CounterDescriptor.nodeAddress()).instance()
-		const management = scope.sdk.plugin(CounterDescriptor.nodeAddress()).config.get()
+		const { instance } = await scope.sdk.plugin(CounterDescriptor).instance()
+		const management = scope.sdk.plugin(CounterDescriptor).config.get()
 		const business = instance.after(gate.promise)
 		const combined = Promise.all([management, business])
 		await expect(management).rejects.toMatchObject({
@@ -599,7 +599,7 @@ it('rejects Promise.all queue/member cycles without leaving the provider admitte
 			details: { code: 'borrowed_generation_conflict' },
 		})
 		expect(await business).toBe(2)
-		expect(await scope.sdk.plugin(CounterDescriptor.nodeAddress()).config.get()).toMatchObject({
+		expect(await scope.sdk.plugin(CounterDescriptor).config.get()).toMatchObject({
 			config: { count: 2 },
 		})
 	} finally {
@@ -612,7 +612,7 @@ it('holds provider cleanup until a native Promise settles and rejects cyclic que
 	const { host, scope } = fixture
 	await using otherScope = createScriptScope({ ctx: host.ctx })
 	cleanups = 0
-	const selected = scope.sdk.plugin(CounterDescriptor.nodeAddress())
+	const selected = scope.sdk.plugin(CounterDescriptor)
 	const { instance } = await selected.instance()
 	const gate = Promise.withResolvers<void>()
 	const pending = instance.after(gate.promise)
@@ -622,7 +622,7 @@ it('holds provider cleanup until a native Promise settles and rejects cyclic que
 		})
 		let restarted = false
 		const restart = otherScope.sdk
-			.plugin(CounterDescriptor.nodeAddress())
+			.plugin(CounterDescriptor)
 			.restart()
 			.then((): void => {
 				restarted = true
@@ -654,7 +654,7 @@ it('preserves unknown backend exceptions instead of classifying a matching code 
 		.mockImplementationOnce(() => {
 			throw failure
 		})
-	await expect(scope.sdk.plugin(CounterDescriptor.nodeAddress()).instance()).rejects.toBe(failure)
+	await expect(scope.sdk.plugin(CounterDescriptor).instance()).rejects.toBe(failure)
 })
 
 it('rejects member admission behind an already queued Host read instead of deadlocking a waiting restart', async () => {
@@ -663,14 +663,14 @@ it('rejects member admission behind an already queued Host read instead of deadl
 	const otherScope = createScriptScope({ ctx: host.ctx })
 	const gate = Promise.withResolvers<void>()
 	try {
-		const { instance } = await scope.sdk.plugin(CounterDescriptor.nodeAddress()).instance()
+		const { instance } = await scope.sdk.plugin(CounterDescriptor).instance()
 		const barrier = requirePluginHostCoordinator(host.ctx).runExclusive(
 			'reverse-cycle-barrier',
 			() => gate.promise,
 		)
-		const restart = otherScope.sdk.plugin(CounterDescriptor.nodeAddress()).restart()
+		const restart = otherScope.sdk.plugin(CounterDescriptor).restart()
 		await tick()
-		const management = scope.sdk.plugin(CounterDescriptor.nodeAddress()).config.get()
+		const management = scope.sdk.plugin(CounterDescriptor).config.get()
 		await tick()
 		expect(() => instance.after(management.then((): void => undefined))).toThrow(
 			/Await pending Host operations/,
@@ -689,9 +689,9 @@ it('rejects member admission behind an already queued Host read instead of deadl
 it('rejects a member callback queued read and drains unawaited native Promise members on scope close', async () => {
 	await using fixture = await setup()
 	const { scope } = fixture
-	const { instance } = await scope.sdk.plugin(CounterDescriptor.nodeAddress()).instance()
+	const { instance } = await scope.sdk.plugin(CounterDescriptor).instance()
 	await expect(
-		instance.callback(() => scope.sdk.plugin(CounterDescriptor.nodeAddress()).config.get()),
+		instance.callback(() => scope.sdk.plugin(CounterDescriptor).config.get()),
 	).rejects.toMatchObject({ details: { code: 'borrowed_generation_conflict' } })
 	const gate = Promise.withResolvers<void>()
 	const result = instance.after(gate.promise)

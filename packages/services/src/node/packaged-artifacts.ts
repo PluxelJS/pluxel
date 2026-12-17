@@ -77,7 +77,7 @@ export async function readLoadedNodeArtifacts(
 			artifacts = await readNodeInventory(loaded.package.root, output)
 			inventories.set(output, artifacts)
 		}
-		owners.set(pluginDefinitionIndexKey(plugin.address()), artifacts)
+		owners.set(pluginDefinitionIndexKey(plugin.definitionAddress()), artifacts)
 	}
 	return owners
 }

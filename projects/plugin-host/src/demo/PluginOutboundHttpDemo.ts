@@ -1,4 +1,4 @@
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, Plugin, PLUXEL_SPEC } from '@pluxel/core'
 import { Result, TaggedError } from '@pluxel/core/better-result'
 import { ElysiaApp } from '@pluxel/services/elysia'
 import * as v from 'valibot'
@@ -20,7 +20,8 @@ const CustomerConfig = v.object({
 
 @Plugin()
 export class OutboundCustomerPlugin extends BasePlugin {
-	private readonly config = this.configs.use(CustomerConfig)
+	static readonly [PLUXEL_SPEC] = { config: CustomerConfig }
+	private readonly config = this.$use.config(CustomerConfig)
 	private api!: Wretch
 
 	protected override init(): void {

@@ -78,7 +78,7 @@ export interface ManagementAccessProvider {
 	commitCookie?(request: Request, context: ManagementAccessRequestContext): Promise<Response>
 }
 
-export interface ManagementAccessRegistration {
+export interface ManagementAccessRegistration extends Disposable {
 	/** Idempotently withdraw this provider. Owner cleanup also withdraws it automatically. */
 	dispose(): void
 }

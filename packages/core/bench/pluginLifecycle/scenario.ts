@@ -1,5 +1,6 @@
 import {
 	BasePlugin,
+	PLUXEL_SPEC,
 	Plugin,
 	type PluginDefinitionAddress,
 	type PluginNodeAddress,
@@ -11,7 +12,11 @@ import {
 	requirePluginService,
 	type ConcretePluginDefinitionCandidate,
 } from '@pluxel/core/internal'
-import { __setPluginConfig, __setPluginDefinition } from '@pluxel/core/toolchain'
+import {
+	__setPluginConfig,
+	__setPluginDefinition,
+	PLUGIN_LOWERING_ABI_VERSION,
+} from '@pluxel/core/toolchain'
 
 export type Ctx = RootContext
 export type Registry = ReturnType<typeof requirePluginService>
@@ -50,7 +55,7 @@ function definePlugin(name: string, deps?: readonly PluginFixture[]): PluginFixt
 	class P extends BasePlugin {}
 	Plugin({ displayName: name })(P)
 	__setPluginDefinition(P, {
-		abiVersion: 3,
+		abiVersion: PLUGIN_LOWERING_ABI_VERSION,
 		kind: 'plugin',
 		definition: {
 			entry: {
@@ -68,7 +73,7 @@ function definePlugin(name: string, deps?: readonly PluginFixture[]): PluginFixt
 function pluginFixture(ctor: PluginCtor): PluginFixture {
 	return Object.freeze({
 		ctor,
-		definitionAddress: ctor.address(),
+		definitionAddress: ctor.definitionAddress(),
 		nodeAddress: ctor.nodeAddress(),
 		candidate: consumePluginDefinitionCandidate(ctor),
 	})
@@ -123,11 +128,13 @@ function createStar(leaves: number) {
 }
 
 function createConfiguredPlugin() {
-	class P extends BasePlugin {}
+	class P extends BasePlugin {
+		static readonly [PLUXEL_SPEC] = { config: passthroughSchema }
+	}
 
 	Plugin({ displayName: 'BenchConfigured' })(P)
 	__setPluginDefinition(P, {
-		abiVersion: 3,
+		abiVersion: PLUGIN_LOWERING_ABI_VERSION,
 		kind: 'plugin',
 		definition: {
 			entry: {
@@ -138,7 +145,11 @@ function createConfiguredPlugin() {
 			exportName: 'BenchConfigured',
 		},
 	})
-	__setPluginConfig(P, { abiVersion: 3, fieldName: 'config', schema: passthroughSchema })
+	__setPluginConfig(P, {
+		abiVersion: PLUGIN_LOWERING_ABI_VERSION,
+		fieldName: 'config',
+		schema: passthroughSchema,
+	})
 
 	return {
 		plugin: pluginFixture(P),

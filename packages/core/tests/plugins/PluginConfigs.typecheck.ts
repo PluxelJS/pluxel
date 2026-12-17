@@ -1,16 +1,22 @@
 import {
 	BasePlugin,
+	PLUXEL_SPEC,
 	Plugin,
-	PluginConfigs,
 	PluginPart,
 	secret,
-	type CompositeConfigSchema,
+	type ConfigControl,
 	type ConfigHandle,
 	type ConfigPath,
 	type ConfigSnapshot,
+	type PluginConstructor,
+	type PluginInit,
 	type PluginOwnConfigResult,
 } from '@pluxel/core'
-import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
+import type {
+	IsForkablePlugin,
+	PluginSpecConfigInput,
+	PluginSpecConfigOutput,
+} from '@pluxel/core/internal'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import { expectTypeOf } from 'vitest'
 import * as v from 'valibot'
@@ -26,12 +32,17 @@ const SettingsSchema: StandardSchemaV1<unknown, Settings> = {
 
 @Plugin()
 class Configured extends BasePlugin {
-	readonly config = this.configs.use(SettingsSchema)
+	static readonly [PLUXEL_SPEC] = { config: SettingsSchema }
+	readonly config = this.$use.config(SettingsSchema)
+	private control?: ConfigControl<typeof SettingsSchema>
 
-	protected override init() {
-		this.configs.onUpdate(this.config, ({ applied, desired }) => {
+	protected override init(init: PluginInit) {
+		this.control = init.configControl(this.config)
+		void this.control
+		init.onConfigUpdate(this.config, ({ applied, desired, signal }) => {
 			expectTypeOf(applied).toEqualTypeOf<ConfigSnapshot<Settings>>()
 			expectTypeOf(desired).toEqualTypeOf<ConfigSnapshot<Settings>>()
+			expectTypeOf(signal).toEqualTypeOf<AbortSignal>()
 		})
 	}
 }
@@ -64,72 +75,71 @@ const schema = v.object({
 	open: v.unknown(),
 })
 
+const InlineConfig = v.object({ count: v.pipe(v.string(), v.transform(Number)), nested: schema })
+
 @Plugin()
 class Inline extends BasePlugin {
-	readonly config = this.configs.use(
-		v.object({ count: v.pipe(v.string(), v.transform(Number)), nested: schema }),
-	)
+	static readonly [PLUXEL_SPEC] = { config: InlineConfig }
+	readonly config = this.$use.config(InlineConfig)
+	private control?: ConfigControl<typeof InlineConfig>
 
-	protected override init() {
-		this.configs.onUpdate(this.config, ({ applied, desired }) => {
+	protected override init(init: PluginInit) {
+		init.onConfigUpdate(this.config, ({ applied, desired }) => {
 			expectTypeOf(applied.count).toEqualTypeOf<number>()
 			expectTypeOf(desired).toEqualTypeOf<
 				Readonly<{ count: number; nested: ConfigSnapshot<v.InferOutput<typeof schema>> }>
 			>()
-			// @ts-expect-error Update snapshots do not carry the schema.
-			desired[CONFIG_SCHEMA]
 		})
+		this.control = init.configControl(this.config)
+
+		// @ts-expect-error Plain unmarked objects are rejected by init.onConfigUpdate().
+		init.onConfigUpdate({ count: 1 }, () => {})
+		// @ts-expect-error Plain unmarked objects are rejected by init.configControl().
+		init.configControl({ count: 1 })
 	}
 
 	write() {
+		const control = this.control!
 		const revision = { expectedManagedRevision: 'revision' }
-		const baseline = this.configs.get(this.config)
+		const baseline = control.get()
 		expectTypeOf<Awaited<typeof baseline>>().toEqualTypeOf<
 			PluginOwnConfigResult<{ count: number; nested: v.InferOutput<typeof schema> }>
 		>()
-		this.configs.patch(
-			this.config,
+		control.patch(
 			{ set: { count: '2', nested: { credentials: { id: 'id', key: 'fixture' } } } },
 			revision,
 		)
-		this.configs.reset(this.config, {
+		control.reset({
 			...revision,
 			paths: [['count'], ['nested', 'bots', 'support', 'token']],
 		})
 		// @ts-expect-error Writes require the schema input, even when the declaration is inline.
-		this.configs.patch(this.config, { set: { count: 2 } }, revision)
+		control.patch({ set: { count: 2 } }, revision)
 		// @ts-expect-error Unknown keys remain excess properties.
-		this.configs.patch(this.config, { set: { typo: '2' } }, revision)
+		control.patch({ set: { typo: '2' } }, revision)
 		// @ts-expect-error An atomic credential is written in full.
-		this.configs.patch(this.config, { set: { nested: { credentials: { id: 'id' } } } }, revision)
+		control.patch({ set: { nested: { credentials: { id: 'id' } } } }, revision)
 		// @ts-expect-error An atomic credential cannot be partially removed.
-		this.configs.patch(this.config, { remove: [['nested', 'credentials', 'id']] }, revision)
+		control.patch({ remove: [['nested', 'credentials', 'id']] }, revision)
 		// @ts-expect-error An array element cannot be reset.
-		this.configs.reset(this.config, { ...revision, paths: [['nested', 'list', '0']] })
+		control.reset({ ...revision, paths: [['nested', 'list', '0']] })
 	}
 }
 void Inline
 
-const configs = new PluginConfigs()
+declare const init: PluginInit
+const namedControl = init.configControl(schema)
 const revision = { expectedManagedRevision: 'revision' }
 const path = ['bots', 'support', 'token'] as const satisfies ConfigPath<typeof schema>
 // @ts-expect-error The keys within an open record's values remain checked.
 const typoPath: ConfigPath<typeof schema> = ['bots', 'support', 'typo']
 void typoPath
-configs.patch(schema, { set: { count: '2' }, remove: [path, ['credentials']] }, revision)
-configs.reset(schema, { ...revision, paths: [['open', 'arbitrary', 'key'], ['list']] })
+namedControl.patch({ set: { count: '2' }, remove: [path, ['credentials']] }, revision)
+namedControl.reset({ ...revision, paths: [['open', 'arbitrary', 'key'], ['list']] })
 // @ts-expect-error A named schema cannot fall back to untyped reset paths.
-configs.reset(schema, { ...revision, paths: [['bots', 'support', 'typo']] })
+namedControl.reset({ ...revision, paths: [['bots', 'support', 'typo']] })
 // @ts-expect-error A named schema cannot fall back to an untyped patch.
-configs.patch(schema, { set: { count: 2 } }, revision)
-
-declare const erased: Readonly<{ count: number }>
-configs.patch(erased, { set: { dynamic: true }, remove: [['arbitrary']] }, revision)
-configs.reset(erased, { ...revision, paths: [['arbitrary']] })
-expectTypeOf(configs.get(erased)).toEqualTypeOf<Promise<PluginOwnConfigResult<{ count: number }>>>()
-configs.onUpdate(erased, ({ desired }) => {
-	expectTypeOf(desired.count).toEqualTypeOf<number>()
-})
+namedControl.patch({ set: { count: 2 } }, revision)
 
 const stopAtAtomic = [
 	['pair'],
@@ -150,7 +160,6 @@ void [tuplePath, datePath, emptyPath]
 
 type Branch = { child: Branch }
 const recursive: v.GenericSchema<Branch> = v.object({ child: v.lazy(() => recursive) })
-configs.use(recursive)
 const deep = [
 	'child',
 	'child',
@@ -163,24 +172,35 @@ const deep = [
 void deep
 
 const token = secret(v.string())
-configs.use(v.object({ token: v.optional(token), other: secret(v.optional(v.string())) }))
-configs.use(v.object({ token: v.record(v.string(), v.optional(token)) }))
 secret(v.null())
 secret(v.pipe(v.optional(v.string()), v.description('Token')))
-// @ts-expect-error The root must be an object schema.
-configs.use(v.string())
-// @ts-expect-error A Date is atomic, even at the root.
-configs.use(v.date())
-// @ts-expect-error Arrays are not config roots.
-configs.use(v.array(v.object({})))
-// @ts-expect-error A secret cannot wrap the root.
-configs.use(secret(v.object({})))
-// @ts-expect-error A secret cannot be an array item.
-configs.use(v.object({ items: v.array(token) }))
-// @ts-expect-error A secret cannot be below an array item, including in a union branch.
-configs.use(v.object({ items: v.array(v.union([v.string(), v.object({ token })])) }))
-// @ts-expect-error A secret cannot be wrapped in a tuple item.
-configs.use(v.object({ items: v.tuple([v.optional(token)]) }))
+
+@Plugin()
+class SchemaGuards extends BasePlugin {
+	readonly rec = this.$use.config(recursive)
+	readonly valid1 = this.$use.config(
+		v.object({ token: v.optional(token), other: secret(v.optional(v.string())) }),
+	)
+	readonly valid2 = this.$use.config(v.object({ token: v.record(v.string(), v.optional(token)) }))
+	// @ts-expect-error The root must be an object schema.
+	readonly badString = this.$use.config(v.string())
+	// @ts-expect-error A Date is atomic, even at the root.
+	readonly badDate = this.$use.config(v.date())
+	// @ts-expect-error Arrays are not config roots.
+	readonly badArray = this.$use.config(v.array(v.object({})))
+	// @ts-expect-error A secret cannot wrap the root.
+	readonly badRootSecret = this.$use.config(secret(v.object({})))
+	// @ts-expect-error A secret cannot be an array item.
+	readonly badArraySecret = this.$use.config(v.object({ items: v.array(token) }))
+	readonly badUnionSecret = this.$use.config(
+		// @ts-expect-error A secret cannot be below an array item, including in a union branch.
+		v.object({ items: v.array(v.union([v.string(), v.object({ token })])) }),
+	)
+	// @ts-expect-error A secret cannot be wrapped in a tuple item.
+	readonly badTupleSecret = this.$use.config(v.object({ items: v.tuple([v.optional(token)]) }))
+}
+void SchemaGuards
+
 // @ts-expect-error An atomic credential cannot contain another credential.
 secret(token)
 // @ts-expect-error Credentials nested in records remain branded in the input.
@@ -195,16 +215,67 @@ secret(nullDefault)
 // @ts-expect-error A pipe preserves the default on the wrapped schema.
 secret(v.pipe(v.optional(v.string(), 'fixture'), v.description('Token')))
 
+// [PLUXEL_SPEC] static contract validation on @Plugin() and composite inference.
+const ChildConfig = v.object({ enabled: v.boolean() })
 class Child extends PluginPart {
-	declare static readonly [CONFIG_SCHEMA]: typeof schema
+	static readonly [PLUXEL_SPEC] = { config: ChildConfig }
 }
 class Container extends PluginPart {
-	declare static readonly [CONFIG_SCHEMA]: CompositeConfigSchema<never, { inner: typeof Child }>
+	static readonly [PLUXEL_SPEC] = { parts: { inner: Child } }
 }
-declare const composite: CompositeConfigSchema<typeof schema, { part: typeof Container }>
-// @ts-expect-error An Owner key cannot also name a Part.
-declare const conflict: CompositeConfigSchema<typeof schema, { count: typeof Child }>
+
+@Plugin()
+class CompositeOwner extends BasePlugin {
+	static readonly [PLUXEL_SPEC] = {
+		config: v.object({ title: v.string() }),
+		parts: { part: Container },
+	}
+}
+expectTypeOf<PluginSpecConfigInput<typeof CompositeOwner>>().toEqualTypeOf<
+	{ title: string } & { readonly part?: { readonly inner?: { enabled: boolean } } }
+>()
+expectTypeOf<PluginSpecConfigOutput<typeof CompositeOwner>>().toEqualTypeOf<
+	{ title: string } & { readonly part: { readonly inner: { enabled: boolean } } }
+>()
+expectTypeOf<IsForkablePlugin<typeof CompositeOwner>>().toEqualTypeOf<false>()
+
+@Plugin()
+class EmptyPlugin extends BasePlugin {}
+expectTypeOf<PluginSpecConfigInput<typeof EmptyPlugin>>().toEqualTypeOf<never>()
+expectTypeOf<PluginSpecConfigOutput<typeof EmptyPlugin>>().toEqualTypeOf<never>()
+expectTypeOf<IsForkablePlugin<typeof EmptyPlugin>>().toEqualTypeOf<false>()
+
+declare const Unannotated: PluginConstructor
+expectTypeOf<PluginSpecConfigInput<typeof Unannotated>>().toEqualTypeOf<Record<string, unknown>>()
+expectTypeOf<PluginSpecConfigOutput<typeof Unannotated>>().toEqualTypeOf<Record<string, unknown>>()
+expectTypeOf<IsForkablePlugin<typeof Unannotated>>().toEqualTypeOf<boolean>()
+
+// @ts-expect-error An owner config key cannot collide with a Part field name in [PLUXEL_SPEC].
+@Plugin()
+class ConflictingOwner extends BasePlugin {
+	static readonly [PLUXEL_SPEC] = {
+		config: schema,
+		parts: { count: Child },
+	}
+}
+
 const scalar = v.string()
-// @ts-expect-error A composite owner must also be an object schema.
-declare const invalidOwner: CompositeConfigSchema<typeof scalar, { part: typeof Child }>
-void [composite, conflict, invalidOwner]
+// @ts-expect-error A primitive schema in [PLUXEL_SPEC].config is rejected by @Plugin().
+@Plugin()
+class PrimitiveSpecOwner extends BasePlugin {
+	static readonly [PLUXEL_SPEC] = { config: scalar }
+}
+
+// @ts-expect-error Positional secret() inside [PLUXEL_SPEC].config is rejected by @Plugin().
+@Plugin()
+class PositionalSecretSpecOwner extends BasePlugin {
+	static readonly [PLUXEL_SPEC] = { config: v.object({ items: v.array(token) }) }
+}
+
+// @ts-expect-error forkable: true without `as const` widens to boolean and is rejected by @Plugin().
+@Plugin()
+class WidenedForkableOwner extends BasePlugin {
+	static readonly [PLUXEL_SPEC] = { forkable: true }
+}
+
+void [ConflictingOwner, PrimitiveSpecOwner, PositionalSecretSpecOwner, WidenedForkableOwner]

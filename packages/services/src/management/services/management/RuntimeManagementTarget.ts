@@ -24,9 +24,9 @@ import {
 	createHostPolicy,
 	requirePluginHostCoordinator,
 	requireHostPolicyStore,
+	type ConfigRevisionNotice,
 } from '@pluxel/host/internal'
 import type {
-	ConfigRevisionNotice,
 	HostConfigState,
 	HostPendingDeployment,
 	HostPolicy,
@@ -635,6 +635,15 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 				error: result.message,
 			})
 		}
+		if (result.code === 'policy_revision_conflict' || result.code === 'config_revision_conflict') {
+			return checkedDto({
+				ok: false,
+				code: result.code,
+				state: result.state,
+				managedRevision: result.managedRevision,
+				error: result.message,
+			})
+		}
 		return checkedDto({
 			ok: false,
 			code: result.code,
@@ -682,7 +691,7 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 					result.references.map((reference) =>
 						Object.freeze({
 							consumer: parsePluginNodeAddress(reference.consumer),
-							requirement: parsePluginDefinitionAddress(reference.requirement),
+							token: parsePluginDefinitionAddress(reference.token),
 						}),
 					),
 				),
@@ -696,6 +705,15 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 				state: result.state,
 				fork: result.node,
 				...(result.report ? { report: projectPluginApplyReport(this.ctx, result.report) } : {}),
+				error: result.message,
+			})
+		}
+		if (result.code === 'policy_revision_conflict' || result.code === 'config_revision_conflict') {
+			return checkedDto({
+				ok: false,
+				code: result.code,
+				state: result.state,
+				managedRevision: result.managedRevision,
 				error: result.message,
 			})
 		}
@@ -960,7 +978,7 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 	async vaultGenerateDeployKeyDto(): Promise<VaultKeyPair> {
 		this.signal?.throwIfAborted()
 		return checkedDto(
-			Object.freeze({ ...(await this.#vaultAdmin().generateVaultDeployKey(this.#admission)) }),
+			Object.freeze({ ...(await this.#vaultAdmin().generateDeployKey(this.#admission)) }),
 		)
 	}
 
@@ -1456,20 +1474,20 @@ function parseRpcForkSelection(input: unknown):
 			ok: true
 			value?: Readonly<{
 				consumer: PluginNodeAddress
-				requirement: PluginDefinitionAddress
+				token: PluginDefinitionAddress
 			}>
 	  }>
 	| Readonly<{ ok: false }> {
 	if (input === undefined) return { ok: true }
 	const record = readRpcRecord(input)
 	const consumer = parseRpcNode(record?.consumer)
-	const requirement = parseRpcDefinition(record?.requirement)
-	if (!record || !hasExactKeys(record, ['consumer', 'requirement']) || !consumer || !requirement) {
+	const token = parseRpcDefinition(record?.token)
+	if (!record || !hasExactKeys(record, ['consumer', 'token']) || !consumer || !token) {
 		return { ok: false }
 	}
 	return {
 		ok: true,
-		value: Object.freeze({ consumer, requirement }),
+		value: Object.freeze({ consumer, token }),
 	}
 }
 

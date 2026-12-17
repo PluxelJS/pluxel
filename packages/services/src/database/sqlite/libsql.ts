@@ -1,5 +1,6 @@
 import { resolve } from 'node:path'
 import type { SqliteDriver } from '../../sqlite'
+import { createSqliteDriver } from './driver'
 
 export interface LibsqlOptions {
 	readonly directory: string
@@ -15,8 +16,8 @@ export function libsql(options: LibsqlOptions): SqliteDriver {
 		throw new TypeError('[pluxel/sqlite] libsql requires a local directory path')
 	}
 	const directory = resolve(options.directory)
-	return async (ownerId, definition, artifact) => {
+	return createSqliteDriver(async (ownerId, definition, artifact) => {
 		const { openLocalDatabase } = await import('./libsql-client')
 		return openLocalDatabase(directory, ownerId, definition.schema, artifact)
-	}
+	})
 }

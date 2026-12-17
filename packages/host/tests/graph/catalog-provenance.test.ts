@@ -1,5 +1,5 @@
-import { BasePlugin, parsePluginNodeAddress, Plugin } from '@pluxel/core'
-import { __setPluginDefinition, PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/test/unsafe'
+import { BasePlugin, PLUXEL_SPEC, Plugin, type PluginConstructor } from '@pluxel/core'
+import { __setPluginDefinition, PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
 import { expect, it, onTestFinished } from 'vitest'
 import { plugin as declarePlugin, createHost } from '../../src/index'
 import { readHostCatalogProvenance, setHostCatalogProvenance } from '../../src/catalog-provenance'
@@ -68,8 +68,10 @@ it('snapshots route execution facts only with accepted catalogs and releases the
 })
 
 async function sourceImpactFixture() {
-	@Plugin({ forkable: true })
-	class Provider extends BasePlugin {}
+	@Plugin()
+	class Provider extends BasePlugin {
+		static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	}
 	@Plugin()
 	class Required extends BasePlugin {}
 	@Plugin()
@@ -83,6 +85,7 @@ async function sourceImpactFixture() {
 			abiVersion: PLUGIN_LOWERING_ABI_VERSION,
 			kind: 'plugin',
 			definition: definition(plugin.name),
+			...(plugin === Provider ? { forkable: true as const } : {}),
 			constructorRequires: plugin === Required ? [definition('Provider')] : [],
 			optional: plugin === Optional ? [definition('Provider')] : [],
 		})
@@ -96,7 +99,7 @@ async function sourceImpactFixture() {
 	onTestFinished(() => host.close())
 	setHostCatalogProvenance(
 		host.ctx,
-		new Map<typeof Provider, PluginCatalogProvenance>([
+		new Map<PluginConstructor, PluginCatalogProvenance>([
 			[
 				Provider,
 				{
@@ -127,9 +130,9 @@ async function sourceImpactFixture() {
 		{ name: '@fixture/provider', file: '/app/provider.mjs' },
 		{ name: '@fixture/required', file: '/app/required.mjs' },
 	]
-	const provider = parsePluginNodeAddress(Provider.nodeAddress())
-	const required = parsePluginNodeAddress(Required.nodeAddress())
-	const optional = parsePluginNodeAddress(Optional.nodeAddress())
+	const provider = Provider.nodeAddress()
+	const required = Required.nodeAddress()
+	const optional = Optional.nodeAddress()
 	return { host, packages, provider, required, optional, Provider, Required, Optional, definition }
 }
 
@@ -140,7 +143,7 @@ it('reports fixed imports, stopped forks and the direct required and optional bi
 	expect(impact.definitions).toEqual([
 		{
 			packageName: '@fixture/provider',
-			address: Provider.address(),
+			address: Provider.definitionAddress(),
 			origin: 'owned',
 			nodes: [
 				{
@@ -150,7 +153,7 @@ it('reports fixed imports, stopped forks and the direct required and optional bi
 					optionalConsumers: [optional],
 				},
 				{
-					address: parsePluginNodeAddress(Provider.nodeAddress('east')),
+					address: Provider.fork('east').nodeAddress(),
 					running: false,
 					requiredConsumers: [],
 					optionalConsumers: [],
@@ -159,7 +162,7 @@ it('reports fixed imports, stopped forks and the direct required and optional bi
 		},
 		{
 			packageName: '@fixture/required',
-			address: Required.address(),
+			address: Required.definitionAddress(),
 			origin: 'fixed',
 			nodes: [
 				{
@@ -171,7 +174,7 @@ it('reports fixed imports, stopped forks and the direct required and optional bi
 			],
 		},
 	])
-	await host.stopNode(Optional.nodeAddress())
+	await host.stopNode(Optional)
 	const settled = readPluginSourceImpact(host.ctx, packages)
 	expect(settled.catalogRevision).toEqual(impact.catalogRevision)
 	expect(settled.definitions[0]!.nodes[0]!.optionalConsumers).toEqual([])
@@ -188,10 +191,14 @@ it('projects a batch using current policy, including transitive blocks, without 
 		action: 'publish',
 	} as const
 	const candidate = {
-		address: Provider.address(),
+		address: Provider.definitionAddress(),
 		dependencies: { requires: [token], optional: [], forkable: true } as const,
 	}
 	const change = { ...publication, definitions: [candidate] }
+	// Mixed read-only and publication entries must be rejected at runtime.
+	expect(() => readPluginSourceImpact(host.ctx, [packages[1]!, change] as never)).toThrow(
+		/mix read-only/,
+	)
 	const blocked = readPluginSourceImpact(host.ctx, [change]).dependencyReview
 	expect(blocked).toMatchObject({
 		status: 'projected',
@@ -199,23 +206,28 @@ it('projects a batch using current policy, including transitive blocks, without 
 			expect.objectContaining({
 				kind: 'missing_required_provider',
 				consumer: provider,
-				requirement: token,
+				token,
 			}),
 		],
 		introduced: expect.arrayContaining([
 			expect.objectContaining({
 				kind: 'missing_required_provider',
 				consumer: provider,
-				requirement: token,
+				token,
 			}),
 			expect.objectContaining({
 				kind: 'missing_required_provider',
 				consumer: required,
-				requirement: Provider.address(),
+				token: Provider.definitionAddress(),
 			}),
 		]),
 		bindings: [
-			{ consumer: required, requirement: Provider.address(), previous: provider, selected: null },
+			{
+				consumer: required,
+				token: Provider.definitionAddress(),
+				previous: provider,
+				selected: null,
+			},
 		],
 	})
 	const alt = definition('Alternate')
@@ -239,7 +251,7 @@ it('projects a batch using current policy, including transitive blocks, without 
 		bindings: [
 			{
 				consumer: provider,
-				requirement: token,
+				token,
 				previous: null,
 				selected: { definition: alt, variant: 'default' },
 			},
@@ -251,11 +263,11 @@ it('projects a batch using current policy, including transitive blocks, without 
 				...publication,
 				definitions: [
 					{
-						address: Provider.address(),
+						address: Provider.definitionAddress(),
 						dependencies: {
 							requires: [],
 							optional: [],
-							provides: Required.address(),
+							provides: Required.definitionAddress(),
 							forkable: true,
 						},
 					},
@@ -269,7 +281,7 @@ it('projects a batch using current policy, including transitive blocks, without 
 				...publication,
 				definitions: [
 					{
-						address: Provider.address(),
+						address: Provider.definitionAddress(),
 						dependencies: { requires: [], optional: [] },
 					},
 				],
@@ -278,7 +290,7 @@ it('projects a batch using current policy, including transitive blocks, without 
 	).toMatchObject({ status: 'incomplete', missing: [{ reason: 'forkability' }] })
 	expect(
 		readPluginSourceImpact(host.ctx, [
-			{ ...publication, definitions: [{ address: Provider.address() }] },
+			{ ...publication, definitions: [{ address: Provider.definitionAddress() }] },
 		]).dependencyReview,
 	).toMatchObject({ status: 'incomplete', missing: [{ reason: 'dependencies' }] })
 	const unreported = definition('Optional')
@@ -321,9 +333,9 @@ it('projects a batch using current policy, including transitive blocks, without 
 		bindings: [],
 		liveRejections: [],
 		unprovided: [
-			{ definition: alt, requirement: token, kind: 'required' },
-			{ definition: alt, requirement: definition('Metrics'), kind: 'optional' },
-			{ definition: alt, requirement: definition('Chat'), kind: 'attachment' },
+			{ definition: alt, token, kind: 'required' },
+			{ definition: alt, token: definition('Metrics'), kind: 'optional' },
+			{ definition: alt, token: definition('Chat'), kind: 'attachment' },
 		],
 	})
 	expect(readPluginSourceImpact(host.ctx, packages)).toEqual(impact)

@@ -1,3 +1,4 @@
+import { resolvePluginDefinitionAddress, resolvePluginNodeAddress } from '@pluxel/core'
 import { Cache, CacheBackend, CachePlugin, MemoryCacheBackendPlugin } from '@pluxel/plugin-cache'
 import { MemoryRatesBackendPlugin, Rates, RatesBackend, RatesPlugin } from '@pluxel/plugin-rates'
 import { RedisCacheBackendPlugin, RedisPlugin, RedisRatesBackendPlugin } from '@pluxel/plugin-redis'
@@ -31,19 +32,33 @@ describe('plugin-host catalog', () => {
 			expect(entry).toBeDefined()
 			expect(entry?.autoStart).toBeUndefined()
 		}
-		expect(declaration.policy?.providerDefaults).toEqual(
+		const defaults = declaration.policy?.providerDefaults?.map(({ token, provider }) => ({
+			token: resolvePluginDefinitionAddress(token),
+			provider: resolvePluginNodeAddress(provider),
+		}))
+		expect(defaults).toEqual(
 			expect.arrayContaining([
-				{ token: Cache.address(), provider: CachePlugin.nodeAddress() },
-				{ token: CacheBackend.address(), provider: MemoryCacheBackendPlugin.nodeAddress() },
-				{ token: Rates.address(), provider: RatesPlugin.nodeAddress() },
-				{ token: RatesBackend.address(), provider: MemoryRatesBackendPlugin.nodeAddress() },
+				{ token: Cache.definitionAddress(), provider: CachePlugin.nodeAddress() },
+				{
+					token: CacheBackend.definitionAddress(),
+					provider: MemoryCacheBackendPlugin.nodeAddress(),
+				},
+				{ token: Rates.definitionAddress(), provider: RatesPlugin.nodeAddress() },
+				{
+					token: RatesBackend.definitionAddress(),
+					provider: MemoryRatesBackendPlugin.nodeAddress(),
+				},
 			]),
 		)
 	})
 
 	it('prepares one S3 provider with isolated draft and release buckets', () => {
-		expect(declaration.policy?.providerDefaults).toContainEqual({
-			token: S3.address(),
+		const defaults = declaration.policy?.providerDefaults?.map(({ token, provider }) => ({
+			token: resolvePluginDefinitionAddress(token),
+			provider: resolvePluginNodeAddress(provider),
+		}))
+		expect(defaults).toContainEqual({
+			token: S3.definitionAddress(),
 			provider: S3Plugin.nodeAddress(),
 		})
 		const s3 = declaration.plugins?.filter((entry) => entry.plugin === S3Plugin)

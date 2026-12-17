@@ -139,7 +139,7 @@ describe('Host exact node status', () => {
 			variant: 'default',
 		} as const
 		const token = { ...definition, exportName: 'Storage' }
-		const bindings = vi.fn(() => [{ consumer, requirement: token, provider }])
+		const bindings = vi.fn(() => [{ consumer, token, provider }])
 		const defaults = vi.fn(() => [{ token, provider: fallback }])
 		const snapshot = {
 			...initial.graphPolicy.snapshot,

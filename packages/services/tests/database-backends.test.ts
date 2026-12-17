@@ -3,6 +3,7 @@ import { pg } from '@pluxel/services/pg'
 import { pglite } from '@pluxel/services/pg/pglite'
 import { nodePostgres } from '@pluxel/services/pg/node-postgres'
 import { definePgDatabase } from '../src/pg'
+import { readPgDriver } from '../src/database/pg/driver'
 import { sql } from 'drizzle-orm'
 import { pgTable, text } from 'drizzle-orm/pg-core'
 import { Pool, type PoolConfig } from 'pg'
@@ -32,7 +33,7 @@ describe('native database backends', () => {
 		}
 		const options = { ...config }
 		Object.defineProperty(options, 'password', { enumerable: false })
-		const open = nodePostgres(options)
+		const open = readPgDriver(nodePostgres(options))
 		options.max = 1
 		const adapter = await open(vi.fn())
 		const pool = Reflect.get(adapter.db, '$client') as Pool
@@ -56,7 +57,7 @@ describe('native database backends', () => {
 	})
 
 	it('retains native pg defaults when the application uses PG environment configuration', async () => {
-		const adapter = await nodePostgres()(vi.fn())
+		const adapter = await readPgDriver(nodePostgres())(vi.fn())
 		try {
 			const pool = Reflect.get(adapter.db, '$client') as Pool
 			expect(adapter.concurrency).toBe(pool.options.max)
@@ -73,7 +74,7 @@ describe('native database backends', () => {
 		pool.on('error', applicationError)
 		const firstError = vi.fn()
 		const secondError = vi.fn()
-		const open = nodePostgres(pool)
+		const open = readPgDriver(nodePostgres(pool))
 		const first = await open(firstError)
 		const second = await open(secondError)
 		try {
@@ -102,7 +103,7 @@ describe('native database backends', () => {
 		const pool = new NativePool({ max: 2 })
 		try {
 			expect(pool).not.toBeInstanceOf(Pool)
-			const adapter = await nodePostgres(pool)(vi.fn())
+			const adapter = await readPgDriver(nodePostgres(pool))(vi.fn())
 			expect(Reflect.get(adapter.db, '$client')).toBe(pool)
 			expect(adapter.concurrency).toBe(2)
 			await adapter.close()
@@ -122,7 +123,7 @@ describe('native database backends', () => {
 			extensions: { schema: { name: 'native-options', setup } },
 			parsers: { [types.INT4]: (value: string) => Number(value) + 1 },
 		}
-		const open = pglite(config)
+		const open = readPgDriver(pglite(config))
 		config.parsers = { [types.INT4]: Number }
 		expect(setup).not.toHaveBeenCalled()
 		const adapter = await open(vi.fn())
@@ -144,7 +145,7 @@ describe('native database backends', () => {
 	it('borrows a native PGlite instance without closing it', async () => {
 		const client = await PGlite.create()
 		try {
-			const adapter = await pglite(client)(vi.fn())
+			const adapter = await readPgDriver(pglite(client))(vi.fn())
 			expect(Reflect.get(adapter.db, '$client')).toBe(client)
 			await adapter.close()
 			expect(client.closed).toBe(false)

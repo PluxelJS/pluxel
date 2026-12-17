@@ -1,9 +1,10 @@
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, Plugin, PLUXEL_SPEC } from '@pluxel/core'
 import { Sqlite } from '@pluxel/services/sqlite'
 import { database, items } from './schema'
 
-@Plugin({ forkable: true })
+@Plugin()
 export class Notes extends BasePlugin {
+	static readonly [PLUXEL_SPEC] = { forkable: true } as const
 	async supportsInteractiveTransactions() {
 		const handle = await this.ctx.service(Sqlite).use(database)
 		return handle.supportsInteractiveTransactions

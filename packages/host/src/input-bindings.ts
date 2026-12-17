@@ -116,6 +116,8 @@ async function readRef(
 	const format = ref.options.format ?? inferred
 	let raw: string
 	if ('path' in ref) {
+		if (format === 'json' && ref.options.trimTrailingNewline !== undefined)
+			fail('trimTrailingNewline cannot be used with JSON format.', path)
 		if (!environment.readFile) fail('fromFile() requires a Node Host.', path)
 		let bytes: Uint8Array
 		try {
@@ -194,6 +196,8 @@ async function readLayers(config: unknown, environment: Environment): Promise<La
 		const ref = valueRef && 'path' in valueRef ? valueRef : undefined
 		if (ref && ref.options.format !== undefined && ref.options.format !== 'json')
 			fail('A config file layer uses JSON format.')
+		if (ref && ref.options.trimTrailingNewline !== undefined)
+			fail('A config file layer cannot use trimTrailingNewline.')
 		const input = ref ? await readRef(ref, environment, 'json', []) : layer
 		if (input === missing) continue
 		if (!isConfigObject(input)) fail('A config layer must contain an object.')
@@ -252,11 +256,11 @@ async function resolveConfig(
 				if (!ref && !layer.file)
 					throw new InputBindingError(
 						'literal_secret_in_config',
-						`Literal secret at ${configSecretKey(path)} is not allowed in code configuration; provide it via fromEnv(), fromFile(), or fromSecret().`,
+						`Literal secret at ${configSecretKey(path)} is not allowed in code configuration; provide it via fromEnv(), fromFile(), or inlineSecret().`,
 						path,
 					)
 			} else if (ref && inputRefKind(ref) === 'code') {
-				fail('fromSecret() requires a secret() config path or a node vault key.', path)
+				fail('inlineSecret() requires a secret() config path or a node vault key.', path)
 			}
 			if (ref) {
 				const target = credential
@@ -353,7 +357,7 @@ async function resolveConfig(
 				if (!binding)
 					throw new InputBindingError(
 						'literal_secret_in_config',
-						`Literal secret at ${key} is not allowed in code configuration; provide it via fromEnv(), fromFile(), or fromSecret().`,
+						`Literal secret at ${key} is not allowed in code configuration; provide it via fromEnv(), fromFile(), or inlineSecret().`,
 						path,
 					)
 				atomic.set(key, { path, schema })
@@ -408,7 +412,7 @@ export function hasBoundConfig(
 ): boolean {
 	const state = bindingStates.get(options)
 	if (!state) return false
-	const key = pluginDefinitionIndexKey(plugin.address())
+	const key = pluginDefinitionIndexKey(plugin.definitionAddress())
 	return state.nodes.some(({ owner }) => {
 		if (pluginDefinitionIndexKey(owner.definition) !== key) return false
 		const input = state.bound.get(pluginNodeIndexKey(owner))

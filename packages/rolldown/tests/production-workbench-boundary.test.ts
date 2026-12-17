@@ -62,7 +62,7 @@ class Dynamic extends BasePlugin {
  }
 }
 Plugin()(Dynamic)
-__setPluginDefinition(Dynamic, { abiVersion: 3, kind: 'plugin', definition: { entry: { kind: 'package-root', packageName: 'installed-target' }, exportName: 'Dynamic' } })
+__setPluginDefinition(Dynamic, { abiVersion: 4, kind: 'plugin', definition: { entry: { kind: 'package-root', packageName: 'installed-target' }, exportName: 'Dynamic' } })
 export { Dynamic }
 `,
 		)
@@ -81,10 +81,10 @@ export { Dynamic }
 		await put(
 			'app.ts',
 			`
-import { defineHostApplication } from '@pluxel/host'
+import { defineApplication } from '@pluxel/host'
 import { workbenchService } from '@pluxel/workbench/service'
 import { WorkbenchHost } from '@pluxel/workbench/server'
-export default defineHostApplication(() => ({
+export default defineApplication(() => ({
  name: 'workbench-boundary',
  plugins: [],
  services: [workbenchService()],
@@ -94,7 +94,7 @@ export default defineHostApplication(() => ({
   globalThis.__hostRpcTarget = Object.getPrototypeOf(session.target.constructor)
   session.dispose()
  },
- pluginNodes: [{ definition: { entry: { kind: 'package-root', packageName: 'installed-target' }, exportName: 'Dynamic' }, autoStart: true }],
+ externalPlugins: [{ definition: { entry: { kind: 'package-root', packageName: 'installed-target' }, exportName: 'Dynamic' }, autoStart: true }],
 }))
 `,
 		)
@@ -132,7 +132,8 @@ const deployedManifest = JSON.parse(await readFile(appManifestFile, 'utf8'))
 const run = async () => {
  let runtime
  try {
-  runtime = await runHostApplication(appEntry, {
+  runtime = await runHostApplication({
+   entry: appEntry,
    startup: { root: ${JSON.stringify(root)}, mode: 'production', env: {}, bindings: {} },
    sharedPackages: ['@pluxel/workbench'],
   })
@@ -181,7 +182,8 @@ console.log('WORKBENCH_BOUNDARY_COMPATIBLE_OK')
 let runtime
 try {
  const { runHostApplication } = await import(${JSON.stringify(new URL('../../host/dist/index.mjs', import.meta.url).href)})
- runtime = await runHostApplication(${JSON.stringify(join(deployed, 'app.mjs'))}, {
+ runtime = await runHostApplication({
+  entry: ${JSON.stringify(join(deployed, 'app.mjs'))},
   startup: { root: ${JSON.stringify(root)}, mode: 'production', env: {}, bindings: {} },
   sharedPackages: ['@pluxel/workbench'],
  })

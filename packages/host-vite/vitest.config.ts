@@ -6,6 +6,7 @@ const BASE_EXCLUDE = ['node_modules/**', 'dist/**', '**/*.d.ts', '.*/**']
 // Integration suites own real Vite servers, filesystem watchers, TS7 checks, or CLI subprocesses.
 const INTEGRATION_TESTS = [
 	'tests/hmr-control.test.ts',
+	'tests/partial-hmr-stripping.test.ts',
 	'tests/control.test.ts',
 	'tests/application-config.test.ts',
 	'tests/environment-inputs.test.ts',

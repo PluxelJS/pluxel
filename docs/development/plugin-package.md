@@ -15,10 +15,10 @@ vp run setup
 
 ## 声明插件与依赖
 
-在公开入口具名导出继承 `BasePlugin` 的具体类，并写上 `@Plugin()`。必需的插件用值导入，放进构造函数。可选插件用 `import type`，在模块顶层用未导出的 `const` 声明 `definePluginRef<T>()`，在 `init()` 顶层用 `const` 接住可选实例。
+在公开入口具名导出继承 `BasePlugin` 的具体类，并写上 `@Plugin()`。必需的插件用值导入，放进构造函数。可选插件用 `import type`，在模块顶层用未导出的 `const` 声明 `definePluginRef<T>()`，在 `init(init: PluginInit)` 顶层用 `const` 接住可选实例。
 
 ```ts no-twoslash
-import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
+import { BasePlugin, definePluginRef, Plugin, type PluginInit } from '@pluxel/core'
 import { TodoPlugin } from '@example/todo-plugin'
 import type { AuditPlugin } from '@example/audit-plugin'
 
@@ -30,8 +30,8 @@ export class SummaryPlugin extends BasePlugin {
 		super()
 	}
 
-	protected override init() {
-		const audit = this.plugins.optional(Audit)
+	protected override init(init: PluginInit) {
+		const audit = init.optional(Audit)
 		audit?.record(`Todo count: ${this.todos.snapshot().items.length}`)
 	}
 }
@@ -75,7 +75,7 @@ vp exec pluxel lint --fix
 
 `lint` 先执行源码规则，再按公开插件及其挂载的 Part 核对 `package.json`。检查失败会指出规则 ID、声明位置或依赖字段，并返回非零退出码。`--fix` 才写文件。[源码规则与分组设置](../reference/oxlint.md)
 
-源码修复包括缺失的装饰器、只用于可选引用的类型导入、配置重复默认值和结构化日志字段。另可修复可确定的外部插件 peer 字段。若同一绑定还参与运行时代码，诊断会指出需要拆开的引用。构建和 lint 都会报告作者已占用的 `./control` 导出。
+源码修复包括缺失的装饰器、只用于可选引用的类型导入、自动补全并同步 `static readonly [PLUXEL_SPEC]`（`pluxel/plugin-spec-sync`）、配置重复默认值和结构化日志字段；同时 `pluxel/external-plugins-no-unregistered-value-import` 会拦截 `externalPlugins` 中未在 `plugins` 注册的值导入。另可修复可确定的外部插件 peer 字段。若同一绑定还参与运行时代码，诊断会指出需要拆开的引用。构建和 lint 都会报告作者已占用的 `./control` 导出。
 
 已有 peer 范围优先。缺少 peer 时，工具复用现有运行依赖范围，只有开发依赖时也可从中取得范围。用于编译和测试的 dev 副本可以与 peer 共存。移动可选提供方时，原来安装的版本会保留为 dev 副本。如果缺少范围、候选运行范围冲突或只有本地 `link:`，请填写插件支持的 peer 范围，再运行修复。`pluxel lint` 通过源码检查后会汇总可判定的清单问题（peer、`pluxel.pluginPackages`、`pluxel.targets` 与 `#i18n` 映射）；`--fix` 先落盘源码修复，待本包全部清单问题均可确定修复时再一次性原子写入 `package.json`。查看 diff 后用 `vp install` 同步变动的依赖。[插件国际化](../plugin-development/i18n.md)
 

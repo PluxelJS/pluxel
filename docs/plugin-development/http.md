@@ -140,7 +140,7 @@ class MetricsPart extends PluginPart<OrdersPlugin> {
 
 @Plugin({ displayName: 'Orders' })
 export class OrdersPlugin extends BasePlugin {
-	private readonly metrics = this.parts.use(MetricsPart)
+	private readonly metrics = this.$use.part(MetricsPart)
 }
 ```
 
@@ -168,7 +168,7 @@ it('能够正确响应 HTTP 请求', async () => {
 		services: [elysia()],
 	})
 
-	await host.start(OrdersPlugin.nodeAddress())
+	await host.start(OrdersPlugin)
 
 	// 使用内置的轻量 fetch 客户端
 	const res = await host.http.fetch(new URL('/health', host.http.origin))
@@ -179,6 +179,6 @@ it('能够正确响应 HTTP 请求', async () => {
 
 ## 当前 Elysia 2 与 carrier 边界
 
-Pluxel 使用 Elysia `2.0.0-rc.5`。已有 Host 安装 `elysia()` 后，调用 `@pluxel/services/elysia` 的 `createElysiaHandler(host)` 可得到标准的 `(request: Request) => Promise<Response>`，用作应用的 `fetch` 导出。外层应用负责传输和关闭 Host。Node 需要监听端口和处理 WebSocket 时，通过 `@pluxel/services/elysia/node` 的 `listenElysia()` 启动 srvx。开发模式复用 Vite 的 listener，并优先处理 Vite HMR 的升级请求。
+Pluxel 使用 Elysia `2.0.0-rc.5`。已有 Host 安装 `elysia()` 后，调用 `@pluxel/services/elysia` 的 `createElysiaHandler(host)` 可得到标准的 `(request: Request) => Promise<Response>`，用作应用的 `fetch` 导出。外层应用负责传输和关闭 Host。Node 需要监听端口和处理 WebSocket 时，通过 `@pluxel/services/elysia/node` 的 `listenElysia(host, { signals? })` 启动 srvx（`signals` 默认 `true`，嵌入式或测试场景可设为 `false` 跳过进程 `SIGINT`/`SIGTERM` 绑定）。开发模式复用 Vite 的 listener，并优先处理 Vite HMR 的升级请求。
 
 插件在 `init()` 注册路由和模块，用当前 Context 的 effects 释放资源。物理 listener 归宿主持有，在插件实例调用 `app.listen()`、`app.stop()` 会报错。当前版本缺少外部挂载与卸载协议，直接注册 `app.onStart()`、`app.onStop()` 也会报错。

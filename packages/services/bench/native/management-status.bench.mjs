@@ -2,7 +2,7 @@
 // vp exec node packages/services/bench/native/management-status.bench.mjs
 import { deepStrictEqual, equal } from 'node:assert/strict'
 import { performance } from 'node:perf_hooks'
-import { BasePlugin, Plugin } from '../../../core/dist/index.mjs'
+import { BasePlugin, PLUXEL_SPEC, Plugin } from '../../../core/dist/index.mjs'
 import {
 	__setPluginDefinition,
 	PLUGIN_LOWERING_ABI_VERSION,
@@ -12,11 +12,14 @@ import { createServiceInternalTestHarness } from '../../dist/internal/test.mjs'
 import { RuntimeManagementTargetImpl } from '../../dist/management/internal/test.mjs'
 
 // Register the decorator and definition explicitly for native Node.
-class StatusProvider extends BasePlugin {}
-Plugin({ displayName: 'Provider', forkable: true })(StatusProvider)
+class StatusProvider extends BasePlugin {
+	static [PLUXEL_SPEC] = { forkable: true }
+}
+Plugin({ displayName: 'Provider' })(StatusProvider)
 __setPluginDefinition(StatusProvider, {
 	abiVersion: PLUGIN_LOWERING_ABI_VERSION,
 	kind: 'plugin',
+	forkable: true,
 	definition: {
 		entry: { kind: 'source-entry', sourceSpace: 'bench', path: 'management-status.mjs' },
 		exportName: 'StatusProvider',
@@ -83,7 +86,7 @@ process.stdout.write(
 )
 
 for (const forkCount of [8, 1_000, 10_000]) {
-	const definition = StatusProvider.address()
+	const definition = StatusProvider.definitionAddress()
 	const forks = Array.from({ length: forkCount }, (_, index) => ({
 		definition,
 		variant: 'fork',
@@ -92,7 +95,7 @@ for (const forkCount of [8, 1_000, 10_000]) {
 	await using host = await createServiceInternalTestHarness({
 		services: [],
 		workbench: false,
-		pluginNodes: [
+		externalPlugins: [
 			{ definition, forks: Object.fromEntries(forks.map(({ forkId }) => [forkId, {}])) },
 		],
 	})

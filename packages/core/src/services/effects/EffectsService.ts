@@ -4,8 +4,29 @@ import { EFFECTS_CHILD_SCOPE } from '../../internal/effects-child-scope'
 import { attachErrorPartPath, EFFECTS_PART_PATH } from '../../internal/effects-part-path'
 
 export type Cleanup = () => void | Promise<void>
-/** A resource handle whose async disposal settles only after its owned work has stopped. */
-export type DisposableLike = { dispose: () => void | Promise<void> }
+/** A resource handle whose disposal settles via `.dispose()`, `[Symbol.asyncDispose]()`, or `[Symbol.dispose]()`. */
+export type DisposableLike = { dispose: () => void | Promise<void> } | Disposable | AsyncDisposable
+
+/** @internal Runtime check for any supported disposable handle (`.dispose()`, `AsyncDisposable`, or `Disposable`). */
+export function isDisposableLike(value: unknown): value is DisposableLike {
+	if (!value || typeof value !== 'object') return false
+	return (
+		typeof (value as { dispose?: unknown }).dispose === 'function' ||
+		typeof (value as { [Symbol.asyncDispose]?: unknown })[Symbol.asyncDispose] === 'function' ||
+		typeof (value as { [Symbol.dispose]?: unknown })[Symbol.dispose] === 'function'
+	)
+}
+
+/** @internal Invoke the resource's disposal protocol (`.dispose()`, `[Symbol.asyncDispose]()`, or `[Symbol.dispose]()`). */
+export function invokeDisposableLike(value: DisposableLike): void | PromiseLike<void> {
+	if (typeof (value as { dispose?: unknown }).dispose === 'function') {
+		return (value as { dispose(): void | Promise<void> }).dispose()
+	}
+	if (typeof (value as { [Symbol.asyncDispose]?: unknown })[Symbol.asyncDispose] === 'function') {
+		return (value as AsyncDisposable)[Symbol.asyncDispose]()
+	}
+	return (value as Disposable)[Symbol.dispose]()
+}
 export type EffectsPhase = 'shutdown' | 'runtime' | 'final'
 
 export type EffectsMeta = {
@@ -405,7 +426,7 @@ class EffectsImpl implements Effects, EffectGuardHost {
 			if (kind === EntryKind.CLEANUP) {
 				ret = (this.aById[id] as Cleanup)()
 			} else if (kind === EntryKind.DISPOSABLE) {
-				ret = (this.aById[id] as DisposableLike).dispose()
+				ret = invokeDisposableLike(this.aById[id] as DisposableLike)
 			} else {
 				ret = (this.bById[id] as (v: unknown) => unknown)(this.aById[id])
 			}

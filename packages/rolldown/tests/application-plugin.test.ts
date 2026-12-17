@@ -33,7 +33,7 @@ it.each(['standalone', 'modules'] as const)(
 			}),
 			'app.ts': `
 import { BasePlugin, Plugin as Mark } from '@pluxel/core'
-import { defineHostApplication, plugin } from '@pluxel/host'
+import { defineApplication, plugin } from '@pluxel/host'
 
 @Mark()
 export class Orders extends BasePlugin {
@@ -43,7 +43,7 @@ export class Orders extends BasePlugin {
   }
 }
 
-export default defineHostApplication(() => ({ plugins: [plugin(Orders)] }))
+export default defineApplication(() => ({ plugins: [plugin(Orders)] }))
 `,
 		})
 		await linkPublishedWorkspacePackages(fixture.path, ['core', 'host'])
@@ -60,11 +60,11 @@ export default defineHostApplication(() => ({ plugins: [plugin(Orders)] }))
 
 it('reports logging violations by default and allows disabling logging rules in options', async () => {
 	const source = `
-import { defineHostApplication } from '@pluxel/host'
+import { defineApplication } from '@pluxel/host'
 const logger = console
 const error = new Error('logging fixture')
 logger.error(error.message)
-export default defineHostApplication(() => ({ plugins: [] }))
+export default defineApplication(() => ({ plugins: [] }))
 `
 	await using fixture = await createDiskFixture({
 		'package.json': JSON.stringify({ name: 'logging-application', type: 'module' }),
@@ -103,10 +103,10 @@ it.each([
 	async (driver, entry, selected, other) => {
 		await using fixture = await createDiskFixture({
 			'package.json': JSON.stringify({ name: 'pg-service-delivery', type: 'module' }),
-			'app.ts': `import { defineHostApplication } from '@pluxel/host'
+			'app.ts': `import { defineApplication } from '@pluxel/host'
 import { pg } from '@pluxel/services/pg'
 import { ${driver} } from '@pluxel/services/pg/${entry}'
-export default defineHostApplication(() => ({ services: [pg(${driver}())] }))`,
+export default defineApplication(() => ({ services: [pg(${driver}())] }))`,
 		})
 		await linkPublishedWorkspacePackages(fixture.path, ['core', 'host', 'services'])
 		// Replace the real 12 MB WASM PGlite / pg packages with lightweight stubs so nf3 exercises
@@ -170,11 +170,11 @@ export class Notes extends BasePlugin {
     console.log('SQLITE_ROW=' + row.id)
   }
 }`,
-		'app.ts': `import { plugin, defineHostApplication } from '@pluxel/host'
+		'app.ts': `import { plugin, defineApplication } from '@pluxel/host'
 import { sqlite } from '@pluxel/services/sqlite'
 import { libsql } from '@pluxel/services/sqlite/libsql'
 import { Notes } from './notes'
-export default defineHostApplication(() => ({
+export default defineApplication(() => ({
   services: [sqlite(libsql({ directory: './data' }))],
   plugins: [plugin(Notes, { autoStart: true })],
 }))`,
@@ -226,10 +226,10 @@ it('freezes a Host-only application without evaluating its async factory and run
 		await writeFile(
 			join(root, 'app.ts'),
 			`
-import { defineHostApplication, defineHostService } from '@pluxel/host';
+import { defineApplication, defineHostService } from '@pluxel/host';
 import { installRootService } from '@pluxel/core/host';
 export class Selected { constructor(readonly value: string) {} }
-export default defineHostApplication(async ({env}) => {
+export default defineApplication(async ({env}) => {
   if (env.APPLICATION_STAGE !== 'run') throw new Error('FACTORY_EXECUTED_DURING_BUILD');
   return { plugins: [], services: [defineHostService({name:'Selected',provides:[installRootService(Selected,{create:()=>new Selected(env.APPLICATION_VALUE ?? '')})],prepare({effects}) { process.stdout.write('SERVICE_READY:'+env.APPLICATION_VALUE+'\\n'); effects.defer(()=>{process.stdout.write('SERVICE_CLOSED\\n')}) }})] };
 });`,
@@ -283,13 +283,13 @@ it('rejects reserved standalone exports through direct, alias and barrel exports
 		await writeFile(
 			join(root, 'app.ts'),
 			`
-import { defineHostApplication } from '@pluxel/host';
+import { defineApplication } from '@pluxel/host';
 export const host = 'application-host';
 const applicationContext = 'application-context';
 export { applicationContext as ctx };
 export { startValue as start } from './exports';
 export * from './barrel';
-export default defineHostApplication(() => {
+export default defineApplication(() => {
  process.stdout.write('FACTORY_EXECUTED\\n');
  return {
   plugins: [],
@@ -364,7 +364,7 @@ it('delivers an application-owned fetch export and preserves handler/listener st
 			join(root, 'app.ts'),
 			`
 import { BasePlugin, Plugin } from '@pluxel/core';
-import { plugin, defineHostApplication } from '@pluxel/host';
+import { plugin, defineApplication } from '@pluxel/host';
 import { resolveHostEnv } from '@pluxel/host/environment';
 import { ElysiaApp, elysia, createElysiaHandler } from '@pluxel/services/elysia';
 import { listenElysia } from '@pluxel/services/elysia/node';
@@ -384,7 +384,7 @@ export function fetch(request: Request): Promise<Response> {
  return handler(request);
 }
 export const endpointName = 'echo';
-export default defineHostApplication(startup => {
+export default defineApplication(startup => {
  const mode = startup.env.MODE ?? 'fetch';
  return {
   plugins: [plugin(Echo, {autoStart:true})],
@@ -518,8 +518,8 @@ it.each(['modules', 'standalone'] as const)(
 			'package.json': JSON.stringify({ name: 'copy-distribution-app', type: 'module' }),
 			'web/dist/index.html': '<!doctype html><title>App</title>\n',
 			'app.ts': `
-import { defineHostApplication } from '@pluxel/host'
-export default defineHostApplication(() => ({ plugins: [] }))
+import { defineApplication } from '@pluxel/host'
+export default defineApplication(() => ({ plugins: [] }))
 `,
 		})
 		await linkPublishedWorkspacePackages(fixture.path, ['core', 'host'])

@@ -249,6 +249,7 @@ export async function syncControl(
 				exportName,
 				module,
 				suffixes,
+				forkable: definition.forkable,
 				contracts: definition.contracts,
 				source: `materials/${entry.snapshot.slice(7)}/${definition.module.replace(/\.mjs$/, '.d.mts')}`,
 				originalExport: entry.exportName,
@@ -292,7 +293,12 @@ export async function syncControl(
 		files[module] = renderPluginDescriptors(
 			definitions.map((entry) => ({
 				exportName: entry.exportName,
-				descriptor: { format: 2, definition: entry.definition, contracts: entry.contracts },
+				descriptor: {
+					format: 3,
+					definition: entry.definition,
+					forkable: entry.forkable,
+					contracts: entry.contracts,
+				},
 			})),
 			services.map((entry) => ({
 				exportName: entry.exportName,
@@ -320,10 +326,11 @@ export async function syncControl(
 	const unsigned = {
 		format: PLUGIN_CONTROL_MANIFEST_FORMAT,
 		compiler: `@pluxel/agent-sdk/control-sync/${PLUGIN_CONTROL_MANIFEST_FORMAT}`,
-		definitions: exports.map(({ definition, exportName, module, contracts, source }) => ({
+		definitions: exports.map(({ definition, exportName, module, forkable, contracts, source }) => ({
 			definition,
 			exportName,
 			module,
+			forkable,
 			contracts,
 			source,
 		})),

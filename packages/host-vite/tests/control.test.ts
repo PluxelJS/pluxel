@@ -74,7 +74,7 @@ export async function generatePluginControl({ marker, mode, signal }) {
 
 it('binds app imports and independent Plugin sources to the evaluated definitions', async () => {
 	const original = `
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
 import type { Payload } from './payload.ts'
 const schema = {
 	'~standard': {
@@ -89,7 +89,8 @@ const schema = {
 }
 @Plugin()
 export class Owner extends BasePlugin {
-	private readonly config = this.configs.use(schema)
+	static readonly [PLUXEL_SPEC] = { config: schema }
+	private readonly config = this.$use.config(schema)
 	value(input: Payload): Payload { return input }
 	count() { return this.config.count }
 }
@@ -145,8 +146,8 @@ export class Sibling extends BasePlugin {
 	try {
 		const { Sibling } = await importHostModule<{ Sibling: PluginConstructor }>(server, entry)
 		const first = await importHostModule<{ Owner: PluginConstructor }>(server, owner)
-		const key = pluginDefinitionIndexKey(first.Owner.address())
-		const siblingKey = pluginDefinitionIndexKey(Sibling.address())
+		const key = pluginDefinitionIndexKey(first.Owner.definitionAddress())
+		const siblingKey = pluginDefinitionIndexKey(Sibling.definitionAddress())
 		const prepare = (Owner: PluginConstructor, previous = emptyHostPluginControls()) =>
 			prepareHostPluginControls({
 				server,
@@ -162,6 +163,8 @@ export class Sibling extends BasePlugin {
 			before?.state === 'available',
 			before?.state === 'unavailable' ? before.message : 'Missing owner controls',
 		)
+		expect(before.format).toBe(3)
+		expect(before.forkable).toBe(false)
 		assert(
 			siblingBefore?.state === 'available',
 			siblingBefore?.state === 'unavailable' ? siblingBefore.message : 'Missing sibling controls',
@@ -301,10 +304,10 @@ export class Inferred extends BasePlugin {
 		'unrelated.ts': "Reflect.set(globalThis, 'unrelatedModule', {})\n",
 		'app.ts': `
 import './unrelated.ts'
-import { defineHostApplication, plugin } from '@pluxel/host'
+import { defineApplication, plugin } from '@pluxel/host'
 import { Owner } from './owner.ts'
 import { Inferred } from './inferred.ts'
-export default defineHostApplication(() => ({
+export default defineApplication(() => ({
 	name: 'async-control-fixture',
 	plugins: [plugin(Owner, { autoStart: true }), plugin(Inferred)],
 }))

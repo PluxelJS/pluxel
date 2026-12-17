@@ -1,5 +1,9 @@
-import { definePortableApplication } from '@pluxel/host/application'
-import { portablePlugin, startEmbeddedHost, type PluginHost } from '@pluxel/host/embedded'
+import {
+	defineApplication,
+	plugin,
+	startEmbeddedHost,
+	type PluginHost,
+} from '@pluxel/host/embedded'
 import { TypstPlugin } from '@pluxel/plugin-typst/wasm'
 import compilerWasmUrl from '@myriaddreamin/typst-ts-web-compiler/wasm?url&no-inline'
 import rendererWasmUrl from '@myriaddreamin/typst-ts-renderer/wasm?url&no-inline'
@@ -33,9 +37,9 @@ async function start(font: ExampleFont) {
 			: font === 'example'
 				? [exampleFont]
 				: [exampleFont, URL.createObjectURL(font)]
-	const application = definePortableApplication(() => ({
+	const application = defineApplication(() => ({
 		plugins: [
-			portablePlugin(TypstPlugin, {
+			plugin(TypstPlugin, {
 				startTimeoutMs: startupTimeoutMs,
 				config: {
 					compilerWasmUrl: new URL(compilerWasmUrl, self.location.href).href,
@@ -43,8 +47,8 @@ async function start(font: ExampleFont) {
 					fontUrls,
 				},
 			}),
-			portablePlugin(ThemePlugin),
-			portablePlugin(ReportPlugin, { autoStart: true }),
+			plugin(ThemePlugin),
+			plugin(ReportPlugin, { autoStart: true }),
 		],
 	}))
 

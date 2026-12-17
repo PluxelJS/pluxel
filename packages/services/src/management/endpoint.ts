@@ -4,7 +4,7 @@ import type { RuntimeManagementTarget } from './web/management-target'
 
 export {
 	createManagementEndpoint,
-	ManagementEndpoint,
+	type ManagementEndpoint,
 	type ManagementEndpointOptions,
 	type ManagementPeer,
 	type ManagementConnection,

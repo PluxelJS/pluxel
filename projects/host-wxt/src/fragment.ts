@@ -1,4 +1,4 @@
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, Plugin, PLUXEL_SPEC, type PluginInit } from '@pluxel/core'
 import * as v from 'valibot'
 import { formMeta } from 'valibot-form'
 import { LinkCleaner } from './cleaner'
@@ -18,12 +18,13 @@ const FragmentConfig = v.object({
 
 @Plugin({ displayName: '移除页内锚点' })
 export class PageFragment extends BasePlugin {
-	private readonly config = this.configs.use(FragmentConfig)
+	static readonly [PLUXEL_SPEC] = { config: FragmentConfig }
+	private readonly config = this.$use.config(FragmentConfig)
 	private removeHashRoutes = false
 
-	protected override init() {
+	protected override init(init: PluginInit) {
 		this.removeHashRoutes = this.config.removeHashRoutes
-		this.configs.onUpdate(this.config, ({ desired }) => {
+		init.onConfigUpdate(this.config, ({ desired }) => {
 			this.removeHashRoutes = desired.removeHashRoutes
 		})
 		return this.ctx.service(LinkCleaner).register('fragment', (link) => this.clean(link))

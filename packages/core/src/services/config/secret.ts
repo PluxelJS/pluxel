@@ -1,16 +1,13 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 
-export const CONFIG_SCHEMA: unique symbol = Symbol('@pluxel/core/CONFIG_SCHEMA')
-
 // Shared with schema consumers that do not depend on the Core runtime.
 const SECRET_SCHEMA = Symbol.for('@pluxel/core/secret')
 declare const SECRET_INPUT: unique symbol
 declare const CONFIG_SCHEMA_ERROR: unique symbol
-declare const COMPOSITE_CONFIG_SCHEMA: unique symbol
 
 export type SecretInput<T> = T & { readonly [SECRET_INPUT]: T }
 
-type ConfigSchemaError<Message extends string> = { readonly [CONFIG_SCHEMA_ERROR]: Message }
+export type ConfigSchemaError<Message extends string> = { readonly [CONFIG_SCHEMA_ERROR]: Message }
 
 export type IsAny<T> = 0 extends 1 & T ? true : false
 // Without strictNullChecks, unknown also extends object types whose fields are all optional.
@@ -112,32 +109,10 @@ export type ConfigSchemaGuard<S extends StandardSchemaV1, Input = StandardSchema
 	true extends IsSecretInput<Input>
 		? ConfigSchemaError<'secret() is not allowed at the config root.'>
 		: false extends IsObjectRoot<Input>
-			? ConfigSchemaError<'configs.use() requires a plain object schema.'>
+			? ConfigSchemaError<'this.$use.config() requires a plain object schema.'>
 			: true extends HasPositionalSecretInput<Input>
 				? ConfigSchemaError<'secret() is not allowed under array or tuple schemas.'>
 				: unknown
-
-type ConfigSchemaParts = Readonly<Record<string, ConfigSchemaCarrier>>
-type CompositeSchema<Owner, Parts> = Readonly<{
-	[COMPOSITE_CONFIG_SCHEMA]: Readonly<{ owner: Owner; parts: Parts }>
-}>
-
-export type ConfigSchemaCarrier = Readonly<{
-	[CONFIG_SCHEMA]: StandardSchemaV1 | CompositeSchema<StandardSchemaV1, ConfigSchemaParts>
-}>
-
-type ConfigKeys<T> = T extends unknown ? Extract<keyof T, string | number> : never
-
-/** Host input for an owner schema and the configured Parts registered under its fields. */
-export type CompositeConfigSchema<
-	Owner extends StandardSchemaV1,
-	Parts extends ConfigSchemaParts &
-		([Owner] extends [never] ? unknown : ConfigSchemaGuard<Owner>) & {
-			readonly [
-				K in ConfigKeys<StandardSchemaV1.InferInput<Owner>> as `${K}`
-			]?: ConfigSchemaError<`PluginPart field "${K}" conflicts with an owner config key.`>
-		},
-> = CompositeSchema<Owner, Parts>
 
 export type SecretSchema<S extends StandardSchemaV1> = Omit<S, '~standard' | '~types'> & {
 	readonly '~standard': Omit<S['~standard'], 'types'> & {

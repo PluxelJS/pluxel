@@ -214,4 +214,19 @@ describe('Workbench watch registration', () => {
 		await vi.waitFor(() => expect(api.releaseSubscription).toHaveBeenCalledTimes(1))
 		await vi.waitFor(() => expect(sink.dispose).toHaveBeenCalledTimes(1))
 	})
+
+	it('accepts a plain () => void cleanup function from subscribe', async () => {
+		const api = new WatchApi()
+		api.subscribe.mockImplementation((notify) => {
+			notify(7)
+			return api.releaseSubscription
+		})
+		using remote = new RpcStub(api)
+		const sink = callback()
+		const watch = await remote.watch(sink.observer)
+		await vi.waitFor(() => expect(sink.invoke).toHaveBeenCalledWith(7))
+		watch[Symbol.dispose]()
+		await vi.waitFor(() => expect(api.releaseSubscription).toHaveBeenCalledTimes(1))
+		await vi.waitFor(() => expect(sink.dispose).toHaveBeenCalledTimes(1))
+	})
 })

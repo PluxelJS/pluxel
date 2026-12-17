@@ -89,6 +89,8 @@ it('loads published entries and shares ForbiddenError with the Core peer', () =>
 		"const hostCommands = await import('@pluxel/commands/pluxel')",
 		'assert.equal(commands.ForbiddenError, core.ForbiddenError)',
 		'assert.equal(hostCommands.ForbiddenError, core.ForbiddenError)',
+		'assert.equal(commands.Result, core.Result)',
+		'assert.equal(hostCommands.Result, core.Result)',
 		"assert.equal(require('@pluxel/commands').ForbiddenError, require('@pluxel/core/better-result').ForbiddenError)",
 	].join('\n')
 	expect(() =>

@@ -1,12 +1,12 @@
-import { definePortableApplication, installOwnerViewService } from '@pluxel/host/application'
-import { portablePlugin as declarePlugin, createWorkerHost } from '@pluxel/host/cloudflare'
+import { defineApplication, installOwnerViewService } from '@pluxel/host/application'
+import { plugin as declarePlugin, createWorkerApp } from '@pluxel/host/cloudflare'
 import { closeOnHotReload } from '@pluxel/host-vite/hmr'
 import { MarketDeployment } from './deployment'
 import { MarketPlugin } from './market-plugin'
 
 export let market = MarketPlugin
 
-const application = definePortableApplication(({ env }) => ({
+const application = defineApplication(({ env }) => ({
 	name: 'Plugin Market',
 	plugins: [declarePlugin(market, { autoStart: true })],
 	services: [
@@ -22,7 +22,7 @@ const application = definePortableApplication(({ env }) => ({
 	],
 }))
 
-export const host = createWorkerHost(application)
+export const host = createWorkerApp(application)
 if (import.meta.hot) {
 	await closeOnHotReload(import.meta.hot, host)
 	import.meta.hot.accept('./market-plugin', async (next) => {

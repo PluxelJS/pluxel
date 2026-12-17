@@ -10,6 +10,7 @@ import type {
 	HostViteBatch,
 } from '@pluxel/host-vite'
 import { WorkbenchHost } from './server'
+import { readWorkbenchBackend } from './services/workbench'
 import { readLoadedWorkbenchArtifacts } from './services/workbench/loaded-artifacts'
 import {
 	PluginArtifactCompiler,
@@ -48,7 +49,7 @@ export function workbenchArtifacts(
 						publicOrigin: environment.publicOrigin,
 						workbenchBasePath: () => workbenchShellMount(host.ctx),
 					})
-					const backend = host.ctx.service(WorkbenchHost)
+					const backend = readWorkbenchBackend(host.ctx.service(WorkbenchHost))
 					const compiler = new PluginArtifactCompiler(
 						host.ctx,
 						{

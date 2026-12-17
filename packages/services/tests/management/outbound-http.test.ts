@@ -1,4 +1,4 @@
-import { BasePlugin, formatPluginNodeReference, Plugin } from '@pluxel/core'
+import { BasePlugin, formatPluginNodeReference, Plugin, PLUXEL_SPEC } from '@pluxel/core'
 import { requirePluginService } from '@pluxel/core/internal'
 import { OUTBOUND_HTTP_LOG_STREAM_ID, type RuntimeLogEvent } from '@pluxel/core/logging'
 import { plugin as declarePlugin, createHost } from '@pluxel/host'
@@ -9,8 +9,9 @@ import { createRuntimeManagementClient } from '../../src/management/client'
 import { management } from '@pluxel/services/management'
 import { createHostManagementTarget } from '@pluxel/services/management/endpoint'
 
-@Plugin({ forkable: true })
+@Plugin()
 class OutboundWorker extends BasePlugin {
+	static readonly [PLUXEL_SPEC] = { forkable: true } as const
 	read(url: string) {
 		return this.ctx.wretch.get(url).text()
 	}
@@ -35,7 +36,7 @@ it('controls an addressed Wretch caller through Management and removes settings 
 	await expect(client.logs.streams()).resolves.toMatchObject({
 		streams: [{ streamId, count: 0, retention: { windowLines: 5_000 } }],
 	})
-	const fork = OutboundWorker.nodeAddress('regional')
+	const fork = OutboundWorker.fork('regional').nodeAddress()
 	expect(await client.forks.ensure({ fork })).toMatchObject({ ok: true })
 	await host.startNode(fork)
 	const plugin = requirePluginService(host.ctx).getInstance(fork) as OutboundWorker
@@ -142,6 +143,7 @@ it('batches live outbound records in sequence order', async () => {
 		plugins: [declarePlugin(OutboundWorker)],
 		coreConfig: { http: { fetch: async () => new Response(null, { status: 204 }) } },
 	})
+	await host.start()
 	const owner = OutboundWorker.nodeAddress()
 	await host.startNode(owner)
 	const worker = requirePluginService(host.ctx).getInstance(owner) as OutboundWorker

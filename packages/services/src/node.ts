@@ -8,6 +8,7 @@ import { NodeModuleService, type NodeModulesOptions } from './node/service'
 export { NodeModules } from './node/token'
 export {
 	defineNodeModule,
+	type NodeModuleInput,
 	type NodeModuleDeclaration,
 	type NodeModuleSetup,
 	type NodeModuleCleanup,
@@ -27,7 +28,7 @@ export function nodeModules(options: NodeModulesOptions = {}): HostService {
 				createRoot: (ctx) => resolveContextService(ctx, NodeModuleHost),
 				createView: (backend, owner) => {
 					const service = backend.forOwner(owner)
-					return Object.freeze({ ctx: owner, use: service.use.bind(service) })
+					return Object.freeze({ use: service.use.bind(service) })
 				},
 			}),
 		],

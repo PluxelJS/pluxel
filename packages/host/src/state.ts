@@ -3,6 +3,7 @@ import {
 	parsePluginNodeAddress,
 	pluginDefinitionIndexKey,
 	pluginNodeIndexKey,
+	type PluginDefaultNodeAddress,
 	type PluginDefinitionAddress,
 	type PluginForkNodeAddress,
 	type PluginNodeAddress,
@@ -28,7 +29,7 @@ export type HostGraphPolicyPatchOperation =
 	| Readonly<{
 			type: 'set-dependency-override'
 			consumer: PluginNodeAddress
-			requirement: PluginDefinitionAddress
+			token: PluginDefinitionAddress
 			provider: PluginNodeAddress | null
 	  }>
 	| Readonly<{ type: 'remove-node-policy'; node: PluginNodeAddress }>
@@ -109,17 +110,17 @@ export function freezeTrustedHostGraphPolicy(
 			({ token, provider }) =>
 				Object.freeze({
 					token: definitionOf(token),
-					provider: nodeOf(provider),
+					provider: nodeOf(provider) as PluginDefaultNodeAddress,
 				}),
 			({ token }) => pluginDefinitionIndexKey(token),
 		),
 		dependencyOverrides: freezeColumn(
 			'dependencyOverrides',
 			draft.dependencyOverrides,
-			({ consumer, requirement, provider }) =>
+			({ consumer, token, provider }) =>
 				Object.freeze({
 					consumer: nodeOf(consumer),
-					requirement: definitionOf(requirement),
+					token: definitionOf(token),
 					provider: nodeOf(provider),
 				}),
 			nodePolicyKey,

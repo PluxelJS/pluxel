@@ -63,7 +63,7 @@ export default defineConfig({
 			'logging/pretty': 'src/logging/pretty.ts',
 			federation: 'src/federation.ts',
 			internal: 'src/internal.ts',
-			'internal/plugin-address-evidence': 'src/internal/plugin-address-evidence.ts',
+			'internal/plugin-target': 'src/internal/plugin-target.ts',
 			'internal/config-values': 'src/internal/config-values.ts',
 			'internal/control-manifest': 'src/internal/control-manifest.ts',
 			'internal/control-reference': 'src/internal/control-reference.ts',

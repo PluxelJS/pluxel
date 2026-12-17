@@ -280,12 +280,11 @@ export type WorkbenchRendererErrorCode =
 export class WorkbenchRendererError extends Error {
 	override readonly name = 'WorkbenchRendererError'
 	readonly code: WorkbenchRendererErrorCode
-	readonly cause?: unknown
+	declare readonly cause?: unknown
 
-	constructor(code: WorkbenchRendererErrorCode, message: string, cause?: unknown) {
-		super(message)
+	constructor(code: WorkbenchRendererErrorCode, message: string, options?: ErrorOptions) {
+		super(message, options)
 		this.code = code
-		if (cause !== undefined) this.cause = cause
 	}
 }
 
@@ -1716,7 +1715,11 @@ function rendererError(
 	message: string,
 	cause?: unknown,
 ): WorkbenchRendererError {
-	return new WorkbenchRendererError(code, `[workbench/react] ${message}`, cause)
+	return new WorkbenchRendererError(
+		code,
+		`[workbench/react] ${message}`,
+		cause === undefined ? undefined : { cause },
+	)
 }
 
 function hookInactiveError(): WorkbenchRendererError {

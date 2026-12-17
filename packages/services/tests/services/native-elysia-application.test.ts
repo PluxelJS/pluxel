@@ -1,3 +1,4 @@
+import type { PluginInit } from '@pluxel/core'
 import { resolveContextService } from '@pluxel/core/internal'
 import { ElysiaApp, ElysiaDirectory } from '@pluxel/services/elysia'
 import { ElysiaRuntime, type ElysiaApplicationCarrier } from '@pluxel/services/internal'
@@ -28,7 +29,7 @@ class NativeApplicationPart extends PluginPart<NativeApplicationPlugin> {
 
 @Plugin()
 class NativeApplicationPlugin extends BasePlugin {
-	readonly part = this.parts.use(NativeApplicationPart)
+	readonly part = this.$use.part(NativeApplicationPart)
 
 	protected override init() {
 		ownerApplication = this.ctx.service(ElysiaApp)
@@ -163,10 +164,10 @@ class NativeStreamingApplicationPlugin extends BasePlugin {
 const NativeApp = definePluginRef<NativeApplicationPlugin>()
 @Plugin()
 class IntegrationRoutes extends BasePlugin {
-	protected override init() {
+	protected override init(init: PluginInit) {
 		const app = this.ctx.service(ElysiaApp)
 		app.get('/integration/weather', () => 'forecast')
-		this.plugins.attachTo(NativeApp, (_provider, ctx) => {
+		init.attachTo(NativeApp, (_provider, ctx) => {
 			expect(ctx.service(ElysiaApp)).toBe(app)
 			ctx.service(ElysiaApp).get('/integration/late', () => 'late')
 		})

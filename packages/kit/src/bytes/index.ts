@@ -1,14 +1,22 @@
-interface BodySource {
+export interface BodySource {
 	readonly body: ReadableStream<Uint8Array> | null
 }
 
-interface ResponseBody extends BodySource {
+export interface ResponseBody extends BodySource {
 	readonly headers: Headers
+}
+
+export interface ReadBoundedOptions {
+	/** Abort the read and cancel the underlying stream with `signal.reason`. */
+	readonly signal?: AbortSignal | undefined
+	/** Optional size hint in bytes. Fast-fails with `ByteLimitError` when greater than `maxBytes`. */
+	readonly expectedBytes?: number | undefined
 }
 
 export class ByteLimitError extends RangeError {
 	readonly _tag = 'ByteLimitError'
 	override readonly name = 'ByteLimitError'
+	readonly code = 'byte_limit_exceeded' as const
 
 	readonly maxBytes: number
 	readonly actualBytes: number
@@ -33,9 +41,9 @@ export function discardBody(response: BodySource): void {
 export async function readBoundedStream(
 	body: ReadableStream<Uint8Array> | null,
 	maxBytes: number,
-	signal?: AbortSignal,
-	expectedBytes?: number,
+	options: ReadBoundedOptions = {},
 ): Promise<Uint8Array<ArrayBuffer>> {
+	const { signal, expectedBytes } = options
 	if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
 		discardBody({ body })
 		throw new RangeError('Invalid byte limit')
@@ -112,20 +120,20 @@ export async function readBoundedStream(
 export function readBoundedBytes(
 	response: ResponseBody,
 	maxBytes: number,
-	signal?: AbortSignal,
+	options: ReadBoundedOptions = {},
 ): Promise<Uint8Array<ArrayBuffer>> {
+	const { signal, expectedBytes: hintedBytes } = options
 	const length = response.headers.get('content-length')
 	const declared = length !== null && /^\d+$/u.test(length) ? Number(length) : undefined
 	// Fetch exposes decoded chunks. Enforce the advertised limit too, but
 	// only use Content-Length as an allocation hint for identity encoding.
 	const encoding = response.headers.get('content-encoding')
 	const encoded = encoding && encoding.toLowerCase() !== 'identity'
-	return readBoundedStream(
-		response.body,
-		maxBytes,
-		signal,
-		encoded && declared !== undefined && declared <= maxBytes ? undefined : declared,
-	)
+	const expectedBytes =
+		declared !== undefined && declared > maxBytes
+			? declared
+			: (hintedBytes ?? (encoded ? undefined : declared))
+	return readBoundedStream(response.body, maxBytes, { signal, expectedBytes })
 }
 
 const utf8 = new TextDecoder()
@@ -133,7 +141,7 @@ const utf8 = new TextDecoder()
 export async function readBoundedText(
 	response: ResponseBody,
 	maxBytes: number,
-	signal?: AbortSignal,
+	options?: ReadBoundedOptions,
 ): Promise<string> {
-	return utf8.decode(await readBoundedBytes(response, maxBytes, signal))
+	return utf8.decode(await readBoundedBytes(response, maxBytes, options))
 }

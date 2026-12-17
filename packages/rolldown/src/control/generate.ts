@@ -58,6 +58,7 @@ export type PluginControlSource = Readonly<{
 	moduleId: string
 	className: string
 	definition: PluginDefinitionAddress
+	forkable?: boolean
 	dependencies?: PluginControlDependencies
 }>
 export type ServiceControlSource = PluginControlSource &
@@ -77,7 +78,7 @@ export type PluginControlGeneration = Readonly<{
 const posix = (path: string): string => path.split(sep).join('/')
 const moduleFile = (id: string): string => resolve(id.split(/[?#]/, 1)[0]!)
 const NODE_MODULES_SEGMENT = `${sep}node_modules${sep}`
-const CONTROL_CACHE_VERSION = 4
+const CONTROL_CACHE_VERSION = 5
 const MAX_TRACKED_MISSING_PATHS = 2048
 const FILE_IO_BATCH_SIZE = 64
 const SYMBOL_QUERY_BATCH_SIZE = 1024
@@ -434,10 +435,11 @@ export async function generateControl(options: {
 	} = options.contracts
 	const root = realpathSync(resolve(options.root))
 	const definitions = [
-		...options.definitions.map(({ moduleId, className, definition, dependencies }) => ({
+		...options.definitions.map(({ moduleId, className, definition, forkable, dependencies }) => ({
 			moduleId,
 			className,
 			definition,
+			forkable,
 			dependencies,
 			kind: 'plugin' as const,
 		})),
@@ -494,6 +496,9 @@ export async function generateControl(options: {
 							moduleId: moduleFile(entry.moduleId),
 							className: entry.className,
 							definition: entry.definition,
+							...(entry.kind === 'plugin' && entry.forkable !== undefined
+								? { forkable: entry.forkable }
+								: {}),
 							...(entry.kind === 'plugin' && entry.dependencies
 								? { dependencies: entry.dependencies }
 								: {}),
@@ -585,6 +590,7 @@ export async function generateControl(options: {
 		const authorConfig = projectConfig ? api.parseConfigFile(projectConfig) : undefined
 		const ambientRoots = authorConfig?.fileNames.filter((path) => /\.d\.[cm]?ts$/.test(path)) ?? []
 		const owners = new Map<string, InspectedSemanticOwner>()
+		const forkableByOwner = new Map<string, boolean>()
 		const configs = new Map<string, ConfigDeclarationFact>()
 		const helpers = new Map<string, string>()
 		const pluginAnalysis = options.pluginAnalysis
@@ -602,6 +608,8 @@ export async function generateControl(options: {
 				cacheAst: true,
 				readSource: async (path) => read(path) ?? fail(`Source disappeared: ${path}`),
 			})
+			for (const def of inspected.definitions)
+				forkableByOwner.set(`${def.moduleId}#${def.className}`, def.forkable === true)
 			for (const owner of inspected.owners)
 				owners.set(`${owner.moduleId}#${owner.className}`, owner)
 			for (const item of inspected.files) {
@@ -996,6 +1004,9 @@ export async function generateControl(options: {
 				!jsonFiles.has(path) && !/\.[cm]?[jt]sx?$/.test(path) && !path.startsWith(temporary + sep),
 		)
 		const configurationSources: string[] = []
+		const hasRestrictedService = definitions.some(
+			(entry) => entry.kind === 'service' && entry.access !== 'all',
+		)
 		const declarations: string[] = [
 			...ambientRoots.map(
 				(path) => `/// <reference path=${JSON.stringify(`./${declarationPaths.get(path)!}`)} />\n`,
@@ -1003,10 +1014,18 @@ export async function generateControl(options: {
 			...(options.definitions.length > 0
 				? ["import type { PluginDescriptor } from '@pluxel/core/internal/control-reference'\n"]
 				: []),
-			"import type { ServiceDefinition } from '@pluxel/core'\n",
+			hasRestrictedService
+				? "import type { SERVICE_ACCESS, ServiceDefinition } from '@pluxel/core'\n"
+				: "import type { ServiceDefinition } from '@pluxel/core'\n",
 			"type __ControlInput<S extends { readonly '~standard': { readonly types?: { readonly input: unknown; readonly output: unknown } } }> = NonNullable<S['~standard']['types']>['input']\ntype __ControlOutput<S extends { readonly '~standard': { readonly types?: { readonly input: unknown; readonly output: unknown } } }> = NonNullable<S['~standard']['types']>['output']\n",
 		]
-		const exported = new Set<string>(['PluginDescriptor', '__ControlInput', '__ControlOutput'])
+		const exported = new Set<string>([
+			'PluginDescriptor',
+			'ServiceDefinition',
+			...(hasRestrictedService ? ['SERVICE_ACCESS'] : []),
+			'__ControlInput',
+			'__ControlOutput',
+		])
 		const manifestDefinitions: PluginControlManifest['definitions'][number][] = []
 		const catalog: ControlCatalogEntry[] = []
 		const manifestServices: PluginControlManifest['services'][number][] = []
@@ -1079,8 +1098,12 @@ export async function generateControl(options: {
 				members: [...members],
 			})
 			if (source.kind === 'service') {
+				const serviceInstanceType =
+					source.access === 'all'
+						? instanceType
+						: `${instanceType} & { readonly [SERVICE_ACCESS]?: ${JSON.stringify(source.access)} }`
 				declarations.push(
-					`${classDocumentation}export type ${exportName}Instance = ${instanceType}\n`,
+					`${classDocumentation}export type ${exportName}Instance = ${serviceInstanceType}\n`,
 					`${classDocumentation}export declare const ${exportName}: ServiceDefinition<${exportName}Instance, ${JSON.stringify(source.access)}>\n`,
 				)
 				const instanceInputs = declarationGraph.closure([fileName])
@@ -1117,14 +1140,21 @@ export async function generateControl(options: {
 				declarations.push(
 					`/** This Plugin declares no managed configuration source. */\nexport type ${exportName}ConfigDeclaration = never\n`,
 				)
+			const physicalFile = realpaths.get(moduleFile(source.moduleId)) ?? moduleFile(source.moduleId)
+			const forkable =
+				forkableByOwner.get(`${physicalFile}#${source.className}`) ??
+				forkableByOwner.get(`${moduleFile(source.moduleId)}#${source.className}`) ??
+				source.forkable ??
+				source.dependencies?.forkable ??
+				false
 			declarations.push(
 				`/** ${shape ? `Schema input before validation, defaults and transforms, including managed Part paths.\n * See {@link ${exportName}ConfigDeclaration} for the original expressions and dependencies.\n${configDocumentation}` : 'This Plugin declares no managed configuration input.\n'} */\nexport type ${exportName}ConfigInput = ${input}\n`,
 				`/** ${shape ? `Validated Schema output after defaults and transforms, including managed Part paths.\n * See {@link ${exportName}ConfigDeclaration} for the original expressions and dependencies.\n${configDocumentation}` : 'This Plugin declares no managed configuration output.\n'} */\nexport type ${exportName}ConfigOutput = ${output}\n`,
 				`${classDocumentation}export type ${exportName}Instance = ${instanceType}\n`,
-				`${classDocumentation}export declare const ${exportName}: PluginDescriptor<${exportName}ConfigInput, ${exportName}ConfigOutput, ${exportName}Instance>\n`,
+				`${classDocumentation}export declare const ${exportName}: PluginDescriptor<${exportName}ConfigInput, ${exportName}ConfigOutput, ${exportName}Instance, ${forkable ? 'true' : 'false'}>\n`,
 			)
 			const environment = {
-				format: 2,
+				format: 3,
 				compiler: `typescript@${version}`,
 				strictNullChecks,
 			}
@@ -1178,13 +1208,14 @@ export async function generateControl(options: {
 				config: shape
 					? `sha256:${controlSha256(encodeControlData({ environment, input: normalizeType(input), output: normalizeType(output), schemas: shape.sources.map((item) => ({ path: item.path, expression: normalizeExpression(item.expression), dependencies: item.dependencies.map((dependency) => ({ source: dependency.source, name: dependency.name, declaration: normalizeSource(dependency.declaration, dependency.source) })) })), schemaDeclarations, localTypes: configTypes.map((types) => types.local), dependencies: declarationContract(configInputs) }))}`
 					: null,
-				instance: `sha256:${controlSha256(encodeControlData({ environment, keys, declarations: declarationContract(instanceInputs) }))}`,
+				instance: `sha256:${controlSha256(encodeControlData({ environment, forkable, keys, declarations: declarationContract(instanceInputs) }))}`,
 			})
 			manifestDefinitions.push(
 				Object.freeze({
 					definition: source.definition,
 					module: 'index.mjs',
 					exportName,
+					forkable,
 					contracts,
 					source: identify(fileName),
 				}),
@@ -1204,7 +1235,12 @@ export async function generateControl(options: {
 		materials['index.mjs'] = renderPluginDescriptors(
 			manifestDefinitions.map((entry) => ({
 				exportName: entry.exportName,
-				descriptor: { format: 2, definition: entry.definition, contracts: entry.contracts },
+				descriptor: {
+					format: 3,
+					definition: entry.definition,
+					forkable: entry.forkable,
+					contracts: entry.contracts,
+				},
 			})),
 			manifestServices.map((entry) => ({
 				exportName: entry.exportName,

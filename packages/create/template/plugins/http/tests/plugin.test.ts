@@ -14,7 +14,8 @@ describe('HttpPlugin', () => {
 			services: [elysia()],
 		})
 		try {
-			await host.startNode(HttpPlugin.nodeAddress())
+			await host.start()
+			await host.startNode(HttpPlugin)
 			const handler = createElysiaHandler(host)
 			const http = {
 				origin: 'http://test.local',
@@ -61,7 +62,7 @@ describe('HttpPlugin', () => {
 			const completedBody = await completed.json()
 			expect(completedBody.items[0].completed).toBe(true)
 
-			await host.stopNode(HttpPlugin.nodeAddress())
+			await host.stopNode(HttpPlugin)
 			const removed = await http.fetch(new URL('/api/example/todos', http.origin))
 			expect(removed.status).toBe(404)
 		} finally {

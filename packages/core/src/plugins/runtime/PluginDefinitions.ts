@@ -551,6 +551,7 @@ export class PluginDefinitions {
 					this.slots.definitionAddress(requirement),
 				),
 				resolveRequirement,
+				resolvedByRequirement,
 				partContexts,
 			)
 		} catch (cause) {
@@ -631,7 +632,7 @@ export class PluginDefinitions {
 				)
 				if (requests.length === 0) continue
 				const sources = requests.map((request) => {
-					const location = request.mode === 'required' ? 'constructor' : 'init plugins.optional()'
+					const location = request.mode === 'required' ? 'constructor' : 'init.optional()'
 					const source =
 						request.partPath.length === 0
 							? `owner ${location}`

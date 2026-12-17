@@ -136,10 +136,10 @@ it('selects official Services artifacts for explicit Vault administration', asyn
 			root,
 			'app.ts',
 			`
-import { defineHostApplication, plugin } from '@pluxel/host'
+import { defineApplication, plugin } from '@pluxel/host'
 import { servicesPreset } from '@pluxel/services/preset'
 import { VaultAdminPlugin } from '@pluxel/services/plugins'
-export default defineHostApplication(async startup => {
+export default defineApplication(async startup => {
  if (process.env.PLUXEL_SELECTION_BUILD_GUARD === '1') throw new Error('SELECTION_FACTORY_EVALUATED')
  process.stdout.write('SELECTION_FACTORY_EVALUATED\\n')
  return {
@@ -202,18 +202,28 @@ it('compiles only the selected producer and Content without dragging unselected 
 			root,
 			'owners.ts',
 			`
-import { defineServiceRef, BasePlugin, Plugin } from '@pluxel/core'
+import { definePluginRef, defineServiceRef, BasePlugin, Plugin } from '@pluxel/core'
 import { workbench } from '@pluxel/workbench'
 import { RpcTarget } from 'capnweb'
 import type { Workbench } from '@pluxel/workbench'
 const WorkbenchRef = defineServiceRef<Workbench>()
-export const SelectedWorkbench = workbench.define(import.meta.url, {
- settings: workbench.view({ renderer: './panel.tsx', placement: { kind: 'tab', label: 'Selected' } }),
- guide: workbench.content({ document: './guide.md', placement: { kind: 'tab', label: 'Selected guide' } }),
+const SelectedRef = definePluginRef<SelectedPlugin>()
+const UnselectedRef = definePluginRef<UnselectedPlugin>()
+export const SelectedWorkbench = workbench.define({
+ owner: SelectedRef,
+ moduleUrl: import.meta.url,
+ entries: {
+  settings: workbench.view({ renderer: './panel.tsx', placement: { kind: 'tab', label: 'Selected' } }),
+  guide: workbench.content({ document: './guide.md', placement: { kind: 'tab', label: 'Selected guide' } }),
+ },
 })
-export const UnselectedWorkbench = workbench.define(import.meta.url, {
- settings: workbench.view({ renderer: './unselected-panel.tsx', placement: { kind: 'tab', label: 'Unselected' } }),
- guide: workbench.content({ document: './unselected-guide.md', placement: { kind: 'tab', label: 'Unselected guide' } }),
+export const UnselectedWorkbench = workbench.define({
+ owner: UnselectedRef,
+ moduleUrl: import.meta.url,
+ entries: {
+  settings: workbench.view({ renderer: './unselected-panel.tsx', placement: { kind: 'tab', label: 'Unselected' } }),
+  guide: workbench.content({ document: './unselected-guide.md', placement: { kind: 'tab', label: 'Unselected guide' } }),
+ },
 })
 @Plugin()
 export class SelectedPlugin extends BasePlugin {
@@ -229,10 +239,10 @@ export class UnselectedPlugin extends BasePlugin {
 			root,
 			'app.ts',
 			`
-import { plugin, defineHostApplication } from '@pluxel/host'
+import { plugin, defineApplication } from '@pluxel/host'
 import { servicesPreset } from '@pluxel/services/preset'
 import { SelectedPlugin } from './owners.ts'
-export default defineHostApplication(async startup => {
+export default defineApplication(async startup => {
  if (process.env.PLUXEL_SELECTION_BUILD_GUARD === '1') throw new Error('SELECTION_FACTORY_EVALUATED')
  process.stdout.write('SELECTION_FACTORY_EVALUATED\\n')
  return {

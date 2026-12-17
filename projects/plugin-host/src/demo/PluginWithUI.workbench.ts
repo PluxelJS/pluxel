@@ -1,5 +1,9 @@
+import { definePluginRef } from '@pluxel/core'
 import type { RpcTarget } from 'capnweb'
 import { workbench } from '@pluxel/workbench'
+import type { PluginWithUI } from './PluginWithUI'
+
+const PluginWithUIRef = definePluginRef<PluginWithUI>()
 
 export type DemoEvent = Readonly<{
 	id: string
@@ -27,23 +31,27 @@ export interface PluginWithUIApi extends RpcTarget {
 	clearEvents(): void
 }
 
-export const PluginWithUIWorkbench = workbench.define(import.meta.url, {
-	overview: workbench.view<PluginWithUIApi>({
-		renderer: './PluginWithUI/ui/overview.tsx',
-		placement: { kind: 'tab', label: '概览', order: 10 },
-	}),
-	events: workbench.view<PluginWithUIApi>({
-		renderer: './PluginWithUI/ui/events.tsx',
-		placement: { kind: 'tab', label: '事件', order: 20 },
-	}),
-	dashboard: workbench.view<PluginWithUIApi>({
-		renderer: './PluginWithUI/ui/dashboard.tsx',
-		placement: {
-			kind: 'route',
-			path: '/dashboard',
-			title: 'PluginWithUI Dashboard',
-			navigation: { label: 'UI Demo' },
-			order: 30,
-		},
-	}),
+export const PluginWithUIWorkbench = workbench.define({
+	owner: PluginWithUIRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		overview: workbench.view<PluginWithUIApi>({
+			renderer: './PluginWithUI/ui/overview.tsx',
+			placement: { kind: 'tab', label: '概览', order: 10 },
+		}),
+		events: workbench.view<PluginWithUIApi>({
+			renderer: './PluginWithUI/ui/events.tsx',
+			placement: { kind: 'tab', label: '事件', order: 20 },
+		}),
+		dashboard: workbench.view<PluginWithUIApi>({
+			renderer: './PluginWithUI/ui/dashboard.tsx',
+			placement: {
+				kind: 'route',
+				path: '/dashboard',
+				title: 'PluginWithUI Dashboard',
+				navigation: { label: 'UI Demo' },
+				order: 30,
+			},
+		}),
+	},
 })

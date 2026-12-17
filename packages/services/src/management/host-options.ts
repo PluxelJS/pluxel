@@ -1,6 +1,5 @@
 import type { Context } from '@pluxel/core'
-import type { PluginRecentUpdateRead } from '@pluxel/host'
-import { readHostRecentUpdates } from '@pluxel/host/internal'
+import { readHostRecentUpdates, type PluginRecentUpdateRead } from '@pluxel/host/internal'
 
 export type ManagementHostOptions = Readonly<{ recentUpdate?: PluginRecentUpdateRead }>
 const inputs = new WeakMap<Context['root'], ManagementHostOptions>()

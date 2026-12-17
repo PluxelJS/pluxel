@@ -20,7 +20,7 @@ description: 使用静态 Part 组合拆分大型插件的局部配置、注册�
 
 ```ts no-twoslash
 import { CacheBackendPlugin } from '@acme/cache-backend'
-import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
+import { BasePlugin, Plugin, PluginPart, PLUXEL_SPEC } from '@pluxel/core'
 import * as v from 'valibot'
 
 type CacheHandle = {
@@ -34,8 +34,9 @@ const CacheConfig = v.object({
 
 // 1. 定义 Part 类：指定宿主插件类型作为泛型参数
 class SearchCachePart extends PluginPart<SearchPlugin> {
+	static readonly [PLUXEL_SPEC] = { config: CacheConfig }
 	// Part 拥有独立的局部配置
-	private readonly config = this.configs.use(CacheConfig)
+	private readonly config = this.$use.config(CacheConfig)
 	private cache: CacheHandle | undefined
 
 	// Part 可以通过构造函数直接声明自己需要的依赖
@@ -59,8 +60,9 @@ class SearchCachePart extends PluginPart<SearchPlugin> {
 
 @Plugin({ displayName: 'Search' })
 export class SearchPlugin extends BasePlugin {
-	// 2. 主插件通过 this.parts.use 静态挂载 Part
-	private readonly cache = this.parts.use(SearchCachePart)
+	static readonly [PLUXEL_SPEC] = { parts: { cache: SearchCachePart } }
+	// 2. 主插件通过 this.$use.part 静态挂载 Part
+	private readonly cache = this.$use.part(SearchCachePart)
 
 	// 3. 对外暴露高层业务接口
 	readCachedResult(key: string): string | undefined {
@@ -74,7 +76,7 @@ export class SearchPlugin extends BasePlugin {
 为了让编译器在静态分析阶段识别插件包含的所有部件，请遵守以下要求：
 
 1. **直接继承 `PluginPart`**：Part 类必须直接继承 `PluginPart<Parent>`，类上方无需添加 `@Plugin()` 装饰器。
-2. **顶层属性初始化**：`this.parts.use(PartClass)` 必须作为类的普通属性初值声明。参数须为本文件声明或通过值导入取得的 Part 类标识符。不要在构造函数体、普通方法或循环中动态挂载。
+2. **顶层属性初始化**：`this.$use.part(PartClass)` 必须作为类的普通属性初值声明（构造结束后 `$use` 即闭闸）。参数须为本文件声明或通过值导入取得的 Part 类标识符。不要在构造函数体、普通方法或循环中动态挂载。带配置的 Part 需同步列在宿主类的 `static readonly [PLUXEL_SPEC].parts` 中（可运行 `vp exec pluxel lint --fix` 自动同步）。
 3. **使用 TypeScript 属性**：属性使用常规的 `private`、`protected` 或 `readonly`，不要使用 JavaScript 原生 `#private` 私有字段。
 
 ## 依赖写在实际 consumer
@@ -85,12 +87,12 @@ Part 类与常规插件一样，可以直接在构造函数中声明所需上游
 
 - **按需声明**：哪个 Part 真正使用上游服务，就在该 Part 的构造函数中注入它，主插件不需要重复列出该参数。
 - **拓扑统一**：若 Part 所需的上游服务不可用或启动失败，主插件也会整体处于阻塞状态，确保不会产生半就绪的异常状态。
-- Part 的 `const dep = this.plugins.optional(Ref)` 同样决定所属 Plugin 和必需下游何时重建。
-- Part 的 `this.plugins.attachTo(Ref, (provider, ctx) => …)` 随每次挂载分别登记。仅目标换代时，Part 保持原实例，旧接入撤回后，新回调的 `ctx.parent` 仍是这个 Part 的 `this.ctx`。两种声明的用法见[可选依赖与可选接入](./model.md#可选依赖与可选接入)。
+- Part 的 `const dep = init.optional(Ref)` 同样决定所属 Plugin 和必需下游何时重建。
+- Part 的 `init.attachTo(Ref, (provider, ctx) => …)` 随每次挂载分别登记。仅目标换代时，Part 保持原实例，旧接入撤回后，新回调的 `ctx.parent` 仍是这个 Part 的 `this.ctx`。两种声明的用法见[可选依赖与可选接入](./model.md#可选依赖与可选接入)。
 
 ## 嵌套 Part 与层级关系
 
-Part 内部还可以继续嵌套挂载子 Part。`PluginPart<Parent>` 描述直接挂载者，TypeScript 会检查 `this.parts.use` 的宿主能否赋给 `Parent`。同一类可以挂在多个字段，各自拥有实例、配置路径和资源。下面的 `ShardPart` 可以调用直接父级的 `currentIndexName()`。
+Part 内部还可以继续嵌套挂载子 Part。`PluginPart<Parent>` 描述直接挂载者，TypeScript 会检查 `this.$use.part` 的宿主能否赋给 `Parent`。同一类可以挂在多个字段，各自拥有实例、配置路径和资源。下面的 `ShardPart` 可以调用直接父级的 `currentIndexName()`。
 
 ```ts no-twoslash
 class ShardPart extends PluginPart<IndexPart> {
@@ -100,7 +102,7 @@ class ShardPart extends PluginPart<IndexPart> {
 }
 
 class IndexPart extends PluginPart<SearchPlugin> {
-	private readonly shard = this.parts.use(ShardPart)
+	private readonly shard = this.$use.part(ShardPart)
 
 	currentIndexName(): string {
 		return 'products'
@@ -128,8 +130,10 @@ class IndexPart extends PluginPart<SearchPlugin> {
 Part 在父类中声明的属性名，将直接作为其局部配置在主配置 JSON 中的字段名。例如：
 
 ```ts no-twoslash
-class SearchPlugin extends BasePlugin {
-	private readonly cache = this.parts.use(SearchCachePart)
+@Plugin()
+export class SearchPlugin extends BasePlugin {
+	static readonly [PLUXEL_SPEC] = { parts: { cache: SearchCachePart } }
+	private readonly cache = this.$use.part(SearchCachePart)
 }
 ```
 
@@ -147,4 +151,4 @@ class SearchPlugin extends BasePlugin {
 
 ## 只暴露业务 API
 
-`PluginPart` 内部的 `ctx`、`parent`、`parts` 等辅助属性受 `protected` 保护。Part 应当面向父插件只暴露清晰的业务方法（如上面的 `get(key)`），避免将内部实现细节暴露到外部。测试时也建议通过测试宿主启动主插件，直接测试主插件对外的业务行为与资源清理。
+`PluginPart` 内部的 `ctx`、`parent`、`$use` 等辅助属性受 `protected` 保护。Part 应当面向父插件只暴露清晰的业务方法（如上面的 `get(key)`），避免将内部实现细节暴露到外部。测试时也建议通过测试宿主启动主插件，直接测试主插件对外的业务行为与资源清理。

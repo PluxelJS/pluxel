@@ -5,7 +5,7 @@ description: 使用普通 TypeScript 读取配置、计算、条件修改、核�
 
 只查询本地源码、control 材料或编辑部署 YAML 时，在普通 Node 程序中使用包根函数。 [Agent SDK](./agent-sdk.md)
 
-脚本导出一个普通函数。执行器传入 `ScriptSdk` 与本次运行的 `{ id, input, signal }`。`sdk.plugin(nodeAddress)` 同步选择插件节点；异步控制操作成功直接返回值，失败抛出 `ScriptError`，直接使用目标 Host 的实现。单次操作可以直接返回：
+脚本导出一个普通函数。执行器传入 `ScriptSdk` 与本次运行的 `{ id, input, signal }`。`sdk.plugin(target)` 同步选择插件节点（直接传入源码类、可分叉类的 `.fork(id)`、`/control` 描述符或纯 `PluginNodeAddress`）；异步控制操作成功直接返回值，失败抛出 `ScriptError`，直接使用目标 Host 的实现。单次操作可以直接返回：
 
 ```ts
 import type { Script } from '@pluxel/agent-sdk/host'
@@ -27,7 +27,7 @@ export default ((sdk, run) => {
 
 Node 每次执行重新初始化上传模块的局部变量；Vite 复用模块缓存，顶层状态可能跨 run 保留。将业务工作放在导出函数中，每次从参数取得 SDK；只在当前 run 中使用 SDK 引用与实例视图。
 
-多步操作使用普通 async/await，直接使用成功值。默认让异常中断后续步骤；只有任务能恢复时才写 `catch`。脚本返回普通 JSON，原插件业务方法保留自己的返回值与失败协议。需要组合业务 Result 时，从 `@pluxel/core/better-result` 导入，见 [Better Result](../plugin-development/better-result.md#组合多个可能失败的步骤resultgen)。
+多步操作使用普通 async/await，直接使用成功值。默认让异常中断后续步骤；只有任务能恢复时才写 `catch`。脚本返回普通 JSON，原插件业务方法保留自己的返回值与失败协议。需要组合业务 Result 时，从 `@pluxel/core/better-result` 导入，见 [Better Result](../plugin-development/better-result.md#组合多个可能失败的步骤)。
 
 ## 读取、计算、条件修改与核对采用
 
@@ -45,7 +45,7 @@ export default (async (sdk, run) => {
 	if (typeof factor !== 'number' || !Number.isFinite(factor)) {
 		throw new TypeError('Expected a finite factor')
 	}
-	const { get, patch } = sdk.plugin(QueuePlugin.nodeAddress()).config
+	const { get, patch } = sdk.plugin(QueuePlugin).config
 	const before = await get()
 	run.signal.throwIfAborted()
 	const desired = before.config.concurrency * factor
@@ -83,15 +83,15 @@ export default (async (sdk, run) => {
 
 ## 插件、策略、更新与日志
 
-`plugins.list(options?)` 返回有界发现页，成功值为 `{ nodes, catalogRevision, policyRevision, nextCursor }`。`nodes` 提供节点地址、期望与实际状态、诊断和最近更新；两个 revision 分别描述已接纳的定义集合与运行意图。按 package / definition 定向查询及分页规则见[动态发现](./plugin-control.md#动态安装后的发现与操作)。`sdk.plugin(Provider.nodeAddress())` 固定默认节点，`Provider.nodeAddress(id)` 选择已声明的 fork，随后通过引用的 `status/start/stop/restart` 操作节点。源码定位使用独立的 [`@pluxel/agent-sdk`](./inspection.md) 函数，可直接接收发现节点的 `address.definition`。启停成功值为应用报告；报告存在生命周期或协调问题时抛出 `lifecycle_failed`，异常的 `details.report` 保留完整报告及已提交的变化。生成地址保留的类型关联还提供 `instance()`，通过 `const { instance } = await plugin.instance()` 取得本次运行的业务实例视图，方法与资源寿命见[实例调用](./plugin-control.md#调用原插件实例)。
+`plugins.list(options?)` 返回有界发现页，成功值为 `{ nodes, catalogRevision, policyRevision, nextCursor }`。`nodes` 提供节点地址、期望与实际状态、诊断和最近更新；两个 revision 分别描述已接纳的定义集合与运行意图。按 package / definition 定向查询及分页规则见[动态发现](./plugin-control.md#动态安装后的发现与操作)。`sdk.plugin(Provider)` 固定默认节点，`sdk.plugin(Provider.fork(id))` 选择已声明的可分叉 fork，随后通过引用的 `status/start/stop/restart`（支持 `{ signal? }`）操作节点。源码定位使用独立的 [`@pluxel/agent-sdk`](./inspection.md) 函数，可直接接收发现节点的 `address.definition`。启停成功值为应用报告；报告存在生命周期或协调问题时抛出 `lifecycle_failed`，异常的 `details.report` 保留完整报告及已提交的变化。类目标与 `/control` 描述符均提供 `instance()`，通过 `const { instance } = await plugin.instance()` 取得本次运行的业务实例视图，方法与资源寿命见[实例调用](./plugin-control.md#调用原插件实例)。
 
 包管理器动态新增的插件在 Host 接纳后同样可发现，尚未启动也能查询。默认通过 `sdk.plugins.list({ packageName })` 定向发现包，已知完整 definition 时传 `{ definition }`；按页的 `nextCursor` 继续查询，再按节点的 default/fork 选择，将返回的完整 `address` 直接交给 `sdk.plugin()`。已有地址无需先列举。分页、材料同步与 class import 的使用条件见[动态安装后的发现与操作](./plugin-control.md#动态安装后的发现与操作)。
 
 `policy.get/validate/patch/reset` 管理 Host 执行策略，修改使用相同的 `expectedManagedRevision` 条件。策略结果会区分已保存策略与需要重建 Host 才采用的设置。`updates.latest()` 读取 Host 最近一次更新报告，没有记录时返回 `null`。
 
-`sdk.deployment.status()` 读取当前部署文档状态。传入节点地址时，返回该节点的配置编辑修订。`sdk.deployment.previewPendingDeployment()` 返回待采用修订、保存策略的前后值及受影响的配置路径。审阅后，将该 `revision` 传给 `sdk.deployment.reload(revision)`，再检查运行图报告与各节点的配置采用情况。文档在期间变化会抛出 `deployment_revision_conflict`，调用方可以重新预览。
+`sdk.deployment.status(owner?)` 读取当前部署文档状态（`owner` 接受任意 `PluginNodeTarget`），返回该节点的配置编辑修订。`sdk.deployment.previewPendingDeployment()` 返回待采用修订、保存策略的前后值及受影响的配置路径。审阅后，将该 `revision` 传给 `sdk.deployment.reload(revision)`，再检查运行图报告与各节点的配置采用情况。文档在期间变化会抛出 `deployment_revision_conflict`，调用方可以重新预览。
 
-`sdk.vault.provision({ owner, namespace, key, kind: 'kv', action: 'set', value })` 向明确的节点范围写入凭据。`kind: 'blob'` 的写入接受 `bytes`，`action: 'delete'` 清除选定记录。回执为 `void`，失败的 `ScriptError.details.vaultCode` 保留 Vault 的原因。 [凭据运维](../host/configuration.md#离线-vault-运维)
+`sdk.vault.provision({ owner, namespace, key, kind: 'kv', action: 'set', value })` 向明确的节点范围（`owner` 接受 `PluginNodeTarget`）写入凭据。`kind: 'blob'` 的写入接受 `bytes`，`action: 'delete'` 清除选定记录。回执为 `void`，失败的 `ScriptError.details.vaultCode` 保留 Vault 的原因。 [凭据运维](../host/configuration.md#离线-vault-运维)
 
 日志沿用应用配置的 Core Logging 历史流。以下脚本在重启前标记范围，随后最多等待两秒读取该节点的前 100 条日志：
 
@@ -100,7 +100,7 @@ import type { Script } from '@pluxel/agent-sdk/host'
 import { QueuePlugin } from '@acme/pluxel-plugin-queue/control'
 
 export default (async (sdk) => {
-	const plugin = sdk.plugin(QueuePlugin.nodeAddress())
+	const plugin = sdk.plugin(QueuePlugin)
 	const history = await sdk.logs.streams()
 	const stream = history.streams[0]
 	if (!stream) return { skipped: 'no_history_stream' }
@@ -116,7 +116,7 @@ export default (async (sdk) => {
 }) satisfies Script
 ```
 
-`logs.read(cursor, { limit, filter })` 立即读取，成功值的新 `cursor` 可用于下一批。`wait` 的 `timeoutMs` 必填，范围为 1–300000；到时返回当前读取结果，取消抛出 `cancelled` 并移除订阅。每批默认 100 条，最多 10000 条。
+`logs.read(cursor, { limit, filter })` 立即读取，成功值的新 `cursor` 可用于下一批。`wait` 的 `timeoutMs` 必填，范围为 1–300000，并支持 `signal` 取消；到时返回当前读取结果，取消抛出 `cancelled` 并移除订阅。每批默认 100 条，最多 10000 条。
 
 读取选项直接使用 `@pluxel/core/logging` 的 `LogReadOptions`；`filter.plugin` 接受完整节点地址，`wait` 在相同选项上要求 `timeoutMs`。
 
@@ -157,7 +157,7 @@ import { ElysiaApp } from '@pluxel/services/control'
 import { QueuePlugin } from '@acme/pluxel-plugin-queue/control'
 
 export default (async (sdk) => {
-	const ctx = await sdk.plugin(QueuePlugin.nodeAddress()).context()
+	const ctx = await sdk.plugin(QueuePlugin).context()
 	const app = ctx.service(ElysiaApp)
 	return { routes: app.routes.length }
 }) satisfies Script
@@ -182,7 +182,7 @@ vp add -D @pluxel/cli @pluxel/agent-sdk @pluxel/core @pluxel/host typescript
 ```ts
 import { servicesPreset } from '@pluxel/services/preset'
 
-// 在 defineHostApplication 的 startup 回调中
+// 在 defineApplication 的 startup 回调中
 const services = await servicesPreset(startup, {
 	workbench: false,
 	managementHttp: { scripts: true },
@@ -238,7 +238,7 @@ import { ScriptError, type Script } from '@pluxel/agent-sdk/host'
 import { QueuePlugin } from '@acme/pluxel-plugin-queue/control'
 
 export default (async (sdk) => {
-	const { get, patch } = sdk.plugin(QueuePlugin.nodeAddress()).config
+	const { get, patch } = sdk.plugin(QueuePlugin).config
 	const current = await get()
 	try {
 		return await patch(
@@ -256,7 +256,7 @@ export default (async (sdk) => {
 
 服务访问与缺失、权限和契约错误见[借用已安装的服务](#借用已安装的服务)。插件自己的业务 Result、异常和资源协议保持原样。
 
-`sdk.plugin()` 同步选择目标，错误参数或关闭的 run 同步抛错。提供者的 `address()`、`nodeAddress()` 和 `nodeAddress(id)` 只生成地址，不查询或启动插件。异步操作的错误参数形状、无效数值和未知实现缺陷仍可 reject；原业务方法保持自己的返回类型、异常和资源协议。加载、执行、结果编码或清理失败形成 `failed`，带有阶段和错误，清理错误另存 `cleanupError`。
+`sdk.plugin()` 同步选择目标，错误参数或关闭的 run 同步抛错。`*Address()` 方法（`.definitionAddress()`、`.nodeAddress()`、`Ref.forkNodeAddress(id)`）只返回纯地址，`.fork(id)` 只创建带证据的 fork 目标，均不查询或启动插件。异步操作的错误参数形状、无效数值和未知实现缺陷仍可 reject；原业务方法保持自己的返回类型、异常和资源协议。加载、执行、结果编码或清理失败形成 `failed`，带有阶段和错误，清理错误另存 `cleanupError`。
 
 如果原业务方法返回共享 Better Result，脚本可以显式处理它，也可以作为顶层业务结果返回。执行边界用原生 `Result.codec` 编码为 `{ status: 'ok', value }` 或 `{ status: 'error', error }`；业务 `Err` 留在成功运行的 `run.value` 内，由调用方判断。识别依据是共享库实例，普通 JSON 的同名字段不改变执行语义。Result payload 使用相同的 JSON 约束；嵌套 Result、业务 Error/TaggedError 和资源句柄由作者显式投影，执行器不会调用任意 `toJSON`。
 

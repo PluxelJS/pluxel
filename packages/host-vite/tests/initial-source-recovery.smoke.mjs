@@ -42,8 +42,8 @@ try {
 	)
 	await writeFile(
 		join(root, 'app.ts'),
-		`import {defineHostApplication} from '@pluxel/host'
-export default defineHostApplication(() => ({plugins:[],sources:[{directory:'./entries',include:['*.entry.ts']}],prepare(){globalThis[${JSON.stringify(key)}]=(globalThis[${JSON.stringify(key)}]??0)+1}}))`,
+		`import {defineApplication} from '@pluxel/host'
+export default defineApplication(() => ({plugins:[],sources:[{directory:'./entries',include:['*.entry.ts']}],prepare(){globalThis[${JSON.stringify(key)}]=(globalThis[${JSON.stringify(key)}]??0)+1}}))`,
 	)
 	await mkdir(join(root, 'entries'))
 	await writeFile(

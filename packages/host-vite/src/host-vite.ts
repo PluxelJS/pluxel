@@ -15,10 +15,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { resolveHostEnv } from '@pluxel/host/environment'
 import {
-	resolveHostApplication,
-	prepareHostApplication,
-	type NodeApplication,
-	type ResolvedHostApplication,
+	type HostApplicationFactory,
 	type PluginHost,
 	type PluginApplyReport,
 	type RuntimeUpdateSnapshot,
@@ -30,6 +27,8 @@ import {
 	installHostControlPreparation,
 	loadNativeHostServiceControls,
 	installPluginSources,
+	prepareHostApplication,
+	resolveHostApplication,
 	setHostCatalogProvenance,
 	installedPackageFacts,
 	recordLoadedPluginModule,
@@ -38,6 +37,7 @@ import {
 	readLoadedHostApplicationModule,
 	readViteAssembly,
 	type PluginCatalogProvenance,
+	type ResolvedHostApplication,
 	installHostRecentUpdates,
 	PluginRecentUpdateTracker,
 } from '@pluxel/host/internal'
@@ -84,12 +84,12 @@ import {
 } from './control'
 
 export type HostViteOptions = Readonly<{
-	/** Application module default-exporting defineHostApplication(factory). Relative to Vite root. */
+	/** Application module default-exporting defineApplication(factory). Relative to Vite root. */
 	entry: string
-	/** Enable the local TypeScript console. @default false */
+	/** Enable the local TypeScript console. @defaultValue false */
 	scripts?: boolean
-	/** Prepare source controls before Host startup and each update. Development defaults to on-demand. @default false */
-	controls?: boolean
+	/** When to prepare source controls in development: on-demand or eagerly before startup and updates. Production always prepares controls eagerly. @defaultValue 'on-demand' */
+	controls?: 'on-demand' | 'eager'
 	/** Shallow immutable startup bindings shared by the application factory and prepare; omitted means an empty record. */
 	bindings?: Readonly<Record<string, unknown>>
 	/** Observe each settled Vite update, including initial evaluation and Host replacement. */
@@ -108,13 +108,19 @@ class HostInitializationError extends Error {
 
 /** Host Vite assembly owning one runner, source evaluator and candidate protocol. */
 export function hostVite(options: HostViteOptions): PluginOption[] {
+	if (
+		!options ||
+		typeof options !== 'object' ||
+		(Object.getPrototypeOf(options) !== Object.prototype && Object.getPrototypeOf(options) !== null)
+	)
+		throw new TypeError('[host-vite] options must be a plain object')
 	for (const key of Object.keys(options))
 		if (!['entry', 'scripts', 'controls', 'bindings', 'onUpdateSettled'].includes(key))
 			throw new TypeError(`[host-vite] unsupported ${key}`)
 	const {
 		entry: inputEntry,
 		scripts: enableScripts,
-		controls: enableControls,
+		controls: controlMode,
 		bindings: inputBindings,
 		onUpdateSettled,
 	} = options
@@ -122,8 +128,9 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 		throw new TypeError('[host-vite] entry is required')
 	if (enableScripts !== undefined && typeof enableScripts !== 'boolean')
 		throw new TypeError('[host-vite] scripts must be a boolean')
-	if (enableControls !== undefined && typeof enableControls !== 'boolean')
-		throw new TypeError('[host-vite] controls must be a boolean')
+	if (controlMode !== undefined && controlMode !== 'on-demand' && controlMode !== 'eager')
+		throw new TypeError("[host-vite] controls must be 'on-demand' or 'eager'")
+	const eagerControlOption = controlMode === 'eager'
 	if (onUpdateSettled !== undefined && typeof onUpdateSettled !== 'function')
 		throw new TypeError('[host-vite] onUpdateSettled must be a function')
 	if (
@@ -157,7 +164,7 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 	let sources: ReturnType<typeof createHostSourceEvaluator>
 	let active: PluginHost | undefined
 	let application: ResolvedHostApplication | undefined
-	let applicationFactory: NodeApplication | undefined
+	let applicationFactory: HostApplicationFactory | undefined
 	let fixedApplication: ResolvedHostApplication | undefined
 	let provenance = new Map<PluginConstructor, PluginCatalogProvenance>()
 	let controls = emptyHostPluginControls()
@@ -182,12 +189,22 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 		() => (closing ? undefined : active?.ctx.logger),
 		createViteDiagnostics(() => server.config.logger),
 	)
+	const pendingUpdateObservers = new Set<Promise<void>>()
+	const drainUpdateObservers = async (): Promise<void> => {
+		while (pendingUpdateObservers.size > 0) {
+			await Promise.all(pendingUpdateObservers)
+		}
+	}
 	const stopObservingUpdates = onUpdateSettled
 		? recentUpdates.subscribeUpdates((update) => {
 				if (update?.state !== 'settled') return
-				void Promise.resolve()
+				const task = Promise.resolve()
 					.then(() => onUpdateSettled(update))
 					.catch((error) => diagnostics.error('Vite Host update observer failed', { error }))
+					.finally(() => {
+						pendingUpdateObservers.delete(task)
+					})
+				pendingUpdateObservers.add(task)
 			})
 		: undefined
 	const recovery = new ViteApplicationRecovery(diagnostics)
@@ -303,7 +320,7 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 	): Promise<PluginHost> => {
 		const instance = await createResolvedHost(declaration, entry)
 		try {
-			if (profile === 'development' && enableControls !== true)
+			if (profile === 'development' && !eagerControlOption)
 				installHostControlPreparation(instance.ctx, (signal) => requestControls(instance, signal))
 			installHostServiceControls(instance.ctx, candidateControls)
 			await loadNativeHostServiceControls(instance.ctx, server.config.root)
@@ -442,7 +459,7 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 		let restored = false
 		let replacement = false
 		let compensation: ResolvedHostApplication | undefined
-		let nextFactory: NodeApplication | undefined
+		let nextFactory: HostApplicationFactory | undefined
 		let nextFixed: ResolvedHostApplication | undefined
 		let lifecycle: PluginApplyReport | undefined
 		let updateError: RuntimeUpdateError | null = null
@@ -515,9 +532,9 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 				const namespace = await importHostModule<Record<string, unknown>>(server, entry)
 				if (typeof namespace.default !== 'function')
 					throw new TypeError(
-						'[host-vite] Application must default-export defineHostApplication(factory)',
+						'[host-vite] Application must default-export defineApplication(factory)',
 					)
-				nextFactory = namespace.default as NodeApplication
+				nextFactory = namespace.default as HostApplicationFactory
 				const assembly = readViteAssembly(nextFactory)
 				const reused =
 					active && fixedApplication && applicationFactory
@@ -543,7 +560,7 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 					applicationModule: readLoadedHostApplicationModule(nextFactory),
 					modules: sourceCandidate.files,
 					plugins: Object.freeze([...next.plugins]),
-					definitions: Object.freeze(next.plugins.map((plugin) => plugin.address())),
+					definitions: Object.freeze(next.plugins.map((plugin) => plugin.definitionAddress())),
 				})
 				for (const [module, definitions] of pipeline.semantics.builtDefinitionModules(
 					sourceCandidate.files,
@@ -551,20 +568,20 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 					const owner = installedPackageFacts(module)
 					if (!owner) continue
 					for (const plugin of next.plugins)
-						if (definitions.has(pluginDefinitionIndexKey(plugin.address())))
+						if (definitions.has(pluginDefinitionIndexKey(plugin.definitionAddress())))
 							recordLoadedPluginModule(plugin, module, owner)
 				}
 				const fixed = new Set(declared.plugins)
 				for (const plugin of declared.plugins) {
 					if (
 						pipeline.semantics.classifyDefinitionArtifact(
-							plugin.address(),
+							plugin.definitionAddress(),
 							sourceCandidate.files,
 						) !== 'unreported' ||
 						readLoadedPluginModule(plugin)
 					)
 						continue
-					const definition = plugin.address()
+					const definition = plugin.definitionAddress()
 					if (definition.entry.kind === 'source-entry') continue
 					const specifier =
 						definition.entry.packageName +
@@ -585,11 +602,11 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 					plugins: next.plugins,
 					semantics: pipeline.semantics,
 					analyzeSources:
-						enableControls === true ||
+						eagerControlOption ||
 						enableScripts === true ||
 						hasControlConsumerService(next.services),
 				})
-				const eagerControls = profile === 'production' || enableControls === true
+				const eagerControls = profile === 'production' || eagerControlOption
 				nextControls =
 					eagerControls && capturedControls.needsSourceAnalysis
 						? await prepareHostPluginControls({
@@ -599,7 +616,7 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 						: capturedControls.immediateControls
 				nextBaseProvenance = new Map(
 					next.plugins.map((plugin) => {
-						const definition = plugin.address()
+						const definition = plugin.definitionAddress()
 						let artifactKind = pipeline.semantics.classifyDefinitionArtifact(
 							definition,
 							sourceCandidate!.files,
@@ -688,7 +705,7 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 				files = sourceCandidate.files
 				if (
 					profile === 'development' &&
-					enableControls !== true &&
+					!eagerControlOption &&
 					capturedControls &&
 					nextBaseProvenance
 				) {
@@ -716,7 +733,7 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 					files = sourceCandidate.files
 					if (
 						profile === 'development' &&
-						enableControls !== true &&
+						!eagerControlOption &&
 						capturedControls &&
 						nextBaseProvenance
 					) {
@@ -951,6 +968,7 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 				() => pendingControls,
 				() => drained,
 				() => stopObservingUpdates?.(),
+				() => drainUpdateObservers(),
 				() => active?.close(),
 			]) {
 				try {
@@ -1154,7 +1172,7 @@ function withControlsProvenance(
 			plugin,
 			{
 				...value,
-				control: controls.metadata.get(pluginDefinitionIndexKey(plugin.address())),
+				control: controls.metadata.get(pluginDefinitionIndexKey(plugin.definitionAddress())),
 			},
 		]),
 	)
@@ -1184,8 +1202,8 @@ function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
 // Reuse validated node inputs only for the exact ordered definition slots.
 function reuseApplication(
 	fixed: ResolvedHostApplication,
-	previous: NodeApplication,
-	next: NodeApplication,
+	previous: HostApplicationFactory,
+	next: HostApplicationFactory,
 ): ResolvedHostApplication | undefined {
 	if (previous === next) return fixed
 	const assembly = readViteAssembly(next)
@@ -1196,7 +1214,7 @@ function reuseApplication(
 		const original = fixed.plugins[index]!
 		if (plugin === original) continue
 		if (
-			!pluginDefinitionAddressEqual(plugin.address(), original.address()) ||
+			!pluginDefinitionAddressEqual(plugin.definitionAddress(), original.definitionAddress()) ||
 			hasBoundConfig(fixed.config, plugin)
 		)
 			return undefined

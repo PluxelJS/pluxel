@@ -11,9 +11,7 @@ import { parseStandaloneWithLang } from '../../src/compiler/ast'
 
 const schema = `
 	import * as v from 'valibot'
-	import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
-import { BasePlugin, Plugin, PluginPart, secret } from '@pluxel/core'
-	import type { CompositeConfigSchema as Composite } from '@pluxel/core'
+	import { BasePlugin, Plugin, PluginPart, PLUXEL_SPEC, secret } from '@pluxel/core'
 	export const Schema = v.object({
 		limit: v.pipe(v.number(), v.integer(), v.minValue(1), v.description('Concurrent requests.')),
 		bots: v.record(v.string(), v.variant('type', [
@@ -22,32 +20,35 @@ import { BasePlugin, Plugin, PluginPart, secret } from '@pluxel/core'
 		])),
 	})
 	export class Auth extends PluginPart {
-		declare static readonly [CONFIG_SCHEMA]: typeof AuthConfig
-		readonly settings = this.configs.use(AuthConfig)
+		static readonly [PLUXEL_SPEC] = { config: AuthConfig }
+		readonly settings = this.$use.config(AuthConfig)
 	}
 	const AuthConfig = v.object({ token: secret(v.string()) })
-	@Plugin({ forkable: true })
+	@Plugin()
 	export class Alpha extends BasePlugin {
-		declare static readonly [CONFIG_SCHEMA]: Composite<typeof Schema, { auth: typeof Auth }>
-		private readonly settings = this.configs.use(Schema)
-		readonly auth = this.parts.use(Auth)
+		static readonly [PLUXEL_SPEC] = {
+			forkable: true,
+			config: Schema,
+			parts: { auth: Auth },
+		} as const
+		private readonly settings = this.$use.config(Schema)
+		readonly auth = this.$use.part(Auth)
 	}
 	throw Error('Schema source is never evaluated')
 `
-const entry = (declarations: string) => `
-	import { defineHostApplication, fromEnv as env, fromFile, fromSecret, plugin } from '@pluxel/host'
+const entry = (declarations: string, extraImports = '') => `
+	import { defineApplication, fromEnv as env, fromFile, inlineSecret, plugin } from '@pluxel/host'
 	import { Alpha } from './plugin'
-	export default defineHostApplication(() => ({ name: 'fixture', ${declarations} }))
+	${extraImports}
+	export default defineApplication(() => ({ name: 'fixture', ${declarations} }))
 `
 
 const namespacePartOwner = `
-	import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
-import { BasePlugin, Plugin } from '@pluxel/core'
+	import { BasePlugin, Plugin } from '@pluxel/core'
 	import * as parts from './part'
 	@Plugin()
 	export class Alpha extends BasePlugin {
-		declare static readonly [CONFIG_SCHEMA]: never
-		readonly auth = this.parts.use(parts.Auth)
+		readonly auth = this.$use.part(parts.Auth)
 	}
 `
 
@@ -91,7 +92,7 @@ async function parse(code: string, files: Record<string, string> = {}) {
 }
 
 describe('static application configuration', () => {
-	it('follows the plugin schema, dynamic keys, variants and PluginPart declarations', async () => {
+	it('follows the plugin schema, dynamic keys, variants and PluginPart declarations without silent fork inheritance', async () => {
 		const facts = await parse(
 			entry(`
 			plugins: [plugin(Alpha, {
@@ -101,7 +102,7 @@ describe('static application configuration', () => {
 					auth: { token: fromFile('/run/secrets/auth') },
 				}],
 				vault: { signing: env('SIGNING_KEY') },
-				forks: { inherited: {}, eu: { config: { auth: { token: env('EU_AUTH') } } } },
+				forks: { empty: {}, eu: { config: { auth: { token: env('EU_AUTH') } } } },
 			})],
 		`),
 		)
@@ -112,13 +113,80 @@ describe('static application configuration', () => {
 			{ environmentName: 'LIMIT', path: ['limit'], forkId: undefined },
 			{ environmentName: 'BOT_TOKEN', path: ['bots', 'support', 'token'], forkId: undefined },
 			{ environmentName: 'SIGNING_KEY', path: ['signing'], forkId: undefined },
-			{ environmentName: 'LIMIT', path: ['limit'], forkId: 'inherited' },
-			{ environmentName: 'BOT_TOKEN', path: ['bots', 'support', 'token'], forkId: 'inherited' },
 			{ environmentName: 'EU_AUTH', path: ['auth', 'token'], forkId: 'eu' },
 		])
 		expect(facts.environmentExample).toContain(
 			'# Concurrent requests.\n# Input: number (finite integer, >= 1)\n# LIMIT=',
 		)
+	})
+
+	it('resolves externalPlugins via PluginRef, definitionAddress(), resolvePluginDefinitionAddress(), literal, and Plugin identifier', async () => {
+		const facts = await parse(
+			entry(
+				`
+				plugins: [],
+				externalPlugins: [
+					{ definition: LocalRef, config: { limit: env('REF_LIMIT') } },
+					{ definition: LocalRef.definitionAddress(), config: { auth: { token: env('REF_ADDR_TOKEN') } } },
+					{ definition: Alpha.definitionAddress(), config: { limit: env('CLASS_ADDR_LIMIT') } },
+					{ definition: resolvePluginDefinitionAddress(Alpha), config: { limit: env('HELPER_LIMIT') } },
+					{ definition: Alpha, config: { limit: env('DIRECT_LIMIT') } },
+					{ definition: RemoteRef, config: { token: env('REMOTE_TOKEN') } },
+					{ definition: { entry: { kind: 'package-root', packageName: '@acme/lit' }, exportName: 'Lit' }, config: { key: env('LIT_KEY') } },
+				],
+			`,
+				`
+				import { definePluginRef, resolvePluginDefinitionAddress } from '@pluxel/core'
+				import type { Alpha as AlphaType } from './plugin'
+				import type { RemotePlugin } from '@acme/remote'
+				const LocalRef = definePluginRef<AlphaType>()
+				const RemoteRef = definePluginRef<RemotePlugin>()
+			`,
+			),
+		)
+		expect(facts.targets.map((t) => t.environmentName)).toEqual([
+			'REF_LIMIT',
+			'REF_ADDR_TOKEN',
+			'CLASS_ADDR_LIMIT',
+			'HELPER_LIMIT',
+			'DIRECT_LIMIT',
+			'REMOTE_TOKEN',
+			'LIT_KEY',
+		])
+	})
+
+	it('validates fromEnv/fromFile options and rejects legacy auto format and trimTrailingNewline in JSON layers', async () => {
+		await expect(
+			parse(
+				entry(`plugins: [plugin(Alpha, { config: { limit: env('LIMIT', { format: 'auto' }) } })]`),
+			),
+		).rejects.toThrow('format must be "text", "json", or "binary"')
+		await expect(
+			parse(
+				entry(
+					`plugins: [plugin(Alpha, { config: fromFile('base.json', { trimTrailingNewline: true }) })]`,
+				),
+			),
+		).rejects.toThrow('trimTrailingNewline is not allowed')
+		await expect(
+			parse(
+				entry(
+					`plugins: [plugin(Alpha, { config: { auth: { token: fromFile('/run/secret', { format: 'json', trimTrailingNewline: true }) } } })]`,
+				),
+			),
+		).rejects.toThrow('trimTrailingNewline is not allowed')
+		await expect(
+			parse(
+				entry(
+					`plugins: [plugin(Alpha, { config: { auth: { token: fromFile('/run/secret', { format: 'text', trimTrailingNewline: true }) } } })]`,
+				),
+			),
+		).resolves.toMatchObject({ targets: [] })
+		await expect(
+			parse(
+				entry(`plugins: [plugin(Alpha, { config: { auth: { token: inlineSecret(undefined) } } })]`),
+			),
+		).rejects.toThrow('inlineSecret() requires one defined value argument')
 	})
 
 	it('rejects unbranded nodes and credentials with literal values in any configuration layer', async () => {
@@ -128,7 +196,7 @@ describe('static application configuration', () => {
 				entry(`
 			plugins: [plugin(Alpha, { config: [
 				{ bots: { support: { type: 'private', token: 'SENSITIVE' } } },
-				{ bots: { support: { token: fromSecret('other') } } },
+				{ bots: { support: { token: inlineSecret('other') } } },
 			] })],
 		`),
 			),
@@ -136,7 +204,7 @@ describe('static application configuration', () => {
 		await expect(
 			parse(
 				entry(
-					"plugins: [plugin(Alpha, { config: { auth: { token: fromSecret('only-in-memory') } } })]",
+					"plugins: [plugin(Alpha, { config: { auth: { token: inlineSecret('only-in-memory') } } })]",
 				),
 			),
 		).resolves.toMatchObject({ targets: [] })
@@ -177,34 +245,29 @@ describe('static application configuration', () => {
 	})
 
 	it.each([
-		['typeof Schema, { auth:', 'typeof AuthConfig, { auth:', /Alpha.*must reference the schema/],
-		['typeof AuthConfig\n', 'typeof Schema\n', /Auth.*must reference the schema/],
-		['typeof AuthConfig\n', 'never\n', /Auth.*never requires no configs.use/],
+		['config: Schema,', 'config: AuthConfig,', /Alpha.*must reference the same schema/],
+		['config: AuthConfig }', 'config: Schema }', /Auth.*must reference the same schema/],
 		[
-			'Composite<typeof Schema, { auth: typeof Auth }>',
-			'never',
-			/Alpha.*never requires no configs.use/,
+			'static readonly [PLUXEL_SPEC] = { config: AuthConfig }',
+			'',
+			/Auth.*must declare static readonly \[PLUXEL_SPEC\]/,
 		],
 		[
-			'Composite<typeof Schema, { auth: typeof Auth }>',
-			'typeof Schema',
-			/must use CompositeConfigSchema.*"auth"/,
+			'config: Schema,\n\t\t\tparts: { auth: Auth },',
+			'parts: { auth: Auth },',
+			/Alpha.*must include config/,
+		],
+		['parts: { auth: Auth },', '', /Alpha.*missing configured PluginPart "auth"/],
+		['parts: { auth: Auth },', 'parts: {},', /parts must not be empty/],
+		[
+			'parts: { auth: Auth },',
+			'parts: { other: Auth },',
+			/field "other" must name a this\.\$use\.part/,
 		],
 		[
-			'Composite<typeof Schema, { auth: typeof Auth }>',
-			'Composite<never, { auth: typeof Auth }>',
-			/Alpha.*never requires no configs.use/,
-		],
-		['{ auth: typeof Auth }', '{}', /missing configured PluginPart "auth"/],
-		[
-			'{ auth: typeof Auth }',
-			'{ other: typeof Auth }',
-			/Part field "other" must name a this.parts.use/,
-		],
-		[
-			'{ auth: typeof Auth }',
-			'{ auth: typeof Alpha }',
-			/Part field "auth" must reference the Part class/,
+			'parts: { auth: Auth },',
+			'parts: { auth: Alpha },',
+			/parts\.auth must reference the PluginPart/,
 		],
 	])(
 		'checks the declaration contract when %s is replaced by %s',
@@ -213,25 +276,21 @@ describe('static application configuration', () => {
 		},
 	)
 
-	it('accepts never when neither the owner nor any mounted Part has config', async () => {
+	it('accepts omitted [PLUXEL_SPEC] when neither the owner nor any mounted Part has config', async () => {
 		const code = `
 			import * as core from '@pluxel/core'
-import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
-			class Empty extends core.PluginPart {
-				declare static readonly [CONFIG_SCHEMA]: never
-			}
+			class Empty extends core.PluginPart {}
 			@core.Plugin()
 			export default class NoConfig extends core.BasePlugin {
-				declare static readonly [CONFIG_SCHEMA]: never
-				empty = this.parts.use(Empty)
+				empty = this.$use.part(Empty)
 			}
 		`
 		await expect(checkContracts(code)).resolves.toBeUndefined()
 	})
 
-	it('rejects a namespace Part argument when checking a never config declaration', async () => {
+	it('rejects a namespace Part argument when checking config declarations', async () => {
 		await expect(checkContracts(namespacePartOwner)).rejects.toThrow(
-			'Alpha.auth expects parts.use(PluginPartClass) with one value identifier',
+			'Alpha.auth expects this.$use.part(PluginPartClass) with one value identifier',
 		)
 	})
 
@@ -241,45 +300,42 @@ import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 				'plugin.ts': namespacePartOwner,
 				'part.ts': schema,
 			}),
-		).rejects.toThrow('Alpha.auth expects parts.use(PluginPartClass) with one value identifier')
+		).rejects.toThrow(
+			'Alpha.auth expects this.$use.part(PluginPartClass) with one value identifier',
+		)
 	})
 
 	it('follows an imported default Part to its configured descendants', async () => {
-		const composite = 'core.CompositeConfigSchema<never, { branch: typeof parts.default }>'
+		const spec = 'static readonly [core.PLUXEL_SPEC] = { parts: { branch: Branch } }'
 		const code = `
 			import * as core from '@pluxel/core'
-import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 			import Branch from './part'
-			import * as parts from './part'
 			@core.Plugin()
 			export default class Owner extends core.BasePlugin {
-				declare static readonly [CONFIG_SCHEMA]: ${composite}
-				branch = this.parts.use(Branch)
+				${spec}
+				branch = this.$use.part(Branch)
 			}
 		`
 		await using fixture = await createFixture({
 			'part.ts': `
 				import * as core from '@pluxel/core'
-import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 				import * as v from 'valibot'
 				const schema = v.object({ token: core.secret(v.string()) })
 				class Leaf extends core.PluginPart {
-					declare static readonly [CONFIG_SCHEMA]: typeof schema
-					config = this.configs.use(schema)
+					static readonly [core.PLUXEL_SPEC] = { config: schema }
+					config = this.$use.config(schema)
 				}
 				export default class Branch extends core.PluginPart {
-					declare static readonly [CONFIG_SCHEMA]: core.CompositeConfigSchema<
-						never, { leaf: typeof Leaf }
-					>
-					leaf = this.parts.use(Leaf)
+					static readonly [core.PLUXEL_SPEC] = { parts: { leaf: Leaf } }
+					leaf = this.$use.part(Leaf)
 				}
 			`,
 			'plugin.ts': code,
 		})
 		const id = fixture.getPath('plugin.ts')
 		await expect(checkContracts(code, id)).resolves.toBeUndefined()
-		await expect(checkContracts(code.replace(composite, 'never'), id)).rejects.toThrow(
-			'must use CompositeConfigSchema for configured PluginPart "branch"',
+		await expect(checkContracts(code.replace(spec, ''), id)).rejects.toThrow(
+			'mounts configured PluginPart "branch"',
 		)
 	})
 })

@@ -1,4 +1,4 @@
-import { portablePlugin, createEmbeddedHost } from '@pluxel/host/embedded'
+import { plugin, createEmbeddedHost } from '@pluxel/host/embedded'
 import { Provider } from './provider'
 import { Consumer } from './consumer'
 import { trace } from './trace'
@@ -9,8 +9,8 @@ export async function run() {
 	const consumer = Consumer.nodeAddress()
 	const host = await createEmbeddedHost({
 		plugins: [
-			portablePlugin(Provider),
-			portablePlugin(Consumer, {
+			plugin(Provider),
+			plugin(Consumer, {
 				autoStart: true,
 			}),
 		],

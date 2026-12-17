@@ -27,6 +27,7 @@ interface PermissionOwner {
 const actionFields = ['label', 'description', 'defaultEffect', 'scopes'] as const
 const scopeOptionFields = ['label', 'description'] as const
 const scopeTableEntryFields = ['type', ...scopeOptionFields] as const
+const rootScopeFields = ['key', 'type', ...scopeOptionFields] as const
 const pluginSpecFields = ['scopes', 'actions'] as const
 
 function dataValue(source: object, key: PropertyKey, label: string): unknown {
@@ -183,18 +184,10 @@ function buildActionTable<Actions extends string | number>(
 
 /** Define a Host-root global scope (not owned by any Plugin). */
 export function defineRootPermissionScope<const Key extends string, Type extends Perm.ScopeType>(
-	key: Key,
-	type: Type,
-	options?: Perm.ScopeOptions,
+	input: Perm.RootScopeInput<Key, Type>,
 ): Perm.Scope<Perm.ScopeValueFor<Type>, Key> {
-	return buildScopeDef(
-		undefined,
-		key,
-		type,
-		options === undefined
-			? undefined
-			: declarationFields(options, 'Permission scope options', scopeOptionFields),
-	)
+	const entry = declarationFields(input, 'Root permission scope', rootScopeFields)
+	return buildScopeDef(undefined, entry.key, entry.type, entry)
 }
 
 /** Bind scopes and actions to a module-level PluginRef without loading or registering the Plugin. */
@@ -217,7 +210,7 @@ export function definePluginPermissions<
 			'Expected a PluginRef from definePluginRef<Plugin>() that owns these permissions',
 		)
 	}
-	const { definition } = owner
+	const definition = owner.definitionAddress()
 	const identity = { definition, definitionKey: formatPluginDefinitionReference(definition) }
 	const { scopes = Object.create(null), actions = Object.create(null) } = declarationFields(
 		spec,

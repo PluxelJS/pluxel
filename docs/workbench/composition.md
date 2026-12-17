@@ -9,24 +9,32 @@ description: 在插件的标签页、路由或面板放置 Attachment，让消�
 | [使用同一份字体目录，各插件单独选字体](#由消费方保存选择) | 字体提供方实现选择器，消费方提供读写自身选择的接口。 |
 | [在同一个列表管理多个插件的对象](#向中心插件注册来源)     | 中心发布列表和详情，来源可随数据提供自己的编辑入口。 |
 
-已有插件可通过源码查询定位它公开的 Attachment，再从对应的模块导入条目。 [查询 Workbench 入口](../development/inspection.md#workbench-entries)
+已有插件可通过源码查询定位它公开的 Attachment，再从对应的模块导入条目。 [查询 Workbench 入口](../development/inspection.md#查询-workbench-入口)
 
 ## 放置提供方的设置页
 
 Fonts 在 `FontsWorkbench` 中用 `workbench.attachment<FontSelectionApi>({ renderer: './ui/selection.tsx' })` 声明选择器，在自己的 `init()` 发布 `selection: () => this.createSelectionTarget()`。Canvas 从公开模块导入这个条目，在自己的 Workbench 定义里决定它出现的位置。
 
 ```ts
+import { definePluginRef } from '@pluxel/core'
 import { FontsWorkbench } from '@pluxel/plugin-fonts/workbench'
 import { workbench } from '@pluxel/workbench'
+import type { CanvasPlugin } from './index.ts'
 
-export const CanvasWorkbench = workbench.define(import.meta.url, {
-	fonts: FontsWorkbench.selection.place({ kind: 'tab', label: 'Fonts' }),
+const CanvasRef = definePluginRef<CanvasPlugin>()
+
+export const CanvasWorkbench = workbench.define({
+	owner: CanvasRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		fonts: FontsWorkbench.selection.place({ kind: 'tab', label: 'Fonts' }),
+	},
 })
 ```
 
 `.place()` 支持插件详情中的标签页（`tab`）、带路径的页面（`route`）和左、右或底部面板（`panel`）。这些位置都由 Workbench 挂载整个 renderer。自定义 View 中的 JSX 和组件排列由该 View 的作者控制。 [上下文面板](./panels.md)
 
-Canvas 的构造函数声明 `FontsPlugin` 为直接必需依赖。在 `init()` 中，`provider` 绑定实际注入的 Fonts 节点，Workbench 每次打开这个标签页都会向该节点取得新的 RPC target。
+Canvas 的构造函数声明 `FontsPlugin` 为直接必需依赖。在 `init()` 中，`provider` 绑定实际注入的 Fonts 节点（编译期按 Attachment 的 `Owner` 泛型校验 `provider` 类型），Workbench 每次打开这个标签页都会向该节点取得新的 RPC target。
 
 ```ts
 this.ctx.service(WorkbenchRef)?.publish(CanvasWorkbench, {
@@ -55,7 +63,7 @@ this.ctx.service(WorkbenchRef)?.publish(FontConsumerWorkbench, {
 
 示例从部署配置初始化消费插件实例的 `fontSetRef`，之后的选择写在该实例中。关闭页面会释放本次打开的 RPC target，重新打开仍可读取同一实例的选择。插件重启时重新从配置初始化。业务需要跨重启保存时，由消费方在自己的写入方法中保存到节点存储或业务文档。 [插件状态存储](../plugin-development/state.md)
 
-在 Pluxel 源码仓库的 `projects/plugin-host` 目录，`src/demo/PluginContributionFontDemo.ts` 用 `@Plugin({ forkable: true })` 声明消费插件。执行 `vp test run src/demo/PluginContributionFontDemo.test.ts` 可启动两个隔离的消费节点，验证修改 `sales` 后重新打开仍能读到新值，`finance` 保留原值。此示例由测试装配。
+在 Pluxel 源码仓库的 `projects/plugin-host` 目录，`src/demo/PluginContributionFontDemo.ts` 用 `static readonly [PLUXEL_SPEC] = { forkable: true, ... } as const` 声明消费插件。执行 `vp test run src/demo/PluginContributionFontDemo.test.ts` 可启动两个隔离的消费节点，验证修改 `sales` 后重新打开仍能读到新值，`finance` 保留原值。此示例由测试装配。
 
 ## 向中心插件注册来源
 

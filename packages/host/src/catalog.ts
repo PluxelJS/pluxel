@@ -4,6 +4,7 @@ import {
 	type PluginDefinitionAddress,
 } from '@pluxel/core'
 import type { ConcretePluginDefinitionCandidate } from '@pluxel/core/internal'
+import type { PluginControlDescriptorData } from '@pluxel/core/internal/control-manifest'
 import { clonePluginExecutionSnapshot, type PluginExecutionSnapshot } from './execution'
 
 export type PluginCatalogErrorCode =
@@ -31,7 +32,8 @@ export type PluginControlMaterial = Readonly<{
 export type PluginControlMetadata =
 	| Readonly<{
 			state: 'available'
-			format: 2
+			format: 3
+			forkable: boolean
 			contracts: Readonly<{ config: string | null; instance: string }>
 			material?: PluginControlMaterial
 	  }>
@@ -46,7 +48,6 @@ export class PluginControlError extends Error {
 	constructor(
 		readonly code:
 			| 'stale_target'
-			| 'control_evidence_missing'
 			| 'control_format_unsupported'
 			| 'control_material_unavailable'
 			| 'control_contract_mismatch',
@@ -59,7 +60,7 @@ export class PluginControlError extends Error {
 export function assertPluginControlContract(
 	entry: PluginCatalogEntry,
 	surface: 'config' | 'instance',
-	expected: string | null,
+	descriptor: PluginControlDescriptorData,
 ): void {
 	const control = entry.provenance.control
 	if (!control || control.state !== 'available')
@@ -67,8 +68,15 @@ export function assertPluginControlContract(
 			'control_material_unavailable',
 			`Control declarations are unavailable for ${formatPluginDefinitionReference(entry.address)}`,
 		)
-	if (control.format !== 2)
-		throw new PluginControlError('control_format_unsupported', 'Control format 2 is required')
+	if (control.format !== 3 || descriptor.format !== 3)
+		throw new PluginControlError('control_format_unsupported', 'Control format 3 is required')
+	const actualForkable = Boolean(entry.candidate.declaration.forkable)
+	if (descriptor.forkable !== actualForkable || control.forkable !== actualForkable)
+		throw new PluginControlError(
+			'control_contract_mismatch',
+			`forkable contract mismatch: expected ${String(descriptor.forkable)}, actual ${String(actualForkable)}`,
+		)
+	const expected = descriptor.contracts[surface]
 	if (control.contracts[surface] !== expected)
 		throw new PluginControlError(
 			'control_contract_mismatch',
@@ -99,14 +107,17 @@ function immutableControlValue(value: unknown, depth = 0): unknown {
 
 function snapshotPluginControl(control: PluginControlMetadata): PluginControlMetadata {
 	if (control.state === 'unavailable') return Object.freeze({ ...control })
-	if (control.state !== 'available' || control.format !== 2)
-		throw new PluginControlError('control_format_unsupported', 'Control format 2 is required')
+	if (control.state !== 'available' || control.format !== 3)
+		throw new PluginControlError('control_format_unsupported', 'Control format 3 is required')
+	if (typeof control.forkable !== 'boolean')
+		throw new TypeError('Control metadata requires boolean forkable')
 	for (const digest of [control.contracts.config, control.contracts.instance])
 		if (digest !== null && !/^sha256:[a-f0-9]{64}$/.test(digest))
 			throw new TypeError('Control contracts require a SHA-256 digest')
 	return Object.freeze({
 		state: 'available',
-		format: 2,
+		format: 3,
+		forkable: control.forkable,
 		contracts: Object.freeze({ ...control.contracts }),
 		...(control.material === undefined
 			? {}

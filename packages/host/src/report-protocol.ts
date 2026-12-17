@@ -138,7 +138,7 @@ function reconciliationIssue(input: unknown, label: string): PluginReconciliatio
 			value,
 			kind === 'consumer_unavailable'
 				? ['kind', 'consumer', 'message']
-				: ['kind', 'consumer', 'requirement', 'message'],
+				: ['kind', 'consumer', 'token', 'message'],
 			[],
 			label,
 		)
@@ -151,24 +151,24 @@ function reconciliationIssue(input: unknown, label: string): PluginReconciliatio
 			: Object.freeze({
 					kind,
 					consumer: nodeAddress(value.consumer, `${label}.consumer`),
-					requirement: definitionAddress(value.requirement, `${label}.requirement`),
+					token: definitionAddress(value.token, `${label}.token`),
 					message,
 				})
 	}
 	if (kind === 'requirement_removed') {
-		shape(value, ['kind', 'binding', 'consumer', 'requirement', 'provider', 'message'], [], label)
+		shape(value, ['kind', 'binding', 'consumer', 'token', 'provider', 'message'], [], label)
 		literal(value.binding, ['dependency-override'], `${label}.binding`)
 		return Object.freeze({
 			kind,
 			binding: 'dependency-override',
 			consumer: nodeAddress(value.consumer, `${label}.consumer`),
-			requirement: definitionAddress(value.requirement, `${label}.requirement`),
+			token: definitionAddress(value.token, `${label}.token`),
 			provider: nodeAddress(value.provider, `${label}.provider`),
 			message,
 		})
 	}
 	if (kind === 'provider_unavailable' || kind === 'provider_incompatible') {
-		shape(value, ['kind', 'binding', 'requirement', 'provider', 'message'], ['consumer'], label)
+		shape(value, ['kind', 'binding', 'token', 'provider', 'message'], ['consumer'], label)
 		return Object.freeze({
 			kind,
 			binding: literal(
@@ -179,7 +179,7 @@ function reconciliationIssue(input: unknown, label: string): PluginReconciliatio
 			...(value.consumer === undefined
 				? {}
 				: { consumer: nodeAddress(value.consumer, `${label}.consumer`) }),
-			requirement: definitionAddress(value.requirement, `${label}.requirement`),
+			token: definitionAddress(value.token, `${label}.token`),
 			provider: nodeAddress(value.provider, `${label}.provider`),
 			message,
 		})
@@ -193,15 +193,15 @@ function reconciliationIssue(input: unknown, label: string): PluginReconciliatio
 		})
 	}
 	if (kind === 'fork_default_forbidden' || kind === 'provider_default_requires_abstract') {
-		shape(value, ['kind', 'requirement', 'provider', 'message'], [], label)
+		shape(value, ['kind', 'token', 'provider', 'message'], [], label)
 		return Object.freeze({
 			kind,
-			requirement: definitionAddress(value.requirement, `${label}.requirement`),
+			token: definitionAddress(value.token, `${label}.token`),
 			provider: nodeAddress(value.provider, `${label}.provider`),
 			message,
 		})
 	}
-	shape(value, ['kind', 'binding', 'requirement', 'provider', 'message'], ['consumer'], label)
+	shape(value, ['kind', 'binding', 'token', 'provider', 'message'], ['consumer'], label)
 	return Object.freeze({
 		kind: 'explicit_binding_invalid',
 		binding: literal(
@@ -212,7 +212,7 @@ function reconciliationIssue(input: unknown, label: string): PluginReconciliatio
 		...(value.consumer === undefined
 			? {}
 			: { consumer: nodeAddress(value.consumer, `${label}.consumer`) }),
-		requirement: definitionAddress(value.requirement, `${label}.requirement`),
+		token: definitionAddress(value.token, `${label}.token`),
 		provider: nodeAddress(value.provider, `${label}.provider`),
 		message,
 	})

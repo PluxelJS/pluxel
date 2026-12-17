@@ -1,4 +1,10 @@
 import { describe, expect, it } from 'vitest'
+import {
+	BasePlugin,
+	definePluginRef,
+	parsePluginDefinitionAddress,
+	type PluginRef,
+} from '@pluxel/core'
 import { parseWorkbenchPlacement } from '../src/workbench/entry-options'
 import { readWorkbenchDefinition, readWorkbenchDescriptor } from '../src/workbench/definition'
 import type { RpcTarget } from 'capnweb'
@@ -14,6 +20,27 @@ interface CatalogApi extends RpcTarget {
 }
 
 const tab = { kind: 'tab' } as const
+const testOwner = {
+	definitionAddress: () =>
+		parsePluginDefinitionAddress({
+			entry: { kind: 'package-root', packageName: '@example/definition-test' },
+			exportName: 'TestPlugin',
+		}),
+} as unknown as PluginRef<BasePlugin>
+const providerOwner = {
+	definitionAddress: () =>
+		parsePluginDefinitionAddress({
+			entry: { kind: 'package-root', packageName: '@example/provider' },
+			exportName: 'ProviderPlugin',
+		}),
+} as unknown as PluginRef<BasePlugin>
+const consumerOwner = {
+	definitionAddress: () =>
+		parsePluginDefinitionAddress({
+			entry: { kind: 'package-root', packageName: '@example/consumer' },
+			exportName: 'ConsumerPlugin',
+		}),
+} as unknown as PluginRef<BasePlugin>
 
 describe('Workbench definitions', () => {
 	it('validates source paths, owning modules and options', () => {
@@ -33,8 +60,19 @@ describe('Workbench definitions', () => {
 			'renderer must be module-relative',
 		)
 		expect(() =>
-			workbench.define('relative', { picker: workbench.attachment({ renderer: './ui.tsx' }) }),
+			workbench.define({
+				owner: testOwner,
+				moduleUrl: 'relative',
+				entries: { picker: workbench.attachment({ renderer: './ui.tsx' }) },
+			}),
 		).toThrow('moduleUrl must be an absolute URL')
+		expect(() =>
+			workbench.define({
+				owner: class InvalidOwner extends BasePlugin {} as never,
+				moduleUrl: import.meta.url,
+				entries: { picker: workbench.attachment({ renderer: './ui.tsx' }) },
+			}),
+		).toThrow('owner must be a PluginRef')
 		expect(() =>
 			workbench.content({
 				document: './guide.md',
@@ -44,7 +82,7 @@ describe('Workbench definitions', () => {
 		).toThrow('unsupported option "legacy"')
 	})
 
-	it('rejects forged slots and an action form without input', () => {
+	it('rejects forged slots and validates action form options', () => {
 		const data = workbench.data(v.string())
 		const action = workbench.action({ label: 'Refresh' })
 		for (const slot of [data, action]) {
@@ -56,6 +94,20 @@ describe('Workbench definitions', () => {
 		expect(() => workbench.action({ label: 'Refresh', form: 'embedded' } as never)).toThrow(
 			'form requires an input schema',
 		)
+		expect(
+			workbench.action({
+				label: 'Dialog',
+				input: v.object({ name: v.string() }),
+				form: 'dialog',
+			}),
+		).toBeDefined()
+		expect(() =>
+			workbench.action({
+				label: 'Invalid',
+				input: v.object({ name: v.string() }),
+				form: 'modal' as never,
+			}),
+		).toThrow('form must be "dialog" or "embedded"')
 	})
 
 	it('uses the artifact UTF-8 bounds for action text', () => {
@@ -71,18 +123,34 @@ describe('Workbench definitions', () => {
 				renderer: './settings.tsx',
 				placement: { kind: 'tab', label: 'Settings', order: 20 },
 			}),
+			stateful: workbench.stateView<Readonly<{ ready: boolean }>>({
+				renderer: './stateful.tsx',
+				placement: tab,
+			}),
 			guide: workbench.content({ document: './guide.md', placement: tab }),
 		}
-		const definition = workbench.define(import.meta.url, entries)
-		expect(Object.keys(definition)).toEqual(['settings', 'guide'])
+		const definition = workbench.define({
+			owner: testOwner,
+			moduleUrl: import.meta.url,
+			entries,
+		})
+		expect(Object.keys(definition)).toEqual(['settings', 'stateful', 'guide'])
 		expect(Object.isFrozen(definition)).toBe(true)
+		expect(readWorkbenchDefinition(definition).owner).toEqual(testOwner.definitionAddress())
 		expect(() => readWorkbenchDefinition(Object.create(definition))).toThrow(
 			'invalid Workbench definition',
 		)
 		expect(readWorkbenchDescriptor(definition.settings)).toMatchObject({
 			key: 'settings',
+			hasState: false,
 			moduleUrl: import.meta.url,
 			renderer: './settings.tsx',
+		})
+		expect(readWorkbenchDescriptor(definition.stateful)).toMatchObject({
+			key: 'stateful',
+			hasState: true,
+			moduleUrl: import.meta.url,
+			renderer: './stateful.tsx',
 		})
 		expect(readWorkbenchDescriptor(definition.guide)).toMatchObject({
 			key: 'guide',
@@ -91,21 +159,41 @@ describe('Workbench definitions', () => {
 			placement: { kind: 'tab', order: 0 },
 		})
 		const other = 'file:///elsewhere/workbench.ts'
-		expect(readWorkbenchDescriptor(workbench.define(other, entries).settings).moduleUrl).toBe(other)
-		expect(() => workbench.define(other, { settings: definition.settings } as never)).toThrow(
-			'already belongs to a Workbench definition',
-		)
-		expect(() => workbench.define(other, { forged: { ...definition.settings } } as never)).toThrow(
-			'invalid entry descriptor',
-		)
+		expect(
+			readWorkbenchDescriptor(
+				workbench.define({ owner: testOwner, moduleUrl: other, entries }).settings,
+			).moduleUrl,
+		).toBe(other)
+		expect(() =>
+			workbench.define({
+				owner: testOwner,
+				moduleUrl: other,
+				entries: { settings: definition.settings } as never,
+			}),
+		).toThrow('already belongs to a Workbench definition')
+		expect(() =>
+			workbench.define({
+				owner: testOwner,
+				moduleUrl: other,
+				entries: { forged: { ...definition.settings } } as never,
+			}),
+		).toThrow('invalid entry descriptor')
 	})
 
 	it('places a definition-owned Attachment and preserves its exact provider descriptor', () => {
 		const raw = workbench.attachment<CatalogApi>({ renderer: './picker.tsx' })
 		expect(raw).not.toHaveProperty('place')
-		const provider = workbench.define('file:///provider/definition.ts', { picker: raw })
-		const consumer = workbench.define('file:///consumer/definition.ts', {
-			fonts: provider.picker.place({ kind: 'tab', label: 'Fonts' }),
+		const provider = workbench.define({
+			owner: providerOwner,
+			moduleUrl: 'file:///provider/definition.ts',
+			entries: { picker: raw },
+		})
+		const consumer = workbench.define({
+			owner: consumerOwner,
+			moduleUrl: 'file:///consumer/definition.ts',
+			entries: {
+				fonts: provider.picker.place({ kind: 'tab', label: 'Fonts' }),
+			},
 		})
 		const metadata = readWorkbenchDescriptor(consumer.fonts)
 		expect(metadata).toMatchObject({
@@ -125,12 +213,21 @@ describe('Workbench definitions', () => {
 	it('rejects unsafe definition keys and unsupported view options', () => {
 		const view = workbench.view({ renderer: './ui.tsx', placement: tab })
 		for (const key of ['then', 'constructor', 'prototype', '__proto__']) {
-			expect(() => workbench.define(import.meta.url, { [key]: view })).toThrow('invalid entry key')
+			expect(() =>
+				workbench.define({
+					owner: testOwner,
+					moduleUrl: import.meta.url,
+					entries: { [key]: view },
+				}),
+			).toThrow('invalid entry key')
 		}
-		expect(() => workbench.define(import.meta.url, {})).toThrow('must not be empty')
+		expect(() =>
+			workbench.define({ owner: testOwner, moduleUrl: import.meta.url, entries: {} }),
+		).toThrow('must not be empty')
 		expect(() =>
 			workbench.view({ renderer: './ui.tsx', placement: tab, legacy: true } as never),
 		).toThrow('unsupported option "legacy"')
+		void definePluginRef
 	})
 
 	it('validates plain placements and snapshots nested groups without freezing caller input', () => {

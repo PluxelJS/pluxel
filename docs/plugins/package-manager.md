@@ -14,13 +14,13 @@ description: 连接插件市场，或直接通过受控 pnpm 环境安装与更�
 ```ts no-twoslash
 import { resolve } from 'node:path'
 import * as nativeFs from 'node:fs'
-import { defineHostApplication, plugin } from '@pluxel/host'
+import { defineApplication, plugin } from '@pluxel/host'
 import { servicesPreset } from '@pluxel/services/preset'
 import { Passthrough } from '@pluxel/core/fs'
 import { resolveHostEnv } from '@pluxel/host/environment'
 import { PackageManagerPlugin } from '@pluxel/plugin-package-manager'
 
-export default defineHostApplication(async (startup) => {
+export default defineApplication(async (startup) => {
 	const dataRoot = resolve(
 		startup.deployment?.root ?? startup.root,
 		resolveHostEnv(startup.env).dataRoot,
@@ -186,7 +186,7 @@ if (await confirmInUI(prepared.plan)) {
 import { PackageManagerPlugin } from '@pluxel/plugin-package-manager/control'
 import { Commands } from '@pluxel/commands/control'
 
-const target = { definition: PackageManagerPlugin.address(), name: 'prepare' }
+const target = { definition: PackageManagerPlugin, name: 'prepare' }
 const prepared = await ctx
 	.service(Commands)
 	.execute(target, { specs: ['@acme/example-plugin@^2.0.0'] })

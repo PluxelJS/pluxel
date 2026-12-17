@@ -2,7 +2,7 @@ import { ElysiaApp } from '@pluxel/services/elysia'
 import { Commands, defineCommandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
 import { Result } from '@pluxel/core/better-result'
 import { Type } from '@pluxel/commands/typebox'
-import { definePluginRef, pluginDefinitionIndexKey } from '@pluxel/core'
+import { definePluginRef, PLUXEL_SPEC, pluginDefinitionIndexKey } from '@pluxel/core'
 import { createServiceInternalTestHost } from '@pluxel/services/internal/test'
 import { BasePlugin, Plugin, PluginPart } from '@pluxel/core/internal/test'
 import * as v from 'valibot'
@@ -24,14 +24,10 @@ class CapabilityPart extends PluginPart<CapabilityOwner> {
 		repeatedPartCommands = this.ctx.service(Commands)
 		partElysia = this.ctx.service(ElysiaApp)
 		repeatedPartElysia = this.ctx.service(ElysiaApp)
-		this.ctx.service(Commands).register(
-			partSpecs,
-			{
-				read: () => Result.ok({ value: 'part' }),
-				dispose: () => Result.ok(null),
-			},
-			{ prefix: 'part.capability' },
-		)
+		this.ctx.service(Commands).register(capabilityCommands.part.capability, {
+			read: () => Result.ok({ value: 'part' }),
+			dispose: () => Result.ok(null),
+		})
 		this.ctx.service(Commands).register(capabilityCommands.part.owned, {
 			description: () => Result.ok('owned Part'),
 		})
@@ -41,7 +37,7 @@ class CapabilityPart extends PluginPart<CapabilityOwner> {
 
 @Plugin({ displayName: 'PluginPart capability owner' })
 class CapabilityOwner extends BasePlugin {
-	readonly capability = this.parts.use(CapabilityPart)
+	readonly capability = this.$use.part(CapabilityPart)
 
 	override init() {
 		ownerCommands = this.ctx.service(Commands)
@@ -79,13 +75,18 @@ const PartConfig = v.object({ size: v.optional(v.number(), 10) })
 const OwnerConfig = v.object({ enabled: v.optional(v.boolean(), true) })
 
 class ConfiguredPart extends PluginPart<ConfiguredOwner> {
-	readonly config = this.configs.use(PartConfig)
+	static readonly [PLUXEL_SPEC] = { config: PartConfig } as const
+	readonly config = this.$use.config(PartConfig)
 }
 
 @Plugin({ displayName: 'Configured PluginPart owner' })
 class ConfiguredOwner extends BasePlugin {
-	readonly configured = this.parts.use(ConfiguredPart)
-	readonly config = this.configs.use(OwnerConfig)
+	static readonly [PLUXEL_SPEC] = {
+		config: OwnerConfig,
+		parts: { configured: ConfiguredPart },
+	} as const
+	readonly configured = this.$use.part(ConfiguredPart)
+	readonly config = this.$use.config(OwnerConfig)
 }
 
 describe('PluginPart runtime capabilities', () => {
@@ -100,15 +101,13 @@ describe('PluginPart runtime capabilities', () => {
 		{
 			await using host = await createServiceInternalTestHost({ workbench: true })
 
-			await host.start(CapabilityOwner.nodeAddress())
+			await host.start(CapabilityOwner)
 			expect(partCommands).toBe(repeatedPartCommands)
 			expect(partCommands).not.toBe(ownerCommands)
 			expect(partElysia).toBe(repeatedPartElysia)
 			expect(partElysia).toBe(ownerElysia)
 			expect(partElysia).toBeInstanceOf(Elysia)
-			expect(() => {
-				;(partCommands as { ctx: unknown }).ctx = host.ctx
-			}).toThrow(TypeError)
+			expect('ctx' in (partCommands as object)).toBe(false)
 			const captured = host.commands.capture(capabilityCommands.part.capability.read).unwrap()
 			expect(captured.current).toBe(true)
 			await expect(captured.execute({})).resolves.toEqual(Result.ok({ value: 'part' }))
@@ -138,7 +137,7 @@ describe('PluginPart runtime capabilities', () => {
 		{
 			await using host = await createServiceInternalTestHost({ workbench: false })
 
-			await host.start(ConfiguredOwner.nodeAddress())
+			await host.start(ConfiguredOwner)
 			const address = ConfiguredOwner.nodeAddress()
 			const definition = requirePluginHostCoordinator(host.ctx)
 				.catalogSnapshot()

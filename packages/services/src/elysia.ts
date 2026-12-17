@@ -1,4 +1,4 @@
-import type { RootContext } from '@pluxel/core'
+import type { RootContext, SERVICE_ACCESS } from '@pluxel/core'
 import { resolveContextService } from '@pluxel/core/internal'
 import { ElysiaRuntime, HostElysiaRuntime } from './elysia/runtime'
 import type { Elysia } from 'elysia'
@@ -15,7 +15,12 @@ import { ElysiaApplicationDirectory } from './elysia/ElysiaApplicationDirectory'
 export abstract class ElysiaApp {
 	static readonly access = 'owner' as const
 }
-export interface ElysiaApp extends Elysia {}
+export interface ElysiaApp extends Elysia {
+	readonly [SERVICE_ACCESS]?: 'owner'
+}
+export interface ElysiaDirectory {
+	readonly [SERVICE_ACCESS]?: 'root'
+}
 export abstract class ElysiaDirectory {
 	static readonly access = 'root' as const
 

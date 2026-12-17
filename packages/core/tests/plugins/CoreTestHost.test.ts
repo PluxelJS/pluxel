@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { BasePlugin, parsePluginNodeAddress, Plugin } from '@pluxel/core'
+import { BasePlugin, DetachedPluginTargetError, PLUXEL_SPEC, Plugin } from '@pluxel/core'
 import { requirePluginService } from '@pluxel/core/internal'
 import {
 	createCoreTestHost,
@@ -7,49 +7,57 @@ import {
 	PluginLifecycleAssertionError,
 	type CorePluginTestChange,
 } from '@pluxel/core/internal/test'
-import { lowerTestReplacement } from '@pluxel/test/unsafe'
+import { lowerTestReplacement } from './lowering-helper'
 
-@Plugin({ forkable: true })
-export class SearchIndex extends BasePlugin {}
+@Plugin()
+export class SearchIndex extends BasePlugin {
+	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+}
 
-const primary = SearchIndex.nodeAddress()
-const shard = SearchIndex.nodeAddress('shard')
+const shard = SearchIndex.fork('shard')
 
-it('requires exact source evidence to install a node and withdraws old addresses on replacement', async () => {
+it('requires exact source evidence to install a node and withdraws old targets on replacement', async () => {
 	await using host = createCoreTestHost()
 	const root = getCoreTestHostContext(host)
 	const revisions: Array<BasePlugin | undefined> = []
 	root.effects.defer(
-		requirePluginService(root).watchInstance(shard, (instance) => revisions.push(instance)),
+		requirePluginService(root).watchInstance(shard.nodeAddress(), (instance) =>
+			revisions.push(instance),
+		),
 	)
-	for (const detached of [parsePluginNodeAddress(shard), { ...shard }]) {
-		await expect(host.add(detached as never)).rejects.toThrow(/nodeAddress|copied|detached/i)
+	await expect(host.add(shard.nodeAddress() as never)).rejects.toThrow(
+		/concrete Plugin class|fork/i,
+	)
+	for (const detached of [{ ...shard }, Object.assign({}, shard)]) {
+		await expect(host.add(detached as never)).rejects.toThrow(DetachedPluginTargetError)
 	}
 	expect(host.isRunning(shard)).toBe(false)
 
-	class RevisedIndex extends BasePlugin {}
-	lowerTestReplacement(SearchIndex, RevisedIndex, { plugin: { forkable: true } })
+	class RevisedIndex extends BasePlugin {
+		static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	}
+	lowerTestReplacement(SearchIndex, RevisedIndex)
 	await expect(
 		host.commit((change) => {
 			change.add(shard)
-			return change.add(RevisedIndex.nodeAddress('shard'))
+			return change.add(RevisedIndex.fork('shard'))
 		}),
 	).rejects.toThrow(/conflicting.*implementations/i)
 
 	await host.commit((change) => {
-		change.add(primary)
+		change.add(SearchIndex)
 		change.add(shard)
 		return change.add(shard)
 	})
-	const first = host.require(primary)
+	const first = host.require(SearchIndex)
 	const originalShard = host.require(shard)
 	expect(originalShard.constructor).toBe(SearchIndex)
-	expect(await host.add(primary)).toBe(first)
+	expect(await host.add(SearchIndex)).toBe(first)
 	await host.replaceDefinition(SearchIndex, RevisedIndex)
-	for (const obsolete of [primary, shard]) {
+	for (const obsolete of [SearchIndex, shard] as const) {
 		expect(() => host.require(obsolete)).toThrow(/stale plugin target/i)
 	}
-	const currentShard = RevisedIndex.nodeAddress('shard')
+	const currentShard = RevisedIndex.fork('shard')
 	const revised = host.require(currentShard)
 	expect(revised).toBeInstanceOf(RevisedIndex)
 	await host.remove(currentShard)
@@ -59,24 +67,24 @@ it('requires exact source evidence to install a node and withdraws old addresses
 it('discards an invalid draft and rejects commands retained past the callback', async () => {
 	await using host = createCoreTestHost()
 	await expect(
-		host.commit((async (draft: CorePluginTestChange) => draft.add(primary)) as never),
+		host.commit((async (draft: CorePluginTestChange) => draft.add(SearchIndex)) as never),
 	).rejects.toThrow(/synchronous/i)
 	await expect(host.commit(() => undefined)).rejects.toThrow(/at least one change/i)
 	await expect(
 		host.commit((change) => {
-			change.add(primary)
-			return change.remove(primary)
+			change.add(SearchIndex)
+			return change.remove(SearchIndex)
 		}),
 	).rejects.toThrow(/conflicting/i)
-	expect(host.isRunning(primary)).toBe(false)
+	expect(host.isRunning(SearchIndex)).toBe(false)
 
 	let retained: CorePluginTestChange | undefined
 	await host.commit((change) => {
 		retained = change
-		return change.add(primary)
+		return change.add(SearchIndex)
 	})
-	expect(() => retained!.remove(primary)).toThrow(/cannot escape/i)
-	expect(host.isRunning(primary)).toBe(true)
+	expect(() => retained!.remove(SearchIndex)).toThrow(/cannot escape/i)
+	expect(host.isRunning(SearchIndex)).toBe(true)
 })
 
 let loadStarted: ReturnType<typeof Promise.withResolvers<void>>
@@ -99,23 +107,22 @@ it('closes the test host after its admitted load and rejects later operations', 
 	finishLoad = Promise.withResolvers()
 	readerReleased = false
 	await using host = createCoreTestHost()
-	const reader = SnapshotReader.nodeAddress()
-	const loading = host.add(reader)
+	const loading = host.add(SnapshotReader)
 	let releasedAtClose: Promise<boolean> | undefined
 	try {
 		await loadStarted.promise
-		expect(() => host.isRunning(reader)).toThrow(/in progress/i)
-		await expect(host.add(primary)).rejects.toThrow(/literal batch|commit\(callback\)/i)
-		const closing = host.dispose()
+		expect(() => host.isRunning(SnapshotReader)).toThrow(/in progress/i)
+		await expect(host.add(SearchIndex)).rejects.toThrow(/literal batch|commit\(callback\)/i)
+		const closing = host.close()
 		releasedAtClose = closing.then(() => readerReleased)
 		expect(host[Symbol.asyncDispose]()).toBe(closing)
-		await expect(host.add(primary)).rejects.toThrow(/closing or closed/i)
+		await expect(host.add(SearchIndex)).rejects.toThrow(/closing or closed/i)
 	} finally {
 		finishLoad.resolve()
-		await Promise.all([loading, host.dispose()])
+		await Promise.all([loading, host.close()])
 	}
 	expect(await releasedAtClose).toBe(true)
-	expect(() => host.isRunning(reader)).toThrow(/closing or closed/i)
+	expect(() => host.isRunning(SnapshotReader)).toThrow(/closing or closed/i)
 })
 
 @Plugin()
@@ -134,8 +141,7 @@ it('reports strict add failure with a portable lifecycle summary', async () => {
 			reports.push(...summary.lifecycleReport.issues.map((issue) => issue.kind))
 		}),
 	)
-	const reader = OfflineReader.nodeAddress()
-	const failure = await host.add(reader).catch((error: unknown) => error)
+	const failure = await host.add(OfflineReader).catch((error: unknown) => error)
 	expect(failure).toBeInstanceOf(PluginLifecycleAssertionError)
 	expect(failure).toMatchObject({
 		code: 'plugin_test_lifecycle_assertion_failed',
@@ -148,8 +154,8 @@ it('reports strict add failure with a portable lifecycle summary', async () => {
 		phase: 'start',
 		message: 'snapshot unavailable',
 	})
-	expect(issue?.plugin).toEqual(parsePluginNodeAddress(reader))
+	expect(issue?.plugin).toEqual(OfflineReader.nodeAddress())
 	expect(Object.isFrozen(summary.lifecycleReport.issues)).toBe(true)
 	expect(reports).toEqual(['start_failed'])
-	expect(host.isRunning(reader)).toBe(false)
+	expect(host.isRunning(OfflineReader)).toBe(false)
 })

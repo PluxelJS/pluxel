@@ -1,4 +1,10 @@
-import { BasePlugin, Plugin, defineServiceRef, type CoreFacilitiesConfig } from '@pluxel/core'
+import {
+	BasePlugin,
+	Plugin,
+	definePluginRef,
+	defineServiceRef,
+	type CoreFacilitiesConfig,
+} from '@pluxel/core'
 import { Passthrough } from '@pluxel/core/fs'
 import { createStore, type Store } from '@pluxel/core/store'
 import { createServiceInternalTestHarness } from '@pluxel/services/internal/test'
@@ -27,16 +33,21 @@ interface Commands extends RpcTarget {
 }
 
 const WorkbenchRef = defineServiceRef<Workbench>()
+const StatefulRef = definePluginRef<StatefulPlugin>()
 const renderer = './fixtures/settings.tsx'
-const Views = workbench.define(import.meta.url, {
-	status: workbench.view<never, ViewState>({
-		renderer,
-		placement: { kind: 'tab', label: 'Status' },
-	}),
-	commands: workbench.view<Commands, ViewState>({
-		renderer,
-		placement: { kind: 'tab', label: 'Commands' },
-	}),
+const Views = workbench.define({
+	owner: StatefulRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		status: workbench.stateView<ViewState>({
+			renderer,
+			placement: { kind: 'tab', label: 'Status' },
+		}),
+		commands: workbench.stateView<ViewState, Commands>({
+			renderer,
+			placement: { kind: 'tab', label: 'Commands' },
+		}),
+	},
 })
 
 class CommandAddress extends RpcTarget implements Commands {

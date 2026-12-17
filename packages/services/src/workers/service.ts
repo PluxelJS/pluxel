@@ -80,6 +80,13 @@ type PreparedWorkerInput = Readonly<{
 	inputOwnership: 'snapshot' | 'borrowed'
 }>
 
+const rootWorkerServices = new WeakMap<CoreContext, WorkerTaskService>()
+
+/** @internal White-box test accessor for the root worker pool state. */
+export function readWorkerTaskServiceForTest(root: CoreContext): WorkerTaskService | undefined {
+	return rootWorkerServices.get(root)
+}
+
 export class WorkerTaskService {
 	private readonly routes = new WeakMap<object, TaskRoute>()
 	private state?: RootState
@@ -100,6 +107,7 @@ export class WorkerTaskService {
 				queuedTasks: 0,
 				shuttingDown: false,
 			}
+			rootWorkerServices.set(ctx, this)
 			ctx.effects.defer(() => this.shutdownRoot(), {
 				tag: 'WorkerTasks',
 				phase: 'shutdown',

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import * as fs from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { BasePlugin, Plugin, formatPluginNodeReference } from '@pluxel/core'
+import { BasePlugin, PLUXEL_SPEC, Plugin, formatPluginNodeReference } from '@pluxel/core'
 import { Passthrough } from '@pluxel/core/fs'
 import {
 	__setPluginConfig,
@@ -33,18 +33,20 @@ const schema = v.object({
 let applied
 let starts = 0
 class Configured extends BasePlugin {
-	init() {
+	static [PLUXEL_SPEC] = { forkable: true, config: schema }
+	init(init) {
 		starts++
 		applied = this.config
-		this.configs.onUpdate(this.config, ({ desired }) => {
+		init.onConfigUpdate(this.config, ({ desired }) => {
 			applied = desired
 		})
 	}
 }
-Plugin({ forkable: true })(Configured)
+Plugin()(Configured)
 __setPluginDefinition(Configured, {
 	abiVersion: PLUGIN_LOWERING_ABI_VERSION,
 	kind: 'plugin',
+	forkable: true,
 	definition: { entry: { kind: 'package-root', packageName: 'bench' }, exportName: 'Configured' },
 })
 __setPluginConfig(Configured, {
@@ -54,7 +56,7 @@ __setPluginConfig(Configured, {
 })
 
 const records = Array.from({ length: nodeCount }, (_node, index) => ({
-	owner: index === 0 ? Configured.nodeAddress() : Configured.nodeAddress(String(index)),
+	owner: index === 0 ? Configured.nodeAddress() : Configured.fork(String(index)).nodeAddress(),
 	config: {
 		entries:
 			shape === 'record'
@@ -93,6 +95,7 @@ if (mode === 'seed') {
 	// Let each revision create its actual file, then seed any additional records in a single write.
 	{
 		await using seed = await createHost(options)
+		await seed.start()
 		const saved = await seed.config.patch(target.owner, { set: target.config })
 		assert.equal(saved.persistence.status, 'confirmed')
 	}

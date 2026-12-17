@@ -57,12 +57,12 @@ it('能够启动插件并调用其方法', async () => {
 	await using host = await createTestHost()
 
 	// 启动插件并获取实例
-	const counter = await host.start(CounterPlugin.nodeAddress())
+	const counter = await host.start(CounterPlugin)
 	expect(counter.increment()).toBe(1)
 
 	// 停止插件
-	await host.stop(CounterPlugin.nodeAddress())
-	expect(host.isRunning(CounterPlugin.nodeAddress())).toBe(false)
+	await host.stop(CounterPlugin)
+	expect(host.isRunning(CounterPlugin)).toBe(false)
 })
 ```
 
@@ -70,9 +70,9 @@ it('能够启动插件并调用其方法', async () => {
 
 - `services`：挂载测试所需的服务列表（默认为 `[]`）。
 - `coreConfig.http.fetch`：替换 `ctx.wretch` 和 `ctx.fetch` 共享的最终传输，保留宿主策略。 [出站请求测试](./outbound-http.md#在测试中替换传输)
-- `workbench`：设为 `true` 时启用 Workbench 测试环境驱动。
+- `workbench`：设为 `true` 时启用纯内存 Workbench 测试驱动（`host.workbench.open()` 开箱可用，无需传 `elysia()`；仅在测试 Management HTTP 传输时才需附加 `elysia()`）。打开返回的 `WorkbenchOpenedLocalEntry` 同时提供 `dispose()` 与 `Symbol.dispose`，失败抛出带类型化 `code` 的 `WorkbenchOpenError`。
 - `policy` / `config`：传入自定义的初始策略或插件初始配置。
-- `plugins` 和 `env`：使用生产 Host 的节点声明和显式部署变量。用 `fromSecret()` 提供内存凭据，后端通过 `coreConfig.vault` 选择。
+- `plugins` 和 `env`：使用生产 Host 的节点声明提供输入绑定和策略（拒绝 `autoStart: true`，测试中须显式调用 `host.start()`）。用 `inlineSecret()` 提供内存凭据，后端通过 `coreConfig.vault` 选择。
 
 ## 按需挂载测试服务
 
@@ -85,7 +85,7 @@ import { createTestHost } from '@pluxel/test'
 import { elysia } from '@pluxel/services/elysia'
 
 await using host = await createTestHost({ services: [elysia()] })
-await host.start(HealthPlugin.nodeAddress())
+await host.start(HealthPlugin)
 
 // 通过内置的 host.http.fetch 直接发起请求
 const response = await host.http.fetch(new URL('/health', host.http.origin))
@@ -109,7 +109,7 @@ it('拒绝没有导出权限的主体', async () => {
 	await using host = await createTestHost({
 		services: [commands(), permissions({ mode: 'default-effect' })],
 	})
-	await host.start(Reports.nodeAddress(), { catalog: [ReportStore] })
+	await host.start(Reports, { catalog: [ReportStore] })
 	const context = [permContext.of(createPermContext('user:reader'))] as const
 	const res = await host.commands.execute(reportCommands.export, { project: 'A' }, { context })
 	expect(res).toMatchObject({ status: 'error', error: { _tag: 'ForbiddenError' } })
@@ -121,7 +121,7 @@ it('拒绝没有导出权限的主体', async () => {
 ### 测试单项服务与凭据
 
 ```ts no-twoslash
-import { fromSecret, plugin } from '@pluxel/host'
+import { inlineSecret, plugin } from '@pluxel/host'
 import { createTestHost } from '@pluxel/test'
 import { CredentialsPlugin } from './credentials-plugin'
 
@@ -129,38 +129,38 @@ await using host = await createTestHost({
 	coreConfig: { vault: { backend: 'bindings' } },
 	plugins: [
 		plugin(CredentialsPlugin, {
-			config: { token: fromSecret('test-token') },
+			config: { token: inlineSecret('test-token') },
 		}),
 	],
 })
-await host.start(CredentialsPlugin.nodeAddress())
+await host.start(CredentialsPlugin)
 ```
 
 示例假设插件用 `secret()` 声明 `token`。独立业务记录使用同一个节点声明的 `vault`。验证保存或解锁时选择加密后端。 [Vault](./vault.md)
 
 ## 测试宿主核心 API
 
-节点操作统一使用源码 class 生成的原地址，例如 `const node = CounterPlugin.nodeAddress()`；fork 使用 `CounterPlugin.nodeAddress('east')`。可以缓存地址，`start()`、`require()` 和 `restart()` 从地址保留准确实例类型。
+节点操作直接传入具体源码类 `CounterPlugin`，或对声明了 `static readonly [PLUXEL_SPEC] = { forkable: true } as const` 的类传入不可变分叉目标 `const east = RegionPlugin.fork('east')`。`start()`、`require()`、`restart()` 与 `config.patch()` 均从目标推导准确实例类型和基于 `[PLUXEL_SPEC]` 的强类型配置。
 
-`catalog.add()`、`replaceDefinition()` 和全局 provider default 继续接收 constructor，用于声明可装配实现。测试节点地址携带原 constructor 的精确证据；JSON、显式 `parsePluginNodeAddress()` 得到的纯身份和生成控制入口地址不能提供测试装配实现。复制的地址、其他 Core 副本的证据和已被替换的实现都会明确失败。
+`catalog.add()`、`replaceDefinition()` 和全局 provider default 同样直接接收 constructor。测试目标携带原 constructor 的精确证据；纯地址（如 `CounterPlugin.nodeAddress()`、`ExternalRef.forkNodeAddress('east')` 或 JSON 解析结果）和 `/control` 描述符在编译期和运行期都会被拒绝。展开复制的伪造目标或其他 Core 副本的目标会抛出 `DetachedPluginTargetError`，已被 `replaceDefinition` 替换的旧类及其旧 `.fork()` 目标也会被拒绝。
 
-| 操作                                             | 说明                                   |
-| ------------------------------------------------ | -------------------------------------- |
-| `await host.start(node, options?)`               | 启动目标插件并等待就绪，返回强类型实例 |
-| `await host.start([first, second])`              | 一次性启动多个插件，返回实例元组       |
-| `await host.stop(node)`                          | 停止指定插件并触发其资源清理回调       |
-| `await host.restart(node)`                       | 重启插件并返回新实例                   |
-| `host.isRunning(node)`                           | 检查插件当前是否处于运行状态           |
-| `await host.config.patch(node, { set, remove })` | 在运行时修改插件配置并验证热更新       |
+| 操作                                               | 说明                                         |
+| -------------------------------------------------- | -------------------------------------------- |
+| `await host.start(target, options?)`               | 启动目标插件或分叉并等待就绪，返回强类型实例 |
+| `await host.start([first, second])`                | 一次性启动多个目标，返回强类型实例元组       |
+| `await host.stop(target)`                          | 停止指定插件或分叉并触发其资源清理回调       |
+| `await host.restart(target)`                       | 重启目标并返回新实例                         |
+| `host.isRunning(target)`                           | 检查目标当前是否处于运行状态                 |
+| `await host.config.patch(target, { set, remove })` | 在运行时强类型修改目标配置并验证热更新       |
 
 ## 初始配置与运行时配置更新
 
 ### 传入初始配置（首次启动）
 
-在启动插件时，可通过 `initialConfig` 传入初始配置数据：
+在启动插件时，可通过 `initialConfig` 传入受 `[PLUXEL_SPEC]` 类型检查的初始配置数据：
 
 ```ts no-twoslash
-const worker = await host.start(WorkerPlugin.nodeAddress(), {
+const worker = await host.start(WorkerPlugin, {
 	initialConfig: {
 		endpoint: 'https://api.example.test',
 		concurrency: 2,
@@ -173,33 +173,31 @@ const worker = await host.start(WorkerPlugin.nodeAddress(), {
 当插件已经处于运行状态时，使用 `host.config.patch` 模拟外部配置保存与热应用：
 
 ```ts no-twoslash
-const result = await host.config.patch(WorkerPlugin.nodeAddress(), {
+const result = await host.config.patch(WorkerPlugin, {
 	set: {
 		endpoint: 'https://api.example.test',
 		concurrency: 8,
 	},
 })
 
-// 若插件注册了 configs.onUpdate，application 状态为 'applied'
+// 若插件注册了 init.onConfigUpdate，application 状态为 'applied'
 expect(result).toMatchObject({ ok: true, application: 'applied' })
 ```
 
 ## 断言生命周期异常（commitExpectFail）
 
-为了验证上游异常或依赖缺失时插件能够按预期阻塞，可以使用 `host.commitExpectFail()`：
+为了验证上游异常或依赖缺失时插件能够按预期阻塞，可以使用 `host.commitExpectFail()`。`.nodeAddress()` 返回 100% 纯 canonical 地址，可直接与 `lifecycleReport.issues` 深度比对：
 
 ```ts no-twoslash
-import { parsePluginNodeAddress } from '@pluxel/core'
-
 const failure = await host.commitExpectFail((change) => {
 	// 启动一个依赖了故障提供方的消费插件
-	change.start(ConsumerPlugin.nodeAddress(), { catalog: [BrokenProviderPlugin] })
+	change.start(ConsumerPlugin, { catalog: [BrokenProviderPlugin] })
 })
 
 // 断言故障提供方报错
 expect(failure.lifecycleReport.issues).toContainEqual(
 	expect.objectContaining({
-		plugin: parsePluginNodeAddress(BrokenProviderPlugin.nodeAddress()),
+		plugin: BrokenProviderPlugin.nodeAddress(),
 		kind: 'start_failed',
 	}),
 )
@@ -207,9 +205,9 @@ expect(failure.lifecycleReport.issues).toContainEqual(
 // 断言下游消费插件被正常阻塞
 expect(failure.lifecycleReport.issues).toContainEqual(
 	expect.objectContaining({
-		plugin: parsePluginNodeAddress(ConsumerPlugin.nodeAddress()),
+		plugin: ConsumerPlugin.nodeAddress(),
 		kind: 'dependency_blocked',
-		blockedBy: parsePluginNodeAddress(BrokenProviderPlugin.nodeAddress()),
+		blockedBy: BrokenProviderPlugin.nodeAddress(),
 	}),
 )
 ```
@@ -226,23 +224,23 @@ await host.commit((change) => {
 
 	// 将 Storage 抽象依赖定向到 MockStoragePlugin
 	change.dependencies.setDefault({
-		requirement: StorageToken,
+		token: StorageToken,
 		provider: MockStoragePlugin,
 	})
 
-	change.start(ConsumerPlugin.nodeAddress())
+	change.start(ConsumerPlugin)
 })
 ```
 
-测试分叉节点时，同样通过源码 class 的 `nodeAddress(forkId)` 选择：
+测试分叉节点时，通过可分叉源码类的 `.fork(forkId)` 构造带证据目标：
 
 ```ts no-twoslash
-const East = RegionPlugin.nodeAddress('east')
-const West = RegionPlugin.nodeAddress('west')
+const east = RegionPlugin.fork('east')
+const west = RegionPlugin.fork('west')
 
 await host.commit((change) => {
-	change.start(East, { initialConfig: { region: 'east' } })
-	change.start(West, { initialConfig: { region: 'west' } })
+	change.start(east, { initialConfig: { region: 'east' } })
+	change.start(west, { initialConfig: { region: 'west' } })
 })
 ```
 
@@ -261,7 +259,7 @@ await host.commit((change) => {
 
 ```ts
 import { fileURLToPath } from 'node:url'
-import { assertContractExports } from '@pluxel/test/fixtures'
+import { assertContractExports } from '@pluxel/test'
 import { it } from 'vitest'
 
 it('命令入口独立加载并与根入口共享命令树', async () => {
@@ -279,7 +277,7 @@ it('命令入口独立加载并与根入口共享命令树', async () => {
 
 ## 文件夹具
 
-`@pluxel/test/fixtures` 的 `createMemoryFixture()` 创建内存文件树；需要真实磁盘路径、子进程或原生文件监听时使用 `createDiskFixture()`。两者都支持 `await using`，作用域结束后删除夹具目录。
+`@pluxel/test/fixtures` 的 `createMemoryFixture()` 创建内存文件树；需要真实磁盘路径、子进程或原生文件监听时使用 `createDiskFixture()`。两者均同时提供 `await using`（`Symbol.asyncDispose`）和具名 `fixture.close()`，作用域结束后删除夹具目录。
 
 ```ts
 import { createMemoryFixture } from '@pluxel/test/fixtures'

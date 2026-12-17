@@ -963,6 +963,19 @@ function releaseSourceInstallLocks(locks: Array<{ descriptor: number; path: stri
 
 async function runPnpm(args: string[], cwd: string, packageManager = readPackageManager(cwd)) {
 	const invocation = createPnpmInvocation(packageManager, args)
+	if (invocation.command === 'corepack' && packageManager?.startsWith('pnpm@')) {
+		const expectedVersion = packageManager.slice('pnpm@'.length).split('+')[0]
+		const probe = spawnSync('pnpm', ['--version'], {
+			cwd,
+			env: sourceChildEnvironment(cwd),
+			encoding: 'utf8',
+			shell: process.platform === 'win32',
+		})
+		if (probe.status === 0 && probe.stdout.trim() === expectedVersion) {
+			await runInherited('pnpm', args, cwd)
+			return
+		}
+	}
 	await runInherited(invocation.command, invocation.args, cwd)
 }
 

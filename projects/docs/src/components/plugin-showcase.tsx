@@ -9,9 +9,9 @@ const Audit = definePluginRef<AuditPlugin>() // 模块级引用：声明可选�
 @Plugin()
 class StatusPlugin extends BasePlugin {
   constructor(readonly health: HealthPlugin) { super() } // 构造器参数：注入必需依赖
-  protected override init() {
+  protected override init(init: PluginInit) {
     // init 中的直接语句：消费可选依赖
-    this.plugins.attachTo(Audit, (audit) => audit.attach(this))
+    init.attachTo(Audit, (audit) => audit.attach(this))
   }
   status() { return this.health.status() } // 直接调用必需依赖
 }`,
@@ -33,7 +33,7 @@ class StatusPlugin extends BasePlugin {
 @Plugin()
 class SearchPlugin extends BasePlugin {
   // 静态 owner-bound composition，不建立第二个 Plugin node
-  private readonly cache = this.parts.use(CachePart)
+  private readonly cache = this.$use.part(CachePart)
 }`,
 		description:
 			'Part 用于拆分复杂插件的内部结构，拥有独立的局部配置与清理逻辑，随所属插件统一启停。',
@@ -63,7 +63,7 @@ class SamplerPlugin extends BasePlugin {
 		status: 'generation → 统一回收',
 	},
 	{
-		code: `import { BasePlugin, Plugin } from '@pluxel/core'
+		code: `import { BasePlugin, Plugin, PLUXEL_SPEC } from '@pluxel/core'
 import * as v from 'valibot'
 
 const StatusConfig = v.object({
@@ -72,7 +72,8 @@ const StatusConfig = v.object({
 
 @Plugin()
 class StatusPlugin extends BasePlugin {
-  config = this.configs.use(StatusConfig)
+  static readonly [PLUXEL_SPEC] = { config: StatusConfig }
+  config = this.$use.config(StatusConfig)
   // 推导为冻结的 { label: string }
 }
 
@@ -90,7 +91,7 @@ import { StatusPlugin } from '../src/status'
 
 it('运行完整的 Plugin graph', async () => {
   await using host = await createTestHost()
-  const [plugin] = await host.start([StatusPlugin.nodeAddress()])
+  const [plugin] = await host.start([StatusPlugin])
   expect(plugin.status()).toEqual({ ready: true, label: 'ready' })
 })
 

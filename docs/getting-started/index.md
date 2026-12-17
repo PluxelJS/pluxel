@@ -3,7 +3,7 @@ title: 快速开始
 description: 使用 @pluxel/create 创建并运行包含 Todo 插件、HTTP 接口和 Workbench 的应用。
 ---
 
-准备 Node.js 26+、全局 Vite+ CLI 和 Pitchfork。[工具安装](../development/workspace-toolchain.md#准备-checkout)
+准备 Node.js 26+、全局 Vite+ CLI 和 Pitchfork。[工具安装](../development/workspace-toolchain.md#准备本地开发环境)
 
 ## 创建项目
 

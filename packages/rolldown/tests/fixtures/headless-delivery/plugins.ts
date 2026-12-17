@@ -1,13 +1,16 @@
 import { createReadStream } from 'node:fs'
 import { Readable } from 'node:stream'
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
 import { ElysiaApp } from '@pluxel/services/elysia'
 import * as v from 'valibot'
 import { databaseFor } from './database.js'
 
 @Plugin()
 export class QueryHttpPlugin extends BasePlugin {
-	private readonly config = this.configs.use(v.object({ fail: v.optional(v.boolean(), false) }))
+	static readonly [PLUXEL_SPEC] = {
+		config: v.object({ fail: v.optional(v.boolean(), false) }),
+	}
+	private readonly config = this.$use.config(QueryHttpPlugin[PLUXEL_SPEC].config)
 
 	protected override init() {
 		const database = databaseFor(this.ctx)

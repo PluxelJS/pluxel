@@ -1,8 +1,15 @@
 import { pluginNodePhysicalKey } from '../internal/plugin-address'
-import { parsePluginNodeAddress, type PluginNodeAddress } from '../plugins/runtime/identity'
+import { resolvePluginNodeAddress } from '../internal/plugin-target'
+import type { PluginNodeAddress } from '../plugins/runtime/identity'
 import { VaultError } from './error'
 import { validateKey, validatePublicNamespace } from './paths'
-import type { VaultListOptions, VaultMetadataScope, VaultScope } from './types'
+import type {
+	VaultListOptions,
+	VaultMetadataScope,
+	VaultMetadataScopeInput,
+	VaultScope,
+	VaultScopeInput,
+} from './types'
 import { cloneJson, freezeJson } from './value'
 
 function fields(input: unknown, allowed: readonly string[], label: string): void {
@@ -24,19 +31,19 @@ function fields(input: unknown, allowed: readonly string[], label: string): void
 	}
 }
 
-function ownerOf(input: VaultScope): VaultScope {
+function ownerOf(input: VaultScopeInput): VaultScope {
 	if (input.namespace !== undefined) validateKey(input.namespace)
 	try {
 		return Object.freeze({
-			owner: parsePluginNodeAddress(input.owner),
+			owner: resolvePluginNodeAddress(input.owner),
 			...(input.namespace === undefined ? {} : { namespace: input.namespace }),
 		})
 	} catch {
-		throw new VaultError('invalid_config', 'Vault scope requires a canonical node address.')
+		throw new VaultError('invalid_config', 'Vault scope requires a valid Plugin node target.')
 	}
 }
 
-export function snapshotVaultScope(input: VaultScope): VaultScope {
+export function snapshotVaultScope(input: VaultScopeInput): VaultScope {
 	fields(input, ['owner', 'namespace'], 'scope')
 	return ownerOf(input)
 }
@@ -64,7 +71,7 @@ export function snapshotVaultBindings(
 			if (record.namespace !== undefined) validateKey(record.namespace)
 			if (record.source !== 'env' && record.source !== 'file' && record.source !== 'code')
 				throw new TypeError('[core.vault] binding source must be env, file or code')
-			const owner = parsePluginNodeAddress(record.owner)
+			const owner = resolvePluginNodeAddress(record.owner)
 			const identity = JSON.stringify([
 				pluginNodePhysicalKey(owner),
 				record.namespace ?? null,
@@ -88,7 +95,7 @@ export function snapshotVaultBindings(
 }
 
 /** Snapshot the exact owner and name categories the caller may enumerate. */
-export function snapshotVaultMetadataScope(scope: VaultMetadataScope): VaultMetadataScope {
+export function snapshotVaultMetadataScope(scope: VaultMetadataScopeInput): VaultMetadataScope {
 	fields(scope, ['owner', 'namespace', 'kv', 'blobs'], 'metadata scope')
 	validatePublicNamespace(scope.namespace)
 	const { kv, blobs } = scope

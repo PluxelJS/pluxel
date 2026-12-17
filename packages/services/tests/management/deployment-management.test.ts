@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { BasePlugin, formatPluginNodeReference, Plugin } from '@pluxel/core'
+import { BasePlugin, formatPluginNodeReference, Plugin, PLUXEL_SPEC } from '@pluxel/core'
 import { plugin, createHost } from '@pluxel/host'
 import { createScriptScope } from '@pluxel/host/internal/agent/host'
 import { elysia } from '@pluxel/services/elysia'
@@ -19,15 +19,16 @@ import { management } from '@pluxel/services/management'
 import { ScriptCliAuthentication, SCRIPT_TEST_PASSWORD } from './fixtures/script-cli-auth'
 import { createManagementTls } from './fixtures/management-tls'
 
+const AttachmentsConfig = v.object({
+	attachment: v.optional(v.instance(Blob)),
+	'a.b': v.optional(v.number()),
+	count: v.optional(v.number()),
+})
+
 @Plugin()
 class Attachments extends BasePlugin {
-	readonly config = this.configs.use(
-		v.object({
-			attachment: v.optional(v.instance(Blob)),
-			'a.b': v.optional(v.number()),
-			count: v.optional(v.number()),
-		}),
-	)
+	static readonly [PLUXEL_SPEC] = { config: AttachmentsConfig } as const
+	readonly config = this.$use.config(AttachmentsConfig)
 }
 
 it('round-trips a large attachment and adopts the exact previewed revision through Management', async () => {

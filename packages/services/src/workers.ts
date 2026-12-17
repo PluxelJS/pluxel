@@ -8,6 +8,7 @@ import type { WorkersOptions } from './workers/declaration'
 export { Workers } from './workers/token'
 export { defineWorkerTask, WorkerTaskError } from './workers/declaration'
 export type {
+	WorkerTaskInput,
 	WorkerTaskDeclaration,
 	WorkerTaskHandler,
 	WorkerInputPreparation,
@@ -51,7 +52,13 @@ export function workers(config: WorkersOptions = {}): HostService {
 		provides: [
 			installOwnerViewService(Workers, {
 				createRoot: (ctx) => new WorkerTaskService(ctx, snapshot),
-				createView: (backend, owner) => backend.forOwner(owner),
+				createView: (backend, owner) => {
+					const service = backend.forOwner(owner)
+					return Object.freeze({
+						run: service.run.bind(service),
+						runPrepared: service.runPrepared.bind(service),
+					})
+				},
 			}),
 		],
 	})

@@ -1,9 +1,10 @@
 import type { Context } from '../context/Context'
 import { contextState, type ContextState } from '../context/context-state'
 
-export type OwnerInvocationLease = {
+export interface OwnerInvocationLease extends Disposable {
 	readonly signal: AbortSignal
 	dispose(): void
+	[Symbol.dispose](): void
 }
 
 /**
@@ -104,6 +105,10 @@ class OwnerInvocationLeaseImpl implements OwnerInvocationLease {
 		this.active = false
 		this.gate.release()
 	}
+
+	[Symbol.dispose](): void {
+		this.dispose()
+	}
 }
 
 const DEFAULT_CLOSE_REASON = Symbol('default owner invocation close reason')
@@ -122,6 +127,20 @@ function requireOwnerInvocationGate(owner: Context): OwnerInvocationGate {
 /** The signal used for work admitted through this owner, even before the first call. */
 export function ownerInvocationSignal(owner: Context): AbortSignal {
 	return requireOwnerInvocationGate(owner).signal
+}
+
+/** Generation lifetime signal for `PluginContext.signal`; never throws if read after stop. */
+export function ownerLifetimeSignal(owner: Context): AbortSignal {
+	const state = contextState(owner)
+	if (state.ownerGate) return state.ownerGate.signal
+	if (state.ownerCloseReason !== undefined) {
+		return (state.signal ??= AbortSignal.abort(
+			state.ownerCloseReason === DEFAULT_CLOSE_REASON
+				? new Error('Plugin owner stopped')
+				: state.ownerCloseReason,
+		))
+	}
+	return (state.ownerGate = new OwnerInvocationGate()).signal
 }
 
 /** A first access after withdrawal must not create a new lifetime for the stopped owner. */

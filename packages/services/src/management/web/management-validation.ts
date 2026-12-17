@@ -443,8 +443,8 @@ function policyNodeMetadata(
 		const target = policyNodeTarget(item.target, `${at}.target`)
 		const nodeKey = pluginNodeIndexKey('node' in target ? target.node : target.consumer)
 		const key =
-			'requirement' in target
-				? `${target.field}:${nodeKey}:${pluginDefinitionIndexKey(target.requirement)}`
+			'token' in target
+				? `${target.field}:${nodeKey}:${pluginDefinitionIndexKey(target.token)}`
 				: `${target.field}:${nodeKey}`
 		if (targetKeys.has(key)) fail(`${label}.selections contains a duplicate target`)
 		targetKeys.add(key)
@@ -468,11 +468,11 @@ function policyNodeTarget(input: unknown, label: string): HostNodePolicyTarget {
 		`${label}.field`,
 	)
 	if (field === 'dependencyOverrides') {
-		shape(value, ['field', 'consumer', 'requirement'], [], label)
+		shape(value, ['field', 'consumer', 'token'], [], label)
 		return Object.freeze({
 			field,
 			consumer: nodeAddress(value.consumer, `${label}.consumer`),
-			requirement: definitionAddress(value.requirement, `${label}.requirement`),
+			token: definitionAddress(value.token, `${label}.token`),
 		})
 	}
 	shape(value, ['field', 'node'], [], label)
@@ -551,18 +551,18 @@ function policyValues(
 					key = pluginDefinitionIndexKey(token)
 				} else {
 					const entry = object(raw, entryLabel)
-					shape(entry, ['consumer', 'requirement', 'provider'], [], entryLabel)
+					shape(entry, ['consumer', 'token', 'provider'], [], entryLabel)
 					const consumer = nodeAddress(entry.consumer, `${entryLabel}.consumer`)
-					const requirement = definitionAddress(entry.requirement, `${entryLabel}.requirement`)
+					const token = definitionAddress(entry.token, `${entryLabel}.token`)
 					parsed = Object.freeze({
 						consumer,
-						requirement,
+						token,
 						provider:
 							!complete && entry.provider === null
 								? null
 								: nodeAddress(entry.provider, `${entryLabel}.provider`),
 					})
-					key = `${pluginNodeIndexKey(consumer)}:${pluginDefinitionIndexKey(requirement)}`
+					key = `${pluginNodeIndexKey(consumer)}:${pluginDefinitionIndexKey(token)}`
 				}
 				if (keys.has(key)) fail(`${fieldLabel} contains a duplicate target`)
 				keys.add(key)
@@ -706,16 +706,11 @@ export function parseEnsureForkResult(input: unknown): EnsureForkResult {
 		})
 	}
 	if (value.ok !== false) fail('ensure fork result.ok must be boolean')
-	shape(
-		value,
-		['ok', 'code', 'state', 'error'],
-		value.code === 'invalid_config' ? ['errors'] : [],
-		'ensure fork result',
-	)
 	const code = literal(
 		value.code,
 		[
 			'invalid_config',
+			'fork_config_mismatch',
 			'policy_shadowed',
 			'invalid_input',
 			'invalid_fork_address',
@@ -728,10 +723,28 @@ export function parseEnsureForkResult(input: unknown): EnsureForkResult {
 			'provider_incompatible',
 			'graph_rejected',
 			'mutation_rejected',
-			'revision_conflict',
+			'policy_revision_conflict',
+			'config_revision_conflict',
 			'persistence_failed',
 		],
 		'ensure fork result.code',
+	)
+	if (code === 'policy_revision_conflict' || code === 'config_revision_conflict') {
+		shape(value, ['ok', 'code', 'state', 'managedRevision', 'error'], [], 'ensure fork result')
+		literal(value.state, ['unchanged'], 'ensure fork result.state')
+		return Object.freeze({
+			ok: false,
+			code,
+			state: 'unchanged',
+			managedRevision: revisionToken(value.managedRevision, 'ensure fork result.managedRevision'),
+			error: text(value.error, 'ensure fork result.error'),
+		})
+	}
+	shape(
+		value,
+		['ok', 'code', 'state', 'error'],
+		code === 'invalid_config' ? ['errors'] : [],
+		'ensure fork result',
 	)
 	const state = literal(
 		value.state,
@@ -1316,7 +1329,7 @@ function configSources(input: unknown): readonly import('@pluxel/host').HostConf
 
 export function parseConfigRevisionNotice(
 	input: unknown,
-): import('@pluxel/host').ConfigRevisionNotice {
+): import('@pluxel/host/internal').ConfigRevisionNotice {
 	const value = rootRecord(input, 'config revision notification')
 	shape(
 		value,
@@ -1468,12 +1481,13 @@ export function parseDeploymentReload(input: unknown): DeploymentReloadResult {
 						['applied', 'deferred', 'saved-not-applied'],
 						'config adoption.application',
 					)
+					const owner = nodeAddress(item.owner, 'config adoption.owner')
 					const failure = configApplyFailure(item.applyFailure, application)
-					return Object.freeze({
-						owner: nodeAddress(item.owner, 'config adoption.owner'),
-						application,
-						...(failure ? { applyFailure: failure } : {}),
-					})
+					if (application === 'saved-not-applied') {
+						if (!failure) fail('config adoption.applyFailure is required for saved-not-applied')
+						return Object.freeze({ owner, application, applyFailure: failure })
+					}
+					return Object.freeze({ owner, application })
 				}),
 			),
 			report: pluginApplyReport(value.report, label + '.report'),
@@ -1606,11 +1620,10 @@ function configSuccess(value: Record<string, unknown>): ConfigResult {
 	const persistence = persistenceResult(value.persistence, 'config result.persistence')
 	if (persistence.status === 'unknown')
 		fail('Successful config result cannot have unknown persistence')
-	return Object.freeze({
-		ok: true,
+	const base = {
+		ok: true as const,
 		...configValue(value),
 		persistence,
-		application,
 		desiredRevision: nonNegativeInteger(value.desiredRevision, 'config result.desiredRevision'),
 		appliedRevision: nullableNonNegativeInteger(
 			value.appliedRevision,
@@ -1619,7 +1632,6 @@ function configSuccess(value: Record<string, unknown>): ConfigResult {
 		...(value.report === undefined
 			? {}
 			: { report: pluginApplyReport(value.report, 'config result.report') }),
-		...(applyFailure ? { applyFailure } : {}),
 		...(value.adoptionSource === undefined
 			? {}
 			: {
@@ -1629,7 +1641,12 @@ function configSuccess(value: Record<string, unknown>): ConfigResult {
 						'config result.adoptionSource',
 					),
 				}),
-	})
+	}
+	if (application === 'saved-not-applied') {
+		if (!applyFailure) fail('config result.applyFailure is required for saved-not-applied')
+		return Object.freeze({ ...base, application, applyFailure })
+	}
+	return Object.freeze({ ...base, application })
 }
 
 function configFailure(value: Record<string, unknown>): ConfigResult {
@@ -1863,11 +1880,23 @@ function removeForkFailure(value: Record<string, unknown>): RemoveForkResult {
 			'graph_rejected',
 			'fork_referenced',
 			'mutation_rejected',
-			'revision_conflict',
+			'policy_revision_conflict',
+			'config_revision_conflict',
 			'persistence_failed',
 		],
 		'remove fork result.code',
 	)
+	if (code === 'policy_revision_conflict' || code === 'config_revision_conflict') {
+		shape(value, ['ok', 'code', 'state', 'managedRevision', 'error'], [], 'remove fork result')
+		literal(value.state, ['unchanged'], 'remove fork result.state')
+		return Object.freeze({
+			ok: false,
+			code,
+			state: 'unchanged',
+			managedRevision: revisionToken(value.managedRevision, 'remove fork result.managedRevision'),
+			error: text(value.error, 'remove fork result.error'),
+		})
+	}
 	if (code === 'fork_referenced') {
 		shape(value, ['ok', 'code', 'state', 'references', 'error'], [], 'remove fork result')
 		literal(value.state, ['unchanged'], 'remove fork result.state')
@@ -1879,10 +1908,10 @@ function removeForkFailure(value: Record<string, unknown>): RemoveForkResult {
 				array(value.references, 'remove fork result.references').map((item, index) => {
 					const label = `remove fork result.references[${index}]`
 					const reference = object(item, label)
-					shape(reference, ['consumer', 'requirement'], [], label)
+					shape(reference, ['consumer', 'token'], [], label)
 					return Object.freeze({
 						consumer: nodeAddress(reference.consumer, `${label}.consumer`),
-						requirement: definitionAddress(reference.requirement, `${label}.requirement`),
+						token: definitionAddress(reference.token, `${label}.token`),
 					})
 				}),
 			),

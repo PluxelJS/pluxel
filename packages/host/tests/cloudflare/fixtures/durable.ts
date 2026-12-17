@@ -1,10 +1,10 @@
 import { env } from 'cloudflare:workers'
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
 import type { Store } from '@pluxel/core/store'
 import {
-	definePortableApplication,
-	createWorkerHost,
-	portablePlugin,
+	defineApplication,
+	createWorkerApp,
+	plugin,
 	type WorkerHostOptions,
 } from '@pluxel/host/cloudflare'
 
@@ -65,8 +65,9 @@ async function gate(backend: string, body: string) {
 	if (!response.ok) throw new Error('Fixture backend rejected this snapshot')
 }
 
-@Plugin({ forkable: true })
+@Plugin()
 class Counter extends BasePlugin {
+	static readonly [PLUXEL_SPEC] = { forkable: true } as const
 	private store!: Store<{ count: number }>
 	private readonly generation = crypto.randomUUID()
 
@@ -83,14 +84,14 @@ class Counter extends BasePlugin {
 	}
 }
 
-const app = definePortableApplication(() => ({
-	plugins: [portablePlugin(Counter, { autoStart: true, forks: { sibling: { autoStart: true } } })],
-	document: false,
+const app = defineApplication(() => ({
+	plugins: [plugin(Counter, { autoStart: true, forks: { sibling: { autoStart: true } } })],
+	document: 'session',
 	coreConfig: { state: { maxSnapshotBytes: 64 * 1024 } },
 }))
 const workers = {
-	kv: createWorkerHost(app, { documents: kv() }),
-	d1: createWorkerHost(app, { documents: d1() }),
+	kv: createWorkerApp(app, { documents: kv() }),
+	d1: createWorkerApp(app, { documents: d1() }),
 }
 
 export default {
@@ -106,7 +107,7 @@ export default {
 		}
 		if (action === 'stream') {
 			return worker.run({ ...event, responseBody: 'scope' }, async (sdk) => {
-				const { instance } = await sdk.plugin(Counter.nodeAddress()).instance()
+				const { instance } = await sdk.plugin(Counter).instance()
 				return new Response(
 					new ReadableStream<Uint8Array>({
 						pull(controller) {
@@ -119,10 +120,10 @@ export default {
 			})
 		}
 		return worker.run(event, async (sdk) => {
-			const { instance } = await sdk.plugin(Counter.nodeAddress()).instance()
+			const { instance } = await sdk.plugin(Counter).instance()
 			if (action === 'increment' || action === 'increment-both') instance.increment()
 			if (action === 'increment-both') {
-				const { instance: sibling } = await sdk.plugin(Counter.nodeAddress('sibling')).instance()
+				const { instance: sibling } = await sdk.plugin(Counter.fork('sibling')).instance()
 				sibling.increment()
 			}
 			return Response.json(instance.read())

@@ -12,6 +12,7 @@ import type { RuntimeLogging } from '../logging/logging'
 import { pluginNodePhysicalKey } from '../internal/plugin-address'
 import type { OutboundHttpRuntime } from '../http/runtime'
 import type { CoreStorage } from '../storage/documents'
+import { ownerLifetimeSignal } from '../internal/owner-invocations'
 import { withErrno } from 'kerium/error'
 
 /** Fixed Core facilities. They never participate in the application's service registry. */
@@ -66,6 +67,12 @@ const properties: PropertyDescriptorMap = {
 }
 
 const pluginProperties: PropertyDescriptorMap = {
+	signal: {
+		get(this: Context) {
+			const state = stateOf(this)
+			return state.signal ?? ownerLifetimeSignal(state.scope)
+		},
+	},
 	fs: {
 		get(this: Context) {
 			const state = stateOf(this)

@@ -83,8 +83,8 @@ export class Probe extends BasePlugin {
     metrics.started.push('${generation}')
     ${
 			name === 'fixed'
-				? `this.ctx.events.on('hmr:tick', () => metrics.deliveries.push(${version}))
-    metrics.tick = () => this.ctx.events.emit('hmr:tick')`
+				? `this.ctx.events.bus.on('hmr:tick', () => metrics.deliveries.push(${version}))
+    metrics.tick = () => this.ctx.events.bus.emit('hmr:tick')`
 				: ''
 		}
     ${name === 'probe' ? "metrics.translations.push(m['groups.count']({ count: this.value }, { locale: resolveLocale('zh_cn') }))" : ''}
@@ -97,16 +97,16 @@ export class Probe extends BasePlugin {
 
 function application(name) {
 	return `
-import { defineHostApplication, defineHostService } from '@pluxel/host'
+import { defineApplication, defineHostService } from '@pluxel/host'
 import { installRootService } from '@pluxel/core/host'
 import { Clock } from './clock.ts'
-export default defineHostApplication(() => ({
+export default defineApplication(() => ({
   name: '${name}',
   services: [defineHostService({
     name: 'clock', provides: [installRootService(Clock, { create: () => new Clock() })],
   })],
   sources: [{ directory: './entries', include: ['*.entry.ts'] }],
-  pluginNodes: ${JSON.stringify(
+  externalPlugins: ${JSON.stringify(
 		entries.map((label) => ({
 			definition: { entry: entry(label), exportName: 'Probe' },
 			autoStart: true,
@@ -268,7 +268,7 @@ export const metrics = (globalThis as unknown as { __pluxelHmrTest: {
 import type { Script } from '@pluxel/agent-sdk/host'
 import { Probe } from './entries/probe.entry.ts'
 export default (async (sdk) => {
-  const { instance } = await sdk.plugin(Probe.nodeAddress()).instance()
+  const { instance } = await sdk.plugin(Probe).instance()
   return instance.value
 }) satisfies Script
 `,
@@ -489,16 +489,16 @@ export default (async (sdk) => {
 	await writeFile(fixed, fixedSource(1))
 	await writeFile(setting, "export const name = 'one'")
 	const assembled = `
-import { plugin, defineHostApplication } from '@pluxel/host'
+import { plugin, defineApplication } from '@pluxel/host'
 import { Probe as Fixed } from './entries/fixed.ts'
 import { name } from './setting.ts'
 import { metrics } from './metrics.ts'
 metrics.assemblyLoads = (metrics.assemblyLoads ?? 0) + 1
-export default defineHostApplication((startup) => ({
+export default defineApplication((startup) => ({
   name,
   plugins: [plugin(Fixed, { autoStart: true })],
   sources: [{ directory: './entries', include: ['*.entry.ts'] }],
-  pluginNodes: ${JSON.stringify([{ definition: { entry: entry('neighbor'), exportName: 'Probe' }, autoStart: true }])},
+  externalPlugins: ${JSON.stringify([{ definition: { entry: entry('neighbor'), exportName: 'Probe' }, autoStart: true }])},
   prepare(){ metrics.setting = name; metrics.startup = startup }
 }))
 `
@@ -592,11 +592,17 @@ export default defineHostApplication((startup) => ({
 	)
 	const configured = (type) =>
 		`import * as v from 'valibot'\nconst Config = v.object({ limit: v.optional(v.${type}()) })\n` +
-		fixedSource(6).replace(
-			'async init() {',
-			`private readonly config = this.configs.use(Config)
+		fixedSource(6)
+			.replace(
+				"import { BasePlugin, Plugin } from '@pluxel/core'",
+				"import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'",
+			)
+			.replace(
+				'async init() {',
+				`static readonly [PLUXEL_SPEC] = { config: Config }
+		private readonly config = this.$use.config(Config)
 		async init() { metrics.limit = this.config.limit`,
-		)
+			)
 	const bound = assembled
 		.replace('import { plugin,', 'import { fromEnv, plugin,')
 		.replace(
@@ -627,12 +633,12 @@ export default defineHostApplication((startup) => ({
 		writeFile(
 			appFile,
 			`
-import { plugin, defineHostApplication } from '@pluxel/host'
+import { plugin, defineApplication } from '@pluxel/host'
 import { Probe as Saved } from './entries/saved.ts'
 import { Probe as Pure } from './entries/pure.ts'
 import { Probe as Fixed } from './entries/fixed.ts'
 import { metrics } from './metrics.ts'
-export default defineHostApplication(() => {
+export default defineApplication(() => {
   const address = Saved.nodeAddress()
   return {
     plugins: [plugin(Saved), plugin(Pure, { autoStart: true }), plugin(Fixed)],

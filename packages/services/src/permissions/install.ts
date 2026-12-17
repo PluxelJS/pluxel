@@ -1,5 +1,9 @@
 import type { RootContext } from '@pluxel/core'
-import { defineHostService, installScopeService, type HostService } from '@pluxel/host/application'
+import {
+	defineHostService,
+	installOwnerViewService,
+	type HostService,
+} from '@pluxel/host/application'
 import { requireFields, requireRecord, requireText } from './codec'
 import { scopeIdentity } from './definition'
 import { PermissionDirectory, type InMemoryDecision } from './directory'
@@ -65,15 +69,17 @@ export function permissions(options: PermissionsOptions = {}): HostService {
 	return defineHostService({
 		name: 'Permissions',
 		provides: [
-			installScopeService(Perm, {
-				access: 'all',
-				create: (ctx) => directoryFor(ctx.root).perm(ctx),
+			installOwnerViewService(Perm, {
+				access: 'owner',
+				createRoot: (root) => directoryFor(root),
+				createView: (directory, owner) => directory.perm(owner),
 			}),
 			...(mode === 'provider'
 				? [
-						installScopeService(PermissionEngine, {
+						installOwnerViewService(PermissionEngine, {
 							access: 'owner',
-							create: (ctx) => directoryFor(ctx.root).engine(ctx),
+							createRoot: (root) => directoryFor(root),
+							createView: (directory, owner) => directory.engine(owner),
 						}),
 					]
 				: []),

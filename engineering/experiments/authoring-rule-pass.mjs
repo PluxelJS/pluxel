@@ -7,7 +7,9 @@ import { pluxelRuleNames, pluxelRulePolicy } from '../../packages/rolldown/src/l
 // One source revision with a violation of each authoring rule.
 const code = `
 import { BasePlugin, Plugin, PluginPart, definePluginRef } from '@pluxel/core'
+import { defineApplication } from '@pluxel/host'
 import { Provider } from 'providers'
+import { ExternalOnly } from './external-only'
 import { getLogger } from '@logtape/logtape'
 import type { Required } from 'services'
 
@@ -15,21 +17,26 @@ const optional = definePluginRef<Provider>()
 export class MissingMarker extends BasePlugin {}
 abstract class Part extends PluginPart {}
 @Plugin()
-class PrivateField extends BasePlugin { #secret = this.configs.use() }
+class PrivateField extends BasePlugin { #secret = this.$use.config() }
 
 @Plugin()
 export class Orders extends BasePlugin {
-  config = this.configs.use(schema)
+  config = this.$use.config(schema)
   early = this.config
   constructor(readonly required: Required) { super() }
   init() {
-    this.parts.use(Part)
-    this.configs.use(schema)
+    this.$use.part(Part)
+    this.$use.config(schema)
     logger.error('failed: {error}', { reason: error })
     process.exit(1)
     return this.config ?? {}
   }
 }
+
+export default defineApplication(() => ({
+  plugins: [],
+  externalPlugins: [{ definition: ExternalOnly }],
+}))
 `
 
 const profiler = new Session()
@@ -53,9 +60,9 @@ profiler.connect()
 try {
 	await profiler.post('Profiler.enable')
 	await profiler.post('Profiler.startPreciseCoverage', { callCount: true })
-	assert.equal(pluxelRuleNames.length, 14)
+	assert.equal(pluxelRuleNames.length, 16)
 	const mandatory = pluxelRuleNames.filter((name) => pluxelRulePolicy[name].mandatory)
-	assert.equal(mandatory.length, 11)
+	assert.equal(mandatory.length, 13)
 	await measure('default', undefined, pluxelRuleNames, 1)
 	await measure('logging disabled', { logging: false }, mandatory, 0)
 } finally {

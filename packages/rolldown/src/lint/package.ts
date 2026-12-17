@@ -5,7 +5,6 @@ import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { visitorKeys } from 'oxc-parser'
 import { assertPluginControlExports, controlEntry } from '../cli/control-exports'
 import {
 	assertManifestIssues,
@@ -16,14 +15,8 @@ import {
 import { pluginDependencyIssues, pluginPublicationDependencyIssues } from '../cli/rules/plugin-deps'
 import { collectPluginTargetIssues } from '../cli/rules/plugin-targets'
 import type { BuildLogger } from '../cli/types'
-import {
-	parseSource,
-	readIdentifier,
-	readStaticString,
-	walkAst,
-	type EstreeNode,
-} from '../compiler/ast'
-import { analyzeConfigDeclarations, mayUseConfigs } from '../compiler/config-declarations'
+import { parseSource, readIdentifier, readStaticString, walkAst } from '../compiler/ast'
+import { mayUseConfigs } from '../compiler/config-declarations'
 import {
 	assertConfigDeclarationContracts,
 	createConfigSchemaSourceResolver,
@@ -126,10 +119,7 @@ async function inspectSources({
 		}
 
 		// Source lint already populated this Program's structural config facts.
-		if (
-			mayUseConfigs(code) &&
-			analyzeConfigDeclarations(program as unknown as EstreeNode, visitorKeys).fields.length > 0
-		) {
+		if (mayUseConfigs(code) || code.includes('PLUXEL_SPEC')) {
 			configDeclarations.push(
 				extractConfigDeclarationFacts(program, code, file, (message) => {
 					throw new TypeError(message)

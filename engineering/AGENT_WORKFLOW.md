@@ -54,13 +54,13 @@ CLI 通过 `/internal/client` 复用项目/profile/实例选择及错误上下�
 
 ## scope 的接纳和结算
 
-`createScriptScope` 借用 Host 和 signal，返回 SDK、`assertOpen`、`abort`、`dispose`、版本 `snapshot`。`dispose()` 与 `Symbol.asyncDispose` 共用幂等结算 Promise。`sdk.plugin(address)` 同步检查 scope；工厂、引用、配置方法提取后仍检查接纳并跟踪异步工作。scope 结束只释放本次工作，Host/root 由应用拥有。
+`createScriptScope` 借用 Host 和 signal，返回 SDK、`assertOpen`、`abort`、`dispose`、版本 `snapshot`。`dispose()` 与 `Symbol.asyncDispose` 共用幂等结算 Promise。`sdk.plugin(target)` 接受统一 `PluginControlTarget`（控制描述符、其 `.fork(id)`、源码类、其 `.fork(id)` 或纯 `PluginNodeAddress`）并同步检查 scope；工厂、引用、配置方法提取后仍检查接纳并跟踪异步工作。`plugin().{start,stop,restart}`、`logs.wait` 与 `ScriptControlClient.result` 均支持 `{ signal?: AbortSignal }` 取消。scope 结束只释放本次工作，Host/root 由应用拥有。
 
 `executeHostScript` 在函数结束后关闭接纳、排空 SDK 工作，再读取 `revisions.after`。未捕获异常进入运行错误，清理异常单列 `cleanupError`。取消以 signal 原始 reason 的严格相等优先分类：先关闭接纳、传递 signal、释放日志订阅，再等待已接纳写入和生命周期操作真实结算。终态保留取消及同期 `executionError`，不把已提交操作报告成未发生。
 
 `snapshot()` 关闭后仍可读取 catalog/runtime revision 与 config/policy managed revision。具体采用结果以领域报告为准。
 
-`sdk.ctx` 返回受本次 run 控制的 `RootContext` 视图，直接使用 `logger`、`effects`、`events` 和可选 `logging`；`plugin.context()` 在 committed read 中捕获 running generation，返回带 `fs()`、`state`、`vault` 和 `pluginInfo` 的 `PluginContext` 视图。固定属性与缓存的能力方法都检查 run/generation admission；`root`、`parent`、`caller` 和业务实例的 `ctx` 继续返回受控视图。每个 run 与 Context 惰性创建自己的 effects 子 scope，run 关闭时释放登记资源，不能借此 dispose root 或 Plugin generation。
+`sdk.ctx` 返回受本次 run 控制的 `RootContext` 视图，直接使用 `logger`、`effects`、`events`（含 `channel`/`group`/`bus`）、`signal` 和可选 `logging`；`plugin.context()` 在 committed read 中捕获 running generation，返回带 `fs()`、`state`、`vault`、`signal`、`caller` 和 `pluginInfo` 的 `PluginContext` 视图。固定属性与缓存的能力方法都检查 run/generation admission；`root`、`parent`、`caller` 和业务实例的 `ctx` 继续返回受控视图。每个 run 与 Context 惰性创建自己的 effects 子 scope，run 关闭时释放登记资源，不能借此 dispose root 或 Plugin generation。
 
 内建能力不参与 service 注册或控制材料。显式安装的扩展服务继续通过 `service` 读取；required 声明与 optional ref 使用同一安装身份，只有 optional 缺失返回 undefined，生成描述符额外核对已接纳声明契约。服务成员借用视图检查 run/generation admission 并保持原 API，失效后重新借用。业务方法返回的资源保持原所有权，由脚本 await、传递取消并释放。源码 constructor 的精确证据与实例视图见 [Dev Console](DEV_CONSOLE.md#操作-api-与资源)。
 
@@ -72,7 +72,7 @@ CLI 通过 `/internal/client` 复用项目/profile/实例选择及错误上下�
 
 `@pluxel/rolldown` 直接依赖 `rolldown`，脚本和命令 SDK 编译器共用该包。应用无需另装打包器。上传格式为 `pluxel-js-factory/5`。`compileScript({ file, exportName, signal })` 固定普通 TS/JS 输入，用 native TypeScript 检查、Rolldown 打包，产出函数体、导出名、摘要和 v3 source map。选中导出的可调用性复用同一次 checker；编译不求值应用工厂。TypeScript 失败以 `ScriptDiagnostic[]` 保留 code/message 与可选文件及 1-based 行列，跨 target、客户端与 CLI 传递。
 
-工厂依次接收 Better Result、control-reference、Host 公共 API 三个共享命名空间。允许的共享绑定为 `@pluxel/core/better-result`、已验证 Plugin/Service 控制模块使用的 `@pluxel/core/internal/control-reference`、作者的 `@pluxel/agent-sdk/host`；加载器传入当前 realm 的真实值，保留 Result、地址证据和 `ScriptError` 身份。`defineServiceRef<FooInstance>()` 只从已验证服务控制声明lowering为接收端reference工厂，不打包服务实现。其他框架运行时、独立 Better Result、Node builtin、远程协议、native 扩展和 dynamic import 拒绝打包；旧制品格式在输入校验时拒绝。
+工厂依次接收 Better Result、control-reference、Host 公共 API 三个共享命名空间。允许的共享绑定为 `@pluxel/core/better-result`、已验证 Plugin/Service 控制模块使用的 `@pluxel/core/internal/control-reference`、作者的 `@pluxel/agent-sdk/host`；加载器传入当前 realm 的真实值，保留 Result、目标证据和 `ScriptError` 身份。`defineServiceRef<FooInstance>()` 只从已验证服务控制声明 lowering 为带 `[SERVICE_ACCESS]` 约束的接收端 reference 工厂，不打包服务实现。其他框架运行时、独立 Better Result、Node builtin、远程协议、native 扩展和 dynamic import 拒绝打包；旧制品格式在输入校验时拒绝。
 
 Rolldown 先生成 ESM；私有转换器处理标准 import/export，通过 renderChunk/MagicString 合成映射，并按 Script 语法复检函数体。工厂同步返回 exports，异步业务放在导出函数中。Node 用 `vm.compileFunction` 在原 realm 加载，每次 run 创建新模块局部状态；加载/执行错误映回作者文件。接收端无需源码、编译器、临时模块或实验 ESM VM API。
 
@@ -92,7 +92,7 @@ v3 receipt 在首次发送前保存/输出，固定 instanceId、runId、request
 
 [`result-codec.ts`](../packages/host/src/agent/result-codec.ts) 仅在最终返回处按实际原型和 own data 识别共享 Ok/Err，用原生 `Result.codec` 交付 DTO；普通 status/value/error JSON 不触发识别。直接 scope 保留业务 Result 实例，跨进程不复活类。Result payload 继续经 [`protocol.ts`](../packages/host/src/agent/protocol.ts) 的 `snapshotJson` 验证，拒绝嵌套 Result、能力/其他 class、getter、循环、BigInt、函数和非有限数值，不执行 toJSON。
 
-`snapshotJson` 也负责原厂节点地址投影：只识别 Core 私有 WeakMap 登记的地址，仅输出规范 identity，省略调用证据。分离/外来标记报 `result_not_serializable`；JSON 地址只有动态管理能力。编码错误用 context.path/valueKind 定位失败值，共享 Result 从 $.value/$.error 起算；不调用 getter/toJSON。错误 cause、Aggregate/Suppressed 子错误按有界深度/节点/消息读取 own data，跳过访问器，保留 Panic cause 文本而不交付业务 Error。
+纯规范地址（`ref.address`、`*Address()`）本身就是无证据的纯 JSON 结构，`snapshotJson` 直接按普通对象校验并输出；控制描述符、源码类或 `.fork()` 目标对象包含函数、Symbol 或非普通原型，不能直接作为脚本结果返回，会报 `result_not_serializable`。编码错误用 `context.path`/`valueKind` 定位失败值，共享 Result 从 `$.value`/`$.error` 起算；不调用 getter/toJSON。错误 cause、Aggregate/Suppressed 子错误按有界深度/节点/消息读取 own data，跳过访问器，保留 Panic cause 文本而不交付业务 Error。
 
 [`runtime.ts`](../packages/host/src/agent/runtime.ts) 维护运行保留与完整 envelope 预算：
 

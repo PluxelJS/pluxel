@@ -4,6 +4,8 @@ import {
 	parsePluginNodeAddress,
 	pluginNodeAddressEqual,
 	Plugin,
+	PLUXEL_SPEC,
+	type PluginInit,
 } from '@pluxel/core'
 import { plugin, createHost } from '@pluxel/host'
 import { requirePluginHostCoordinator } from '@pluxel/host/internal'
@@ -17,7 +19,7 @@ import { createHostManagementTarget } from '@pluxel/services/management/endpoint
 
 abstract class Journal extends BasePlugin {}
 
-@Plugin(Journal)
+@Plugin({ provides: Journal })
 class LocalJournal extends Journal {}
 
 @Plugin()
@@ -33,8 +35,10 @@ class JournalReader extends BasePlugin {
 @Plugin()
 class ReceiptWriter extends BasePlugin {}
 
-@Plugin({ forkable: true })
-class AuditTrail extends BasePlugin {}
+@Plugin()
+class AuditTrail extends BasePlugin {
+	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+}
 
 const Audit = definePluginRef<AuditTrail>()
 
@@ -44,13 +48,14 @@ class AuditReader extends BasePlugin {
 		super()
 	}
 
-	init() {
-		this.plugins.optional(Audit)
+	override init(init: PluginInit) {
+		init.optional(Audit)
 	}
 }
 
-@Plugin({ forkable: true })
+@Plugin()
 class Checkout extends BasePlugin {
+	static readonly [PLUXEL_SPEC] = { forkable: true } as const
 	constructor(
 		readonly journal: Journal,
 		readonly receipts: ReceiptWriter,
@@ -58,12 +63,12 @@ class Checkout extends BasePlugin {
 		super()
 	}
 
-	init() {
-		this.plugins.optional(Audit)
+	override init(init: PluginInit) {
+		init.optional(Audit)
 	}
 }
 
-@Plugin(Journal)
+@Plugin({ provides: Journal })
 class RecursiveJournal extends Journal {
 	constructor(readonly checkout: Checkout) {
 		super()
@@ -72,20 +77,20 @@ class RecursiveJournal extends Journal {
 
 const consumer = parsePluginNodeAddress(Checkout.nodeAddress())
 const provider = parsePluginNodeAddress(LocalJournal.nodeAddress())
-const requirement = Journal.address()
+const requirement = Journal.definitionAddress()
 const start = { address: consumer, command: 'start' } as const
 
 it('shows declared edges before startup and effective edges only for the active graph', async () => {
 	await using host = await createHost({
 		plugins: [plugin(LocalJournal), plugin(ReceiptWriter), plugin(Checkout)],
-		document: false,
+		document: 'session',
 		services: [managementAccess(), management()],
 	})
 	await host.start()
 	const target = createHostManagementTarget(host.ctx)
 	using remote = new RpcStub(target)
 	const client = createRuntimeManagementClient(remote)
-	const dormant = Checkout.nodeAddress('preview')
+	const dormant = Checkout.fork('preview').nodeAddress()
 	await client.forks.ensure({ fork: dormant })
 	const declared = await client.dependencies.graph()
 	expect(declared.edges).toContainEqual({
@@ -145,7 +150,7 @@ it('shows declared edges before startup and effective edges only for the active 
 			},
 			{
 				consumer,
-				requirement: ReceiptWriter.address(),
+				requirement: ReceiptWriter.definitionAddress(),
 				mode: 'required',
 				resolution: {
 					state: 'resolved',
@@ -160,7 +165,7 @@ it('shows declared edges before startup and effective edges only for the active 
 	expect(active.edges).toContainEqual(
 		expect.objectContaining({
 			consumer,
-			requirement: AuditTrail.address(),
+			requirement: AuditTrail.definitionAddress(),
 			mode: 'optional',
 			effective: false,
 		}),
@@ -180,7 +185,7 @@ it('keeps the optional default when the same required dependency is bound to a f
 			plugin(AuditTrail, { autoStart: true, forks: { east: {} } }),
 			plugin(AuditReader, { autoStart: true }),
 		],
-		document: false,
+		document: 'session',
 		services: [managementAccess(), management()],
 	})
 	await host.start()
@@ -189,10 +194,10 @@ it('keeps the optional default when the same required dependency is bound to a f
 	const client = createRuntimeManagementClient(remote)
 	const binding = {
 		consumer: parsePluginNodeAddress(AuditReader.nodeAddress()),
-		requirement: AuditTrail.address(),
+		requirement: AuditTrail.definitionAddress(),
 	}
 	const primary = parsePluginNodeAddress(AuditTrail.nodeAddress())
-	const east = parsePluginNodeAddress(AuditTrail.nodeAddress('east'))
+	const east = parsePluginNodeAddress(AuditTrail.fork('east').nodeAddress())
 	const before = await client.dependencies.graph()
 	expect(before.edges).toMatchObject([
 		{ mode: 'required', resolution: { provider: primary }, effective: true },
@@ -236,7 +241,7 @@ it('keeps the optional default when the same required dependency is bound to a f
 it('projects two requirements backed by one Core link and rejects unaccounted Core links', async () => {
 	await using host = await createHost({
 		plugins: [plugin(LocalJournal), plugin(JournalReader, { autoStart: true })],
-		document: false,
+		document: 'session',
 		services: [managementAccess(), management()],
 	})
 	await host.start()
@@ -267,9 +272,10 @@ it('projects two requirements backed by one Core link and rejects unaccounted Co
 it('keeps an abstract requirement identifiable after its last provider leaves the catalog', async () => {
 	await using host = await createHost({
 		plugins: [],
-		document: false,
+		document: 'session',
 		services: [managementAccess(), management()],
 	})
+	await host.start()
 	await host.updateCatalog([LocalJournal, ReceiptWriter, Checkout])
 	using remote = new RpcStub(createHostManagementTarget(host.ctx))
 	const client = createRuntimeManagementClient(remote)
@@ -298,7 +304,7 @@ it('rejects a dependency cycle and keeps both the saved policy and the committed
 			plugin(Checkout),
 			plugin(RecursiveJournal),
 		],
-		document: false,
+		document: 'session',
 		services: [managementAccess(), management()],
 	})
 	await host.start()

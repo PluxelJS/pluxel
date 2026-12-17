@@ -85,7 +85,7 @@ Plugin()(Weather)
 __setPluginDefinition(Weather, { abiVersion: ${PLUGIN_LOWERING_ABI_VERSION}, kind: 'plugin',
 	definition: { entry: { kind: 'source-entry', sourceSpace: 'weather-test', path: 'weather.mjs' }, exportName: 'Weather' },
 })
-const weatherRef = __definePluginRef({ abiVersion: ${PLUGIN_LOWERING_ABI_VERSION}, definition: Weather.address() })
+const weatherRef = __definePluginRef({ abiVersion: ${PLUGIN_LOWERING_ABI_VERSION}, definition: Weather.definitionAddress() })
 const weatherCommands = definePluginCommands(weatherRef, {
 	forecast: defineCommandSpec({
 		description: 'Forecast a city.', input: Type.Object({ city: Type.String() }), output: Type.Number(),
@@ -95,12 +95,12 @@ const weatherCommands = definePluginCommands(weatherRef, {
 )
 await writeFile(
 	join(root, 'app.ts'),
-	`import { defineHostApplication, plugin } from '@pluxel/host'
+	`import { defineApplication, plugin } from '@pluxel/host'
 import { commands } from '@pluxel/commands/pluxel'
 import { Weather } from './dist/weather.mjs'
-export default defineHostApplication(({ bindings }) => ({
+export default defineApplication(({ bindings }) => ({
 	services: [commands()], plugins: bindings.weather ? [plugin(Weather, { autoStart: true })] : [],
-	document: false
+	document: 'session'
 }))`,
 )
 
@@ -159,16 +159,16 @@ assert.deepEqual(await getScriptResult(weather.receipt), weather)
 
 await writeFile(
 	join(root, 'deployed.mjs'),
-	`import { defineHostApplication, plugin } from '@pluxel/host'
+	`import { defineApplication, plugin } from '@pluxel/host'
 import { listenElysia } from '@pluxel/services/elysia/node'
 import { servicesPreset } from '@pluxel/services/preset'
 import { Commands } from '@pluxel/commands/pluxel'
 import { createPermContext, permContext } from '@pluxel/services/permissions'
 import { Weather } from './dist/weather.mjs'
-export default defineHostApplication(async startup => ({
+export default defineApplication(async startup => ({
 	plugins: [plugin(Weather, { autoStart: true })],
 	services: await servicesPreset(startup, { workbench: false, managementHttp: { scripts: true } }),
-	document: false,
+	document: 'session',
 	async launch({ host }) {
 		const { ctx } = host
 		const signal = new AbortController().signal

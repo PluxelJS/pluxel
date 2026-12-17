@@ -59,46 +59,46 @@ describe('ReportStudioPlugin', () => {
 				S3Plugin,
 				OtelPlugin,
 			])
-			change.config.seed(S3Plugin.nodeAddress(), {
+			change.config.seed(S3Plugin, {
 				buckets: {
 					drafts: localStorageConfig(storageRoot, 'drafts'),
 					releases: localStorageConfig(storageRoot, 'releases'),
 				},
 			})
-			change.config.seed(OtelPlugin.nodeAddress(), {
+			change.config.seed(OtelPlugin, {
 				otlp: [],
 				prometheus: { path: '/showcase/metrics' },
 			})
 
 			change.dependencies.setOverride({
-				consumer: CachePlugin.nodeAddress(),
-				requirement: CacheBackend,
-				provider: MemoryCacheBackendPlugin.nodeAddress(),
+				consumer: CachePlugin,
+				token: CacheBackend,
+				provider: MemoryCacheBackendPlugin,
 			})
 			change.dependencies.setOverride({
-				consumer: RatesPlugin.nodeAddress(),
-				requirement: RatesBackend,
-				provider: MemoryRatesBackendPlugin.nodeAddress(),
+				consumer: RatesPlugin,
+				token: RatesBackend,
+				provider: MemoryRatesBackendPlugin,
 			})
 			change.dependencies.setOverride({
-				consumer: ReportStudioPlugin.nodeAddress(),
-				requirement: Cache,
-				provider: CachePlugin.nodeAddress(),
+				consumer: ReportStudioPlugin,
+				token: Cache,
+				provider: CachePlugin,
 			})
 			change.dependencies.setOverride({
-				consumer: ReportStudioPlugin.nodeAddress(),
-				requirement: Rates,
-				provider: RatesPlugin.nodeAddress(),
+				consumer: ReportStudioPlugin,
+				token: Rates,
+				provider: RatesPlugin,
 			})
 			change.dependencies.setOverride({
-				consumer: ReportStudioPlugin.nodeAddress(),
-				requirement: S3,
-				provider: S3Plugin.nodeAddress(),
+				consumer: ReportStudioPlugin,
+				token: S3,
+				provider: S3Plugin,
 			})
-			change.start(ReportStudioPlugin.nodeAddress())
+			change.start(ReportStudioPlugin)
 		})
 
-		const studio = host.require(ReportStudioPlugin.nodeAddress())
+		const studio = host.require(ReportStudioPlugin)
 		const subscribe = studio.subscribe.bind(studio)
 		const releasePanelSubscriptions = vi.fn()
 		const subscriptionSpy = vi.spyOn(studio, 'subscribe').mockImplementation((listener) => {
@@ -112,12 +112,12 @@ describe('ReportStudioPlugin', () => {
 		})
 		const principal = { provider: 'test', subject: 'report-panels' }
 		using statusPanel = await host.workbench.open({
-			target: ReportStudioPlugin.nodeAddress(),
+			target: ReportStudioPlugin,
 			entry: ReportStudioWorkbench.studioStatus,
 			principal,
 		})
 		using artifactsPanel = await host.workbench.open({
-			target: ReportStudioPlugin.nodeAddress(),
+			target: ReportStudioPlugin,
 			entry: ReportStudioWorkbench.studioArtifacts,
 			principal,
 		})
@@ -132,7 +132,7 @@ describe('ReportStudioPlugin', () => {
 			data: { artifacts: [] },
 		})
 		using studioView = await host.workbench.open({
-			target: ReportStudioPlugin.nodeAddress(),
+			target: ReportStudioPlugin,
 			entry: ReportStudioWorkbench.studio,
 			location: '/architecture-lab',
 			principal,
@@ -161,7 +161,7 @@ describe('ReportStudioPlugin', () => {
 		artifactsPanel[Symbol.dispose]()
 		expect(releasePanelSubscriptions).toHaveBeenCalledTimes(2)
 		subscriptionSpy.mockRestore()
-		const storage = host.require(S3Plugin.nodeAddress())
+		const storage = host.require(S3Plugin)
 		expect(await storage.bucket('drafts').client.getObject(first.objectKey)).not.toBeNull()
 		expect(
 			await storage.bucket('releases').client.getObject(`releases/${first.id}.png`),

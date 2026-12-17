@@ -1,12 +1,17 @@
-export * from './services/workbench'
+export { WorkbenchHost } from './token'
+export type {
+	WorkbenchServerSession,
+	WorkbenchServiceOptions,
+	WorkbenchShortcutInput,
+} from './services/workbench'
 
 export { createWorkbenchArtifactHandler } from './artifact-handler'
 
-export { WorkbenchHost } from './token'
-
-export { openLocalWorkbenchEntry } from './local-entry'
-export type {
-	WorkbenchOpenableEntry,
-	WorkbenchLocalEntryOptions,
-	WorkbenchOpenedLocalEntry,
+export {
+	openLocalWorkbenchEntry,
+	WorkbenchOpenError,
+	type WorkbenchOpenEntryFailureCode,
+	type WorkbenchOpenableEntry,
+	type WorkbenchLocalEntryOptions,
+	type WorkbenchOpenedLocalEntry,
 } from './local-entry'

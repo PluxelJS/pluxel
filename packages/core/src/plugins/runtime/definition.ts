@@ -1,18 +1,27 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec'
-import { createPluginNodeAddressEvidence } from '../../internal/plugin-address-evidence'
+import {
+	createPluginSourceForkTarget,
+	DetachedPluginTargetError,
+	type PluginSourceForkTarget,
+} from '../../internal/plugin-target-store'
 import { immutableConfigRecord } from '../../services/config/immutable'
 import {
 	assertConfigSecretPlacement,
 	registerConfigSecretMembers,
 } from '../../services/config/secret'
 import { isStandardSchemaV1 } from '../../services/config/standardSchema'
+import type { BasePlugin } from '../composition/BasePlugin'
+import { PLUXEL_SPEC } from '../composition/symbols'
 import { consumePluginMarker, getPluginMarker } from '../decorators/marker'
 import type { PluginConstructor, PluginToken } from '../types'
 import {
+	canonicalDefaultNodeAddress,
+	canonicalForkNodeAddress,
 	parsePluginDefinitionAddress,
 	pluginDefinitionIndexKey,
+	type PluginDefaultNodeAddress,
 	type PluginDefinitionAddress,
-	type PluginNodeAddress,
+	type PluginForkNodeAddress,
 } from './identity'
 import {
 	assertLoweringConstructor,
@@ -26,6 +35,7 @@ import {
 	configPartKeys,
 	consumePluginPartDefinitionTree,
 	EMPTY_PART_PATH,
+	NO_CONFIG_PARTS,
 	type PartConfigDeclaration,
 	type PluginPartDefinitionTree,
 } from './part-definition'
@@ -40,6 +50,7 @@ export type PluginDefinitionLoweringPayload = PluginLoweringHeader &
 		readonly optional?: readonly PluginDefinitionAddress[]
 		readonly attachments?: readonly PluginDefinitionAddress[]
 		readonly provides?: PluginDefinitionAddress
+		readonly forkable?: true
 	}>
 
 export type PluginConfigLoweringPayload = PluginLoweringHeader &
@@ -57,11 +68,12 @@ type PluginDefinitionFacts = Readonly<{
 	readonly definition: PluginDefinitionAddress
 	/** Ordered by constructor parameter index. */
 	readonly constructorRequires: readonly PluginDefinitionAddress[]
-	/** Static optional restart edges declared by direct init-time plugins.optional() calls. */
+	/** Static optional restart edges declared by direct init-time init.optional() calls. */
 	readonly optional: readonly PluginDefinitionAddress[]
 	readonly attachments: readonly PluginDefinitionAddress[]
-	/** Explicit abstract provider relation from @Plugin(AbstractToken). */
+	/** Explicit abstract provider relation from @Plugin({ provides: AbstractToken }). */
 	readonly provides?: PluginDefinitionAddress
+	readonly forkable: boolean
 }>
 
 export type PluginDependencyRequest = Readonly<{
@@ -79,7 +91,8 @@ type PluginAddressProjection =
 	| Readonly<{
 			readonly kind: 'plugin'
 			readonly definition: PluginDefinitionAddress
-			readonly defaultNode: PluginNodeAddress
+			readonly defaultNode: PluginDefaultNodeAddress
+			readonly forkable: boolean
 	  }>
 
 export type PluginConfigDefinition = Readonly<{
@@ -190,9 +203,13 @@ export function __setPluginDefinition(
 		'optional',
 		'attachments',
 		'provides',
+		'forkable',
 	])
 	if (payload.kind !== 'plugin' && payload.kind !== 'abstract') {
 		invalidPluginDeclaration('[pluxel/core] Plugin definition kind must be plugin or abstract')
+	}
+	if (payload.forkable !== undefined && payload.forkable !== true) {
+		invalidPluginDeclaration('[pluxel/core] Plugin definition forkable must be the literal true')
 	}
 	const constructorRequires = normalizeAddresses(
 		payload.constructorRequires,
@@ -209,15 +226,25 @@ export function __setPluginDefinition(
 		...(payload.provides === undefined
 			? {}
 			: { provides: parseAddress(payload.provides, 'Plugin provider definition address') }),
+		forkable: payload.forkable === true,
 	})
-	if (
-		facts.kind === 'abstract' &&
-		(facts.constructorRequires.length > 0 ||
+	if (facts.kind === 'abstract') {
+		if (
+			facts.constructorRequires.length > 0 ||
 			facts.optional.length > 0 ||
 			facts.attachments.length > 0 ||
-			facts.provides)
-	) {
-		invalidPluginDeclaration('[pluxel/core] Abstract Plugin declaration cannot contain edges')
+			facts.provides ||
+			facts.forkable
+		) {
+			invalidPluginDeclaration(
+				'[pluxel/core] Abstract Plugin declaration cannot contain edges or forkable',
+			)
+		}
+		if (Object.hasOwn(ctor, PLUXEL_SPEC)) {
+			invalidPluginDeclaration(
+				'[pluxel/core] Abstract Plugin declaration cannot declare static [PLUXEL_SPEC]',
+			)
+		}
 	}
 	if (factsByConstructor.has(ctor)) {
 		invalidPluginDeclaration('[pluxel/core] Plugin constructor already has declaration facts')
@@ -229,10 +256,8 @@ export function __setPluginDefinition(
 			? Object.freeze({
 					kind: facts.kind,
 					definition: facts.definition,
-					defaultNode: createPluginNodeAddressEvidence(
-						{ definition: facts.definition, variant: 'default' as const },
-						Object.freeze({ kind: 'constructor', implementation: ctor }),
-					),
+					defaultNode: canonicalDefaultNodeAddress(facts.definition),
+					forkable: facts.forkable,
 				})
 			: Object.freeze({ kind: facts.kind, definition: facts.definition }),
 	)
@@ -309,6 +334,13 @@ export function consumePluginDefinitionCandidate(
 	}
 	validateProviderMarker(marker.providerClass, facts.provides)
 	const parts = consumePluginPartDefinitionTree(implementation)
+	const rootConfig = configByConstructor.get(implementation)
+	validatePluxelSpecTree(implementation, {
+		forkable: facts.forkable,
+		config: rootConfig,
+		parts,
+		isPart: false,
+	})
 	const requires = mergeRequiredDefinitions(
 		facts.constructorRequires,
 		collectPartTargets(parts, 'requires'),
@@ -323,7 +355,7 @@ export function consumePluginDefinitionCandidate(
 		collectPartTargets(parts, 'attachments'),
 	)
 	const dependencyRequests = collectDependencyRequests(facts, parts)
-	const config = createPluginConfigDefinition(configByConstructor.get(implementation), parts)
+	const config = createPluginConfigDefinition(rootConfig, parts)
 	const declaration: ConcretePluginDefinitionDeclaration = Object.freeze({
 		address: facts.definition,
 		displayName: marker.options.displayName ?? facts.definition.exportName,
@@ -338,7 +370,7 @@ export function consumePluginDefinitionCandidate(
 		...(facts.provides === undefined ? {} : { provides: facts.provides }),
 		...(config === undefined ? {} : { config }),
 		parts,
-		forkable: marker.options.forkable === true,
+		forkable: facts.forkable,
 	})
 	factsByConstructor.delete(implementation)
 	configByConstructor.delete(implementation)
@@ -370,6 +402,131 @@ function validateProviderMarker(
 	}
 }
 
+function validatePluxelSpecTree(
+	ctor: Function,
+	expected: {
+		readonly forkable: boolean
+		readonly config: PartConfigDeclaration | undefined
+		readonly parts: PluginPartDefinitionTree
+		readonly isPart: boolean
+	},
+): void {
+	const name = ctor.name || '<anonymous>'
+	const hasSpec = Object.hasOwn(ctor, PLUXEL_SPEC)
+	const rawSpec = hasSpec
+		? (ctor as unknown as Record<PropertyKey, unknown>)[PLUXEL_SPEC]
+		: undefined
+	const configuredParts = expected.parts.filter(
+		(part) => part.config !== undefined || configPartKeys(part.parts) !== NO_CONFIG_PARTS,
+	)
+	if (!hasSpec || rawSpec === undefined) {
+		if (expected.forkable) {
+			invalidPluginDeclaration(
+				`[pluxel/core] ${name} lowered as forkable but is missing static readonly [PLUXEL_SPEC]`,
+			)
+		}
+		if (expected.config !== undefined) {
+			invalidPluginDeclaration(
+				`[pluxel/core] ${name} declares this.$use.config() but is missing static readonly [PLUXEL_SPEC]`,
+			)
+		}
+		if (configuredParts.length > 0) {
+			invalidPluginDeclaration(
+				`[pluxel/core] ${name} mounts configured PluginPart fields (${configuredParts.map((part) => part.fieldName).join(', ')}) but is missing static readonly [PLUXEL_SPEC]`,
+			)
+		}
+		for (const part of expected.parts) {
+			validatePluxelSpecTree(part.Part, {
+				forkable: false,
+				config: part.config,
+				parts: part.parts,
+				isPart: true,
+			})
+		}
+		return
+	}
+	if (
+		!rawSpec ||
+		typeof rawSpec !== 'object' ||
+		Array.isArray(rawSpec) ||
+		![Object.prototype, null].includes(Object.getPrototypeOf(rawSpec))
+	) {
+		invalidPluginDeclaration(`[pluxel/core] ${name}[PLUXEL_SPEC] must be a plain object`)
+	}
+	const spec = rawSpec as Record<string, unknown>
+	const allowedKeys = expected.isPart ? ['config', 'parts'] : ['forkable', 'config', 'parts']
+	for (const key of Reflect.ownKeys(spec)) {
+		if (typeof key !== 'string' || !allowedKeys.includes(key)) {
+			invalidPluginDeclaration(
+				`[pluxel/core] ${name}[PLUXEL_SPEC] has unsupported field ${String(key)}`,
+			)
+		}
+	}
+	if (spec.forkable !== undefined && spec.forkable !== true) {
+		invalidPluginDeclaration(`[pluxel/core] ${name}[PLUXEL_SPEC].forkable must be the literal true`)
+	}
+	if ((spec.forkable === true) !== expected.forkable) {
+		invalidPluginDeclaration(
+			`[pluxel/core] ${name}[PLUXEL_SPEC].forkable disagrees with lowered declaration`,
+		)
+	}
+	if (expected.config !== undefined) {
+		if (!Object.is(spec.config, expected.config.schema)) {
+			invalidPluginDeclaration(
+				`[pluxel/core] ${name}[PLUXEL_SPEC].config must match this.$use.config() schema`,
+			)
+		}
+	} else if (spec.config !== undefined) {
+		invalidPluginDeclaration(
+			`[pluxel/core] ${name}[PLUXEL_SPEC].config is declared without this.$use.config()`,
+		)
+	}
+	if (configuredParts.length === 0) {
+		if (spec.parts !== undefined) {
+			invalidPluginDeclaration(
+				`[pluxel/core] ${name}[PLUXEL_SPEC].parts is declared without configured PluginPart fields`,
+			)
+		}
+	} else {
+		const rawParts = spec.parts
+		if (
+			!rawParts ||
+			typeof rawParts !== 'object' ||
+			Array.isArray(rawParts) ||
+			![Object.prototype, null].includes(Object.getPrototypeOf(rawParts))
+		) {
+			invalidPluginDeclaration(
+				`[pluxel/core] ${name}[PLUXEL_SPEC].parts must map configured PluginPart fields`,
+			)
+		}
+		const declaredParts = rawParts as Record<string, unknown>
+		const declaredKeys = Object.keys(declaredParts)
+		if (declaredKeys.length !== configuredParts.length) {
+			invalidPluginDeclaration(
+				`[pluxel/core] ${name}[PLUXEL_SPEC].parts keys disagree with lowered configured PluginPart fields`,
+			)
+		}
+		for (const part of configuredParts) {
+			if (
+				!Object.hasOwn(declaredParts, part.fieldName) ||
+				!Object.is(declaredParts[part.fieldName], part.Part)
+			) {
+				invalidPluginDeclaration(
+					`[pluxel/core] ${name}[PLUXEL_SPEC].parts.${part.fieldName} disagrees with lowered PluginPart class`,
+				)
+			}
+		}
+	}
+	for (const part of expected.parts) {
+		validatePluxelSpecTree(part.Part, {
+			forkable: false,
+			config: part.config,
+			parts: part.parts,
+			isPart: true,
+		})
+	}
+}
+
 /** Private canonical projection for author methods and Core graph lookups; no node is materialized. */
 export function pluginDefinitionAddressOf(ctor: PluginToken): PluginDefinitionAddress {
 	const facts = addressByConstructor.get(ctor)
@@ -381,8 +538,8 @@ export function pluginDefinitionAddressOf(ctor: PluginToken): PluginDefinitionAd
 	return facts.definition
 }
 
-/** Resolve a lowered concrete implementation to its default or named fork node. */
-export function pluginNodeAddressOf(ctor: PluginToken, forkId?: string): PluginNodeAddress {
+/** Resolve a lowered concrete implementation to its pure canonical default node address. */
+export function pluginDefaultNodeAddressOf(ctor: PluginToken): PluginDefaultNodeAddress {
 	const facts = addressByConstructor.get(ctor)
 	if (!facts) {
 		missingPluginDeclaration(
@@ -392,12 +549,29 @@ export function pluginNodeAddressOf(ctor: PluginToken, forkId?: string): PluginN
 	if (facts.kind !== 'plugin') {
 		invalidPluginDeclaration('[pluxel/core] Abstract Plugin tokens do not have node addresses')
 	}
-	return forkId === undefined
-		? facts.defaultNode
-		: createPluginNodeAddressEvidence(
-				{ definition: facts.definition, variant: 'fork' as const, forkId },
-				Object.freeze({ kind: 'constructor', implementation: ctor }),
-			)
+	return facts.defaultNode
+}
+
+/** Create an immutable fork target carrying constructor evidence for a forkable concrete Plugin. */
+export function pluginSourceForkOf<P extends PluginConstructor>(
+	ctor: P,
+	forkId: string,
+): PluginSourceForkTarget<P> {
+	const facts = addressByConstructor.get(ctor)
+	if (!facts) {
+		missingPluginDeclaration(
+			`[pluxel/core] Plugin declaration was not lowered for ${ctor.name || '<anonymous>'}`,
+		)
+	}
+	if (facts.kind !== 'plugin') {
+		invalidPluginDeclaration('[pluxel/core] Abstract Plugin tokens do not allow fork targets')
+	}
+	if (!facts.forkable) {
+		throw new TypeError(
+			`[pluxel/core] Plugin ${ctor.name || facts.definition.exportName} does not declare forkable: true in [PLUXEL_SPEC]`,
+		)
+	}
+	return createPluginSourceForkTarget(ctor, facts.definition, forkId)
 }
 
 function mergeOptionalDefinitions(
@@ -615,16 +789,51 @@ async function validateConfigNode(
 	return issues.length > 0 ? { issues: Object.freeze(issues) } : { value: Object.freeze(output) }
 }
 
-const PLUGIN_REF: unique symbol = Symbol('PluginRef')
+declare const PLUGIN_REF: unique symbol
+const PLUGIN_REF_MARKER = Symbol.for('@pluxel/core/plugin-ref')
 
-/** Static Plugin identity. The consuming API determines whether a runtime relationship exists. */
-export type PluginRef<T> = Readonly<{
+type PluginRefRecord = {
 	readonly definition: PluginDefinitionAddress
-	readonly [PLUGIN_REF]: (_value: T) => T
-}>
+	defaultNode?: PluginDefaultNodeAddress
+}
+
+const pluginRefRecords = new WeakMap<object, PluginRefRecord>()
+
+function requirePluginRefRecord(value: unknown): PluginRefRecord {
+	if (!value || typeof value !== 'object') {
+		throw new TypeError('[pluxel/core] Invalid PluginRef')
+	}
+	const record = pluginRefRecords.get(value)
+	if (record) return record
+	if (Object.getOwnPropertyDescriptor(value, PLUGIN_REF_MARKER)) {
+		throw new DetachedPluginTargetError()
+	}
+	throw new TypeError('[pluxel/core] Invalid PluginRef')
+}
+
+const pluginRefProto = Object.freeze({
+	definitionAddress(this: object): PluginDefinitionAddress {
+		return requirePluginRefRecord(this).definition
+	},
+	nodeAddress(this: object): PluginDefaultNodeAddress {
+		const record = requirePluginRefRecord(this)
+		return (record.defaultNode ??= canonicalDefaultNodeAddress(record.definition))
+	},
+	forkNodeAddress(this: object, forkId: string): PluginForkNodeAddress {
+		return canonicalForkNodeAddress(requirePluginRefRecord(this).definition, forkId)
+	},
+})
+
+/** Zero-load static Plugin identity (`import type` + `definePluginRef<T>()`). All `*Address()` projections return pure canonical addresses. */
+export interface PluginRef<out T extends BasePlugin = BasePlugin> {
+	readonly [PLUGIN_REF]: () => T
+	definitionAddress(): PluginDefinitionAddress
+	nodeAddress(): PluginDefaultNodeAddress
+	forkNodeAddress(forkId: string): PluginForkNodeAddress
+}
 
 /** Declare a private module-level const. Use a local Plugin class or a direct named type import. */
-export function definePluginRef<T>(): PluginRef<T> {
+export function definePluginRef<T extends BasePlugin>(): PluginRef<T> {
 	throw new PluginLoweringError(
 		'plugin_declaration_missing',
 		'[pluxel/core] Plugin ref was not lowered. definePluginRef<T>() must be a non-exported module-level const processed by the Pluxel semantic pass.',
@@ -632,14 +841,23 @@ export function definePluginRef<T>(): PluginRef<T> {
 }
 
 /** @internal Build-generated PluginRef value. */
-export function __definePluginRef<T>(input: PluginRefLoweringPayload): PluginRef<T> {
+export function __definePluginRef<T extends BasePlugin>(
+	input: PluginRefLoweringPayload,
+): PluginRef<T> {
 	const payload = parsePluginLoweringPayload(input, 'Plugin ref', ['definition'])
-	return Object.freeze({
-		definition: parseAddress(payload.definition, 'Plugin ref definition'),
-		[PLUGIN_REF]: ((value: T) => value) as (_value: T) => T,
-	})
+	const definition = parseAddress(payload.definition, 'Plugin ref definition')
+	const ref = Object.create(pluginRefProto) as Record<PropertyKey, unknown>
+	ref[PLUGIN_REF_MARKER] = Object.freeze({})
+	Object.freeze(ref)
+	pluginRefRecords.set(ref, { definition })
+	return ref as unknown as PluginRef<T>
 }
 
-export function isPluginRef(value: unknown): value is PluginRef<unknown> {
-	return !!value && typeof value === 'object' && PLUGIN_REF in value
+export function isPluginRef(value: unknown): value is PluginRef {
+	if (!value || typeof value !== 'object') return false
+	if (pluginRefRecords.has(value)) return true
+	if (Object.getOwnPropertyDescriptor(value, PLUGIN_REF_MARKER)) {
+		throw new DetachedPluginTargetError()
+	}
+	return false
 }

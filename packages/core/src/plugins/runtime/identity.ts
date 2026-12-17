@@ -47,24 +47,6 @@ export type PluginForkNodeAddress = Readonly<{
 
 export type PluginNodeAddress = PluginDefaultNodeAddress | PluginForkNodeAddress
 
-declare const pluginInstanceTypes: unique symbol
-
-/**
- * A node address produced by a concrete Plugin declaration, retaining its instance type.
- * The marker is declaration-only: serializing or copying the address preserves identity,
- * while execution evidence belongs to the original immutable address object.
- */
-export type PluginInstanceNodeAddress<
-	S extends object,
-	A extends PluginNodeAddress = PluginNodeAddress,
-> = A &
-	Readonly<{
-		[pluginInstanceTypes]: Readonly<{
-			instance: S
-			invariant: (instance: S) => S
-		}>
-	}>
-
 type PluginEntrySlot = Readonly<{ address: PluginEntryAddress }>
 
 export type PluginDefinitionSlot = Readonly<{
@@ -111,19 +93,24 @@ function canonicalDefinitionAddress(
 	return canonicalAddress(canonicalDefinitionAddresses, { entry, exportName })
 }
 
-function canonicalDefaultNodeAddress(definition: PluginDefinitionAddress): PluginNodeAddress {
-	return canonicalAddress(canonicalNodeAddresses, { definition, variant: 'default' as const })
+export function canonicalDefaultNodeAddress(
+	definition: PluginDefinitionAddress,
+): PluginDefaultNodeAddress {
+	return canonicalAddress(canonicalNodeAddresses, {
+		definition,
+		variant: 'default' as const,
+	}) as PluginDefaultNodeAddress
 }
 
-function canonicalForkNodeAddress(
+export function canonicalForkNodeAddress(
 	definition: PluginDefinitionAddress,
 	forkId: string,
-): PluginNodeAddress {
+): PluginForkNodeAddress {
 	return canonicalAddress(canonicalNodeAddresses, {
 		definition,
 		variant: 'fork' as const,
-		forkId,
-	})
+		forkId: readForkId(forkId),
+	}) as PluginForkNodeAddress
 }
 
 function readRecord(input: unknown, label: string): Record<string, unknown> {

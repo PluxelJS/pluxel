@@ -1,17 +1,20 @@
-import { BasePlugin, Plugin, formatPluginNodeReference } from '@pluxel/core'
+import { BasePlugin, PLUXEL_SPEC, Plugin, formatPluginNodeReference } from '@pluxel/core'
 import { Passthrough } from '@pluxel/core/fs'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { requireFs, requirePluginService, requireVaultHost } from '@pluxel/core/internal'
 import { expect, it, vi } from 'vitest'
 import * as v from 'valibot'
-import { plugin as declarePlugin, createHost, fromSecret } from '../../src/index'
+import { plugin as declarePlugin, createHost, inlineSecret } from '../../src/index'
 import { parseDeploymentDocument } from '../../src/deployment-document'
 import { VAULT_INVENTORY_FILENAME as INVENTORY } from '../../src/vault-inventory'
 import { createDocumentStorage } from '../support/document-storage'
 
+const BotConfig = v.object({ enabled: v.boolean() })
+
 @Plugin()
 class Bot extends BasePlugin {
-	readonly config = this.configs.use(v.object({ enabled: v.boolean() }))
+	static readonly [PLUXEL_SPEC] = { config: BotConfig } as const
+	readonly config = this.$use.config(BotConfig)
 	addCredential(namespace: string, key: string) {
 		return this.ctx.vault.kv({ namespace }).set(key, 'private')
 	}
@@ -25,7 +28,7 @@ it('publishes only present authorized names and preserves the raw deployment and
 	storage.documents.set('pluxel.yaml', initial)
 	await using host = await createHost({
 		document: { storage: () => storage },
-		plugins: [declarePlugin(Bot, { vault: { active: fromSecret('test-secret') } })],
+		plugins: [declarePlugin(Bot, { vault: { active: inlineSecret('test-secret') } })],
 		vaultInventory: [{ owner, kv: true }],
 	})
 	await host.start()
@@ -81,7 +84,7 @@ it('stops reading blob headers when the inventory observation is cancelled', asy
 	const owner = Bot.nodeAddress()
 	await using host = await createHost({
 		plugins: [],
-		document: false,
+		document: 'session',
 		coreConfig: { vault: { backend: 'encrypted' } },
 	})
 	const vault = requireVaultHost(host.ctx)
@@ -135,7 +138,7 @@ it('publishes independently of pending policy or invalid deployment text', async
 	const initial = `version: 1\npluginNodes:\n  '${reference}':\n    config:\n      enabled: false # offline intent\n`
 	await storage.put(key, initial)
 	await using host = await createHost({
-		plugins: [declarePlugin(Bot, { vault: { active: fromSecret('secret') } })],
+		plugins: [declarePlugin(Bot, { vault: { active: inlineSecret('secret') } })],
 		document: { storage: () => storage },
 		vaultInventory: [{ owner, kv: true }],
 	})

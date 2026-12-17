@@ -110,6 +110,8 @@ export function* publicInstanceMembers(
 		const declaration = declarations[0]
 		if (!declaration) continue
 		const display = declaration.name.getText()
+		if (computed && (display === '[SERVICE_ACCESS]' || display.endsWith('.SERVICE_ACCESS]')))
+			continue
 		const name = computed ? display : property.name
 		if (selected !== undefined && selected !== name) continue
 		yield { property, declarations, declaration, name, display }

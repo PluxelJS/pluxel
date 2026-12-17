@@ -4,7 +4,7 @@ import { watchPluginSource } from '../src/sources-watch'
 import type { ViteDevServer } from 'vite'
 import { expect, it, vi } from 'vitest'
 import { BasePlugin, Plugin } from '@pluxel/core'
-import { __setPluginDefinition, PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/test/unsafe'
+import { __setPluginDefinition, PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
 import * as environment from '../src/environment'
 vi.mock('../src/sources-watch', () => ({ watchPluginSource: vi.fn() }))
 import { createHostSourceEvaluator } from '../src/application-sources'

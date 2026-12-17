@@ -105,9 +105,7 @@ function extractErrorLike(value: unknown, seen: WeakSet<object>): RuntimeLogErro
 	return toPortableLogValue(value, 6, seen) as RuntimeLogError
 }
 
-export type RuntimeLogSinkOptions = {
-	/** @internal RuntimeLogging-owned store registry. */
-	registry: RuntimeLogStoreRegistry
+export type RuntimeLogSinkConfig = {
 	streamId?: string
 	minLevel?: LogLevel
 
@@ -135,6 +133,11 @@ export type RuntimeLogSinkOptions = {
 
 	/** Safety caps for UI payload size (independent from LogTape sinks). */
 	caps?: RuntimeLogSinkCaps
+}
+
+export type RuntimeLogSinkOptions = RuntimeLogSinkConfig & {
+	/** @internal RuntimeLogging-owned store registry. */
+	registry: RuntimeLogStoreRegistry
 }
 
 function pickExtraProps(

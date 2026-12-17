@@ -27,9 +27,9 @@ import { CommittedScopeCatalog } from '../../src/permissions/scope'
 const reportsRef = definePluginRef<Reports>()
 const discordRef = definePluginRef<Discord>()
 const slackRef = definePluginRef<Slack>()
-const reportsDef = reportsRef.definition
-const discordDef = discordRef.definition
-const slackDef = slackRef.definition
+const reportsDef = reportsRef.definitionAddress()
+const discordDef = discordRef.definitionAddress()
+const slackDef = slackRef.definitionAddress()
 
 @Plugin()
 class Reports extends BasePlugin {}
@@ -73,12 +73,12 @@ describe('permission values', () => {
 	})
 
 	it('formats and parses canonical scope ids bijectively', () => {
-		const rootId = formatPermissionScopeId(undefined, 'tenant.id')
+		const rootId = formatPermissionScopeId({ key: 'tenant.id' })
 		expect(rootId).toBe('tenant.id')
 		expect(parsePermissionScopeId(rootId)).toEqual({ key: 'tenant.id' })
 		expect('definition' in parsePermissionScopeId(rootId)).toBe(false)
 
-		const pluginId = formatPermissionScopeId(discordDef, 'channel')
+		const pluginId = formatPermissionScopeId({ definition: discordDef, key: 'channel' })
 		expect(pluginId).toBe(`${formatPluginDefinitionReference(discordDef)}#channel`)
 		expect(parsePermissionScopeId(pluginId)).toEqual({ definition: discordDef, key: 'channel' })
 
@@ -86,15 +86,17 @@ describe('permission values', () => {
 			entry: { kind: 'source-entry', sourceSpace: 'workspace', path: 'src/discord.ts' },
 			exportName: 'DiscordPlugin',
 		})
-		const sourceId = formatPermissionScopeId(sourceDef, 'guild.channel')
+		const sourceId = formatPermissionScopeId({ definition: sourceDef, key: 'guild.channel' })
 		expect(parsePermissionScopeId(sourceId)).toEqual({
 			definition: sourceDef,
 			key: 'guild.channel',
 		})
 
 		for (const badKey of ['', 'bad:key', 'bad#key', 'bad..key', 'BadKey', '\ud800']) {
-			expect(() => formatPermissionScopeId(undefined, badKey)).toThrow(TypeError)
-			expect(() => formatPermissionScopeId(discordDef, badKey)).toThrow(TypeError)
+			expect(() => formatPermissionScopeId({ key: badKey })).toThrow(TypeError)
+			expect(() => formatPermissionScopeId({ definition: discordDef, key: badKey })).toThrow(
+				TypeError,
+			)
 		}
 		for (const badId of [
 			'',
@@ -130,7 +132,17 @@ describe('permission values', () => {
 		] as const) {
 			expect(() => definePluginPermissions(reportsRef, spec as never)).toThrow(path)
 		}
-		expect(() => defineRootPermissionScope('team', String, computed('label'))).toThrow(/label/)
+		expect(() =>
+			defineRootPermissionScope(
+				Object.defineProperty({ key: 'team', type: String }, 'label', {
+					enumerable: true,
+					get() {
+						reads++
+						return 'Team'
+					},
+				}),
+			),
+		).toThrow(/label/)
 		expect(reads).toBe(0)
 	})
 
@@ -159,13 +171,13 @@ describe('permission values', () => {
 		const scope = declaration.scopes.project
 		const pattern = declaration.pattern('report.*')
 		expect(exported).not.toBe(table['report.export-details'])
-		expect(declaration.definition).toBe(reportsRef.definition)
+		expect(declaration.definition).toBe(reportsRef.definitionAddress())
 		for (const target of [declaration, exported, scope, pattern, declaration.all]) {
 			expect(Object.isFrozen(target)).toBe(true)
 			expect(Object.getOwnPropertyDescriptor(target, 'definition')?.value).toBe(reportsDef)
 		}
 		expect(Object.getOwnPropertyDescriptor(scope, 'scopeId')?.value).toBe(
-			formatPermissionScopeId(reportsDef, 'project'),
+			formatPermissionScopeId({ definition: reportsDef, key: 'project' }),
 		)
 		expect(pattern.pattern).toBe('report.*')
 
@@ -218,7 +230,9 @@ describe('permission values', () => {
 		expect(() => declaration.pattern('report..*')).toThrow(/Invalid/)
 		expect(() => declaration.pattern('report.*.read')).toThrow(/Invalid/)
 
-		const tenant = defineRootPermissionScope('tenant', String, {
+		const tenant = defineRootPermissionScope({
+			key: 'tenant',
+			type: String,
 			label: 'Tenant',
 			description: 'Global tenant',
 		})
@@ -243,8 +257,12 @@ describe('permission values', () => {
 				},
 			},
 		})
-		expect(discordPerms.scopes.guild.scopeId).toBe(formatPermissionScopeId(discordDef, 'guild'))
-		expect(discordPerms.scopes.channel.scopeId).toBe(formatPermissionScopeId(discordDef, 'channel'))
+		expect(discordPerms.scopes.guild.scopeId).toBe(
+			formatPermissionScopeId({ definition: discordDef, key: 'guild' }),
+		)
+		expect(discordPerms.scopes.channel.scopeId).toBe(
+			formatPermissionScopeId({ definition: discordDef, key: 'channel' }),
+		)
 		expect(discordPerms.actions['mod.kick'].scopes).toEqual([
 			discordPerms.scopes.guild,
 			discordPerms.scopes.channel,
@@ -279,14 +297,16 @@ describe('permission values', () => {
 				},
 			}),
 		).toThrow(/definePluginPermissions/)
-		expect(() => defineRootPermissionScope('bad.label', String, { label: '' })).toThrow(/label/)
-		expect(() => defineRootPermissionScope('bad.desc', String, { description: '' })).toThrow(
-			/description/,
+		expect(() => defineRootPermissionScope({ key: 'bad.label', type: String, label: '' })).toThrow(
+			/label/,
 		)
-		expect(() => defineRootPermissionScope('bad.extra', String, { extra: true } as never)).toThrow(
-			/Unexpected/,
-		)
-		expect(() => defineRootPermissionScope('bad:colon', String)).toThrow(TypeError)
+		expect(() =>
+			defineRootPermissionScope({ key: 'bad.desc', type: String, description: '' }),
+		).toThrow(/description/)
+		expect(() =>
+			defineRootPermissionScope({ key: 'bad.extra', type: String, extra: true } as never),
+		).toThrow(/Unexpected/)
+		expect(() => defineRootPermissionScope({ key: 'bad:colon', type: String })).toThrow(TypeError)
 		expect(() =>
 			definePluginPermissions(discordRef, { scopes: { 'bad#hash': { type: String } } }),
 		).toThrow(TypeError)
@@ -319,7 +339,7 @@ describe('permission values', () => {
 		expect(job.parse(job.key('nightly:東京'))).toBe('nightly:東京')
 		expect(() => job.key('job\0name')).toThrow(TypeError)
 		expect(() => definePermissionSubject('invalid:prefix', String)).toThrow(TypeError)
-		expect(() => defineRootPermissionScope('\ud800', String)).toThrow(TypeError)
+		expect(() => defineRootPermissionScope({ key: '\ud800', type: String })).toThrow(TypeError)
 		const integer = definePermissionSubject('integer', Number)
 		expect(integer.key(-0)).toBe('integer:0')
 		for (const value of [Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER]) {
@@ -384,7 +404,7 @@ describe('permission values', () => {
 	})
 
 	it('rejects forged entries, tuples, contexts and invalid values or options', () => {
-		const guild = defineRootPermissionScope('guild', BigInt)
+		const guild = defineRootPermissionScope({ key: 'guild', type: BigInt })
 		const context = createPermContext('discord:42')
 		expect(() => guild.of('7' as never)).toThrow(/bigint/)
 		expect(() => context.with(guild, '7' as never)).toThrow(/bigint/)
@@ -409,7 +429,7 @@ describe('permission values', () => {
 	})
 
 	it('keeps the first cancellation reason and reuses resolved scope values', () => {
-		const project = defineRootPermissionScope('project', String)
+		const project = defineRootPermissionScope({ key: 'project', type: String })
 		const catalog = scopeCatalog(project)
 		const incoming = new AbortController()
 		const deadline = new AbortController()
@@ -441,7 +461,7 @@ describe('permission values', () => {
 		const slackChannel = definePluginPermissions(slackRef, {
 			scopes: { channel: { type: String } },
 		}).scopes.channel
-		const tenant = defineRootPermissionScope('tenant', String)
+		const tenant = defineRootPermissionScope({ key: 'tenant', type: String })
 		const scopes = scopeCatalog(discordChannel, slackChannel, tenant)
 		const otherCatalog = scopeCatalog(tenant, discordChannel, slackChannel)
 
@@ -494,7 +514,7 @@ describe('permission values', () => {
 			{ definition: slackDef, key: 'channel', value: 'C99' },
 			{ key: 'tenant', value: 'acme' },
 		]
-		const context = scopes.contextFromDto('discord:42', wire)
+		const context = scopes.contextFromDto('discord:42', { scopes: wire })
 		expect(context.get(discordChannel)).toBe(7n)
 		expect(context.get(slackChannel)).toBe('C99')
 		expect(context.get(tenant)).toBe('acme')
@@ -502,18 +522,26 @@ describe('permission values', () => {
 		expect(otherCatalog.contextValues(context).get(1)).toBe(7n)
 		expect(otherCatalog.contextValues(context).get(2)).toBe('C99')
 		expect(scopes.resource(discordChannel.of(7n))).toEqual(wire[0])
-		expect(() => scopes.contextFromDto('discord:42', [wire[0]!, wire[0]!])).toThrow(/Duplicate/)
+		expect(() => scopes.contextFromDto('discord:42', { scopes: [wire[0]!, wire[0]!] })).toThrow(
+			/Duplicate/,
+		)
 
 		const copiedResource = { ...wire[0]!, definition: { ...discordDef } }
-		expect(scopes.contextFromDto('discord:42', [copiedResource]).get(discordChannel)).toBe(7n)
-		expect(() => scopes.contextFromDto('discord:42', [wire[0]!, copiedResource])).toThrow(
-			/Duplicate/,
+		expect(
+			scopes.contextFromDto('discord:42', { scopes: [copiedResource] }).get(discordChannel),
+		).toBe(7n)
+		expect(() =>
+			scopes.contextFromDto('discord:42', { scopes: [wire[0]!, copiedResource] }),
+		).toThrow(/Duplicate/)
+		const controller = new AbortController()
+		expect(scopes.contextFromDto('discord:42', { signal: controller.signal }).signal).toBe(
+			controller.signal,
 		)
 	})
 
 	it('refreshes ordinal lookups when an additional scope commits', () => {
 		const dimensions = Array.from({ length: 12 }, (_, index) =>
-			defineRootPermissionScope(`zone.${index}`, Number),
+			defineRootPermissionScope({ key: `zone.${index}`, type: Number }),
 		)
 		const moving = dimensions.at(-1)!
 		const context = createPermContext('discord:42', {
@@ -537,10 +565,10 @@ describe('permission values', () => {
 	})
 
 	it('reuses contexts cleanly across catalogs with different scope ordinals and handles high-arity scopes', () => {
-		const alpha = defineRootPermissionScope('multi.alpha', String)
-		const beta = defineRootPermissionScope('multi.beta', Number)
+		const alpha = defineRootPermissionScope({ key: 'multi.alpha', type: String })
+		const beta = defineRootPermissionScope({ key: 'multi.beta', type: Number })
 		const extraScopes = Array.from({ length: 9 }, (_, i) =>
-			defineRootPermissionScope(`multi.extra_${i}`, Number),
+			defineRootPermissionScope({ key: `multi.extra_${i}`, type: Number }),
 		)
 
 		const catalogA = scopeCatalog(alpha, beta, ...extraScopes)
@@ -566,7 +594,7 @@ describe('permission values', () => {
 		expect(nativeCtx.with(alpha, 'a1')).toBe(nativeCtx)
 		expect(() => nativeCtx.with(alpha, 'a2')).toThrow(/Conflicting value/)
 
-		const dtoCtx = catalogA.contextFromDto('user:1', nativeCtx.toScopes())
+		const dtoCtx = catalogA.contextFromDto('user:1', { scopes: nativeCtx.toScopes() })
 		for (const ctx of [nativeCtx, dtoCtx]) {
 			const valsA1 = catalogA.contextValues(ctx)
 			expect(valsA1.get(alphaA)).toBe('a1')

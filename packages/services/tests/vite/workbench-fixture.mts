@@ -7,6 +7,7 @@ import { requirePluginService } from '@pluxel/core/internal'
 import type { PluginHost } from '@pluxel/host'
 import { readHostRecentUpdates } from '@pluxel/host/internal'
 import { vitePreset } from '@pluxel/services/vite'
+import { readWorkbenchBackend } from '@pluxel/workbench/internal'
 import { WorkbenchHost } from '@pluxel/workbench/server'
 import { createLogger, createServer } from 'vite'
 
@@ -36,11 +37,11 @@ export class Dependent extends BasePlugin {
 }
 `
 
-const applicationSource = `import { plugin, defineHostApplication } from '@pluxel/host'
+const applicationSource = `import { plugin, defineApplication } from '@pluxel/host'
 import { workbenchService } from '@pluxel/workbench/service'
 import { Owner, Dependent } from './src/index'
 
-export default defineHostApplication((startup) => ({
+export default defineApplication((startup) => ({
   name: 'workbench-hmr',
   plugins: [plugin(Owner, { autoStart: true }), plugin(Dependent, { autoStart: true })],
   services: [workbenchService()],
@@ -52,20 +53,30 @@ export function workbenchDefinition(
 	kind: 'content' | 'view',
 	version: string,
 	fail = false,
+	localOwner = false,
 ): string {
 	const source =
 		kind === 'content'
 			? "document: './guide.md', slots: { status: workbench.data(StatusSchema) }"
 			: "renderer: './renderer.ts'"
+	const ownerImport = localOwner ? '' : "import type { Owner } from './index'\n"
 	return `import * as v from 'valibot'
+import { definePluginRef } from '@pluxel/core'
 import { workbench } from '@pluxel/workbench'
+${ownerImport}const OwnerRef = definePluginRef<Owner>()
 const StatusSchema = v.object({})
 export const version = ${JSON.stringify(version)}
 export const fail = ${fail}
-export const UI = workbench.define(import.meta.url, { page: workbench.${kind}({
-  ${source},
-  placement: { kind: 'tab', label: 'Page' },
-}) })
+export const UI = workbench.define({
+  owner: OwnerRef,
+  moduleUrl: import.meta.url,
+  entries: {
+    page: workbench.${kind}({
+      ${source},
+      placement: { kind: 'tab', label: 'Page' },
+    }),
+  },
+})
 `
 }
 
@@ -142,7 +153,7 @@ export async function openWorkbenchFixture(root: string) {
 		const dependent = statuses.find(
 			(item) => item.address.definition.exportName === 'Dependent',
 		)!.address
-		const backend = () => currentHost().ctx.service(WorkbenchHost)
+		const backend = () => readWorkbenchBackend(currentHost().ctx.service(WorkbenchHost))
 		const service = () => requirePluginService(currentHost().ctx)
 		const assertRunningVersion = async (version: string) => {
 			const entry = backend().registry.getLayout(owner).entries[0]

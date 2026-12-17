@@ -1,8 +1,12 @@
 /** Compile-only consumption of the actual public SDK export. */
 import {
 	BasePlugin,
+	PLUXEL_SPEC,
 	PluginPart,
 	type PluginConfigChange,
+	type PluginConstructor,
+	type PluginDefaultNodeAddress,
+	type PluginForkNodeAddress,
 	type PluginNodeAddress,
 	type ServiceRef,
 } from '@pluxel/core'
@@ -10,12 +14,13 @@ import { ScriptError } from '@pluxel/agent-sdk/host'
 import type { LogReadOptions } from '@pluxel/core/logging'
 import type {
 	PluginDescriptor,
-	PluginConfigInput,
-	PluginConfigOutput,
-	PluginInstance,
-	PluginTypedNodeAddress,
+	PluginControlConfigInput,
+	PluginControlConfigOutput,
+	PluginControlInstance,
+	PluginControlTargetBase,
 	Script,
 	ScriptSdk,
+	ScriptLogWaitOptions,
 	ScriptPlugin,
 	ScriptPluginConfig,
 	ScriptConfigSnapshot,
@@ -52,7 +57,8 @@ class CounterBase extends BasePlugin {
 }
 
 class CounterPlugin extends CounterBase {
-	readonly config = this.configs.use(CounterSchema)
+	static readonly [PLUXEL_SPEC] = { forkable: true, config: CounterSchema } as const
+	readonly config = this.$use.config(CounterSchema)
 	readonly count = 1
 	note = ''
 	private hidden = 0
@@ -88,57 +94,62 @@ class CounterPlugin extends CounterBase {
 
 type CounterInput = v.InferInput<typeof CounterSchema>
 type CounterOutput = v.InferOutput<typeof CounterSchema>
-declare const Counter: PluginDescriptor<CounterInput, CounterOutput, CounterPlugin>
+declare const Counter: PluginDescriptor<CounterInput, CounterOutput, CounterPlugin, true>
+declare const NonForkableCounter: PluginDescriptor<
+	CounterInput,
+	CounterOutput,
+	CounterPlugin,
+	false
+>
 interface OtherInstance {
 	title(): string
 }
-declare const Other: PluginDescriptor<{ title: string }, { title: string }, OtherInstance>
-/** A different address can share the entire public structural declaration. */
+declare const Other: PluginDescriptor<{ title: string }, { title: string }, OtherInstance, true>
+/** A different descriptor can share the entire public structural declaration. */
 declare const SameShape: typeof Counter
 /** Instance shape is independent of the configuration contract. */
-declare const SameConfig: PluginDescriptor<CounterInput, CounterOutput, OtherInstance>
-declare const NoConfig: PluginDescriptor<never, never, OtherInstance>
+declare const SameConfig: PluginDescriptor<CounterInput, CounterOutput, OtherInstance, true>
+declare const NoConfig: PluginDescriptor<never, never, OtherInstance, true>
 declare const sdk: ScriptSdk
 declare const address: PluginNodeAddress
 
-expectTypeOf<
-	PluginConfigInput<ReturnType<typeof Counter.nodeAddress>>
->().toEqualTypeOf<CounterInput>()
-expectTypeOf<
-	PluginConfigOutput<ReturnType<typeof Counter.nodeAddress>>
->().toEqualTypeOf<CounterOutput>()
-expectTypeOf<
-	PluginInstance<ReturnType<typeof Counter.nodeAddress>>
->().toEqualTypeOf<CounterPlugin>()
+expectTypeOf<PluginControlConfigInput<typeof Counter>>().toEqualTypeOf<CounterInput>()
+expectTypeOf<PluginControlConfigOutput<typeof Counter>>().toEqualTypeOf<CounterOutput>()
+expectTypeOf<PluginControlInstance<typeof Counter>>().toEqualTypeOf<CounterPlugin>()
 expectTypeOf<PluginConfigChange<CounterInput>['set']>().not.toBeAny()
 
 // @ts-expect-error Annotation cannot widen the schema input accepted by a descriptor.
 const widenedInput: PluginDescriptor<
 	Omit<CounterInput, 'step'> & { step?: number | string },
 	CounterOutput,
-	CounterPlugin
+	CounterPlugin,
+	true
 > = Counter
 void widenedInput
+
+// @ts-expect-error Non-forkable control descriptors do not expose fork().
+void NonForkableCounter.fork('east')
 
 const { plugin } = sdk
 // @ts-expect-error Import Better Result from its own module when constructing a result.
 void sdk.Result
-const counterAddress = Counter.nodeAddress()
-const counterRef = plugin(counterAddress)
-// @ts-expect-error Selectors accept node addresses, never descriptor objects.
-plugin(Counter)
-// @ts-expect-error Fork selection belongs to the address provider.
+const counterRef = plugin(Counter)
+// @ts-expect-error Fork selection belongs to the descriptor/class, not the selected ref.
 void counterRef.fork
-expectTypeOf(counterRef).toEqualTypeOf<ScriptPlugin<typeof counterAddress>>()
+expectTypeOf(counterRef).toEqualTypeOf<ScriptPlugin<typeof Counter>>()
 expectTypeOf(counterRef.config).toEqualTypeOf<ScriptPluginConfig<CounterInput, CounterOutput>>()
-expectTypeOf(counterRef.address).toExtend<typeof counterAddress>()
-expectTypeOf(counterAddress).toExtend<typeof counterRef.address>()
+expectTypeOf(counterRef.address).toEqualTypeOf<PluginDefaultNodeAddress>()
 expectTypeOf(counterRef.address.variant).toEqualTypeOf<'default'>()
-expectTypeOf(plugin(counterRef.address)).toEqualTypeOf<typeof counterRef>()
+// Reselecting ref.address honestly degrades to a plain discovery selection (no instance(), dynamic config).
+const reselected = plugin(counterRef.address)
+// @ts-expect-error Pure ref.address carries no execution evidence.
+void reselected.instance
+expectTypeOf(reselected.config).toEqualTypeOf<ScriptPluginConfig>()
 // @ts-expect-error A selector's captured address is readonly.
 counterRef.address = address
 const { instance: borrow, config: counterConfig } = counterRef
-const selectedFork = plugin(Counter.nodeAddress('east'))
+const selectedFork = plugin(Counter.fork('east'))
+expectTypeOf(selectedFork.address).toEqualTypeOf<PluginForkNodeAddress>()
 expectTypeOf(selectedFork.address.variant).toEqualTypeOf<'fork'>()
 expectTypeOf(selectedFork.config).toEqualTypeOf<ScriptPluginConfig<CounterInput, CounterOutput>>()
 const { get, validate, patch, reset } = counterConfig
@@ -163,19 +174,19 @@ expectTypeOf<Awaited<ReturnType<typeof borrow>>>().toEqualTypeOf<
 const forkedBorrowed = (await selectedFork.instance()).instance
 expectTypeOf(forkedBorrowed).toEqualTypeOf<CounterPlugin>()
 
-// @ts-expect-error Selection accepts a complete node address.
+// @ts-expect-error Selection accepts a valid PluginControlTarget.
 void sdk.plugin({ plugin: Counter, forkId: 'east' })
-const sameDefinitionForks = sdk.plugin(Counter.nodeAddress(Math.random() > 0.5 ? 'east' : 'west'))
+const sameDefinitionForks = sdk.plugin(Counter.fork(Math.random() > 0.5 ? 'east' : 'west'))
 void sameDefinitionForks.config.patch({ set: { step: 2 } })
 const sameShapeTargets = Math.random() > 0.5 ? Counter : SameShape
-void sdk.plugin(sameShapeTargets.nodeAddress()).config.patch({ set: { step: 2 } })
+void sdk.plugin(sameShapeTargets).config.patch({ set: { step: 2 } })
 const sameConfigTargets = Math.random() > 0.5 ? Counter : SameConfig
-void sdk.plugin(sameConfigTargets.nodeAddress()).config.patch({ set: { converted: '12' } })
+void sdk.plugin(sameConfigTargets).config.patch({ set: { converted: '12' } })
 
 // @ts-expect-error Incorrect fields cannot fall through to a dynamic-address overload.
-void sdk.plugin(Counter.nodeAddress()).config.patch({ set: { typo: 2 } })
+void sdk.plugin(Counter).config.patch({ set: { typo: 2 } })
 // @ts-expect-error Arrays replace complete elements.
-void sdk.plugin(Counter.nodeAddress()).config.patch({ set: { items: [{ value: 2 }] } })
+void sdk.plugin(Counter).config.patch({ set: { items: [{ value: 2 }] } })
 // @ts-expect-error Discriminated input retains its branch fields.
 void counterRef.config.patch({ set: { mode: { kind: 'http', path: '/tmp/socket' } } })
 // @ts-expect-error A no-config descriptor cannot be assigned a configured type.
@@ -183,17 +194,17 @@ const forgedConfig: typeof Other = NoConfig
 void forgedConfig
 
 const mixed = Math.random() > 0.5 ? Counter : Other
-const mixedConfig = sdk.plugin(mixed.nodeAddress()).config
+const mixedConfig = sdk.plugin(mixed).config
 expectTypeOf<keyof typeof mixedConfig>().toEqualTypeOf<'get'>()
 // @ts-expect-error Incompatible configuration associations require narrowing before mutation.
-void sdk.plugin(mixed.nodeAddress()).config.patch({ set: { step: 2 } })
-const mixedForks = sdk.plugin(mixed.nodeAddress(Math.random() > 0.5 ? 'east' : 'west'))
+void sdk.plugin(mixed).config.patch({ set: { step: 2 } })
+const mixedForks = sdk.plugin(mixed.fork(Math.random() > 0.5 ? 'east' : 'west'))
 // @ts-expect-error Fork targets with incompatible configuration associations also require narrowing.
 void mixedForks.config.patch({ set: { step: 2 } })
 const maybeConfigured = Math.random() > 0.5 ? Counter : NoConfig
 // @ts-expect-error Every possible typed configuration target must declare a schema.
-void sdk.plugin(maybeConfigured.nodeAddress()).config
-const maybeConfiguredFork = sdk.plugin(maybeConfigured.nodeAddress('east'))
+void sdk.plugin(maybeConfigured).config
+const maybeConfiguredFork = sdk.plugin(maybeConfigured.fork('east'))
 // @ts-expect-error Fork selection must retain the no-config branch.
 void maybeConfiguredFork.config
 void sdk.plugin(address).config.patch({ set: { step: 'external candidate' } })
@@ -203,9 +214,8 @@ const tasks = [
 	{ kind: 'other', target: Other },
 ] as const
 for (const task of tasks) {
-	if (task.kind === 'counter')
-		void sdk.plugin(task.target.nodeAddress()).config.patch({ set: { step: 2 } })
-	else void sdk.plugin(task.target.nodeAddress()).config.patch({ set: { title: 'updated' } })
+	if (task.kind === 'counter') void sdk.plugin(task.target).config.patch({ set: { step: 2 } })
+	else void sdk.plugin(task.target).config.patch({ set: { title: 'updated' } })
 }
 
 expectTypeOf(result).toEqualTypeOf<ScriptConfigSnapshot<CounterOutput>>()
@@ -213,7 +223,6 @@ expectTypeOf<ScriptInstanceError['code']>().toEqualTypeOf<
 	| 'scope_closed'
 	| 'cancelled'
 	| 'borrowed_generation_conflict'
-	| 'control_evidence_missing'
 	| 'control_format_unsupported'
 	| 'control_material_unavailable'
 	| 'control_contract_mismatch'
@@ -250,16 +259,28 @@ declare const failure: unknown
 if (failure instanceof ScriptError && failure.details.code === 'persistence_failed') {
 	expectTypeOf(failure.details.state).toEqualTypeOf<'unknown'>()
 }
-const unionResult = await sdk.plugin(mixed.nodeAddress()).config.get()
+const unionResult = await sdk.plugin(mixed).config.get()
 // @ts-expect-error A successful union read still requires narrowing its output.
 void unionResult.config.step
 expectTypeOf<ScriptConfigSnapshot<CounterOutput>>().toEqualTypeOf<
-	Readonly<
-		Omit<
-			HostPluginConfigResultOk<import('@pluxel/host').PluginApplyReportSnapshot, CounterOutput>,
-			'ok'
-		>
-	>
+	| Readonly<
+			Omit<
+				Extract<
+					HostPluginConfigResultOk<import('@pluxel/host').PluginApplyReportSnapshot, CounterOutput>,
+					{ application: 'applied' | 'deferred' }
+				>,
+				'ok'
+			>
+	  >
+	| Readonly<
+			Omit<
+				Extract<
+					HostPluginConfigResultOk<import('@pluxel/host').PluginApplyReportSnapshot, CounterOutput>,
+					{ application: 'saved-not-applied' }
+				>,
+				'ok'
+			>
+	  >
 >()
 // @ts-expect-error Success has no duplicate domain discriminator.
 void result.ok
@@ -309,19 +330,17 @@ counter.accept(new NominalToken())
 expectTypeOf(counter.ctx).toEqualTypeOf<CounterPlugin['ctx']>()
 // @ts-expect-error Addresses carry no concrete instance type.
 void sdk.plugin(address).instance()
-const sameConfigInstances = (await sdk.plugin(sameConfigTargets.nodeAddress()).instance()).instance
+const sameConfigInstances = (await sdk.plugin(sameConfigTargets).instance()).instance
 // @ts-expect-error Equal config contracts do not erase distinct instance surfaces.
 sameConfigInstances.add(2)
-const erasedTarget: PluginTypedNodeAddress = Counter.nodeAddress()
+const erasedTarget: PluginControlTargetBase = Counter
 const erasedInstance = (await sdk.plugin(erasedTarget).instance()).instance
 expectTypeOf(erasedInstance).toEqualTypeOf<object>()
 // @ts-expect-error Erased descriptors have no statically available config surface.
 void sdk.plugin(erasedTarget).config
 // @ts-expect-error Known no-config descriptors have no config property.
-void sdk.plugin(NoConfig.nodeAddress()).config
-// @ts-expect-error Reselecting a known no-config address cannot enable dynamic configuration.
-void sdk.plugin(sdk.plugin(NoConfig.nodeAddress()).address).config
-const other = (await sdk.plugin(NoConfig.nodeAddress()).instance()).instance
+void sdk.plugin(NoConfig).config
+const other = (await sdk.plugin(NoConfig).instance()).instance
 expectTypeOf(other.title()).toEqualTypeOf<string>()
 
 class OtherSourcePlugin extends BasePlugin {
@@ -329,38 +348,45 @@ class OtherSourcePlugin extends BasePlugin {
 		return 'other'
 	}
 }
-const sourceChoice =
-	Math.random() > 0.5 ? CounterPlugin.nodeAddress() : OtherSourcePlugin.nodeAddress()
+// Source classes and source forks receive the same strongly-typed config and instance surface as /control descriptors!
+const sourceRef = sdk.plugin(CounterPlugin)
+expectTypeOf(sourceRef.config).toEqualTypeOf<ScriptPluginConfig<CounterInput, CounterOutput>>()
+expectTypeOf((await sourceRef.instance()).instance).toEqualTypeOf<CounterPlugin>()
+void sourceRef.config.patch({ set: { step: 2 } })
+// @ts-expect-error Source classes enforce schema input types on config.patch.
+void sourceRef.config.patch({ set: { typo: 3 } })
+const sourceForkRef = sdk.plugin(CounterPlugin.fork('east'))
+expectTypeOf(sourceForkRef.config).toEqualTypeOf<ScriptPluginConfig<CounterInput, CounterOutput>>()
+expectTypeOf((await sourceForkRef.instance()).instance).toEqualTypeOf<CounterPlugin>()
+// @ts-expect-error Unconfigured concrete source classes expose no .config property.
+void sdk.plugin(OtherSourcePlugin).config
+const sourceChoice = Math.random() > 0.5 ? CounterPlugin : OtherSourcePlugin
 const sourceInstance = (await sdk.plugin(sourceChoice).instance()).instance
 expectTypeOf(sourceInstance).toEqualTypeOf<CounterPlugin | OtherSourcePlugin>()
-const sourceCounterAddress = CounterPlugin.nodeAddress()
-expectTypeOf<PluginInstance<typeof sourceCounterAddress>>().toEqualTypeOf<CounterPlugin>()
-expectTypeOf(sdk.plugin(sourceChoice).config).toEqualTypeOf<ScriptPluginConfig>()
-const sourceRef = sdk.plugin(sourceCounterAddress)
-expectTypeOf(sourceRef.config).toEqualTypeOf<ScriptPluginConfig>()
-expectTypeOf(sdk.plugin(sourceRef.address)).toEqualTypeOf<typeof sourceRef>()
-void sourceRef.config.patch({ set: { count: 3 } })
-const controlOrSource = Math.random() > 0.5 ? Counter.nodeAddress() : CounterPlugin.nodeAddress()
+// @ts-expect-error Union containing an unconfigured source plugin has no .config.
+void sdk.plugin(sourceChoice).config
+const controlOrSource = Math.random() > 0.5 ? Counter : CounterPlugin
 const controlOrSourceInstance = (await sdk.plugin(controlOrSource).instance()).instance
 expectTypeOf(controlOrSourceInstance).toEqualTypeOf<CounterPlugin>()
-// @ts-expect-error Mixed evidence retains instance access but requires narrowing for configuration.
-void sdk.plugin(controlOrSource).config
-type RawOrControl = PluginNodeAddress | ReturnType<typeof Counter.nodeAddress>
+expectTypeOf(sdk.plugin(controlOrSource).config).toEqualTypeOf<
+	ScriptPluginConfig<CounterInput, CounterOutput>
+>()
+declare const erasedCtor: PluginConstructor
+expectTypeOf(sdk.plugin(erasedCtor).config).toEqualTypeOf<ScriptPluginConfig>()
+type RawOrControl = PluginNodeAddress | typeof Counter
 declare const rawOrControl: RawOrControl
 const rawOrControlRef = sdk.plugin<RawOrControl>(rawOrControl)
-expectTypeOf<PluginInstance<RawOrControl>>().toBeNever()
 // @ts-expect-error A union with a plain address has no common instance evidence.
 void rawOrControlRef.instance()
 // @ts-expect-error Plain and typed branches require narrowing or explicit identity normalization.
 void rawOrControlRef.config
-type RawOrSource = PluginNodeAddress | ReturnType<typeof CounterPlugin.nodeAddress>
+type RawOrSource = PluginNodeAddress | typeof CounterPlugin
 declare const rawOrSource: RawOrSource
 const rawOrSourceRef = sdk.plugin<RawOrSource>(rawOrSource)
-expectTypeOf<PluginInstance<RawOrSource>>().toBeNever()
-expectTypeOf<PluginInstance<PluginNodeAddress>>().toBeNever()
 // @ts-expect-error Source evidence cannot make a plain address acquire instance access.
 void rawOrSourceRef.instance()
-expectTypeOf(rawOrSourceRef.config).toEqualTypeOf<ScriptPluginConfig>()
+// @ts-expect-error Plain and typed source branches require narrowing.
+void rawOrSourceRef.config
 const erasedNode: PluginNodeAddress = CounterPlugin.nodeAddress()
 expectTypeOf(sdk.plugin(erasedNode).config).toEqualTypeOf<ScriptPluginConfig>()
 
@@ -382,21 +408,22 @@ interface ThenInstance {
 	then(resolve: (value: string) => void): void
 	readonly marker: 'thenable'
 }
-declare const ThenPlugin: PluginDescriptor<never, never, ThenInstance>
-const thenPlugin = (await sdk.plugin(ThenPlugin.nodeAddress()).instance()).instance
+declare const ThenPlugin: PluginDescriptor<never, never, ThenInstance, false>
+const thenPlugin = (await sdk.plugin(ThenPlugin).instance()).instance
 expectTypeOf(thenPlugin.marker).toEqualTypeOf<'thenable'>()
 
 const OptionalSchema = v.optional(v.object({ retries: v.optional(v.number(), 3) }), {})
 declare const OptionalConfig: PluginDescriptor<
 	v.InferInput<typeof OptionalSchema>,
 	v.InferOutput<typeof OptionalSchema>,
-	OtherInstance
+	OtherInstance,
+	false
 >
-void sdk.plugin(OptionalConfig.nodeAddress()).config.patch({ set: { retries: 2 } })
+void sdk.plugin(OptionalConfig).config.patch({ set: { retries: 2 } })
 // @ts-expect-error Host mutation roots remain objects even when the schema input is optional.
-void sdk.plugin(OptionalConfig.nodeAddress()).config.patch({ set: 'not an object' })
+void sdk.plugin(OptionalConfig).config.patch({ set: 'not an object' })
 // @ts-expect-error Optional schema roots preserve known field input types.
-void sdk.plugin(OptionalConfig.nodeAddress()).config.patch({ set: { retries: '2' } })
+void sdk.plugin(OptionalConfig).config.patch({ set: { retries: '2' } })
 
 const UnknownInputSchema = v.pipe(
 	v.unknown(),
@@ -405,25 +432,29 @@ const UnknownInputSchema = v.pipe(
 declare const UnknownInput: PluginDescriptor<
 	v.InferInput<typeof UnknownInputSchema>,
 	v.InferOutput<typeof UnknownInputSchema>,
-	OtherInstance
+	OtherInstance,
+	false
 >
-void sdk
-	.plugin(UnknownInput.nodeAddress())
-	.config.patch({ set: { arbitrary: 'schema accepts unknown input' } })
+void sdk.plugin(UnknownInput).config.patch({ set: { arbitrary: 'schema accepts unknown input' } })
 // @ts-expect-error A schema accepting unknown input does not allow scalar Host mutation roots.
-void sdk.plugin(UnknownInput.nodeAddress()).config.patch({ set: 3 })
+void sdk.plugin(UnknownInput).config.patch({ set: 3 })
 
+const PartSchema = v.object({ retries: v.optional(v.number(), 3) })
 class ConfiguredPart extends PluginPart<PartOwner> {
-	readonly config = this.configs.use(v.object({ retries: v.optional(v.number(), 3) }))
+	static readonly [PLUXEL_SPEC] = { config: PartSchema } as const
+	readonly config = this.$use.config(PartSchema)
 }
 class PartOwner extends BasePlugin {
-	readonly part = this.parts.use(ConfiguredPart)
+	static readonly [PLUXEL_SPEC] = { parts: { part: ConfiguredPart } } as const
+	readonly part = this.$use.part(ConfiguredPart)
 }
-declare const Owner: PluginDescriptor<never, never, PartOwner>
-const owner = (await sdk.plugin(Owner.nodeAddress()).instance()).instance
+declare const Owner: PluginDescriptor<never, never, PartOwner, false>
+const owner = (await sdk.plugin(Owner).instance()).instance
 expectTypeOf(owner.part.config.retries).toEqualTypeOf<number>()
-// @ts-expect-error Part-owned schema is not the owner Plugin's configuration declaration.
-void sdk.plugin(Owner.nodeAddress()).config.patch({ set: { retries: 3 } })
+// @ts-expect-error Part-owned schema is not exposed on a descriptor typed with never config.
+void sdk.plugin(Owner).config.patch({ set: { retries: 3 } })
+// On the source class, composite Part config is typed under its Part field!
+void sdk.plugin(PartOwner).config.patch({ set: { part: { retries: 4 } } })
 
 const cursor = await sdk.logs.mark()
 declare const logError: ScriptLogError
@@ -437,19 +468,22 @@ void logResult.lines
 const nativeLogOptions: LogReadOptions = { filter: { plugin: selectedFork.address } }
 void sdk.logs.read(cursor, nativeLogOptions)
 void sdk.logs.wait(cursor, { ...nativeLogOptions, timeoutMs: 100 })
+void sdk.logs.wait(cursor, {
+	...nativeLogOptions,
+	timeoutMs: 100,
+	signal: new AbortController().signal,
+})
 expectTypeOf<Parameters<ScriptSdk['logs']['read']>[1]>().toEqualTypeOf<LogReadOptions | undefined>()
-expectTypeOf<Parameters<ScriptSdk['logs']['wait']>[1]>().toEqualTypeOf<
-	LogReadOptions & Readonly<{ timeoutMs: number }>
->()
+expectTypeOf<Parameters<ScriptSdk['logs']['wait']>[1]>().toEqualTypeOf<ScriptLogWaitOptions>()
 // @ts-expect-error The existing finite log wait deadline stays required.
 void sdk.logs.wait(cursor, { filter: { plugin: Counter.nodeAddress() } })
 
 // @ts-expect-error Source queries use @pluxel/agent-sdk without a Host.
-void sdk.inspect(Counter.address())
+void sdk.inspect(Counter.definitionAddress())
 
 export default (async (api, run) => {
 	run.signal.throwIfAborted()
-	const selected = api.plugin(Counter.nodeAddress())
+	const selected = api.plugin(Counter)
 	const current = await selected.config.get()
 	const changed = await selected.config.patch(
 		{ set: { step: 2 } },

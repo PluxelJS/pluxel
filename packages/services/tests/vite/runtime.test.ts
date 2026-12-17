@@ -3,6 +3,7 @@ import { mkdir, symlink } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { describe, expect, it } from 'vitest'
 import { staticPluginSource } from './static-plugin-source.mts'
@@ -62,12 +63,12 @@ describe('static Vite runtime', () => {
 		await fixture.writeFile(
 			'pluxel.static.ts',
 			[
-				"import { defineHostApplication, fromEnv, plugin } from '@pluxel/host'",
+				"import { defineApplication, fromEnv, plugin } from '@pluxel/host'",
 				"import { elysia } from '@pluxel/services/elysia'; import { commands } from '@pluxel/commands/pluxel'; import { nodeModules } from '@pluxel/services/node'; import { workers } from '@pluxel/services/workers';",
 				"import { Passthrough } from '@pluxel/core/fs'",
 				"import * as nativeFs from 'node:fs'",
 				"import { ConfiguredPlugin, ConfiguredPluginConfig, PartOwner, PartProvider, runtimePlugins, ViteStatic } from '@fixture/vite-static'",
-				'export default defineHostApplication(() => {',
+				'export default defineApplication(() => {',
 				'    return {',
 				"  name: 'static-vite-smoke',",
 				'  plugins: [',
@@ -116,7 +117,7 @@ function builtPluginSource(): string {
 		'class BuiltStatic extends BasePlugin {}',
 		"Plugin({ displayName: 'Built static' })(BuiltStatic)",
 		'__setPluginDefinition(BuiltStatic, {',
-		'  abiVersion: 3,',
+		`  abiVersion: ${PLUGIN_LOWERING_ABI_VERSION},`,
 		"  kind: 'plugin',",
 		"  definition: { entry: { kind: 'package-root', packageName: '@fixture/vite-built' }, exportName: 'BuiltStatic' },",
 		'})',

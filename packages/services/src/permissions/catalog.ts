@@ -1,7 +1,9 @@
 import {
 	formatPluginDefinitionReference,
 	parsePluginDefinitionAddress,
+	resolvePluginDefinitionAddress,
 	type PluginDefinitionAddress,
+	type PluginDefinitionTarget,
 } from '@pluxel/core'
 import { parsePermissionActionName } from './definition'
 import type { PermissionEngine } from './token'
@@ -66,8 +68,15 @@ export class PermissionCatalog implements PermissionEngine.Catalog {
 		Object.freeze(this)
 	}
 
-	action(definitionKey: string, action: string): PermissionEngine.Action | undefined {
-		return this.#index.get(definitionKey)?.get(action)
+	action(definition: PluginDefinitionTarget, action: string): PermissionEngine.Action | undefined {
+		if (definition && typeof definition === 'object') {
+			const known = this.#byDefinition.get(definition as PluginDefinitionAddress)
+			if (known) return known.get(action)
+		}
+		const canonical = resolvePluginDefinitionAddress(definition)
+		const actions = this.#index.get(formatPluginDefinitionReference(canonical))
+		if (actions && definition === canonical) this.#byDefinition.set(canonical, actions)
+		return actions?.get(action)
 	}
 
 	static knownActions(
@@ -111,9 +120,10 @@ export class PermissionCatalog implements PermissionEngine.Catalog {
 		return actions?.get(action)
 	}
 
-	*actions(definitionKey?: string): IterableIterator<PermissionEngine.Action> {
-		if (definitionKey !== undefined) {
-			yield* this.#index.get(definitionKey)?.values() ?? []
+	*actions(definition?: PluginDefinitionTarget): IterableIterator<PermissionEngine.Action> {
+		if (definition !== undefined) {
+			const canonical = resolvePluginDefinitionAddress(definition)
+			yield* this.#index.get(formatPluginDefinitionReference(canonical))?.values() ?? []
 			return
 		}
 		for (const actions of this.#index.values()) yield* actions.values()

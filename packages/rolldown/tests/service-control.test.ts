@@ -250,7 +250,7 @@ it('generates service contracts and executes required and optional upload refere
 		})
 	const material = await generate('all')
 	expect(material.manifest).toMatchObject({
-		format: 4,
+		format: 5,
 		definitions: [],
 		services: [{ definition, access: 'all', contract: expect.stringMatching(/^sha256:/) }],
 	})
@@ -308,7 +308,7 @@ export default (async sdk => sdk.ctx.service(Search)?.query('optional') ?? 'miss
 	await using host = await createHost({
 		plugins: [],
 		services: [installation],
-		document: false,
+		document: 'session',
 	})
 	await host.start()
 	let preparations = 0
@@ -329,7 +329,7 @@ export default (async sdk => sdk.ctx.service(Search)?.query('optional') ?? 'miss
 	expect(readServiceDefinition(NativeSearch).optional).toBe(false)
 	await using empty = await createHost({
 		plugins: [],
-		document: false,
+		document: 'session',
 	})
 	await empty.start()
 	await using emptyOwner = createNodeScriptOwner({ ctx: empty.ctx })

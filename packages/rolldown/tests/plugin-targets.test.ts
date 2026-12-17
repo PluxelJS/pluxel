@@ -123,7 +123,7 @@ it('finds a hard native conflict beyond an authored Node builtin warning and ski
 import 'node:crypto'
 import 'native'
 import { defineNodeModule } from '@pluxel/services/node'
-export const module = defineNodeModule(import.meta.url, './worker.ts')
+export const module = defineNodeModule({ moduleUrl: import.meta.url, entry: './worker.ts' })
 `,
 		'worker.ts': "import 'cloudflare:workers'",
 		'node_modules/native/package.json': manifest({ exports: './index.js', napi: {} }),
@@ -247,9 +247,9 @@ it.each(['standalone', 'modules'] as const)(
 		await using fixture = await createDiskFixture({
 			'package.json': manifest({ name: 'node-app' }),
 			'app.ts': `
-import { defineHostApplication } from '@pluxel/host'
+import { defineApplication } from '@pluxel/host'
 import 'wrapper'
-export default defineHostApplication(() => ({ name: 'node-target', plugins: [] }))
+export default defineApplication(() => ({ name: 'node-target', plugins: [] }))
 `,
 			'node_modules/wrapper/package.json': manifest({ name: 'wrapper', exports: './entry.js' }),
 			'node_modules/wrapper/entry.js': "export { message } from 'edge-only'",

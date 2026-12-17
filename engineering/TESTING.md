@@ -15,17 +15,17 @@
 
 在拥有行为的最小边界断言一次；增加 carrier/browser 只用于它们自身的风险。public test host 不暴露 root/transaction/backend，Core 不反向依赖作者组合包；当前在线状态由既有[开发控制台](../docs/development/dev-console.md)检查。
 
-[契约入口测试](../docs/plugin-development/testing.md#验证构建后的契约入口)在独立 Node 进程通过包自引用导入已构建的子路径。加载钩子记录第一次导入的实际依赖并拒绝提前加载根入口。测试指定再导出名称时，撤下钩子后再导入根入口，逐项核对对象身份。构建器只核对公开入口与制品，不按路径名推断隔离要求。[实现](../packages/test/src/contract-exports.ts) · [负例](../packages/test/tests/fixtures.test.ts) · [权限包产物回归](../packages/rolldown/tests/permissions-published-contract.test.ts)
+[契约入口测试](../docs/plugin-development/testing.md#验证构建后的契约入口)（`assertContractExports`，从 `@pluxel/test` 根入口导出）在独立 Node 进程通过包自引用导入已构建的子路径。加载钩子记录第一次导入的实际依赖并拒绝提前加载根入口。测试指定再导出名称时，撤下钩子后再导入根入口，逐项核对对象身份。构建器只核对公开入口与制品，不按路径名推断隔离要求。`@pluxel/test/fixtures` 仅暴露公开隔离夹具契约（不泄漏内部 `vfs`/`FsFixture`），为 `fsp.readFile`/`fs.readFileSync` 提供完整编码重载，且 `TestFixture` 同时提供 `.close()` 与 `Symbol.asyncDispose`。[实现](../packages/test/src/contract-exports.ts) · [负例](../packages/test/tests/fixtures.test.ts) · [权限包产物回归](../packages/rolldown/tests/permissions-published-contract.test.ts)
 
 ## Unified author test host
 
-`@pluxel/test.createTestHost()` 异步组合生产 `createHost`，services 默认 []，按需显式组合单项安装器。Vault 默认显式选择隔离的可写加密后端，应用配置沿用生产 Host 的 `coreConfig`、`plugin()` 与凭据输入契约。Core 内建 FS、托管状态与 Vault；FS 默认 InMemory，`coreConfig.zenfs` 选择持久 backend，顶层 `document` 控制文档读写。
+`@pluxel/test.createTestHost()` 异步组合生产 `createHost`，services 默认 `[]`，按需显式组合单项安装器。Vault 默认显式选择隔离的可写加密后端，应用配置沿用生产 Host 的 `coreConfig`、`plugin()` 与凭据输入契约（含 `inlineSecret`）。Core 内建 FS、托管状态与 Vault；FS 默认 InMemory，`coreConfig.zenfs` 选择持久 backend，顶层 `document` 控制文档读写。`options.plugins` 仅提供绑定与配置/策略输入，若对默认节点或 fork 指定 `autoStart: true` 会直接抛出 `TypeError`。
 
-作者 Host 与 Core `createCoreTestHost` 都以源码 `Plugin.nodeAddress(forkId?)` 选择节点。Core testing/test-primitives 在规范化前从私有 WeakMap 取 constructor，验证 identity/当前实现后交原候选装配；JSON/parse、生成地址、复制/其他 Core 副本不能提供实现，replacement 后旧地址仍 stale。字面量 batch 保留准确实例元组。
+作者 Host 与 Core `createCoreTestHost` 均直接接收 `PluginTestTarget = PluginConstructor | PluginSourceForkTarget`（例如 `host.start(CounterPlugin)`、`host.start(RegionPlugin.fork('east'))`），并在 `[PLUXEL_SPEC]` 提供配置 Schema 时为 `initialConfig`/`seed`/`patch` 推导强类型输入。Core testing/test-primitives 在规范化前从私有 WeakMap 取 constructor，验证 identity/当前实现后交原候选装配；对目标做 spread、`Object.assign` 或跨 realm 复制直接抛 `DetachedPluginTargetError`，JSON/parse 或控制描述符不能提供源码实现，replacement 后旧目标仍 stale。字面量 batch 保留准确实例元组；`CoreTestHost.dispose()` 与 `close()` 对齐关闭语义。`@pluxel/test/unsafe` 的 `lowerTestReplacement(..., { forkable: true })` 支持为测试替身声明可 fork。
 
-constructor 仅用于 catalog.add/remove、replaceDefinition、全局 provider default 等实现声明；override 的 consumer/provider 用源码节点地址，重复按 identity+精确实现判断。raw graph harness 的白盒 constructor 装配属于内部测试。
+constructor 仅用于 catalog.add/remove、replaceDefinition、全局 provider default 等实现声明；dependency override 的 `token`（取代旧字段名）与 `consumer`/`provider` 使用源码目标或构造器，重复按 identity+精确实现判断。raw graph harness 的白盒 constructor 装配属于内部测试。
 
-`workbench: true` 增加 Management、测试 backend 和本地 RPC driver，需显式 HTTP，与 `management: false` 冲突。关闭 Workbench 不初始化 backend；HTTP/commands driver 调真实已安装服务，缺失失败。服务声明与 installer 分离，使无服务 Host 不加载可选 Commands runtime。
+`workbench: true` 增加 Management、测试 backend 和本地 RPC driver，不再要求显式安装 `elysia()`（Management HTTP 传输仅在同时安装 `elysia()` 时挂载），与 `management: false` 冲突。关闭 Workbench 不初始化 backend；HTTP/commands driver 调真实已安装服务，缺失 `elysia()`/`commands()` 时给出清晰的 `[pluxel/test]` 诊断。`@pluxel/test` 公开导出 `WorkbenchOpenedLocalEntry`（同时实现 `dispose()` 与 `Symbol.dispose`）与 `WorkbenchOpenableEntry`，并按显式 `resolveCommittedTarget` 解析提交目标。服务声明与 installer 分离，使无服务 Host 不加载可选 Commands runtime。
 
 无显式产物来源的 Node 服务接正式按需源码 compiler，组合层拥有其关闭；显式 artifact source 保持制品路径。Vitest plugin 只影响 test module graph，独立 Node artifact 自己编译。test 包声明实际安装依赖，生产包不依赖 test。
 
@@ -35,7 +35,7 @@ constructor 仅用于 catalog.add/remove、replaceDefinition、全局 provider d
 
 `@pluxel/test/vitest` 的 definePluxelVitestConfig 是唯一 preset，原生 Vite/Vitest 配置在顶层，source lowering/extraction 参数在 pluxel namespace。
 
-配置模块先于 resolve.conditions 求值，因此 source overlay 的任务先执行 pluxel source build `--package` `@pluxel/test`，再从正式 export 加载 preset。只构建该 owner 的真实前置（含 Services/Workbench 发布入口），不预构整个 source closure；构建不表示服务初始化。配置加载后 preset 为测试图设置 `@pluxel/source`、`@pluxel/hmr`。Services 的测试入口声明源码导出时，Vitest 内联 Services。归档和发行包使用 Node 加载该包，使测试 Host 和已打包 Plugin 使用同一套服务类。
+配置模块先于 `resolve.conditions` 求值，因此 source overlay 的任务先执行 pluxel source build `--package` `@pluxel/test`，再从正式 export 加载 preset。只构建该 owner 的真实前置（含 Services/Workbench 发布入口），不预构整个 source closure；构建不表示服务初始化。配置加载后 preset 为测试图设置 `@pluxel/source`、`@pluxel/hmr`；若调用方传入冲突的 `resolve.conditions`，preset 会明确拒绝而不会静默覆盖。Services 的测试入口声明源码导出时，Vitest 内联 Services。归档和发行包使用 Node 加载该包，使测试 Host 和已打包 Plugin 使用同一套服务类。
 
 SSR 条件会进 worker Node --conditions；不得全局加入 import，Node 需按每次 import/require 选择分支，否则 pg 等 CJS 内部会误载 ESM。[`packages/test/tests/vitest.test.ts`](../packages/test/tests/vitest.test.ts) 在真实 Vitest worker 中以原生 require 验证分支选择。
 
@@ -73,7 +73,7 @@ CI 先运行轻量的 `changes` 路径分类作业，再将 `workspace:ci` 按�
 - `ci:repo-checks`：始终执行；包含 `ci:checks`（`ci:fmt` + 按域缓存的 `ci:lint:packages`、`ci:lint:plugins`、`ci:lint:projects` + `lint:applications`）、`source-declarations:check` 与 `ci:emitted-declarations`。
 - `ci:apps` / `ci:docs`：拆分示例应用与 Plugin Market 构建测试，以及独立文档站 `pluxel-docs` 构建与类型检查。
 
-各 shard 使用隔离的 `vp-task-v3-<scope>` 缓存键；`finish-ci` 总是上传 `ci-task-report-<scope>`，并在 `vp run --last-details` 显示 `0 cache misses` 时跳过重复保存 `vp-task` 缓存以避免无界膨胀。包内测试分层方面，`packages/host` 拆为 `unit`、`integration`（聚合为 `check-tests-node`）与 `browser`（`check-tests-browser`）；`packages/workbench` 在根 `vitest.config.ts` 统一为 4 个 project（`package`、`shell-node`、`shell-ui-unit`、`shell-ui-integration`）；`rolldown`、`services`、`host-vite` 按 `unit` / `integration`（以及 `rolldown` 的 `integration-workbench`）分 project 并以 `pool: 'forks'` 隔离状态。复现命令与报告位置见[工作区工具链](../docs/development/workspace-toolchain.md#github-actions)，任务边与缓存配置见[工作区任务图](CLI_WORKSPACES.md#工作区任务图)。
+各 shard 使用隔离的 `vp-task-v3-<scope>` 缓存键；`finish-ci` 总是上传 `ci-task-report-<scope>`，并在 `vp run --last-details` 显示 `0 cache misses` 时跳过重复保存 `vp-task` 缓存以避免无界膨胀。包内测试分层方面，`packages/host` 拆为 `unit`、`integration`（聚合为 `check-tests-node`）与 `browser`（`check-tests-browser`）；`packages/workbench` 在根 `vitest.config.ts` 统一为 4 个 project（`package`、`shell-node`、`shell-ui-unit`、`shell-ui-integration`）；`rolldown`、`services`、`host-vite` 按 `unit` / `integration`（以及 `rolldown` 的 `integration-workbench`）分 project 并以 `pool: 'forks'` 隔离状态。复现命令与报告位置见[工作区工具链](../docs/development/workspace-toolchain.md#github-actions-ci-配置)，任务边与缓存配置见[工作区任务图](CLI_WORKSPACES.md#工作区任务图)。
 
 独立发行包验收由 [`.github/workflows/release-smoke.yml`](../.github/workflows/release-smoke.yml) 承担：在 `main` 推送、每日定时、`workflow_dispatch`、PR 带有 `release-smoke` 标签或变更触及打包契约文件（`packages/*/package.json`、`packages/*/vite.config.ts`、`packages/cli/templates/**`、`packages/create/template/**`）时触发。`pack-tarballs` 先一次性编译并运行 `scripts/pack-release-tarballs.mjs --out .release-tarballs` 上传 tarball 产物，随后 `smoke-packages`、`smoke-delivery`、`smoke-templates` 三个作业并行下载并通过 `PLUXEL_RELEASE_TARBALL_DIR` 复用同一批包，避免重复打包。
 

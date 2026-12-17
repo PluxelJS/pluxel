@@ -1,10 +1,17 @@
+import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { Context, PluginContext } from '../../context/Context'
 import { createOwnerContext } from '../../context/context-factory'
-import type { BasePlugin, PluginCleanup, PluginRequirementResolver } from './BasePlugin'
-import { createPluginConfigs, type PluginConfigs } from './PluginConfigs'
-import { assignPluginConfigField, type ConfigFieldBinding } from './ConfigUpdate'
-import { closePluginInit, openPluginInit } from './init-window'
-import { OptionalPluginBindings } from './OptionalPluginBindings'
+import { EFFECTS_CHILD_SCOPE } from '../../internal/effects-child-scope'
+import { EFFECTS_PART_PATH } from '../../internal/effects-part-path'
+import type { ConfigSchemaGuard } from '../../services/config/secret'
+import {
+	EffectsDisposedError,
+	invokeDisposableLike,
+	isDisposableLike,
+	type EffectsMeta,
+	type EffectsScope,
+} from '../../services/effects/EffectsService'
+import { pluginDefinitionIndexKey } from '../runtime/identity'
 import {
 	configPartKeys,
 	EMPTY_PART_PATH,
@@ -14,26 +21,32 @@ import {
 	type PluginPartDefinitionNode,
 	type PluginPartDefinitionTree,
 } from '../runtime/part-definition'
-import {
-	EffectsDisposedError,
-	type EffectsMeta,
-	type EffectsScope,
-} from '../../services/effects/EffectsService'
+import type { ConfigHandle } from '../spec'
+import type { BasePlugin, PluginCleanup, PluginRequirementResolver } from './BasePlugin'
+import { assignPluginConfigField, type ConfigFieldBinding } from './ConfigUpdate'
 import { inheritPinnedPluginInfo } from './context-projection'
-import { EFFECTS_CHILD_SCOPE } from '../../internal/effects-child-scope'
-import { EFFECTS_PART_PATH } from '../../internal/effects-part-path'
+import { openPluginInitWindow, type PluginInit } from './PluginInit'
 
 type PartPath = readonly string[]
-type PluginPartParent = BasePlugin | PluginPart<any, any>
+type PluginPartParent = BasePlugin | PluginPart<any>
+
+const CONFIG_SENTINEL = Symbol('pluxel:config:sentinel')
+const SENTINEL = Object.freeze(
+	Object.defineProperty(Object.create(null) as Record<PropertyKey, unknown>, CONFIG_SENTINEL, {
+		value: true,
+	}),
+)
 
 type PartConstructionFrame = {
 	readonly expectedPart: PluginPartClass
-	readonly ctx: Context
+	readonly ctx: PluginContext
 	readonly parent: PluginPartParent
 	readonly path: PartPath
 	readonly ancestry: ReadonlySet<Function>
 	readonly definitions: PluginPartDefinitionTree
 	readonly resolveRequirement: PluginRequirementResolver
+	readonly resolvedByRequirement: ReadonlyMap<string, BasePlugin>
+	readonly declaredRequirements: ReadonlySet<string>
 	readonly partContexts: Set<Context>
 	consumed: boolean
 }
@@ -46,7 +59,7 @@ type ChildScopeFactory = {
 
 type PartEntry = Readonly<{
 	readonly fieldName: string
-	readonly instance: PluginPart<any, any>
+	readonly instance: PluginPart<any>
 	readonly parts: PluginPartsRuntime<any>
 	readonly definition: PluginPartDefinitionNode
 }>
@@ -58,7 +71,7 @@ function releasePartConstructionFrame(frame: PartConstructionFrame, cause?: unkn
 	throw new Error('[pluxel/core] PluginPart construction stack was corrupted', { cause })
 }
 
-function createPartContext(parent: Context, path: PartPath): Context {
+function createPartContext(parent: Context, path: PartPath): PluginContext {
 	const key = path.at(-1)!
 	const factory = parent.effects as unknown as ChildScopeFactory
 	const createScope = factory[EFFECTS_CHILD_SCOPE]
@@ -71,21 +84,14 @@ function createPartContext(parent: Context, path: PartPath): Context {
 			[EFFECTS_PART_PATH]: path,
 		} as EffectsMeta),
 		logger: parent.logger.with({ partPath: path.join('.') }),
-	}))
+	})) as PluginContext
 	inheritPinnedPluginInfo(ctx, parent)
 	Object.preventExtensions(ctx)
 	return ctx
 }
 
 function isCleanup(value: unknown): value is Exclude<PluginCleanup, void> {
-	return (
-		typeof value === 'function' ||
-		Boolean(
-			value &&
-			typeof value === 'object' &&
-			typeof (value as { dispose?: unknown }).dispose === 'function',
-		)
-	)
+	return typeof value === 'function' || isDisposableLike(value)
 }
 
 async function adoptPartCleanup(effects: EffectsScope, resource: PluginCleanup): Promise<void> {
@@ -100,7 +106,7 @@ async function adoptPartCleanup(effects: EffectsScope, resource: PluginCleanup):
 		if (!(error instanceof EffectsDisposedError)) throw error
 		try {
 			if (typeof resource === 'function') await resource()
-			else await resource.dispose()
+			else await invokeDisposableLike(resource)
 		} catch (cause) {
 			throw new Error('Late PluginPart init cleanup failed', { cause })
 		}
@@ -133,10 +139,15 @@ class PluginPartConstructionError extends Error {
 
 declare const PART_PARENT: unique symbol
 
-/** @internal Author DSL type; intentionally absent from package root exports. */
-export interface PluginParts<Parent extends PluginPartParent> {
+/** Construction-only composition handle exposed as `this.$use` on `BasePlugin` and `PluginPart`. */
+export interface PluginUse<Parent extends PluginPartParent> {
 	readonly [PART_PARENT]: Parent
-	use<P extends PluginPart<any, any>>(
+	/** Declare this owner's single object config schema in a class field initializer. */
+	config<TSchema extends StandardSchemaV1>(
+		schema: TSchema & ConfigSchemaGuard<NoInfer<TSchema>>,
+	): ConfigHandle<TSchema>
+	/** Mount a child `PluginPart` in a class field initializer. */
+	part<P extends PluginPart<any>>(
 		this: { readonly [PART_PARENT]: NoInfer<P>[typeof PART_PARENT] },
 		Part: PluginPartClass<P>,
 	): P
@@ -146,25 +157,44 @@ interface PluginPartsRuntime<Parent extends PluginPartParent> {
 	readonly [PART_PARENT]: Parent
 }
 
-class PluginPartsRuntime<Parent extends PluginPartParent> implements PluginParts<Parent> {
+class PluginPartsRuntime<Parent extends PluginPartParent> implements PluginUse<Parent> {
 	readonly #entries: PartEntry[] = []
 	#cursor = 0
+	#finalized = false
+	#configUsed = false
 
 	constructor(
 		readonly parent: Parent,
-		private readonly ctx: Context,
+		private readonly ctx: PluginContext,
 		private readonly path: PartPath,
 		private readonly ancestry: ReadonlySet<Function>,
 		private readonly definitions: PluginPartDefinitionTree,
 		private readonly resolveRequirement: PluginRequirementResolver,
+		private readonly resolvedByRequirement: ReadonlyMap<string, BasePlugin>,
 		readonly partContexts: Set<Context>,
 	) {}
 
-	use<P extends PluginPart<any, any>>(Part: PluginPartClass<P>): P {
+	config<TSchema extends StandardSchemaV1>(
+		_schema: TSchema & ConfigSchemaGuard<NoInfer<TSchema>>,
+	): ConfigHandle<TSchema> {
+		if (this.#finalized) {
+			throw new Error('[pluxel/core] this.$use.config() is only available during construction')
+		}
+		if (this.#configUsed) {
+			throw new Error('[pluxel/core] A Plugin or PluginPart may only call this.$use.config() once')
+		}
+		this.#configUsed = true
+		return SENTINEL as ConfigHandle<TSchema>
+	}
+
+	part<P extends PluginPart<any>>(Part: PluginPartClass<P>): P {
+		if (this.#finalized) {
+			throw new Error('[pluxel/core] this.$use.part() is only available during construction')
+		}
 		const fact = this.definitions[this.#cursor]
 		if (!fact) {
 			throw new Error(
-				'[pluxel/core] parts.use() was not lowered. Keep it in a normal class field and use the Pluxel toolchain.',
+				'[pluxel/core] this.$use.part() was not lowered. Keep it in a normal class field and use the Pluxel toolchain.',
 			)
 		}
 		if (fact.Part !== Part) {
@@ -182,6 +212,7 @@ class PluginPartsRuntime<Parent extends PluginPartParent> implements PluginParts
 		const ctx = createPartContext(this.ctx, childPath)
 		this.partContexts.add(ctx)
 		const ancestry = new Set([...this.ancestry, Part])
+		const declaredRequirements = new Set(fact.requires.map(pluginDefinitionIndexKey))
 		const frame: PartConstructionFrame = {
 			expectedPart: Part,
 			ctx,
@@ -190,6 +221,8 @@ class PluginPartsRuntime<Parent extends PluginPartParent> implements PluginParts
 			ancestry,
 			definitions: fact.parts,
 			resolveRequirement: this.resolveRequirement,
+			resolvedByRequirement: this.resolvedByRequirement,
+			declaredRequirements,
 			partContexts: this.partContexts,
 			consumed: false,
 		}
@@ -219,6 +252,7 @@ class PluginPartsRuntime<Parent extends PluginPartParent> implements PluginParts
 	}
 
 	finalize(): void {
+		this.#finalized = true
 		if (this.#cursor === this.definitions.length) return
 		const missing = this.definitions.slice(this.#cursor).map((item) => item.fieldName)
 		throw new Error(
@@ -262,36 +296,46 @@ class PluginPartsRuntime<Parent extends PluginPartParent> implements PluginParts
 }
 
 type PluginPartState = {
-	readonly ctx: Context
+	readonly ctx: PluginContext
 	readonly parent: PluginPartParent
 	readonly path: PartPath
 	readonly parts: PluginPartsRuntime<any>
-	initActive: boolean
-	optional?: OptionalPluginBindings
-	configs?: PluginConfigs
+	readonly declaredRequirements: ReadonlySet<string>
+	readonly resolvedByRequirement: ReadonlyMap<string, BasePlugin>
 }
 
-const pluginPartState = new WeakMap<PluginPart<any, any>, PluginPartState>()
+const pluginPartState = new WeakMap<PluginPart<any>, PluginPartState>()
 
-function pluginPartStateOf(part: PluginPart<any, any>): PluginPartState {
+function pluginPartStateOf(part: PluginPart<any>): PluginPartState {
 	const state = pluginPartState.get(part)
 	if (!state) throw new TypeError('[pluxel/core] Invalid PluginPart instance')
 	return state
 }
 
-export interface PluginPart<
-	Parent extends PluginPartParent = BasePlugin,
-	// oxlint-disable-next-line no-unused-vars -- Must match the merged abstract class type parameters.
-	C extends Context = PluginContext,
-> {
+/** @internal Decorator runtime lookup for `PluginPart` instances. */
+export function getPluginPartDecoratorContext(value: unknown):
+	| Readonly<{
+			ownerCtx: PluginContext
+			declaredRequirements: ReadonlySet<string>
+			resolvedByRequirement: ReadonlyMap<string, BasePlugin>
+	  }>
+	| undefined {
+	if (!value || typeof value !== 'object') return undefined
+	const state = pluginPartState.get(value as PluginPart<any>)
+	if (!state) return undefined
+	return {
+		ownerCtx: state.ctx,
+		declaredRequirements: state.declaredRequirements,
+		resolvedByRequirement: state.resolvedByRequirement,
+	}
+}
+
+export interface PluginPart<Parent extends PluginPartParent = BasePlugin> {
 	/** Type-only witness for checking the immediate parent at the mount. */
 	readonly [PART_PARENT]: Parent
 }
 
-export abstract class PluginPart<
-	Parent extends PluginPartParent = BasePlugin,
-	C extends Context = PluginContext,
-> {
+export abstract class PluginPart<Parent extends PluginPartParent = BasePlugin> {
 	protected constructor() {
 		const frame = partConstructionStack.at(-1)
 		if (!frame || frame.consumed || new.target !== frame.expectedPart) {
@@ -305,6 +349,7 @@ export abstract class PluginPart<
 			frame.ancestry,
 			frame.definitions,
 			frame.resolveRequirement,
+			frame.resolvedByRequirement,
 			frame.partContexts,
 		)
 		pluginPartState.set(this, {
@@ -312,65 +357,53 @@ export abstract class PluginPart<
 			parent: frame.parent,
 			path: frame.path,
 			parts,
-			initActive: false,
+			declaredRequirements: frame.declaredRequirements,
+			resolvedByRequirement: frame.resolvedByRequirement,
 		})
 	}
 
-	protected get ctx(): C {
-		return pluginPartStateOf(this).ctx as C
+	protected get ctx(): PluginContext {
+		return pluginPartStateOf(this).ctx
 	}
 
 	protected get parent(): Parent {
 		return pluginPartStateOf(this).parent as Parent
 	}
 
-	protected get parts(): PluginParts<this> {
+	protected get $use(): PluginUse<this> {
 		return pluginPartStateOf(this).parts
 	}
 
-	protected get plugins(): OptionalPluginBindings {
-		const state = pluginPartStateOf(this)
-		return (state.optional ??= new OptionalPluginBindings(
-			state.ctx,
-			() => state.initActive,
-			state.path,
-		))
-	}
-
-	protected get configs(): PluginConfigs {
-		const state = pluginPartStateOf(this)
-		return (state.configs ??= createPluginConfigs(state.ctx))
-	}
-
-	protected init?(_signal: AbortSignal): PluginCleanup | Promise<PluginCleanup>
+	protected init?(_init: PluginInit): PluginCleanup | Promise<PluginCleanup>
 }
 
-async function startPluginPart(part: PluginPart<any, any>, signal: AbortSignal): Promise<void> {
+async function startPluginPart(part: PluginPart<any>, signal: AbortSignal): Promise<void> {
 	const state = pluginPartStateOf(part)
-	const init = (
-		part as unknown as { init?: (signal: AbortSignal) => PluginCleanup | Promise<PluginCleanup> }
+	const initFn = (
+		part as unknown as { init?: (init: PluginInit) => PluginCleanup | Promise<PluginCleanup> }
 	).init
-	if (typeof init !== 'function') return
-	state.initActive = true
-	openPluginInit(state.ctx)
+	if (typeof initFn !== 'function') return
+	const window = openPluginInitWindow(state.ctx, signal, state.path)
+	let cleanup: PluginCleanup
 	try {
 		try {
-			await adoptPartCleanup(state.ctx.effects, await init.call(part, signal))
-		} catch (error) {
-			if (error instanceof PluginPartInitError) throw error
-			throw new PluginPartInitError(state.path, error)
+			cleanup = await initFn.call(part, window.init)
+		} finally {
+			window.close()
 		}
-	} finally {
-		closePluginInit(state.ctx)
-		state.initActive = false
+		await adoptPartCleanup(state.ctx.effects, cleanup)
+	} catch (error) {
+		if (error instanceof PluginPartInitError) throw error
+		throw new PluginPartInitError(state.path, error)
 	}
 }
 
 export function createRootPluginParts(
 	plugin: BasePlugin,
-	ctx: Context,
+	ctx: PluginContext,
 	definitions: PluginPartDefinitionTree,
 	resolveRequirement: PluginRequirementResolver,
+	resolvedByRequirement: ReadonlyMap<string, BasePlugin>,
 	partContexts: Set<Context>,
 ): PluginPartsRuntime<BasePlugin> {
 	return new PluginPartsRuntime(
@@ -380,18 +413,16 @@ export function createRootPluginParts(
 		new Set([plugin.constructor]),
 		definitions,
 		resolveRequirement,
+		resolvedByRequirement,
 		partContexts,
 	)
 }
 
-export function finalizePluginParts(host: PluginParts<BasePlugin>): void {
+export function finalizePluginParts(host: PluginUse<BasePlugin>): void {
 	;(host as PluginPartsRuntime<BasePlugin>).finalize()
 }
 
-export function startPluginParts(
-	host: PluginParts<BasePlugin>,
-	signal: AbortSignal,
-): Promise<void> {
+export function startPluginParts(host: PluginUse<BasePlugin>, signal: AbortSignal): Promise<void> {
 	return (host as PluginPartsRuntime<BasePlugin>).start(signal)
 }
 

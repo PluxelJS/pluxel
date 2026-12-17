@@ -2,7 +2,7 @@ import { requireHostDocuments, requireFs } from '@pluxel/core/internal'
 import * as nativeFs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { BasePlugin, Plugin, parsePluginNodeAddress } from '@pluxel/core'
+import { BasePlugin, PLUXEL_SPEC, Plugin, parsePluginNodeAddress } from '@pluxel/core'
 import { getContextLoggerRootId } from '@pluxel/core/host'
 import { plugin, createHost } from '@pluxel/host'
 import { Passthrough } from '@pluxel/core/fs'
@@ -19,8 +19,9 @@ import {
 	type RuntimeLoggingInput,
 } from '../../src/logging/index'
 
-@Plugin({ forkable: true })
+@Plugin()
 class LoggedOwner extends BasePlugin {
+	static readonly [PLUXEL_SPEC] = { forkable: true } as const
 	init() {
 		this.ctx.logger.info('owner started')
 	}
@@ -134,11 +135,12 @@ it('binds the Core identity and retries durable fork policy cleanup through the 
 	})
 	const manager = host.ctx.logging!
 	try {
+		await host.start()
 		expect(manager.resolved.root.id).toBe(getContextLoggerRootId(host.ctx))
 		await expect(
 			createHost({ plugins: [], coreConfig: { logtape: plan }, services: [] }),
 		).rejects.toThrow('Another RuntimeLogging instance')
-		const fork = LoggedOwner.nodeAddress('policy')
+		const fork = LoggedOwner.fork('policy').nodeAddress()
 		const ensured = await host.forks.ensure(fork, { autoStart: true })
 		expect(ensured.ok).toBe(true)
 		if (!ensured.ok) throw new Error('fork creation failed')

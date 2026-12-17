@@ -50,20 +50,26 @@ if (names.length) {
 process.stdout.write('\\n[pluxel:contract] ' + JSON.stringify({ main, entry: entryURL, loaded: [...loaded], specifiers: [...specifiers] }) + '\\n')
 `
 
-/** Import a built package subpath first in a fresh Node process, then check its root re-exports. */
-export async function assertContractExports(options: {
+export type ContractExportsOptions = Readonly<{
 	/** On-disk package directory containing package.json and the built distribution. */
 	root: string
 	subpath: `./${string}`
 	/** Root re-exports to compare by identity. Omit to leave the root unevaluated. */
 	exports?: readonly string[]
-}): Promise<{
+}>
+
+export type ContractExportsReport = Readonly<{
 	readonly main: string
 	readonly entry: string
 	/** Module URLs and specifiers observed during the initial subpath import only. */
 	readonly loaded: readonly string[]
 	readonly specifiers: readonly string[]
-}> {
+}>
+
+/** Import a built package subpath first in a fresh Node process, then check its root re-exports. */
+export async function assertContractExports(
+	options: ContractExportsOptions,
+): Promise<ContractExportsReport> {
 	const { root, ...checks } = options
 	const { stdout } = await run(
 		process.execPath,

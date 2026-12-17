@@ -1,6 +1,6 @@
 import { WorkerEntrypoint, exports as workerExports } from 'cloudflare:workers'
 import type { OutboundFetch } from '@pluxel/core'
-import { createWorkerHost } from '@pluxel/host/cloudflare'
+import { createWorkerApp } from '@pluxel/host/cloudflare'
 import { closeOnHotReload } from '@pluxel/host-vite/hmr'
 import { demoApplication, assertDemoUpdate, readDemo } from '../demo'
 import * as plugins from '@pluxel-example/host-targets-plugins'
@@ -25,9 +25,9 @@ const fetchGreeting: OutboundFetch = (input, init) =>
 	workerExports.GreetingSource.fetch(input, init)
 let current = {
 	application: demoApplication(plugins, fetchGreeting),
-	consumerAddress: plugins.Consumer.nodeAddress(),
+	consumer: plugins.Consumer,
 }
-const worker = createWorkerHost((startup) => current.application(startup))
+const worker = createWorkerApp((startup) => current.application(startup))
 
 if (import.meta.hot) {
 	const hot = import.meta.hot
@@ -40,7 +40,7 @@ if (import.meta.hot) {
 					{ Provider: next.Provider, Consumer: next.Consumer },
 					fetchGreeting,
 				),
-				consumerAddress: next.Consumer.nodeAddress(),
+				consumer: next.Consumer,
 			}
 			const report = await worker.updateCatalog(
 				async (startup) => {
@@ -77,7 +77,7 @@ export default {
 		return worker.run({ env, signal: request.signal, ctx }, async (sdk) =>
 			Response.json(
 				await readDemo(sdk, {
-					address: current.consumerAddress,
+					consumer: current.consumer,
 					target: 'cloudflare',
 					signal: request.signal,
 				}),

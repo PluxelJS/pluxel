@@ -14,6 +14,8 @@ test('singleflight fixes one key/result domain and accepts sync, async and thena
 	expectTypeOf(flights.size).toEqualTypeOf<number>()
 	expectTypeOf(flights.drain()).toEqualTypeOf<Promise<void>>()
 	expectTypeOf(flights.close()).toEqualTypeOf<Promise<void>>()
+	expectTypeOf(flights[Symbol.asyncDispose]()).toEqualTypeOf<Promise<void>>()
+	expectTypeOf(flights).toExtend<AsyncDisposable>()
 	// @ts-expect-error key must match the fixed domain
 	flights.run(1, () => ({ id: 'a', count: 1 }))
 	// @ts-expect-error run cannot change the instance's result domain

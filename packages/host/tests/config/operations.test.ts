@@ -1,5 +1,11 @@
 import { parseDeploymentDocument } from '../../src/deployment-document'
-import { formatPluginNodeReference, BasePlugin, Plugin } from '@pluxel/core'
+import {
+	formatPluginNodeReference,
+	BasePlugin,
+	PLUXEL_SPEC,
+	Plugin,
+	type PluginInit,
+} from '@pluxel/core'
 import * as v from 'valibot'
 import { extractFormFields, formMeta } from 'valibot-form'
 import { buildEditableConfigPatch, editableConfigPaths } from 'valibot-form/web'
@@ -31,15 +37,16 @@ const schema = v.object({
 
 const adopted = new Map<string, string>()
 
-@Plugin({ forkable: true })
+@Plugin()
 class Board extends BasePlugin {
-	readonly config = this.configs.use(schema)
+	static readonly [PLUXEL_SPEC] = { forkable: true, config: schema } as const
+	readonly config = this.$use.config(schema)
 
-	init() {
+	init(init: PluginInit) {
 		const address = this.ctx.pluginInfo.nodeAddress
 		const name = address.variant === 'fork' ? address.forkId : 'default'
 		adopted.set(name, this.config.title)
-		this.configs.onUpdate(this.config, ({ desired }) => {
+		init.onConfigUpdate(this.config, ({ desired }) => {
 			if (desired.title === 'Maintenance')
 				throw new Error('Busy board cannot apply maintenance live')
 			adopted.set(name, desired.title)
@@ -54,13 +61,17 @@ beforeEach(() => {
 
 it('validates before saving, then applies only the winning edit to its addressed fork', async () => {
 	const disk = createDocumentStorage()
-	const east = Board.nodeAddress('east')
-	const west = Board.nodeAddress('west')
+	const east = Board.fork('east').nodeAddress()
+	const west = Board.fork('west').nodeAddress()
+	const shared = { title: 'Shared' }
 	const options = {
 		plugins: [
 			plugin(Board, {
-				config: { title: 'Shared' },
-				forks: { east: { autoStart: true }, west: { autoStart: true } },
+				config: shared,
+				forks: {
+					east: { autoStart: true, config: shared },
+					west: { autoStart: true, config: shared },
+				},
 			}),
 		],
 		document: { storage: () => disk },
@@ -140,7 +151,7 @@ it('distinguishes a stopped node, a failed live adoption, and the next generatio
 	const node = Board.nodeAddress()
 	await using host = await createHost({
 		plugins: [plugin(Board)],
-		document: false,
+		document: 'session',
 	})
 	await host.start()
 	await expect(host.config.patch(node, { set: { title: 'Drafts' } })).resolves.toMatchObject({
@@ -214,9 +225,10 @@ it('retains shadowed raw input and reports it when new deployment priority requi
 	const node = Board.nodeAddress()
 	const options = {
 		plugins: [plugin(Board, { config: { title: 'Deploy title' } })],
-		document: false as const,
+		document: 'session' as const,
 	}
 	await using host = await createHost({ ...options, document: { storage: () => disk } })
+	await host.start()
 	const before = await host.config.get(node)
 	if (before.ok === false) throw new Error(before.message)
 	await expect(host.config.patch(node, { set: { title: 42 } })).resolves.toMatchObject({
@@ -241,8 +253,9 @@ it('replaces a configuration branch in one save and restores its default on rese
 	const node = Board.nodeAddress()
 	await using host = await createHost({
 		plugins: [plugin(Board)],
-		document: false,
+		document: 'session',
 	})
+	await host.start()
 	await host.config.patch(node, { set: { title: 'Temporarily managed' } })
 	await expect(host.config.patch(node, { remove: [['title']], set: {} })).resolves.toMatchObject({
 		managedInput: {},
@@ -312,7 +325,8 @@ const sparseSchema = v.object({
 
 @Plugin()
 class SparseBoard extends BasePlugin {
-	readonly config = this.configs.use(sparseSchema)
+	static readonly [PLUXEL_SPEC] = { config: sparseSchema } as const
+	readonly config = this.$use.config(sparseSchema)
 }
 
 it('round-trips sparse editor patches and scoped inheritance through Host readback', async () => {
@@ -326,8 +340,9 @@ it('round-trips sparse editor patches and scoped inheritance through Host readba
 	const sibling = { ...preserved, sibling: false }
 	await using host = await createHost({
 		plugins: [plugin(SparseBoard)],
-		document: false,
+		document: 'session',
 	})
+	await host.start()
 	await expect(host.config.patch(owner, { set: sibling })).resolves.toMatchObject({ ok: true })
 	async function read(managedInput: Record<string, unknown>, options: unknown) {
 		const result = await host.config.get(owner)
@@ -421,8 +436,9 @@ it('round-trips sparse editor patches and scoped inheritance through Host readba
 it('preserves protected values in untagged object unions during saves and scoped restores', async () => {
 	await using host = await createHost({
 		plugins: [plugin(SparseBoard)],
-		document: false,
+		document: 'session',
 	})
+	await host.start()
 	const owner = SparseBoard.nodeAddress()
 	const fields = extractFormFields(sparseSchema)
 	const protectedValues = {
@@ -458,8 +474,9 @@ it('preserves protected values in untagged object unions during saves and scoped
 it('treats array order as a saved change and record key order as presentation', async () => {
 	await using host = await createHost({
 		plugins: [plugin(SparseBoard)],
-		document: false,
+		document: 'session',
 	})
+	await host.start()
 	const owner = SparseBoard.nodeAddress()
 	const fields = extractFormFields(sparseSchema)
 	const labels = { first: 'a', second: 'b' }
@@ -528,6 +545,7 @@ it('checks conditional and readonly resets even with no paths', async () => {
 		plugins: [plugin(Board)],
 		document: { storage: () => disk },
 	})
+	await host.start()
 	const before = await host.config.get(owner)
 	if (before.ok === false) throw new Error(before.message)
 	await host.config.patch(owner, { set: { title: 'Current' } })
@@ -547,6 +565,7 @@ it('checks conditional and readonly resets even with no paths', async () => {
 		plugins: [plugin(Board)],
 		document: { storage: () => disk, readOnly: true },
 	})
+	await readonly.start()
 	await expect(readonly.config.reset(owner, [])).resolves.toMatchObject({
 		ok: false,
 		code: 'mutation_rejected',
@@ -557,12 +576,13 @@ it('checks conditional and readonly resets even with no paths', async () => {
 it('preserves separate node baselines and refreshes the losing node from a competing file edit', async () => {
 	const disk = createDocumentStorage()
 	const node = Board.nodeAddress()
-	const peer = Board.nodeAddress('peer')
+	const peer = Board.fork('peer').nodeAddress()
 	await using host = await createHost({
 		plugins: [plugin(Board, { forks: { peer: {} } })],
 		document: { storage: () => disk },
 		config: { mode: 'saved-first' },
 	})
+	await host.start()
 	const [main, second] = await Promise.all([host.config.get(node), host.config.get(peer)])
 	if (!main.ok || !second.ok) throw new Error('Missing config baseline')
 	await expect(
@@ -589,7 +609,7 @@ it('preserves separate node baselines and refreshes the losing node from a compe
 	if (result.ok !== false || result.code !== 'revision_conflict')
 		throw new Error('Expected revision conflict')
 	expect(result.managedRevision).not.toBe(saved.managedRevision)
-	expect(host.config.status().document.state).toBe('confirmed')
+	expect(host.deployment.status().document.state).toBe('confirmed')
 	await expect(host.config.get(node)).resolves.toMatchObject({
 		config: { title: 'External edit' },
 		managedRevision: result.managedRevision,
@@ -603,6 +623,7 @@ it('rejects unserializable input before calling the configured storage writer', 
 		plugins: [plugin(Board)],
 		document: { storage: () => disk },
 	})
+	await host.start()
 	const equivalent = [new Set([1, 2]), new Set([2, 1])]
 	const values = [
 		{ '<<': {} },

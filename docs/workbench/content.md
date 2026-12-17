@@ -12,8 +12,10 @@ description: 使用 Markdown 与 Valibot Schema 快速搭建包含指标展示�
 在 `src/workbench.ts` 中声明页面元数据：
 
 ```ts
+import { definePluginRef } from '@pluxel/core'
 import * as v from 'valibot'
 import { workbench } from '@pluxel/workbench'
+import type { ServicePlugin } from './index.ts'
 
 // 1. 定义展示数据的 Schema
 const StatusSchema = v.object({
@@ -21,16 +23,22 @@ const StatusSchema = v.object({
 	updatedAt: v.string(),
 })
 
-// 2. 定义页面结构：关联 Markdown 文件与槽位（Slots）
-export const ServiceWorkbench = workbench.define(import.meta.url, {
-	overview: workbench.content({
-		document: './overview.md',
-		slots: {
-			status: workbench.data(StatusSchema),
-			refresh: workbench.action({ label: '记录检查' }),
-		},
-		placement: { kind: 'tab', label: '概览' },
-	}),
+const ServiceRef = definePluginRef<ServicePlugin>()
+
+// 2. 定义页面结构：关联插件归属、Markdown 文件与槽位（Slots）
+export const ServiceWorkbench = workbench.define({
+	owner: ServiceRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		overview: workbench.content({
+			document: './overview.md',
+			slots: {
+				status: workbench.data(StatusSchema),
+				refresh: workbench.action({ label: '记录检查' }),
+			},
+			placement: { kind: 'tab', label: '概览' },
+		}),
+	},
 })
 ```
 
@@ -104,7 +112,7 @@ refresh: workbench.action({
 }),
 ```
 
-在插件绑定的 `actions` 中改为 `refresh: ({ count }) => this.recordChecks(count)`。服务端按 `CheckInput` 校验输入后才执行该方法。省略 `form` 时，点击按钮会打开表单对话框。
+在插件绑定的 `actions` 中改为 `refresh: ({ count }) => this.recordChecks(count)`。服务端按 `CheckInput` 校验输入后才执行该方法。`form` 支持 `'dialog'`（默认值，省略时同样生效）与 `'embedded'`。
 
 ## 从 Store 读取状态
 

@@ -1,4 +1,13 @@
-import { pluginClassBindings, indexModule, type Binding } from './plugin-ast.ts'
+import {
+	dollarUseCall,
+	findPluxelSpecMembers,
+	indexModule,
+	inspectPluxelSpecInitializer,
+	matchPluxelSpecMemberAccess,
+	pluginClassBindings,
+	readPlainObjectProperty,
+	type Binding,
+} from './plugin-ast.ts'
 import {
 	getNodeArrayField,
 	getNodeField,
@@ -11,24 +20,15 @@ import {
 
 export function mayUseConfigs(code: string): boolean {
 	// Escapes may spell identifiers or static property keys in an otherwise ordinary declaration.
-	return code.includes('configs') || code.includes('\\')
+	return code.includes('$use') || code.includes('\\')
 }
 
 export function configUse(value: unknown): EstreeNode | null {
-	const call = unwrapExpression(value)
-	if (call?.type !== 'CallExpression') return null
-	const callee = unwrapExpression(call.callee)
-	if (
-		callee?.type !== 'MemberExpression' ||
-		getStaticPropertyName(callee.property, !!callee.computed) !== 'use'
-	)
-		return null
-	const target = unwrapExpression(callee.object)
-	return target?.type === 'MemberExpression' &&
-		unwrapExpression(target.object)?.type === 'ThisExpression' &&
-		getStaticPropertyName(target.property, !!target.computed) === 'configs'
-		? call
-		: null
+	return dollarUseCall(value, 'config')
+}
+
+export function partUse(value: unknown): EstreeNode | null {
+	return dollarUseCall(value, 'part')
 }
 
 // These factories have a definitely non-plain-object input or output. Combinators and
@@ -63,16 +63,41 @@ function nonObjectSchema(
 	value: EstreeNode,
 	imports: ReadonlyMap<string, Binding>,
 	constants: ReadonlyMap<string, EstreeNode>,
+	classesByName: ReadonlyMap<string, EstreeNode>,
 ): boolean {
 	let schema = unwrapExpression(value)
 	const seen = new Set<string>()
-	while (
-		schema?.type === 'Identifier' &&
-		typeof schema.name === 'string' &&
-		!seen.has(schema.name)
-	) {
-		seen.add(schema.name)
-		schema = unwrapExpression(constants.get(schema.name))
+	while (schema) {
+		if (schema.type === 'Identifier' && typeof schema.name === 'string') {
+			const key = `id:${schema.name}`
+			if (seen.has(key)) break
+			seen.add(key)
+			schema = unwrapExpression(constants.get(schema.name))
+			continue
+		}
+		const specAccess = matchPluxelSpecMemberAccess(schema, imports)
+		if (specAccess && specAccess.property === 'config') {
+			const targetName = getStaticPropertyName(specAccess.target)
+			if (targetName) {
+				const key = `spec:${targetName}`
+				if (seen.has(key)) break
+				seen.add(key)
+				const cls = classesByName.get(targetName)
+				const specMember = cls ? findPluxelSpecMembers(cls, imports)[0] : undefined
+				const specValue = specMember ? getNodeField(specMember, 'value') : null
+				if (specValue) {
+					const inspected = inspectPluxelSpecInitializer(specValue)
+					if (!inspected.hasNonConstAs) {
+						const prop = readPlainObjectProperty(inspected.expression, 'config')
+						if (prop) {
+							schema = unwrapExpression(prop)
+							continue
+						}
+					}
+				}
+			}
+		}
+		break
 	}
 	if (schema?.type !== 'CallExpression') return false
 	const callee = unwrapExpression(schema.callee)
@@ -181,7 +206,12 @@ export function collectConfigDeclarations(program: EstreeNode):
 	const fields: ConfigField[] = []
 	const issues: ConfigIssue[] = []
 	const result = { fields, issues }
-	const { imports, constants, classSet } = indexModule(program)
+	const { imports, constants, classes, classSet } = indexModule(program)
+	const classesByName = new Map<string, EstreeNode>()
+	for (const cls of classes) {
+		const name = getStaticPropertyName(cls.id)
+		if (name) classesByName.set(name, cls)
+	}
 
 	function inspectClass(owner: EstreeNode, ancestors: readonly EstreeNode[]) {
 		const body = getNodeField(owner, 'body')
@@ -202,7 +232,7 @@ export function collectConfigDeclarations(program: EstreeNode):
 				issues.push({
 					node: member,
 					id: 'topLevel',
-					message: 'configs.use(ObjectSchema) must initialize an instance field.',
+					message: 'this.$use.config(ObjectSchema) must initialize an instance field.',
 				})
 			const fieldName = getStaticPropertyName(member.key, Boolean(member.computed))
 			if (getNodeField(member, 'key')?.type === 'PrivateIdentifier')
@@ -224,16 +254,16 @@ export function collectConfigDeclarations(program: EstreeNode):
 				issues.push({
 					node: call,
 					id: 'nonObject',
-					message: 'Expected configs.use(ObjectSchema) with one schema argument.',
+					message: 'Expected this.$use.config(ObjectSchema) with one schema argument.',
 				})
 				continue
 			}
-			if (nonObjectSchema(schema, imports, constants))
+			if (nonObjectSchema(schema, imports, constants, classesByName))
 				issues.push({
 					node: schema,
 					id: 'nonObject',
 					message:
-						'configs.use(ObjectSchema) requires an object schema. This Valibot factory produces a non-object schema.',
+						'this.$use.config(ObjectSchema) requires an object schema. This Valibot factory produces a non-object schema.',
 				})
 			if (className && target && fieldName)
 				fields.push({ className, target, member, fieldName, schema })
@@ -243,7 +273,7 @@ export function collectConfigDeclarations(program: EstreeNode):
 				issues.push({
 					node,
 					id: 'multiple',
-					message: `${className ?? 'Class'} declares ${calls.size} configs.use() fields. Each Plugin or PluginPart may declare at most one ObjectSchema.`,
+					message: `${className ?? 'Class'} declares ${calls.size} this.$use.config() fields. Each Plugin or PluginPart may declare at most one ObjectSchema.`,
 				})
 	}
 
@@ -270,7 +300,7 @@ export function collectConfigDeclarations(program: EstreeNode):
 		issues.push({
 			node,
 			id: 'topLevel',
-			message: 'configs.use(ObjectSchema) must directly initialize an instance field.',
+			message: 'this.$use.config(ObjectSchema) must directly initialize an instance field.',
 		})
 	}
 

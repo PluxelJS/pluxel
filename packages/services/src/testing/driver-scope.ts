@@ -1,6 +1,11 @@
 import { resolveContextService } from '@pluxel/core/internal'
 import { Commands, type CommandAddress, type HostCommandCallOptions } from '@pluxel/commands/pluxel'
-import type { PluginConfigChange, PluginNodeAddress, RootContext } from '@pluxel/core'
+import {
+	ContextServiceMissingError,
+	type PluginConfigChange,
+	type PluginNodeAddress,
+	type RootContext,
+} from '@pluxel/core'
 import { PluginTestOperationGate, type PluginTestTarget } from '@pluxel/core/internal/test'
 import { pluginConfigPatch } from '@pluxel/host/internal'
 import type { HostOperationOptions } from '@pluxel/host'
@@ -8,6 +13,7 @@ import type { HostOperationOptions } from '@pluxel/host'
 import {
 	type ServiceCommandsTestDriver,
 	type ServiceConfigTestDriver,
+	type ServiceConfigTestPatch,
 	type ServiceHttpTestDriver,
 } from './contracts'
 
@@ -46,18 +52,37 @@ export function createServiceTestDriverScope<TTarget extends PluginTestTarget>(
 	const bodies = new Set<TrackedBody>()
 
 	const config: ServiceConfigTestDriver<TTarget> = Object.freeze({
-		patch: (target: TTarget, patch: PluginConfigChange, operationOptions?: HostOperationOptions) =>
+		patch: <TSelected extends TTarget>(
+			target: TSelected,
+			patch: ServiceConfigTestPatch<TSelected>,
+			operationOptions?: HostOperationOptions,
+		) =>
 			gate.runMutation('config.patch', () =>
-				pluginConfigPatch(ctx, resolveTarget(target), patch, operationOptions),
+				pluginConfigPatch(
+					ctx,
+					resolveTarget(target),
+					patch as PluginConfigChange,
+					operationOptions,
+				),
 			),
 	})
 
 	const fetch = async (input: Request | URL | string, init?: RequestInit): Promise<Response> => {
 		gate.assertAccepting('http.fetch')
-		const request = normalizeRequest(input, init)
 		const { ElysiaRuntime } = await import('../elysia/runtime')
 		gate.assertAccepting('http.fetch')
-		const response = await resolveContextService(ctx, ElysiaRuntime).fetch(request)
+		let runtime: InstanceType<typeof ElysiaRuntime>
+		try {
+			runtime = resolveContextService(ctx, ElysiaRuntime)
+		} catch (error) {
+			if (!(error instanceof ContextServiceMissingError)) throw error
+			throw new Error(
+				'[pluxel/test] host.http requires elysia() in createTestHost({ services: [elysia()] })',
+				{ cause: error },
+			)
+		}
+		const request = normalizeRequest(input, init)
+		const response = await runtime.fetch(request)
 		try {
 			gate.assertAccepting('http.fetch result')
 		} catch (error) {
@@ -68,18 +93,30 @@ export function createServiceTestDriverScope<TTarget extends PluginTestTarget>(
 	}
 	const http: ServiceHttpTestDriver = Object.freeze({ origin: TEST_HTTP_ORIGIN, fetch })
 
+	const requireCommands = () => {
+		try {
+			return ctx.service(Commands)
+		} catch (error) {
+			if (!(error instanceof ContextServiceMissingError)) throw error
+			throw new Error(
+				'[pluxel/test] host.commands requires commands() in createTestHost({ services: [commands()] })',
+				{ cause: error },
+			)
+		}
+	}
+
 	const commands = Object.freeze<ServiceCommandsTestDriver>({
 		execute: ((target: CommandAddress, input: unknown, context?: HostCommandCallOptions) => {
 			gate.assertAccepting('commands.execute')
-			return ctx.service(Commands).execute(target, input, context)
+			return requireCommands().execute(target, input, context)
 		}) as ServiceCommandsTestDriver['execute'],
 		capture: ((target: CommandAddress) => {
 			gate.assertAccepting('commands.capture')
-			return ctx.service(Commands).capture(target)
+			return requireCommands().capture(target)
 		}) as ServiceCommandsTestDriver['capture'],
 		snapshot() {
 			gate.assertAccepting('commands.snapshot')
-			return ctx.service(Commands).snapshot()
+			return requireCommands().snapshot()
 		},
 	})
 

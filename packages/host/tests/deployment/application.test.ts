@@ -3,16 +3,18 @@ import { join } from 'node:path'
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import {
 	createHost,
-	defineHostApplication,
+	defineApplication,
 	plugin,
-	prepareHostApplication,
-	resolveHostApplication,
-	type NodeApplication,
+	type HostApplicationFactory,
 	type HostStartupContext,
 } from '../../src/index'
-import { definePortableApplication, portablePlugin } from '../../src/application'
-import { portablePlugin as embeddedPlugin } from '../../src/embedded'
-import { portablePlugin as workerPlugin } from '../../src/cloudflare'
+import { prepareHostApplication, resolveHostApplication } from '../../src/internal'
+import {
+	defineApplication as definePortableApplication,
+	plugin as portablePlugin,
+} from '../../src/application'
+import { plugin as embeddedPlugin } from '../../src/embedded'
+import { plugin as workerPlugin } from '../../src/cloudflare'
 import { runNodeModule } from '../support/node'
 import { createWorkspace, hostPackage } from '../support/workspace'
 
@@ -20,10 +22,10 @@ const startup = { root: process.cwd(), mode: 'test' as const, bindings: {}, env:
 
 describe('shared Host application startup', () => {
 	it('declares without evaluation and preserves contextual startup and concrete return types', async () => {
-		expect(defineHostApplication).toBe(definePortableApplication)
+		expect(defineApplication).toBe(definePortableApplication)
 		for (const entry of [portablePlugin, embeddedPlugin, workerPlugin]) expect(entry).toBe(plugin)
 		let calls = 0
-		const application = defineHostApplication((input) => {
+		const application = defineApplication((input) => {
 			expectTypeOf(input).toEqualTypeOf<HostStartupContext>()
 			calls++
 			return { plugins: [], name: 'specific' as const }
@@ -34,15 +36,15 @@ describe('shared Host application startup', () => {
 		expect(calls).toBe(1)
 		expect(() => {
 			// @ts-expect-error An application declaration must be a factory.
-			defineHostApplication({ plugins: [] })
+			defineApplication({ plugins: [] })
 		}).toThrow('must be a factory')
 		// The helper defers evaluation, including invalid JavaScript factory results.
 		// @ts-expect-error Unknown result fields are not application configuration.
-		defineHostApplication(() => ({ plugins: [], typo: true }))
+		defineApplication(() => ({ plugins: [], typo: true }))
 		// @ts-expect-error Unknown async result fields are rejected as well.
-		defineHostApplication(async () => ({ plugins: [], configure() {} }))
+		defineApplication(async () => ({ plugins: [], configure() {} }))
 		// A service-only application can omit the plugin catalog.
-		defineHostApplication(async () => ({ services: [] }))
+		defineApplication(async () => ({ services: [] }))
 	})
 
 	it('resolves fresh services and rolls back when application preparation fails', async () => {
@@ -60,7 +62,7 @@ export default async ({env,bindings}) => {
 }`,
 		)
 		const result = await runNodeModule(
-			`import assert from 'node:assert/strict'; const {runHostApplication}=await import(${JSON.stringify(new URL('dist/index.mjs', hostPackage).href)}); const events=[];const startup={root:${JSON.stringify(root)},mode:'test',env:{VALUE:'one'},bindings:{events}};{await using host=await runHostApplication(${JSON.stringify(entry)},{startup});}await assert.rejects(runHostApplication(${JSON.stringify(entry)},{startup:{...startup,env:{VALUE:'fail'}}}),/application prerequisite failed/);console.log(JSON.stringify(events))`,
+			`import assert from 'node:assert/strict'; const {runHostApplication}=await import(${JSON.stringify(new URL('dist/index.mjs', hostPackage).href)}); const events=[];const startup={root:${JSON.stringify(root)},mode:'test',env:{VALUE:'one'},bindings:{events}};{await using host=await runHostApplication({entry:${JSON.stringify(entry)},startup});}await assert.rejects(runHostApplication({entry:${JSON.stringify(entry)},startup:{...startup,env:{VALUE:'fail'}}}),/application prerequisite failed/);console.log(JSON.stringify(events))`,
 		)
 		expect(JSON.parse(result.stdout)).toEqual([
 			'factory:one',
@@ -90,7 +92,7 @@ export default async ({env,bindings}) => {
 		const barrier = new Promise<void>((resolve) => {
 			release = resolve
 		})
-		const application = defineHostApplication(async (snapshot) => {
+		const application = defineApplication(async (snapshot) => {
 			seen.push(snapshot)
 			await barrier
 			return {
@@ -136,15 +138,15 @@ export default async ({env,bindings}) => {
 			plugins: [] as [],
 			services: [original],
 			sources: [{ directory: 'selected', include: ['*.mjs'] }],
-			policy: { execution: { startTimeoutMs: 1500 } },
+			policy: { startTimeoutMs: 1500 },
 		}
-		const application = defineHostApplication(() => {
+		const application = defineApplication(() => {
 			// Mutate after the factory result is received, while input resolution yields.
 			queueMicrotask(() =>
 				queueMicrotask(() => {
 					declaration.services[0] = changed
 					declaration.sources[0]!.directory = 'changed'
-					declaration.policy.execution.startTimeoutMs = 2000
+					declaration.policy.startTimeoutMs = 2000
 				}),
 			)
 			return declaration
@@ -159,7 +161,7 @@ export default async ({env,bindings}) => {
 		const failure = new Error('factory failure')
 		await expect(
 			resolveHostApplication(
-				defineHostApplication(async () => {
+				defineApplication(async () => {
 					throw failure
 				}),
 				startup,
@@ -181,7 +183,7 @@ export default async ({env,bindings}) => {
 		[() => ({ plugins: [] as const, config: { base: [] as const } }), 'unsupported'],
 	])('rejects invalid JavaScript declarations at the boundary', async (application, message) => {
 		await expect(
-			resolveHostApplication(application as unknown as NodeApplication, startup),
+			resolveHostApplication(application as unknown as HostApplicationFactory, startup),
 		).rejects.toThrow(message as string)
 	})
 })

@@ -159,7 +159,7 @@ export async function createServiceInternalTestHarness(
 		return candidate
 	}
 	const definitionAddress = (plugin: PluginConstructor): PluginDefinitionAddress =>
-		addressByImplementation.get(plugin) ?? plugin.address()
+		addressByImplementation.get(plugin) ?? plugin.definitionAddress()
 	const targetAddress = (target: ServiceInternalTestTarget): PluginNodeAddress =>
 		typeof target === 'function'
 			? { definition: definitionAddress(target), variant: 'default' }
@@ -403,8 +403,7 @@ export async function createServiceInternalTestHarness(
 			stageState({
 				type: 'set-dependency-override',
 				consumer: targetAddress(consumer),
-				requirement:
-					typeof requirement === 'function' ? definitionAddress(requirement) : requirement,
+				token: typeof requirement === 'function' ? definitionAddress(requirement) : requirement,
 				provider,
 			})
 			return harness

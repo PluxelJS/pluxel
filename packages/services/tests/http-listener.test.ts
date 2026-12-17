@@ -82,6 +82,7 @@ it('preserves handled 404 responses before considering application assets', asyn
 					? new Response('shell missing', { status: 404 })
 					: null,
 		})
+		await host.start()
 		await host.startNode(ListenerHttpProbe.nodeAddress())
 		const listener = await listenElysia(host, { hostname: '127.0.0.1', port: 0, publicDir })
 		try {
@@ -121,6 +122,7 @@ it('cancels a handled 404 stream when its client disconnects with public assets 
 	const cancelled = Promise.withResolvers<unknown>()
 	cancelDocumentStream = cancelled.resolve
 	try {
+		await host.start()
 		await host.startNode(ListenerHttpProbe.nodeAddress())
 		const listener = await listenElysia(host, { hostname: '127.0.0.1', port: 0, publicDir })
 		try {
@@ -158,8 +160,9 @@ it.each([false, true])(
 				fetch: fallbackFetch,
 			})
 		}
+		await host.start()
 		await host.startNode({
-			definition: ListenerSocketProbe.address(),
+			definition: ListenerSocketProbe.definitionAddress(),
 			variant: 'default',
 		})
 		const listener = await listenElysia(host, {
@@ -599,6 +602,30 @@ it('rejects options that replace the managed listener lifecycle before acquiring
 		).rejects.toThrow('requires TCP')
 		const listener = await listenElysia(host, { hostname: '127.0.0.1', port: 0 })
 		await listener.close()
+	} finally {
+		await host.close()
+	}
+})
+
+it('supports signals: false without registering process signal listeners and implements AsyncDisposable', async () => {
+	const host = await createHost({ plugins: [], services: [elysia()] })
+	const sigintBefore = process.listenerCount('SIGINT')
+	const sigtermBefore = process.listenerCount('SIGTERM')
+	try {
+		await expect(Reflect.apply(listenElysia, undefined, [host, { signals: 'no' }])).rejects.toThrow(
+			TypeError,
+		)
+		{
+			await using listener = await listenElysia(host, {
+				hostname: '127.0.0.1',
+				port: 0,
+				signals: false,
+			})
+			expect(process.listenerCount('SIGINT')).toBe(sigintBefore)
+			expect(process.listenerCount('SIGTERM')).toBe(sigtermBefore)
+			expect(listener.address.port).toBeGreaterThan(0)
+		}
+		expect(() => host.start()).toThrow('host is closed')
 	} finally {
 		await host.close()
 	}

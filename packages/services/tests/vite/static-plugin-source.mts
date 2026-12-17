@@ -3,7 +3,7 @@ export function staticPluginSource(
 	{ includeViteStatic = true, providerFails = false } = {},
 ): string {
 	const revision = JSON.stringify(version)
-	return `import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
+	return `import { BasePlugin, Plugin, PluginPart, PLUXEL_SPEC } from '@pluxel/core'
 import * as v from 'valibot'
 import { ElysiaApp } from '@pluxel/services/elysia'
 import { websocket } from 'elysia/websocket'
@@ -12,9 +12,10 @@ import { BuiltStatic } from '@fixture/vite-built'
 
 export const ViteStaticConfig = v.object({ label: v.optional(v.string(), 'default') })
 
-@Plugin({ displayName: 'Vite static', forkable: true })
+@Plugin({ displayName: 'Vite static' })
 export class ViteStatic extends BasePlugin {
-  private readonly settings = this.configs.use(ViteStaticConfig)
+  static readonly [PLUXEL_SPEC] = { forkable: true, config: ViteStaticConfig } as const
+  private readonly settings = this.$use.config(ViteStaticConfig)
   readonly version = ${revision}
   configuredLabel = ''
   storedFsValue = ''
@@ -45,7 +46,8 @@ export const ConfiguredPluginConfig = v.object({ label: v.optional(v.string(), '
 
 @Plugin()
 export class ConfiguredPlugin extends BasePlugin {
-  private readonly settings = this.configs.use(ConfiguredPluginConfig)
+  static readonly [PLUXEL_SPEC] = { config: ConfiguredPluginConfig } as const
+  private readonly settings = this.$use.config(ConfiguredPluginConfig)
   configuredLabel = ''
 
   protected override init() {
@@ -70,7 +72,7 @@ class RequiredPart extends PluginPart<PartOwner> {
 
 @Plugin()
 export class PartOwner extends BasePlugin {
-  private readonly required = this.parts.use(RequiredPart)
+  private readonly required = this.$use.part(RequiredPart)
   injected = ''
   protected override init() { this.injected = this.required.marker() }
 }

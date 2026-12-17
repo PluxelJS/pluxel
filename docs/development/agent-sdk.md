@@ -30,7 +30,7 @@ vp run pluxel agent find-plugin-sources @pluxel/plugin-redis ./plugins/rates/src
 
 - 查 schema 用 `inspectPlugin(plugin, { include: ['config'] })`。插件条目携带这次查询的 `context.root`、所选的 `context.application`（如有）和实际声明位置，可直接传给后续脚本。匹配 YAML 中的节点用 `file.nodesFor(plugin.definition)`。
 - 修改默认节点配置时用 `plugin.nodeAddress`。具体插件有默认节点地址，抽象插件的该字段为 `null`。修改已保存的 fork 时，用 `file.nodesFor(plugin.definition)` 返回的对应 `node.address`。终端的 `--node` 参数可以直接复制具体插件或 YAML 节点的 `reference`。
-- 在 Host 脚本中借用带类型的业务实例时，使用插件类或生成控制入口的 `Provider.nodeAddress()`。 [插件控制](./plugin-control.md)
+- 在 Host 脚本中借用带类型的业务实例或强类型配置时，直接向 `sdk.plugin(...)` 传入插件类、可分叉插件的 `.fork('east')` 或生成控制描述符。 [插件控制](./plugin-control.md)
 
 包名查询公开的插件定义，包内目录按声明文件的位置筛选。应用自己的源码地址相对于该应用的源码根。从本仓根目录执行 `vp run pluxel agent find-plugin-sources --root projects/plugin-host ./src/showcase` 即可取得这个应用的地址。选择一个包含嵌套包的应用时，可加 `--app-entry ./src/app.ts` 指明声明入口。在 SDK 中用 `application: { root, entry, sourceSpaces }` 传递应用选择和额外的源码空间。 [源码查询](./inspection.md#直接定位声明)
 
@@ -148,13 +148,13 @@ node projects/plugin-host/dev/patch-config.ts ./pluxel.yaml @pluxel/plugin-redis
 
 ## 操作进程内的 Host
 
-`/host` 为 Node 和 Vite 脚本导出同一个 `Script`、`ScriptSdk` 和 `ScriptError`。执行器注入 SDK，控制操作成功直接返回值、失败抛错。`sdk.ctx` 是当前 run 的根 Context 视图，直接提供 `logger`、`effects`、`events` 和可选的 `logging`；`sdk.ctx.service(Service)` 借用应用安装的服务。`const ctx = await sdk.plugin(address).context()` 借用当前运行代的 Plugin Context，另有 `fs()`、`state`、`vault`、`wretch` 和 `fetch`。借用的出站客户端受脚本与插件运行代的取消约束。必需声明、可选 ref、远端生成材料与失效规则见[借用已安装的服务](./scripts.md#借用已安装的服务)。Vite 从当前模块图加载服务声明，见[开发控制台](./dev-console.md)。持有现成 Host 的进程也可以直接借用它：
+`/host` 为 Node 和 Vite 脚本导出同一个 `Script`、`ScriptSdk` 和 `ScriptError`。执行器注入 SDK，控制操作成功直接返回值、失败抛错。`sdk.ctx` 是当前 run 的根 Context 视图，直接提供 `logger`、`effects`、`events`（`channel`、`group`、`bus`）和可选的 `logging`；`sdk.ctx.service(Service)` 借用应用安装的服务。`const ctx = await sdk.plugin(target).context()` 借用当前运行代的 Plugin Context，另有 `signal`、`fs()`、`state`、`vault`、`wretch` 和 `fetch`。借用的出站客户端受脚本与插件运行代的取消约束。必需声明、可选 ref、远端生成材料与失效规则见[借用已安装的服务](./scripts.md#借用已安装的服务)。Vite 从当前模块图加载服务声明，见[开发控制台](./dev-console.md)。持有现成 Host 的进程也可以直接借用它：
 
 ```ts no-twoslash
 import { createScriptScope } from '@pluxel/agent-sdk/host'
 
 await using scope = createScriptScope({ ctx: host.ctx })
-const status = await scope.sdk.plugin(nodeAddress).status()
+const status = await scope.sdk.plugin(target).status()
 console.log(status)
 ```
 

@@ -9,12 +9,12 @@ description: 掌握 Workbench 前端基于 TanStack Query 的查询缓存、变�
 
 根据数据来源选择读路径。
 
-| 场景                             | 推荐实现方式                                                   | 机制说明                                                   |
-| -------------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------- |
-| 已有有界的实时 Store             | `workbench.view<Api, State>` 与 `useSelector(store, selector)` | 首次打开即有值，后端变化自动推送，写入使用 RPC 命令        |
-| 仅由当前页面的操作按钮修改数据   | `mutation` 中声明 `workbench: { invalidates: [query] }`        | 写入结束时使指定查询失效，已开始执行的写入即使失败也会刷新 |
-| 后台或其他客户端也会并发修改数据 | `query` 中声明 `workbench.subscribe`                           | 服务端数据发生变动时，向前端推送失效信号并自动刷新         |
-| 查询参数随选中项或搜索关键字变化 | 使用 `queryFamily()` 动态构造查询                              | 为不同参数生成隔离缓存，支持按 key 精准失效                |
+| 场景                             | 推荐实现方式                                                        | 机制说明                                                   |
+| -------------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------- |
+| 已有有界的实时 Store             | `workbench.stateView<State, Api>` 与 `useSelector(store, selector)` | 首次打开即有值，后端变化自动推送，写入使用 RPC 命令        |
+| 仅由当前页面的操作按钮修改数据   | `mutation` 中声明 `workbench: { invalidates: [query] }`             | 写入结束时使指定查询失效，已开始执行的写入即使失败也会刷新 |
+| 后台或其他客户端也会并发修改数据 | `query` 中声明 `workbench.subscribe`                                | 服务端数据发生变动时，向前端推送失效信号并自动刷新         |
+| 查询参数随选中项或搜索关键字变化 | 使用 `queryFamily()` 动态构造查询                                   | 为不同参数生成隔离缓存，支持按 key 精准失效                |
 
 原生 Store 的订阅、引用稳定和只读页面示例见 [View 实时状态](./view.md#读取实时状态)。
 
@@ -77,7 +77,7 @@ async refresh() {
 }
 ```
 
-在 `OrdersTarget` 构造函数中增加参数 `private readonly signal: AbortSignal`。发布绑定用 `overview: ({ signal }) => new OrdersTarget(this, signal)` 传入本次打开的信号。将 从 `@pluxel/workbench` 导入 `createWorkbenchWatch`，并在 `OrdersTarget` 中实现方法。
+在 `OrdersTarget` 构造函数中增加参数 `private readonly signal: AbortSignal`。发布绑定用 `overview: ({ signal }) => new OrdersTarget(this, signal)` 传入本次打开的信号。从 `@pluxel/workbench` 导入 `createWorkbenchWatch`（`subscribe` 回调可返回 `Disposable` 或清理函数 `() => void`），并在 `OrdersTarget` 中实现方法。
 
 ```ts
 watch(observer: (revision: number) => void | Promise<void>): RpcTarget {

@@ -5,7 +5,7 @@ import {
 	requireVaultHost,
 	snapshotVaultMetadataScope,
 } from '@pluxel/core/internal'
-import type { VaultMetadataScope } from '@pluxel/core/vault'
+import type { VaultMetadataScope, VaultMetadataScopeInput } from '@pluxel/core/vault'
 import type { ResolvedHostStoreStorageOptions } from './document-storage'
 
 export const VAULT_INVENTORY_FILENAME = 'vault-inventory.json'
@@ -28,7 +28,7 @@ export interface HostVaultInventory {
 }
 
 export function snapshotVaultInventory(
-	input: readonly VaultMetadataScope[] | undefined,
+	input: readonly VaultMetadataScopeInput[] | undefined,
 ): readonly VaultMetadataScope[] | undefined {
 	if (input === undefined) return undefined
 	if (!Array.isArray(input)) throw new TypeError('vaultInventory must be an array of scopes')

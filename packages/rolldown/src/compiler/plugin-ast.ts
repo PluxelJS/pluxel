@@ -4,6 +4,7 @@ import {
 	getNodeField,
 	getStaticPropertyName,
 	isNodeLike,
+	unwrapExpression,
 	type EstreeNode,
 } from './ast.ts'
 
@@ -46,12 +47,7 @@ export function frameworkBinding<T extends ImportedName>(
 	if (identifier?.type !== 'Identifier' || typeof identifier.name !== 'string') return undefined
 	const binding = imports.get(identifier.name)
 	if (!binding || binding.typeOnly) return undefined
-	if (
-		name === 'CONFIG_SCHEMA'
-			? binding.source !== '@pluxel/core/toolchain'
-			: !pluginDeclarationPackages.has(binding.source)
-	)
-		return undefined
+	if (!pluginDeclarationPackages.has(binding.source)) return undefined
 	return (!visible || visible(identifier.name)) &&
 		binding.namespace === namespace &&
 		(namespace || binding.imported === name)
@@ -274,4 +270,125 @@ export function constructorParameters(owner: EstreeNode): readonly EstreeNode[] 
 	}
 	constructors.set(owner, parameters)
 	return parameters
+}
+
+/** Match `this.$use.<method>(...)` without matching legacy `this.configs.use` / `this.parts.use`. */
+export function dollarUseCall(value: unknown, method: 'config' | 'part'): EstreeNode | null {
+	const call = unwrapExpression(value)
+	if (call?.type !== 'CallExpression') return null
+	const callee = unwrapExpression(call.callee)
+	if (
+		callee?.type !== 'MemberExpression' ||
+		getStaticPropertyName(callee.property, Boolean(callee.computed)) !== method
+	)
+		return null
+	const target = unwrapExpression(callee.object)
+	return target?.type === 'MemberExpression' &&
+		unwrapExpression(target.object)?.type === 'ThisExpression' &&
+		getStaticPropertyName(target.property, Boolean(target.computed)) === '$use'
+		? call
+		: null
+}
+
+/** Own `PropertyDefinition` members whose computed key binds `PLUXEL_SPEC`. Does not inspect superclasses. */
+export function findPluxelSpecMembers<T extends ImportedName>(
+	classNode: EstreeNode,
+	imports: ReadonlyMap<string, T>,
+	visible?: (local: string) => boolean,
+): EstreeNode[] {
+	const body = getNodeField(classNode, 'body')
+	if (!body) return []
+	const found: EstreeNode[] = []
+	for (const member of getNodeArrayField(body, 'body')) {
+		if (member.type !== 'PropertyDefinition' || member.computed !== true) continue
+		const key = getNodeField(member, 'key')
+		if (frameworkBinding(key, 'PLUXEL_SPEC', imports, visible)) found.push(member)
+	}
+	return found
+}
+
+export function isAsConstType(annotation: EstreeNode | null): boolean {
+	if (annotation?.type !== 'TSTypeReference') return false
+	const typeName = getNodeField(annotation, 'typeName')
+	return typeName?.type === 'Identifier' && typeName.name === 'const'
+}
+
+export function inspectPluxelSpecInitializer(value: EstreeNode): Readonly<{
+	expression: EstreeNode
+	hasAsConst: boolean
+	hasNonConstAs: boolean
+}> {
+	let current = value
+	let hasAsConst = false
+	let hasNonConstAs = false
+	for (;;) {
+		if (current.type === 'ParenthesizedExpression') {
+			const next = getNodeField(current, 'expression')
+			if (!next) break
+			current = next
+			continue
+		}
+		if (current.type === 'TSSatisfiesExpression') {
+			const next = getNodeField(current, 'expression')
+			if (!next) break
+			current = next
+			continue
+		}
+		if (current.type === 'TSAsExpression' || current.type === 'TSTypeAssertion') {
+			const annotation = getNodeField(current, 'typeAnnotation')
+			if (isAsConstType(annotation)) hasAsConst = true
+			else hasNonConstAs = true
+			const next = getNodeField(current, 'expression')
+			if (!next) break
+			current = next
+			continue
+		}
+		break
+	}
+	return { expression: current, hasAsConst, hasNonConstAs }
+}
+
+export function isLiteralTrue(value: EstreeNode): boolean {
+	const inspected = inspectPluxelSpecInitializer(value)
+	if (inspected.hasNonConstAs) return false
+	return inspected.expression.type === 'Literal' && inspected.expression.value === true
+}
+
+/** Match `<ClassExpr>[PLUXEL_SPEC].<prop>` and return `{ target, specKey, property }`. */
+export function matchPluxelSpecMemberAccess<T extends ImportedName>(
+	node: unknown,
+	imports: ReadonlyMap<string, T>,
+	visible?: (local: string) => boolean,
+): Readonly<{ target: EstreeNode; specKey: EstreeNode; property: string }> | null {
+	const outer = unwrapExpression(node)
+	if (outer?.type !== 'MemberExpression') return null
+	const property = getStaticPropertyName(outer.property, Boolean(outer.computed))
+	if (!property) return null
+	const inner = unwrapExpression(outer.object)
+	if (inner?.type !== 'MemberExpression' || inner.computed !== true) return null
+	const specKey = getNodeField(inner, 'property')
+	const target = getNodeField(inner, 'object')
+	if (!specKey || !target || !frameworkBinding(specKey, 'PLUXEL_SPEC', imports, visible))
+		return null
+	return { target, specKey, property }
+}
+
+/** Extract a static data property value from a plain ObjectExpression (ignoring spreads/computed/accessors). */
+export function readPlainObjectProperty(
+	objectExpr: EstreeNode,
+	key: string,
+): EstreeNode | undefined {
+	if (objectExpr.type !== 'ObjectExpression') return undefined
+	for (const raw of getNodeArrayField(objectExpr, 'properties')) {
+		if (
+			raw.type !== 'Property' ||
+			raw.computed === true ||
+			raw.kind !== 'init' ||
+			raw.method === true
+		)
+			continue
+		if (getStaticPropertyName(raw.key, false) === key)
+			return getNodeField(raw, 'value') ?? undefined
+	}
+	return undefined
 }

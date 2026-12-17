@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { assertContractExports, createDiskFixture } from '@pluxel/test/fixtures'
+import { assertContractExports } from '@pluxel/test'
+import { createDiskFixture } from '@pluxel/test/fixtures'
 import { build } from 'vite-plus/pack'
 import { expect, it } from 'vitest'
 import { linkPublishedWorkspacePackages } from './_helpers/published-workspace.ts'
@@ -58,14 +59,29 @@ assert.ok(Object.isFrozen(permContext.of(createPermContext('job:nightly'))))
 assert.throws(() => permContext.of({subjectKey: 'job:nightly'}), TypeError)
 await assert.rejects(import('@pluxel/services/permissions/define'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' })
 
-const { createHost } = await import('@pluxel/host')
-const channel = defineRootPermissionScope('discord.channel', BigInt)
+const { BasePlugin, Plugin } = await import('@pluxel/core')
+const { __setPluginDefinition } = await import('@pluxel/core/toolchain')
+const { createHost, plugin } = await import('@pluxel/host')
+let observedKeys
+class Probe extends BasePlugin {
+  init() {
+    observedKeys = Object.keys(this.ctx.service(Perm)).sort()
+  }
+}
+Plugin()(Probe)
+__setPluginDefinition(Probe, {
+  abiVersion: 4,
+  kind: 'plugin',
+  definition: { entry: { kind: 'source-entry', sourceSpace: 'app', path: 'native.mjs' }, exportName: 'Probe' },
+})
+const channel = defineRootPermissionScope({ key: 'discord.channel', type: BigInt })
 await using host = await createHost({
-  plugins: [], services: [permissions({ mode: 'allow-all', scopes: [channel] })],
-  document: false,
+  plugins: [plugin(Probe, { autoStart: true })], services: [permissions({ mode: 'allow-all', scopes: [channel] })],
+  document: 'session',
 })
 await host.start()
-assert.deepEqual(Object.keys(host.ctx.service(Perm)).sort(), ['access', 'can', 'register'])
+assert.throws(() => host.ctx.service(Perm), { code: 'context_service_access_denied' })
+assert.deepEqual(observedKeys, ['access', 'can', 'register'])
 assert.equal(createPermContext('discord:42', { scopes: [channel.of(90071992547409921n)] }).get(channel), 90071992547409921n)
 console.log(JSON.stringify(files))
 `
@@ -90,7 +106,7 @@ for (const name of ['token', 'scope', 'context', 'key', 'types']) {
     await bundle.close()
   }
 }
-assert.equal((await import('./bundled/token.mjs')).Perm.access, 'all')
+assert.equal((await import('./bundled/token.mjs')).Perm.access, 'owner')
 assert.equal((await import('./bundled/scope.mjs')).channel.scopeId, 'discord.channel')
 const { context } = await import('./bundled/context.mjs')
 assert.equal(context.subjectKey, 'job:nightly')
@@ -108,23 +124,25 @@ import { createNodeScriptOwner } from '@pluxel/host/internal/agent/node'
 
 const artifact = JSON.parse(await readFile('script.json', 'utf8'))
 for (const installed of [true, false]) {
-  await using host = await runHostApplication('app.mjs', {
+  await using host = await runHostApplication({
+    entry: 'app.mjs',
     startup: { root: process.cwd(), mode: 'production', env: { PERMISSIONS: installed ? 'on' : 'off' }, bindings: {} },
     sharedPackages: ['@pluxel/services'],
   })
   const { PermRef } = await import('./bare-ref.mjs')
-  assert.equal(host.ctx.service(PermRef) !== undefined, installed)
+  assert.throws(() => host.ctx.service(PermRef), { code: 'context_service_access_denied' })
+  assert.equal(globalThis.__probeCtx.service(PermRef) !== undefined, installed)
   await using owner = createNodeScriptOwner({ ctx: host.ctx })
   await owner.executor.submit({ runId: 'check', code: artifact }, 'admin:alice')
   const result = await owner.executor.settled('check', 'admin:alice')
   assert.equal(result.state, 'succeeded', JSON.stringify(result))
-  assert.deepEqual(result.value, { installed })
+  assert.deepEqual(result.value, { rootDenied: true, installed })
 }
 `
 
 const sources = {
 	token: `export { Perm } from '${permissions}'\n`,
-	scope: `import { defineRootPermissionScope } from '${permissions}'\nexport const channel = defineRootPermissionScope('discord.channel', BigInt)\n`,
+	scope: `import { defineRootPermissionScope } from '${permissions}'\nexport const channel = defineRootPermissionScope({ key: 'discord.channel', type: BigInt })\n`,
 	context: `import { createPermContext } from '${permissions}'\nexport const context = createPermContext('job:nightly')\n`,
 	key: `import { createPermContext, permContext } from '${permissions}'\nexport const entry = permContext.of(createPermContext('job:nightly'))\n`,
 	types: `import type { Perm } from '${permissions}'\nexport const subject = (context: Perm.Context) => context.subjectKey\n`,
@@ -184,7 +202,7 @@ console.log('contract')
 const root = await import('@fixture/reports')
 assert.equal(reportPerms, root.reportPerms)
 assert.equal(reportPerms.definition, reportPerms.actions.read.definition)
-assert.deepEqual(reportPerms.definition, root.Reports.address())
+assert.deepEqual(reportPerms.definition, root.Reports.definitionAddress())
 `,
 	})
 	await linkPublishedWorkspacePackages(fixture.path, ['core', 'host', 'services'])
@@ -289,7 +307,7 @@ it('verifies Permissions published ESM isolation, tree-shaking, NodeNext declara
 		await writeFile(join(root, 'typecheck.ts'), typeProbe)
 		await writeFile(
 			join(root, 'declarations.ts'),
-			`import { type BasePlugin, definePluginRef } from '@pluxel/core'\nimport { createPermContext, definePermissionSubject, defineRootPermissionScope, definePluginPermissions, permContext } from '${permissions}'\ndeclare class ReportPlugin extends BasePlugin {}\nconst ReportRef = definePluginRef<ReportPlugin>()\nexport const channel = defineRootPermissionScope('discord.channel', BigInt)\nexport const subject = definePermissionSubject('discord', BigInt)\nexport const perms = definePluginPermissions(ReportRef, { scopes: { 'project': { type: String } }, actions: { read: { defaultEffect: 'allow', description: 'Read', scopes: ['project'] } } })\nexport const ownedScope = perms.scopes.project\nexport const actions = perms.actions\nexport const context = createPermContext('job:nightly')\nexport const entry = permContext.of(context)\n`,
+			`import { type BasePlugin, definePluginRef } from '@pluxel/core'\nimport { createPermContext, definePermissionSubject, defineRootPermissionScope, definePluginPermissions, permContext } from '${permissions}'\ndeclare class ReportPlugin extends BasePlugin {}\nconst ReportRef = definePluginRef<ReportPlugin>()\nexport const channel = defineRootPermissionScope({ key: 'discord.channel', type: BigInt })\nexport const subject = definePermissionSubject('discord', BigInt)\nexport const perms = definePluginPermissions(ReportRef, { scopes: { 'project': { type: String } }, actions: { read: { defaultEffect: 'allow', description: 'Read', scopes: ['project'] } } })\nexport const ownedScope = perms.scopes.project\nexport const actions = perms.actions\nexport const context = createPermContext('job:nightly')\nexport const entry = permContext.of(context)\n`,
 		)
 		await writeFile(
 			join(root, 'tsconfig.json'),
@@ -356,7 +374,7 @@ it('verifies Permissions published ESM isolation, tree-shaking, NodeNext declara
 					},
 					exportName: 'Perm',
 				},
-				access: 'all',
+				access: 'owner',
 			}),
 		)
 		const scriptRoot = join(root, 'script')
@@ -364,7 +382,22 @@ it('verifies Permissions published ESM isolation, tree-shaking, NodeNext declara
 		const scriptFile = join(scriptRoot, 'optional.ts')
 		await writeFile(
 			scriptFile,
-			`import { defineServiceRef } from '@pluxel/core'\nimport type { RootContext } from '@pluxel/core'\nimport type { PermInstance } from '@pluxel/services/control'\nconst PermRef = defineServiceRef<PermInstance>()\nexport default ({ ctx }: { ctx: RootContext }) => ({ installed: ctx.service(PermRef) !== undefined })\n`,
+			`import { defineServiceRef } from '@pluxel/core'
+import type { Context, RootContext } from '@pluxel/core'
+import type { PermInstance } from '@pluxel/services/control'
+const PermRef = defineServiceRef<PermInstance>()
+export default ({ ctx }: { ctx: RootContext }) => {
+  let rootDenied = false
+  try {
+    // @ts-expect-error Perm is owner-only and unavailable on RootContext.
+    ctx.service(PermRef)
+  } catch (error) {
+    rootDenied = (error as { code?: unknown })?.code === 'context_service_access_denied'
+  }
+  const ownerCtx = (globalThis as { __probeCtx?: Context }).__probeCtx!
+  return { rootDenied, installed: ownerCtx.service(PermRef) !== undefined }
+}
+`,
 		)
 		// The package-wide control entry also describes database and HTTP services with optional peers.
 		await writeFile(
@@ -386,7 +419,24 @@ it('verifies Permissions published ESM isolation, tree-shaking, NodeNext declara
 		)
 		await writeFile(
 			join(root, 'app.mjs'),
-			`import { defineHostApplication } from '@pluxel/host'\nimport { permissions } from '${permissions}'\nexport default defineHostApplication(({ env }) => ({\n  plugins: [], document: false,\n  services: env.PERMISSIONS === 'on' ? [permissions({ mode: 'allow-all' })] : [],\n}))\n`,
+			`import { BasePlugin, Plugin } from '@pluxel/core'
+import { __setPluginDefinition } from '@pluxel/core/toolchain'
+import { defineApplication, plugin } from '@pluxel/host'
+import { permissions } from '${permissions}'
+class Probe extends BasePlugin {
+  init() { globalThis.__probeCtx = this.ctx }
+}
+Plugin()(Probe)
+__setPluginDefinition(Probe, {
+  abiVersion: 4,
+  kind: 'plugin',
+  definition: { entry: { kind: 'source-entry', sourceSpace: 'app', path: 'app.mjs' }, exportName: 'Probe' },
+})
+export default defineApplication(({ env }) => ({
+  plugins: [plugin(Probe, { autoStart: true })], document: 'session',
+  services: env.PERMISSIONS === 'on' ? [permissions({ mode: 'allow-all' })] : [],
+}))
+`,
 		)
 		await writeFile(join(root, 'script.mjs'), scriptConsumer)
 		await run(process.execPath, ['script.mjs'], root)

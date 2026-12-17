@@ -15,7 +15,9 @@ import {
 import type {
 	PluginControlManifestRequest,
 	PluginControlFileRequest,
+	ScriptControlCallOptions,
 	ScriptControlClient,
+	ScriptControlResultOptions,
 } from '@pluxel/host/script-control'
 import type { ScriptConnectionTarget } from '@pluxel/host/internal/agent/transport'
 
@@ -318,13 +320,17 @@ export async function connectDevInstance(
 		])
 		let closed = false
 		return Object.freeze({
-			describe: () => control.describe(),
-			submit: (input: ScriptSubmission) => control.submit(input),
-			result: (id: string, waitMs?: number) => control.result(id, waitMs),
-			cancel: (id: string) => control.cancel(id),
-			control: (input: ScriptControlSubmission) => control.control(input),
-			materials: (input?: PluginControlManifestRequest) => control.materials(input),
-			materialFile: (input: PluginControlFileRequest) => control.materialFile(input),
+			describe: (options?: ScriptControlCallOptions) => control.describe(options),
+			submit: (input: ScriptSubmission, options?: ScriptControlCallOptions) =>
+				control.submit(input, options),
+			result: (id: string, options?: ScriptControlResultOptions) => control.result(id, options),
+			cancel: (id: string, options?: ScriptControlCallOptions) => control.cancel(id, options),
+			control: (input: ScriptControlSubmission, options?: ScriptControlCallOptions) =>
+				control.control(input, options),
+			materials: (input?: PluginControlManifestRequest, options?: ScriptControlCallOptions) =>
+				control.materials(input, options),
+			materialFile: (input: PluginControlFileRequest, options?: ScriptControlCallOptions) =>
+				control.materialFile(input, options),
 			[Symbol.dispose]() {
 				if (closed) return
 				closed = true
@@ -379,7 +385,7 @@ export async function liveDevInstances(
 			instances.slice(offset, offset + 8).map(async (instance) => {
 				try {
 					using control = await connectDevInstance(instance, 1000, signal)
-					const value = await control.describe()
+					const value: unknown = await control.describe(signal ? { signal } : undefined)
 					checkAbort(signal)
 					if (
 						!record(value) ||
@@ -393,7 +399,7 @@ export async function liveDevInstances(
 					if (
 						value.urlOutput !== undefined &&
 						(!Array.isArray(value.urlOutput) ||
-							!value.urlOutput.every((line) => typeof line === 'string'))
+							!value.urlOutput.every((line: unknown) => typeof line === 'string'))
 					)
 						fail('protocol_mismatch', 'Console URL output is invalid')
 					if (value.hmr !== undefined && !record(value.hmr))

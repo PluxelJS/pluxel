@@ -8,7 +8,17 @@ const SERVICE_REF_TYPE: unique symbol = Symbol('pluxel.context.service-ref')
 const CONSTRUCTING = Symbol('pluxel.context.constructing')
 const EMPTY_OWNER_VALUES: unknown[] = Object.freeze([]) as unknown as unknown[]
 
+export const SERVICE_ACCESS: unique symbol = Symbol('pluxel.context.service-access')
 export type ServiceAccess = 'all' | 'owner' | 'root'
+export type ServiceAccessOf<T> = 0 extends 1 & T
+	? 'all'
+	: typeof SERVICE_ACCESS extends keyof T
+		? NonNullable<T[typeof SERVICE_ACCESS]> extends infer A extends ServiceAccess
+			? [A] extends [never]
+				? 'all'
+				: A
+			: 'all'
+		: 'all'
 export type ServiceScope = 'root' | 'scope' | 'owner-view'
 export type ServiceClass<T = any, A extends ServiceAccess = 'all'> = (abstract new (
 	...args: any[]
@@ -21,13 +31,13 @@ export type ServiceDefinition<T = any, A extends ServiceAccess = 'all'> =
 	| Readonly<{ access: A; [SERVICE_TYPE]: (value: T) => T }>
 
 /** An optional reference to the same installed definition, not another service declaration. */
-export interface ServiceRef<T, A extends ServiceAccess = ServiceAccess> {
+export interface ServiceRef<T, A extends ServiceAccess = 'all'> {
 	readonly access: A
 	readonly [SERVICE_REF_TYPE]: (value: T) => T
 }
 
 type AnyDefinition = ServiceDefinition<any, ServiceAccess>
-type AnyTarget = AnyDefinition | ServiceRef<any>
+type AnyTarget = AnyDefinition | ServiceRef<any, ServiceAccess>
 export type ServiceKey = object | string
 
 type ReferenceRecord = Readonly<{ key: ServiceKey; access: ServiceAccess; optional: boolean }>
@@ -67,7 +77,15 @@ export interface Context<TRoot extends RootContext<any> = RootContext> {
 		definition: ServiceDefinition<T, 'owner'> &
 			(this extends { readonly [ROOT_CONTEXT_TYPE]: true } ? never : unknown),
 	): T
-	service<T>(ref: ServiceRef<T>): T | undefined
+	service<T>(ref: ServiceRef<T, 'all'>): T | undefined
+	service<T>(
+		ref: ServiceRef<T, 'root'> &
+			(this extends { readonly [ROOT_CONTEXT_TYPE]: true } ? unknown : never),
+	): T | undefined
+	service<T>(
+		ref: ServiceRef<T, 'owner'> &
+			(this extends { readonly [ROOT_CONTEXT_TYPE]: true } ? never : unknown),
+	): T | undefined
 	readonly root: TRoot
 	readonly parent?: Context<TRoot>
 	readonly name: string
@@ -161,7 +179,9 @@ class ContextImpl {
 			implementation.#state = state
 		}
 	}
-	service<T>(target: ServiceDefinition<T, ServiceAccess> | ServiceRef<T>): T | undefined {
+	service<T>(
+		target: ServiceDefinition<T, ServiceAccess> | ServiceRef<T, ServiceAccess>,
+	): T | undefined {
 		const ctx = this as unknown as Context
 		const state = readState(ctx)
 		const reference = readTarget(target)
@@ -219,18 +239,18 @@ export class ContextServiceAccessError extends Error {
 }
 
 export function installRootService<T>(
-	definition: ServiceDefinition<T, ServiceAccess>,
+	definition: ServiceDefinition<T, 'all' | 'root'>,
 	options: RootOptions<NoInfer<T>>,
 ): RootServiceInstallation<T> {
 	return installation(definition, 'root', options)
 }
-export function installScopeService<T, A extends ServiceAccess = ServiceAccess>(
+export function installScopeService<T, A extends 'all' | 'owner' = 'all'>(
 	definition: ServiceDefinition<T, A>,
 	options: ScopeOptions<NoInfer<T>, A>,
 ): ScopeServiceInstallation<T, A> {
 	return installation(definition, 'scope', options)
 }
-export function installOwnerViewService<B, T, A extends ServiceAccess = ServiceAccess>(
+export function installOwnerViewService<B, T, A extends 'all' | 'owner' = 'all'>(
 	definition: ServiceDefinition<T, A>,
 	options: OwnerOptions<B, NoInfer<T>, A>,
 ): OwnerViewServiceInstallation<B, T, A> {
@@ -446,15 +466,15 @@ export function createServiceDefinition<T, A extends ServiceAccess>(
 ): ServiceDefinition<T, A> {
 	return makeReference(key, access, false) as ServiceDefinition<T, A>
 }
-export function createServiceRef<T, A extends ServiceAccess = ServiceAccess>(
+export function createServiceRef<T, A extends ServiceAccess = 'all'>(
 	target: ServiceDefinition<T, A>,
 	access?: A,
 ): ServiceRef<T, A>
-export function createServiceRef<T, A extends ServiceAccess = ServiceAccess>(
+export function createServiceRef<T, A extends ServiceAccess = 'all'>(
 	key: string,
 	access: A,
 ): ServiceRef<T, A>
-export function createServiceRef<T, A extends ServiceAccess = ServiceAccess>(
+export function createServiceRef<T, A extends ServiceAccess = 'all'>(
 	target: string | ServiceDefinition<T, A>,
 	access?: A,
 ): ServiceRef<T, A> {
@@ -477,7 +497,7 @@ export function getServiceDefinitionKey(target: AnyTarget): ServiceKey {
 export function getServiceDefinitionAccess(target: AnyTarget): ServiceAccess {
 	return readTarget(target).access
 }
-export function isServiceRef(value: unknown): value is ServiceRef<unknown> {
+export function isServiceRef(value: unknown): value is ServiceRef<unknown, ServiceAccess> {
 	return isObject(value) && REFERENCES.get(value)?.optional === true
 }
 export function getInstalledServiceDefinitions(ctx: Context): readonly AnyDefinition[] {

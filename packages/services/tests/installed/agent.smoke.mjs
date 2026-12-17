@@ -487,8 +487,8 @@ console.log('INSTALLED_AGENT_SDK_NODE_OK')
 
 const application = `
 import {readFile} from 'node:fs/promises'
-import { BasePlugin, Plugin } from '@pluxel/core'
-import {defineHostApplication,defineHostService,plugin,type HostApplication} from '@pluxel/host'
+import { BasePlugin, Plugin, PLUXEL_SPEC, SERVICE_ACCESS, type PluginInit } from '@pluxel/core'
+import {defineApplication,defineHostService,plugin,type HostApplication} from '@pluxel/host'
 import {installRootService,installOwnerViewService} from '@pluxel/core/host'
 import {elysia,ElysiaApp} from '@pluxel/services/elysia'
 import {listenElysia} from '@pluxel/services/elysia/node'
@@ -501,31 +501,33 @@ export {ScriptCliAuthentication}
 const Schema=v.object({count:v.optional(v.number(),2)})
 @Plugin({displayName:'Installed counter'})
 export class Counter extends BasePlugin {
- readonly config=this.configs.use(Schema)
+ static readonly [PLUXEL_SPEC] = { config: Schema } as const
+ readonly config=this.$use.config(Schema)
  calls=0
  async increment(by:number){await Promise.resolve();this.calls+=by;return {calls:this.calls,count:this.config.count}}
- protected init(){this.ctx.service(ElysiaApp).get('/installed-service',()=>this.calls);this.ctx.logger.info('installed counter started');this.configs.onUpdate(this.config,({desired})=>{this.ctx.logger.info('adopted {count}',{count:desired.count})})}
+ protected override init(init: PluginInit){this.ctx.service(ElysiaApp).get('/installed-service',()=>this.calls);this.ctx.logger.info('installed counter started');init.onConfigUpdate(this.config,({desired})=>{this.ctx.logger.info('adopted {count}',{count:desired.count})})}
 }
 export class Tally {
  private count=0
  increment(by:number){return this.count+=by}
 }
 export abstract class CounterActions {
- static readonly access='owner'
+ static readonly access='owner' as const
+ declare readonly [SERVICE_ACCESS]?: 'owner'
  abstract readonly serial:number
  abstract next():number
 }
 function applicationServices(){return defineHostService({name:'installed-agent-services',provides:[
  installRootService(Tally,{create:()=>new Tally()}),
- installOwnerViewService(CounterActions,{createRoot:()=>({serial:0}),createView:(backing)=>{
+ installOwnerViewService(CounterActions,{access:'owner',createRoot:()=>({serial:0}),createView:(backing)=>{
   let count=0;return {serial:++backing.serial,next:()=>++count}
  }})
 ]})}
-export default defineHostApplication((startup):HostApplication=>({
+export default defineApplication((startup):HostApplication=>({
  plugins:[plugin(ScriptCliAuthentication, { autoStart: true }), plugin(Counter, { autoStart: true })],
  services:[applicationServices(),elysia(),managementAccess(),management(),managementHttp({scripts:true})],
  coreConfig:{vault:{backend:'bindings'},logtape:({createRuntimeLogSink})=>({sinks:{history:createRuntimeLogSink({windowLines:100})},loggers:[{category:['pluxel'],lowestLevel:'trace',sinks:['history']},{category:['logtape','meta'],lowestLevel:'fatal',sinks:[]}]})},
- document: false,
+ document: 'session',
  prepare:({host})=>{host.ctx.effects.defer(()=>{process.stdout.write(JSON.stringify({stage:'closed',authentication:scriptTestAuthentication})+'\\n')},{tag:'AgentSmokeShutdown',phase:'shutdown'})},
  launch:async({host})=>{const listener=await listenElysia(host,{hostname:startup.env.AGENT_SMOKE_HOST,port:0,tls:{key:await readFile('tls.key','utf8'),cert:await readFile('tls.crt','utf8')}});process.stdout.write(JSON.stringify({stage:'ready',endpoint:'https://'+listener.address.host+':'+listener.address.port})+'\\n')},
 }))

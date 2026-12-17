@@ -6,22 +6,22 @@ Workbench 将 Plugin 已有的业务能力发布为 Content、View 和 Attachmen
 
 Workbench 是可选 Host 服务。关闭时不安装服务，也不创建 backend、compiler、route 或 transport，业务 Plugin 继续运行。
 
-| 路径       | 用途与所有者                                                                                         |
-| ---------- | ---------------------------------------------------------------------------------------------------- |
-| Content    | Shell 渲染 build-time portable Markdown plan、bounded latest state、短 action 和一次性表单           |
-| View       | Plugin 提供 fresh `RpcTarget` 和完整 React renderer                                                  |
-| Attachment | provider 拥有 renderer/API；consumer 经 constructor dependency 决定 placement，可提供自己的 API root |
-| Placement  | 带 `kind` 的 tab / route / panel 数据；领域列表行保持为数据                                          |
+| 路径       | 用途与所有者                                                                                                                 |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Content    | Shell 渲染 build-time portable Markdown plan、bounded latest state、短 action（`form?: 'dialog' \| 'embedded'`）和一次性表单 |
+| View       | `workbench.view<Api>` 提供纯 RPC root，`workbench.stateView<State, Api = never>` 提供 Store + 可选 RPC 与完整 React renderer |
+| Attachment | provider 拥有 renderer/API 与 `Owner` 类型参数；consumer 经 constructor dependency 决定 placement，可提供自己的 API root     |
+| Placement  | 带 `kind` 的 tab / route / panel 数据；领域列表行保持为数据                                                                  |
 
 普通 Plugin 配置使用 ConfigService/标准 UI。复杂交互、lossless stream、分页、progress/cancel 由 View 的领域 API 表达。启用后的交付采用 Cap’n Web over WebSocket、MF2 Manifest/Snapshot 和 React Bridge；Content-only definition 没有 MF producer。
 
 ## Definition 与 publication
 
-Definition 是 flat、frozen、固定键集合。Canonical Plugin definition address 与 entry key 决定 identity；Attachment placement 另固定 consumer definition 和 provider descriptor。`workbench.define(import.meta.url, entries)` 持有所有本地来源。每个 View/Attachment 的 `renderer` 和 Content 的 `document` 都相对该模块解析，包括通过 helper 组合的声明。一个已归属的 descriptor 不能转移给另一份 definition，跨插件复用由已发布 Attachment 的 `.place(placement)` 表达。
+Definition 是 flat、frozen、固定键集合。Canonical Plugin definition address 与 entry key 决定 identity；Attachment placement 另固定 consumer definition 和 provider descriptor。`workbench.define({ owner, moduleUrl, entries })` 显式绑定 `owner: PluginRef<Owner>`（读取 `owner.definitionAddress()` 并将 `Owner` 传入 `WorkbenchAttachment<ProviderApi, ConsumerApi, Owner>`），以 `moduleUrl` 持有所有本地来源。每个 View/Attachment 的 `renderer` 和 Content 的 `document` 都相对该模块解析，包括通过 helper 组合的声明。一个已归属的 descriptor 不能转移给另一份 definition，跨插件复用由已发布 Attachment 的 `.place(placement)` 表达。
 
-Plugin 在 `init()` 中最多 publish 一次，bindings 精确覆盖需要绑定的 entries，纯 Markdown 无 binding。Part 由 owning Plugin 聚合。Context 决定 owner，publication 纳入 generation effects，在 owner committed/running 后才可见。
+Plugin 在 `init()` 窗口内最多 publish 一次（`WorkbenchRegistry.publish()` 强制校验 `isPluginInitializing(owner)`，且调用方 `definitionAddress` 必须与 `metadata.owner` 一致），bindings 精确覆盖需要绑定的 entries，纯 Markdown 无 binding。Part 由 owning Plugin 聚合。Context 决定 owner，publication 纳入 generation effects 并接入 `CorePluginLifecycleHooks.publishCommit`，在 owner committed/running 后才可见。
 
-跨插件放置时，registry 用消费方直接必需依赖的实际节点核对 Attachment 的发布和 renderer 来源。绑定失败时，诊断指出消费方节点和入口、期望的 Attachment 声明以及可识别的实际 provider 节点。编写绑定前，可从[源码查询](../docs/development/inspection.md#workbench-entries)定位入口和导出。
+跨插件放置时，registry 用消费方直接必需依赖的实际节点核对 Attachment 的发布和 renderer 来源。绑定失败时，诊断指出消费方节点和入口、期望的 Attachment 声明以及可识别的实际 provider 节点。编写绑定前，可从[源码查询](../docs/development/inspection.md#查询-workbench-入口)定位入口和导出。
 
 `publish()` 返回属于本次 publication 的句柄。`publication.link(key, params?)` 按已发布定义中的入口生成可序列化的 `WorkbenchEntryLink`，节点身份来自发布 Context。生成链接不打开条目，也不分配 RPC root。撤回后句柄失效。已发出的地址可以随业务数据传递，实际打开仍按当前目录、principal 和 revision 走 `openEntry`。来源注册、业务校验与草稿归领域插件。 [向中心插件注册来源](../docs/workbench/composition.md#向中心插件注册来源)
 
@@ -46,7 +46,7 @@ Factory 失败由服务端记录原始异常、node/entry 与 `diagnosticId`，�
 
 ## Host HTTP 与 Shell 开发
 
-`workbenchService()` 拥有后端，`workbenchShellHttp()` 挂载 Shell fallback，`managementHttp()` 拥有认证、管理 session 与受保护制品。组合层通过 bindings 接入 handler，并声明服务准备依赖；Management 可独立启用。
+`workbenchService()` 拥有后端（`WorkbenchHost` 与 `@pluxel/workbench/server` 仅暴露稳定宿主边界，隐藏内部 `WorkbenchBackend` 子服务；`WorkbenchServerSession` 实现 TC39 `Disposable`），`workbenchShellHttp()` 挂载 Shell fallback，`managementHttp()` 拥有认证、管理 session 与受保护制品。组合层通过 bindings 接入 handler，并声明服务准备依赖；Management 可独立启用。
 
 `@pluxel/workbench/vite` 的 `workbenchSourceShell({ entry })` 将源码 HTML 附加到现有 Vite 图，应用提供入口和 React/CSS 配置。组合示例见 [standalone host](../docs/workbench/standalone-host.md)。
 
@@ -64,7 +64,7 @@ Same-origin single-use ticket POST 写入 HttpOnly cookie，MF 静态资源通�
 
 `layoutDto({ target })` 返回 capability-free immutable snapshot：target、placement、descriptor、owner revision 和 pinned Content/MF reference。Content plan 在 open 时返回。`target: null` 返回全部 route/tab，包括无 navigation 的参数化或 standalone route；不含 panel/provider attachment，读取目录不调用 factory。短路径由完整目录计算，冲突的全部参与者使用 canonical node URL。
 
-`workbenchService({ initialShortcuts })` 随 layout 提供初始侧栏偏好，存储和交互由 [Frontend](FRONTEND.md#导航和目录) 拥有。
+`workbenchService({ initialShortcuts })` 接受 `PluginNodeTarget` 随 layout 提供初始侧栏偏好，存储和交互由 [Frontend](FRONTEND.md#导航和目录) 拥有。
 
 打开流程固定为：
 
@@ -75,13 +75,13 @@ Same-origin single-use ticket POST 写入 HttpOnly cookie，MF 静态资源通�
 5. 创建 per-open host facade，激活 Bridge；候选全部成功后才成为 active。
 6. 失败或关闭按 Bridge destroy → host facade close → opened handle dispose 释放。
 
-每 session 最多 64 个 retained interactive entries，factory 默认超时 15 秒。可预期 admission failure 使用封闭 code；编程和 transport failure 继续 reject。
+每 session 最多 64 个 retained interactive entries，factory 默认超时 15 秒。可预期 admission failure 使用封闭 code，本地/客户端以 `WorkbenchOpenError`（含 `code: WorkbenchOpenEntryFailureCode`）与 `WorkbenchRendererError(code, message, options?: ErrorOptions)` 表达；编程和 transport failure 继续 reject。
 
 认证、owner/publication、producer/Content inventory 或 socket epoch 失效会撤回 opened entries。Shell 销毁旧 UI 并完整 reload，刷新预算见 [HMR](HMR.md#browser-update-policy)。
 
 ### View Store 的首帧与撤回
 
-`openEntry` 接纳 `{ api, store }` 或纯状态的 `{ store }`。状态租约先订阅再读取快照，校验 portable 值与预算后，随根能力返回 revision 0。浏览器在 Bridge 挂载前通过 `consumeWorkbenchValue()` 接管首帧。内部 `attach` 接通前保存最新一帧，接通后以单飞推送合并中间版本。owner 撤回会释放原生订阅和保留的 RPC observer。无效投影、超预算或发送失败关闭本次租约并记录诊断。
+`workbench.stateView<State, Api = never>` 对应的 `openEntry` 接纳 `{ api, store }` 或纯状态的 `{ store }`（`workbench.view<Api>` 标记 `hasState: false`，只接纳 RPC root）。状态租约先订阅再读取快照，经 `validateWorkbenchPortableValue()` 校验 portable 值与预算后，随根能力返回 revision 0。浏览器在 Bridge 挂载前通过 `consumeWorkbenchValue()` 接管首帧。内部 `attach` 接通前保存最新一帧，接通后以单飞推送合并中间版本。owner 撤回会释放原生订阅和保留的 RPC observer。无效投影、超预算或发送失败关闭本次租约并记录诊断。
 
 浏览器忽略已应用的 revision，验证并冻结后续帧，通过 `replaceEqualDeep()` 复用相等子树。React Context 保持同一个原生只读 Store；`useSelector()` 只在所选切片变化时驱动组件。更新使用已有命令 RPC。Workbench React 入口重导出 `useSelector`，由既有 federation singleton 提供。
 
@@ -127,13 +127,13 @@ Scope/resource 是 frozen declaration。每次 Bridge mount 创建私有 rendere
 
 Query result 进入 cache 前完成 portable-data 校验、transport metadata 清理、原地深冻结和一次 top-level result disposal，只接收有界 JSON-like plain tree。跨调用保存 callback 须 `dup()`，subscription disposer 释放 callback 与领域注册。
 
-`createWorkbenchWatch()` 表达 latest-state invalidation：先订阅后读，single-flight 并合并读取中的通知。Mutation 每 Hook single-flight；typed invalidation 在调用前验证，在 owner active 的 settle 后执行，包括 reject/consume failure。权威 watch 已覆盖的写入无需重复 invalidation。选项、默认值和错误码见 [renderer resources](../docs/workbench/renderer-resources.md)。
+`createWorkbenchWatch()` 表达 latest-state invalidation：先订阅后读，支持 `Disposable | (() => void)` 订阅句柄，single-flight 并合并读取中的通知。Mutation 每 Hook single-flight；typed invalidation 在调用前验证，在 owner active 的 settle 后执行，包括 reject/consume failure。权威 watch 已覆盖的写入无需重复 invalidation。选项、默认值和错误码见 [renderer resources](../docs/workbench/renderer-resources.md)。
 
 Owner 撤回先关闭 invocation admission、abort open signal，再等待已接纳 calls 并 drain。Bridge teardown 停用 Hook controls、QueryClient 和 subscription。不可取消 RPC 的晚到 DTO 仍 consume/dispose，不能更新 React。领域错误保持原义，框架 portable/scope/key/limit/closed 等错误使用稳定 code。
 
 Shell 的 Worksplit content effect 拥有 activation 使用期限，SDK 执行 Bridge → facade → handle 的释放顺序。共享 session、草稿和业务任务由应用 owner 持有；关闭只等待固定的已知 cleanup 集合，不等待普通 setup Promise，RPC stub 本地 dispose 也不表示服务端完成。React 重放、编辑和关闭回执见 [Frontend](FRONTEND.md#动作与关闭)。
 
-Host facade 提供 appearance、feedback、受限 relative navigation、document 状态和显式借用的 unary Management 操作。Detached/cached methods 同样绑定 View lifetime，不取得 session、socket 或 subscription 所有权。配置修订订阅 `config.follow` 由 Shell 创建并释放，View 只借用配置查询和写入方法。工作区布局与菜单由 [Frontend](FRONTEND.md#原生工作区与文档路由) 拥有。
+Host facade 提供 appearance、feedback、受限 relative navigation、document 状态和显式借用的 unary Management 操作（`WorkbenchShellFacade.management` 统一为 `WorkbenchManagementOperations | null`）。Detached/cached methods 同样绑定 View lifetime，不取得 session、socket 或 subscription 所有权。配置修订订阅 `config.follow` 由 Shell 创建并释放，View 只借用配置查询和写入方法。工作区布局与菜单由 [Frontend](FRONTEND.md#原生工作区与文档路由) 拥有。
 
 ## 实现与验证入口
 

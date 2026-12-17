@@ -44,7 +44,7 @@ description: 按构建、依赖图、配置、生命周期和宿主边界定位 
 
 ## Plugin 看起来是普通 class
 
-**现象**：定义的 `@Plugin()` 装饰器、`configs.use()` 配置注入或依赖注入无法正常工作。
+**现象**：定义的 `@Plugin()` 装饰器、`this.$use.config()` 配置注入或依赖注入无法正常工作。
 
 - **原因**：Plugin 源码未经过 Pluxel 的专用编译插件（`@pluxel/rolldown` 或 `@pluxel/host-vite`）进行语义降阶。
 - **解决方案**：
@@ -63,7 +63,7 @@ description: 按构建、依赖图、配置、生命周期和宿主边界定位 
 
 ## PluginPart constructor dependency 无法解析
 
-- `PluginPart` 必须通过宿主插件的 `this.parts.use(PartClass)` 进行静态挂载；
+- `PluginPart` 必须通过宿主插件的 `this.$use.part(PartClass)` 进行静态挂载；
 - Part 构造函数中注入的插件类型，必须从对应的公开包根路径进行 `value-import`。
 
 ## 停止后端口、Timer 或连接仍存在

@@ -26,6 +26,7 @@ import {
 } from '../workbench/deployment-assembly'
 import { assembleNodeModuleDeploymentArtifacts } from '../artifacts/deployment-assembly'
 import { NODE_MODULE_SOURCE_ARTIFACT_KEYS } from '../artifacts/build-plugin'
+import { extractNodeArtifactKeys, renderedModuleNodeArtifactKeys } from '../artifacts/rendered-keys'
 import {
 	createPluginBuildPipeline,
 	type PluginBuildPipeline,
@@ -493,8 +494,7 @@ function buildHostBootstrap(entry: string, variant: 'headless' | 'workbench'): s
 	return `
 import application, * as applicationExports from ${JSON.stringify(entry)}
 export * from ${JSON.stringify(entry)}
-import { resolveHostApplication } from '@pluxel/host'
-import { createResolvedHost, setHostCatalogProvenance, startHostApplication, recordLoadedHostApplication, readLoadedApplicationControl, loadLoadedApplicationServiceControls } from '@pluxel/host/internal'
+import { resolveHostApplication, createResolvedHost, setHostCatalogProvenance, startHostApplication, recordLoadedHostApplication, readLoadedApplicationControl, loadLoadedApplicationServiceControls } from '@pluxel/host/internal'
 import { readFile } from 'node:fs/promises'
 const reservedExports = ['host', 'ctx', 'start', 'stop'].filter(name => Object.hasOwn(applicationExports, name))
 if (reservedExports.length > 0) throw new TypeError('[pluxel:application] standalone application exports reserved entry names: ' + reservedExports.join(', '))
@@ -537,6 +537,7 @@ function staticApplicationAssemblyPlugin(options: {
 				const nodeArtifacts = await collectBundledNodeArtifactInputs(
 					bundle,
 					(id) => this.getModuleInfo(id)?.meta[NODE_MODULE_SOURCE_ARTIFACT_KEYS],
+					(id) => this.getModuleInfo(id)?.code,
 				)
 				await assembleNodeModuleDeploymentArtifacts({
 					destinationRoot: resolve(options.outDir, 'artifacts/node'),
@@ -677,18 +678,15 @@ function collectBundledNodeArtifactKeys(bundle: OutputBundle): string[] {
 	const keys = new Set<string>()
 	for (const item of Object.values(bundle)) {
 		if (item.type !== 'chunk') continue
-		for (const key of nodeArtifactKeys(item.code)) keys.add(key)
+		for (const key of extractNodeArtifactKeys(item.code)) keys.add(key)
 	}
 	return [...keys].sort()
-}
-
-function nodeArtifactKeys(code: string): string[] {
-	return [...code.matchAll(/\bnode-[0-9a-f]{16}\b/g)].map((match) => match[0])
 }
 
 async function collectBundledNodeArtifactInputs(
 	bundle: OutputBundle,
 	sourceKeysForModule: (id: string) => unknown,
+	originalCodeForModule: (id: string) => string | null | undefined,
 ): Promise<
 	Pick<
 		Parameters<typeof assembleNodeModuleDeploymentArtifacts>[0],
@@ -699,8 +697,15 @@ async function collectBundledNodeArtifactInputs(
 	const dependencies = new Map<string, Set<string>>()
 	for (const item of Object.values(bundle)) {
 		if (item.type !== 'chunk') continue
+		const chunkKeys = new Set(extractNodeArtifactKeys(item.code))
+		if (chunkKeys.size === 0) continue
 		for (const [moduleId, rendered] of Object.entries(item.modules)) {
-			const keys = nodeArtifactKeys(rendered.code ?? '')
+			const keys = renderedModuleNodeArtifactKeys({
+				chunkKeys,
+				renderedCode: rendered.code ?? '',
+				renderedExports: rendered.renderedExports,
+				originalCode: originalCodeForModule(moduleId),
+			})
 			if (keys.length === 0) continue
 			const sourceKeys: unknown = sourceKeysForModule(moduleId) ?? []
 			if (

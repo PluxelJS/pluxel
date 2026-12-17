@@ -1,4 +1,10 @@
-import type { StateInitial, StateService } from '@pluxel/core'
+import type {
+	BasePlugin,
+	StateErrorCode,
+	StateHostService,
+	StateInitial,
+	StateService,
+} from '@pluxel/core'
 import type { Store } from '@pluxel/core/store'
 import * as v from 'valibot'
 
@@ -25,5 +31,21 @@ export async function managedState(service: StateService) {
 	const checked: Store<{ count: number }> = await service.open({ count: 0 }, { schema })
 	// @ts-expect-error Initial state is checked against the schema input.
 	await service.open({ count: 'bad' }, { schema })
+	const signal = new AbortController().signal
+	await service.open(initial, { durable: false, signal })
+	await service.open(initial, { durable: true, signal })
+	await service.flush({ signal })
+	const code: StateErrorCode = 'closed'
+	void code
 	return checked
+}
+
+declare class StatePlugin extends BasePlugin {}
+declare abstract class AbstractStateToken extends BasePlugin {}
+
+export async function stateHostTypes(host: StateHostService): Promise<void> {
+	await host.recover(StatePlugin, 'retry')
+	await host.recover(StatePlugin.nodeAddress(), 'discard')
+	// @ts-expect-error Abstract token cannot be recovered as a node target.
+	await host.recover(AbstractStateToken, 'retry')
 }

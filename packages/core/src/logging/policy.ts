@@ -96,6 +96,21 @@ export const DEFAULT_PLUGIN_LOG_POLICY: PluginLogPolicySnapshot = {
 
 type CompiledOverride = { owner: PluginNodeAddress; rank: number }
 
+export class PluginLogPolicyRevisionConflictError extends Error {
+	override readonly name = 'PluginLogPolicyRevisionConflictError'
+	readonly code = 'plugin_log_policy_revision_conflict' as const
+
+	constructor(
+		readonly expectedRevision: number,
+		readonly currentRevision: number,
+	) {
+		super(
+			`Plugin log policy revision conflict: expected ${expectedRevision}, current ${currentRevision}`,
+		)
+		Object.setPrototypeOf(this, PluginLogPolicyRevisionConflictError.prototype)
+	}
+}
+
 export class RuntimePluginLogPolicy {
 	private defaultRank = LEVEL_RANK.info
 	private ranks = new Map<string, CompiledOverride>()
@@ -156,9 +171,7 @@ export class RuntimePluginLogPolicy {
 
 	assertRevision(expectedRevision: number): void {
 		if (expectedRevision !== this.revisionValue)
-			throw new Error(
-				`Plugin log policy revision conflict: expected ${expectedRevision}, current ${this.revisionValue}`,
-			)
+			throw new PluginLogPolicyRevisionConflictError(expectedRevision, this.revisionValue)
 	}
 
 	replace(snapshot: PluginLogPolicySnapshot): PluginLogPolicyMutationResult {

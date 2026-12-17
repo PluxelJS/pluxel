@@ -13,11 +13,11 @@ description: 将特定逻辑编译为独立的 Node ESM 产物，或将 CPU 密�
 在宿主配置中，`servicesPreset()` 默认已包含 Node 模块与 Worker 服务。如果手动装配宿主，请显式挂载 `nodeModules()` 与 `workers()`：
 
 ```ts
-import { defineHostApplication } from '@pluxel/host'
+import { defineApplication } from '@pluxel/host'
 import { nodeModules } from '@pluxel/services/node'
 import { workers } from '@pluxel/services/workers'
 
-export default defineHostApplication(() => ({
+export default defineApplication(() => ({
 	services: [nodeModules(), workers()],
 }))
 ```
@@ -39,7 +39,10 @@ import { BasePlugin, Plugin } from '@pluxel/core'
 import { NodeModules, defineNodeModule } from '@pluxel/services/node'
 
 // 1. 声明独立模块入口（相对于当前文件）
-const rulesModule = defineNodeModule(import.meta.url, './rules-entry.ts')
+const rulesModule = defineNodeModule({
+	moduleUrl: import.meta.url,
+	entry: './rules-entry.ts',
+})
 
 @Plugin({ displayName: 'Rules' })
 export class RulesPlugin extends BasePlugin {
@@ -77,7 +80,10 @@ type SumInput = { values: number[] }
 type SumOutput = { total: number }
 
 // 1. 声明 Worker 任务类型与入口
-const sumTask = defineWorkerTask<SumInput, SumOutput>(import.meta.url, './sum-worker.ts')
+const sumTask = defineWorkerTask<SumInput, SumOutput>({
+	moduleUrl: import.meta.url,
+	entry: './sum-worker.ts',
+})
 
 @Plugin({ displayName: 'Reports' })
 export class ReportsPlugin extends BasePlugin {

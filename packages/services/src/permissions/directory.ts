@@ -1,6 +1,8 @@
 import { formatPluginDefinitionReference, type Context, type PluginContext } from '@pluxel/core'
 import {
 	admitOwnerInvocation,
+	coreContextScope,
+	isPluginInitializing,
 	ownerInvocationLifetime,
 	releaseOwnerInvocation,
 	type CoreCommitPublication,
@@ -50,7 +52,6 @@ type Owner = {
 	readonly generation: Generation
 	readonly lifetime: OwnerInvocationLifetime
 	readonly definitionKey: string
-	registered: boolean
 	scopes: ScopeIndex
 	actions: Map<string, PermissionEngine.Action>
 	forwarding?: {
@@ -261,9 +262,11 @@ export class PermissionDirectory {
 	}
 
 	perm(ctx: Context): Perm {
-		const owner = ctx.pluginInfo ? this.#owner(ctx as PluginContext) : undefined
+		const scope = coreContextScope(ctx)
+		if (!scope.pluginInfo) throw new TypeError('Permission actions require a Plugin generation')
+		const owner = this.#owner(scope as PluginContext)
 		return Object.freeze<Perm>({
-			register: (declaration) => this.#register(owner, declaration),
+			register: (declaration) => this.#register(ctx, owner, declaration),
 			can: (target, context) => {
 				try {
 					return this.#canTarget(owner, target, context)
@@ -282,11 +285,12 @@ export class PermissionDirectory {
 	}
 
 	engine(ctx: Context): PermissionEngine {
-		if (!ctx.pluginInfo) throw new TypeError('Permission engines require a Plugin generation')
-		const owner = this.#owner(ctx as PluginContext)
+		const scope = coreContextScope(ctx)
+		if (!scope.pluginInfo) throw new TypeError('Permission engines require a Plugin generation')
+		const owner = this.#owner(scope as PluginContext)
 		const slot = {
 			provide: (runtime: PermissionEngine.Runtime) => {
-				this.#assertInitializing(owner)
+				this.#assertInitializing(ctx, owner)
 				if (this.#reservation) throw new TypeError('A permission engine is already reserved')
 				if (!runtime || typeof runtime.can !== 'function' || typeof runtime.access !== 'function')
 					throw new TypeError('Permission engine must implement can and access')
@@ -348,7 +352,6 @@ export class PermissionDirectory {
 			generation,
 			lifetime,
 			definitionKey: formatPluginDefinitionReference(ctx.pluginInfo.definitionAddress),
-			registered: false,
 			actions: new Map(),
 			scopes: new Map(),
 		}
@@ -365,9 +368,13 @@ export class PermissionDirectory {
 		return owner
 	}
 
-	#assertInitializing(owner: Owner): void {
-		if (owner.lifetime.closed || owner.generation.phase !== 'initializing') {
-			throw new TypeError('Permission registrations require an initializing Plugin generation')
+	#assertInitializing(caller: Context, owner: Owner): void {
+		if (
+			owner.lifetime.closed ||
+			owner.generation.phase !== 'initializing' ||
+			!isPluginInitializing(caller)
+		) {
+			throw new TypeError('Permission registrations require an active Plugin or Part init() window')
 		}
 	}
 
@@ -377,76 +384,73 @@ export class PermissionDirectory {
 	}
 
 	#register<Scopes extends Perm.ScopeTypes, Actions extends string | number>(
-		candidate: Owner | undefined,
+		caller: Context,
+		owner: Owner,
 		declaration: Perm.PluginDeclaration<Scopes, Actions>,
 	): void {
-		const owner = this.#requireOwner(candidate)
-		this.#assertInitializing(owner)
-		if (owner.registered) {
+		this.#assertInitializing(caller, owner)
+
+		const declaredOwner = declarationOwners.get(declaration)
+		if (declaredOwner === undefined) {
+			throw new TypeError('Expected a permission declaration from definePluginPermissions')
+		}
+		if (declaredOwner !== owner.definitionKey) {
 			throw new TypeError(
-				`Plugin ${owner.definitionKey} may register permissions only once per generation`,
+				`Plugin ${owner.definitionKey} cannot register permissions owned by ${declaredOwner}`,
 			)
 		}
 
-		const scopes: ScopeIndex = new Map()
-		owner.registered = true
-		try {
-			const declaredOwner = declarationOwners.get(declaration)
-			if (declaredOwner === undefined) {
-				throw new TypeError('Expected a permission declaration from definePluginPermissions')
-			}
-			if (declaredOwner !== owner.definitionKey) {
-				throw new TypeError(
-					`Plugin ${owner.definitionKey} cannot register permissions owned by ${declaredOwner}`,
-				)
-			}
-
-			const scopeDefs = Object.values(declaration.scopes as Perm.ScopeTableDef)
-			const actionDefs = Object.values(declaration.actions as Perm.ActionTableDef)
-			for (const scope of scopeDefs) {
-				validateDefaultTexts(scope, `permission scope ${scope.scopeId}`)
-			}
-			for (const action of actionDefs) {
-				validateDefaultTexts(action, `permission ${owner.definitionKey} ${action.action}`)
-			}
-			this.#assertInitializing(owner)
-
-			for (const definition of scopeDefs) {
-				const scope = scopeRegistration(definition)
-				const { scopeId } = scope.scope
-				const existing = this.#scopes.get(scopeId)
-				if (existing && existing.scope.codec.name !== scope.scope.codec.name) {
-					throw scopeConflict(existing, scope)
-				}
-				scopes.set(scopeId, scope)
-			}
-
-			const definition = owner.generation.ctx.pluginInfo.definitionAddress
-			const actions = new Map<string, PermissionEngine.Action>()
-			for (const input of actionDefs) {
-				const { action, label, description, defaultEffect } = input
-				const scopeIds =
-					input.scopes && Object.freeze([...new Set(input.scopes.map((scope) => scope.scopeId))])
-				actions.set(
-					action,
-					Object.freeze({
-						definition,
-						ordinal: -1,
-						action,
-						description,
-						defaultEffect,
-						...(label !== undefined && { label }),
-						...(scopeIds !== undefined && { scopes: scopeIds }),
-					}),
-				)
-			}
-			this.#assertInitializing(owner)
-			owner.scopes = scopes
-			owner.actions = actions
-		} catch (error) {
-			owner.registered = false
-			throw error
+		const scopeDefs = Object.values(declaration.scopes as Perm.ScopeTableDef)
+		const actionDefs = Object.values(declaration.actions as Perm.ActionTableDef)
+		for (const scope of scopeDefs) {
+			validateDefaultTexts(scope, `permission scope ${scope.scopeId}`)
 		}
+		for (const action of actionDefs) {
+			validateDefaultTexts(action, `permission ${owner.definitionKey} ${action.action}`)
+		}
+		this.#assertInitializing(caller, owner)
+
+		const addedScopes: ScopeIndex = new Map()
+		for (const definition of scopeDefs) {
+			const scope = scopeRegistration(definition)
+			const { scopeId } = scope.scope
+			if (owner.scopes.has(scopeId) || addedScopes.has(scopeId)) {
+				throw new TypeError(`Duplicate permission scope ${scopeId} in ${owner.definitionKey}`)
+			}
+			const existing = this.#scopes.get(scopeId)
+			if (existing && existing.scope.codec.name !== scope.scope.codec.name) {
+				throw scopeConflict(existing, scope)
+			}
+			addedScopes.set(scopeId, scope)
+		}
+
+		const definition = owner.generation.ctx.pluginInfo.definitionAddress
+		const addedActions = new Map<string, PermissionEngine.Action>()
+		for (const input of actionDefs) {
+			const { action, label, description, defaultEffect } = input
+			if (owner.actions.has(action) || addedActions.has(action)) {
+				throw new TypeError(
+					`Duplicate permission action ${owner.definitionKey} ${action} in same generation`,
+				)
+			}
+			const scopeIds =
+				input.scopes && Object.freeze([...new Set(input.scopes.map((scope) => scope.scopeId))])
+			addedActions.set(
+				action,
+				Object.freeze({
+					definition,
+					ordinal: -1,
+					action,
+					description,
+					defaultEffect,
+					...(label !== undefined && { label }),
+					...(scopeIds !== undefined && { scopes: scopeIds }),
+				}),
+			)
+		}
+		this.#assertInitializing(caller, owner)
+		for (const [scopeId, scope] of addedScopes) owner.scopes.set(scopeId, scope)
+		for (const [name, action] of addedActions) owner.actions.set(name, action)
 	}
 
 	#settle(settlement: CoreGenerationSettlement): readonly CoreGenerationRejection[] {

@@ -279,3 +279,66 @@ it('drains an explicitly failed attempt while its run is still settling', async 
 		}
 	})
 })
+
+it('aborts reconcile() and retry() on pre-aborted and in-flight AbortSignal', async () => {
+	await withCoreInternalTestContext(async (ctx) => {
+		const started = Promise.withResolvers<AbortSignal>()
+		const retryStarted = Promise.withResolvers<AbortSignal>()
+		let runCount = 0
+		const items = createKeyedReconciler<number, number>(ctx, {
+			name: 'cancellable',
+			async run(_id, spec, item) {
+				runCount++
+				if (spec === 1) {
+					started.resolve(item.signal)
+					await new Promise<void>((resolve) =>
+						item.signal.addEventListener('abort', () => resolve(), { once: true }),
+					)
+					return { state: 'error', message: 'aborted' }
+				}
+				if (spec === 2 && runCount === 3) {
+					retryStarted.resolve(item.signal)
+					await new Promise<void>((resolve) =>
+						item.signal.addEventListener('abort', () => resolve(), { once: true }),
+					)
+					return { state: 'error', message: 'retry-aborted' }
+				}
+				return { state: 'ready', handle: spec }
+			},
+		})
+
+		// Pre-aborted reconcile rejects immediately without starting items.
+		const preReason = new Error('pre-aborted')
+		await expect(items.reconcile({ a: 1 }, { signal: AbortSignal.abort(preReason) })).rejects.toBe(
+			preReason,
+		)
+		expect(runCount).toBe(0)
+
+		// Mid-flight reconcile abort rejects with signal reason and aborts the active item attempt.
+		const reconcileController = new AbortController()
+		const reconcileReason = new Error('reconcile-cancelled')
+		const reconciling = items.reconcile({ a: 1 }, { signal: reconcileController.signal })
+		const itemSignal = await started.promise
+		expect(itemSignal.aborted).toBe(false)
+		reconcileController.abort(reconcileReason)
+		await expect(reconciling).rejects.toBe(reconcileReason)
+		expect(itemSignal.aborted).toBe(true)
+
+		// Establish a ready item, then test pre-aborted and mid-flight retry abort.
+		await items.reconcile({ a: 2 })
+		expect(items.require('a')).toBe(2)
+
+		const preRetryReason = new Error('pre-retry-aborted')
+		await expect(items.retry('a', { signal: AbortSignal.abort(preRetryReason) })).rejects.toBe(
+			preRetryReason,
+		)
+
+		const retryController = new AbortController()
+		const retryReason = new Error('retry-cancelled')
+		const retrying = items.retry('a', { signal: retryController.signal })
+		const retryItemSignal = await retryStarted.promise
+		retryController.abort(retryReason)
+		await expect(retrying).rejects.toBe(retryReason)
+		expect(retryItemSignal.aborted).toBe(true)
+	})
+})

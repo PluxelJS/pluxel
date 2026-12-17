@@ -32,11 +32,11 @@ vp install
 在 `src/app.ts` 的 `plugins` 中声明插件。需要冷启动时主动运行的节点填写 `autoStart: true`。
 
 ```ts no-twoslash
-import { defineHostApplication, plugin } from '@pluxel/host'
+import { defineApplication, plugin } from '@pluxel/host'
 import { FontsPlugin } from '@pluxel/plugin-fonts'
 import { ReportsPlugin } from './reports-plugin'
 
-export default defineHostApplication(() => ({
+export default defineApplication(() => ({
 	plugins: [plugin(FontsPlugin), plugin(ReportsPlugin, { autoStart: true })],
 }))
 ```

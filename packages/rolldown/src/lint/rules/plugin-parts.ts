@@ -1,24 +1,10 @@
 import { ALLOWED_TOP_LEVEL_CLASS_WRAPPERS } from '../shared/constants.ts'
-import {
-	getNodeField,
-	getStaticPropertyName,
-	isNodeLike,
-	unwrapExpression,
-	type EstreeNode,
-} from '../../compiler/ast.ts'
+import { getStaticPropertyName, isNodeLike, type EstreeNode } from '../../compiler/ast.ts'
 import { createRule, report, type SourceLintRule } from '../shared/rule.ts'
-import { pluginClassBindings } from '../../compiler/plugin-ast.ts'
+import { dollarUseCall, pluginClassBindings } from '../../compiler/plugin-ast.ts'
 
 function isPartsUse(node: EstreeNode): boolean {
-	const callee = unwrapExpression(node.callee)
-	if (callee?.type !== 'MemberExpression') return false
-	if (getStaticPropertyName(callee.property, Boolean(callee.computed)) !== 'use') return false
-	const parts = unwrapExpression(callee.object)
-	if (parts?.type !== 'MemberExpression') return false
-	return (
-		getNodeField(parts, 'object')?.type === 'ThisExpression' &&
-		getStaticPropertyName(parts.property, Boolean(parts.computed)) === 'parts'
-	)
+	return Boolean(dollarUseCall(node, 'part'))
 }
 
 const pluginPartStaticOccurrences = createRule(
@@ -27,9 +13,9 @@ const pluginPartStaticOccurrences = createRule(
 		docs: { description: 'Require PluginPart occurrences to be statically lowerable class fields' },
 		messages: {
 			field:
-				'`this.parts.use(...)` must be the complete initializer of a normal, non-static class field.',
-			owner: '`this.parts.use(...)` is only available in a concrete @Plugin or PluginPart class.',
-			argument: '`this.parts.use(...)` requires exactly one PluginPart value identifier.',
+				'`this.$use.part(...)` must be the complete initializer of a normal, non-static class field.',
+			owner: '`this.$use.part(...)` is only available in a concrete @Plugin or PluginPart class.',
+			argument: '`this.$use.part(...)` requires exactly one PluginPart value identifier.',
 			topLevel: 'PluginPart owner classes must stay at module top level for semantic lowering.',
 		},
 	},

@@ -14,12 +14,13 @@ export type {
 	WorkbenchPlacementInput,
 	WorkbenchPrincipal,
 	WorkbenchPublication,
+	WorkbenchStateView,
 	WorkbenchView,
 } from './workbench/definition.ts'
 
 export { Workbench } from './token'
 export {
-	assertWorkbenchPortableValue,
+	validateWorkbenchPortableValue,
 	WorkbenchPortableValueError,
 	type WorkbenchPortableValue,
 	type WorkbenchPortableValueErrorCode,

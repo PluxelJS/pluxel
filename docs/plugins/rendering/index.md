@@ -8,13 +8,13 @@ icon: Image
 
 ## 选择输出方式
 
-| Plugin                                               | 何时使用                                              |
-| ---------------------------------------------------- | ----------------------------------------------------- |
-| [Fonts](./fonts.md)                                  | 发现系统字体、注册随包字体或管理默认字体              |
-| [Canvas](./canvas.md)                                | 绘制位图与 SVG、解码图片、进行文字布局或生成静态表格  |
-| [ECharts](./echarts.md)                              | 使用 Fonts 和 Canvas 在 Worker 中生成 ECharts 图片    |
-| [Takumi](./takumi.md)                                | 使用 Fonts 可移植字体从 HTML/node tree 生成图片或 SVG |
-| [Markdown](./takumi-markdown.md)                     | 将 GFM Markdown、表格和固定代码高亮渲染为 Takumi 图片 |
-| [Typst 数学](./takumi-markdown.md#可选的-typst-数学) | 可选地把受限数学公式编译为 Markdown 中的 SVG 数学资产 |
+| Plugin                                                       | 何时使用                                              |
+| ------------------------------------------------------------ | ----------------------------------------------------- |
+| [Fonts](./fonts.md)                                          | 发现系统字体、注册随包字体或管理默认字体              |
+| [Canvas](./canvas.md)                                        | 绘制位图与 SVG、解码图片、进行文字布局或生成静态表格  |
+| [ECharts](./echarts.md)                                      | 使用 Fonts 和 Canvas 在 Worker 中生成 ECharts 图片    |
+| [Takumi](./takumi.md)                                        | 使用 Fonts 可移植字体从 HTML/node tree 生成图片或 SVG |
+| [Markdown](./takumi-markdown.md)                             | 将 GFM Markdown、表格和固定代码高亮渲染为 Takumi 图片 |
+| [Typst 数学](./takumi-markdown.md#可选的-typst-数学公式支持) | 可选地把受限数学公式编译为 Markdown 中的 SVG 数学资产 |
 
 文档排版与 PDF 使用 workspace 预览能力 [Typst 文档](./typst.md)。

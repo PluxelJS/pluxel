@@ -1,4 +1,4 @@
-import { BasePlugin, Plugin, formatPluginNodeReference } from '@pluxel/core'
+import { BasePlugin, PLUXEL_SPEC, Plugin, formatPluginNodeReference } from '@pluxel/core'
 import * as v from 'valibot'
 import { expect, it } from 'vitest'
 import { validateConfigRecord } from '@pluxel/core/services'
@@ -335,9 +335,12 @@ it('verifies the whole candidate when a node hint accompanies a policy change', 
 	)
 })
 
-@Plugin({ forkable: true })
+const deployedSchema = v.object({ id: v.bigint() })
+
+@Plugin()
 class Deployed extends BasePlugin {
-	config = this.configs.use(v.object({ id: v.bigint() }))
+	static readonly [PLUXEL_SPEC] = { forkable: true, config: deployedSchema } as const
+	config = this.$use.config(deployedSchema)
 }
 it('validates and saves fork configuration with deployment intent in one commit', async () => {
 	const disk = createDocumentStorage()
@@ -353,7 +356,8 @@ it('validates and saves fork configuration with deployment intent in one commit'
 		plugins: [plugin(Deployed)],
 		document: { storage: () => store },
 	})
-	const node = Deployed.nodeAddress('tenant')
+	await host.start()
+	const node = Deployed.fork('tenant').nodeAddress()
 	expect(await host.forks.ensure(node, { config: { id: 2 } })).toMatchObject({
 		ok: false,
 		code: 'invalid_config',
@@ -398,17 +402,18 @@ it('holds a mixed file change until explicit adoption and reports rejected sourc
 		plugins: [plugin(Deployed)],
 		document: { storage: () => storage },
 	})
+	await host.start()
 	const before = await host.config.get(node)
 	if (before.ok === false) throw new Error(before.message)
 	const mixed = `version: 1\npluginNodes:\n  '${ref}':\n    autoStart: true\n    config: { id: !bigint 2 }\n`
 	await disk.put('pluxel.yaml', mixed)
 	changed!()
-	await expect.poll(() => host.config.status().document.state).toBe('pending-policy')
+	await expect.poll(() => host.deployment.status().document.state).toBe('pending-policy')
 	expect(await host.config.get(node)).toMatchObject({
 		config: { id: 1n },
 		managedRevision: before.managedRevision,
 	})
-	const pending = await host.config.previewPendingDeployment()
+	const pending = await host.deployment.previewPendingDeployment()
 	expect(pending).toMatchObject({
 		policy: ['autoStart'],
 		policyChanges: [{ path: ['pluginNodes', ref, 'autoStart'], after: true }],
@@ -417,11 +422,11 @@ it('holds a mixed file change until explicit adoption and reports rejected sourc
 	expect(pending?.policyChanges[0]).not.toHaveProperty('before')
 	expect(JSON.stringify(pending)).not.toContain('!bigint')
 	await disk.put('pluxel.yaml', mixed + '# revised after preview\n')
-	await expect(host.config.reload({ expectedRevision: pending!.revision })).rejects.toThrow(
+	await expect(host.deployment.reload({ expectedRevision: pending!.revision })).rejects.toThrow(
 		'changed',
 	)
 	await disk.put('pluxel.yaml', mixed)
-	expect(await host.config.reload({ expectedRevision: pending!.revision })).toMatchObject({
+	expect(await host.deployment.reload({ expectedRevision: pending!.revision })).toMatchObject({
 		document: { state: 'confirmed' },
 		policyChanged: true,
 		changedNodes: [node],
@@ -438,7 +443,7 @@ it('holds a mixed file change until explicit adoption and reports rejected sourc
 	await disk.put('pluxel.yaml', mixed.replace('!bigint 2', 'oops'))
 	changed!()
 	await expect
-		.poll(() => host.config.status().document)
+		.poll(() => host.deployment.status().document)
 		.toMatchObject({ state: 'rejected', error: expect.stringContaining('pluxel.yaml:5:') })
 	expect(await host.config.get(node)).toMatchObject({ config: { id: 2n } })
 })

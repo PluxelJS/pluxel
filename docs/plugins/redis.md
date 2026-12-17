@@ -12,10 +12,10 @@ description: 访问多连接 Redis 连接池、执行类型安全的 Lua 脚本�
 连接由 provider 创建和关闭，consumer 借用句柄。consumer 或 provider 停止后，旧句柄的 `client` 访问和脚本调用会失败。已取出的原生 client 保留 SDK 的生命周期语义。
 
 ```ts no-twoslash
-import { defineHostApplication, fromEnv, plugin } from '@pluxel/host'
+import { defineApplication, fromEnv, plugin } from '@pluxel/host'
 import { RedisPlugin } from '@pluxel/plugin-redis'
 
-export default defineHostApplication(() => ({
+export default defineApplication(() => ({
 	plugins: [
 		plugin(RedisPlugin, {
 			autoStart: true,

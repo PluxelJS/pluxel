@@ -1,24 +1,24 @@
 # Commands 集成边界
 
-`@pluxel/commands` 持有命令内核、argv、清单、目录索引与传输适配。`/pluxel` 安装 Host 目录、提供 `defineCommandApi` 与传输无关的 `createCommandGateway`，并使用 Core 的 `PluginRef`、owner scope 与生命周期。独立入口、`/manifest` 与 `/mcp` 的依赖图均不加载 Core 或 Cap’n Web；`/capnweb` 仅按可选 peer 加载 Cap’n Web。`/control` 从服务声明生成 Agent 控制材料，服务身份为 `@pluxel/commands/pluxel#Commands`。[公开用法](../docs/plugin-development/commands.md) · [命令内核](../packages/commands/docs/DESIGN.md)
+`@pluxel/commands` 持有命令内核、argv、清单、目录索引与传输适配。`/pluxel` 导出 `abstract class Commands`（`static readonly access = 'all' as const`，不暴露公开 `.ctx` 字段）、重导出 `Result` 与 `AnyTaggedError`、安装 Host 目录、提供 `defineCommandApi` 与传输无关的 `createCommandGateway`，并使用 Core 的 `PluginRef`、owner scope 与生命周期。独立入口、`/manifest` 与 `/mcp` 的依赖图均不加载 Core 或 Cap’n Web；`/capnweb` 仅按可选 peer 加载 Cap’n Web。`/control` 从服务声明生成 Agent 控制材料，服务身份为 `@pluxel/commands/pluxel#Commands`。[公开用法](../docs/plugin-development/commands.md) · [命令内核](../packages/commands/docs/DESIGN.md)
 
 ## 定义、登记与发布
 
-`defineCommandSpec` 创建可复用的规格叶子，校验描述、可信上下文映射和领域错误类，并自动提取排序去重后的 `errorReasons` 写入 `PublishedCommandDescriptor`。领域标签保留给声明的错误，内置失败标签在声明时拒绝。`definePluginCommands` 统一接收 `PluginRef<Owner>`（由 `@pluxel/core` 的 `definePluginRef<T>()` 生成、运行期经 `@pluxel/core/internal#isPluginRef` 校验），将嵌套树归属到冻结的 `PluginDefinitionAddress`，用点连接树键生成命令名，支持单文件声明与零实现依赖的纯契约子路径（如 `./commands`）。静态定义和可复用 Part 的登记通过同一规格对象关联。
+`defineCommandSpec` 创建可复用的规格叶子，校验描述、可信上下文映射和领域错误类，并自动提取排序去重后的 `errorReasons` 写入 `PublishedCommandDescriptor`。领域标签保留给声明的错误，内置失败标签在声明时拒绝。`definePluginCommands` 统一接收 `PluginRef<Owner>`（由 `@pluxel/core` 的 `definePluginRef<T>()` 生成，内部调用 `owner.definitionAddress()` 并经运行期校验），将嵌套树归属到冻结的 `PluginDefinitionAddress`，用点连接树键生成命令名，支持单文件声明与零实现依赖的纯契约子路径（如 `./commands`）。静态定义和可复用 Part 的登记通过同一规格对象关联。
 
 规格在声明时取得独立的冻结数据快照。schema 按属性描述符复制，保留 TypeBox 符号和 codec 回调。CLI 和注解复用命令内核的 JSON 复制与注解校验。上下文键和领域错误类只复制容器，保留实例或类的身份。首次描述或登记时编译 schema 和 CLI 布局，静态叶子缓存执行计划。调用方对原 schema 的后续修改不会改变声明或校验结果。[快照与执行回归](../packages/commands/tests/pluxel-lifecycle.test.ts)
 
-`commands()` 为每个 Core root 创建目录。Plugin 或 Part 在默认节点的 `init()` 中绑定单条定义、已归属的子树或带可选前缀的纯规格树。目录发现重名时回滚该批已暂存的成员。命令登记的返回值通过 `Symbol.dispose` 撤回该批。撤回关闭新调用的接纳，已接纳的调用仍由 owner lease 跟踪。代停止时取消在途调用并等待排空，再释放 owner 资源。
+`commands(options?)` 校验纯对象与未知键并为每个 Core root 创建目录。Plugin 或 Part 在默认节点的 `init()` 窗口内（运行时检查 `isPluginInitializing(owner)`）通过 `Commands.register` 绑定经 `definePluginCommands()` 归属的单条 `CommandDef` 或 `CommandGroup` 子树；`init()` 之外登记会被拒绝。目录发现重名时回滚该批已暂存的成员。命令登记的返回值通过 `Symbol.dispose` 撤回该批。撤回关闭新调用的接纳，已接纳的调用仍由 owner lease 跟踪。代停止时取消在途调用并等待排空，再释放 owner 资源。
 
 目录按定义和命令名索引，地址中没有 fork 维度，因此只接受默认节点登记。候选代单独暂存成员表。Core 的同步 `publishCommit` 移除已退出代并发布接纳的代。目录仅在可见描述变化时推进 revision。`snapshot()` 返回按定义和名称排序的冻结描述，`subscribe()` 观察可见变化。
 
-[`execute` 和 `capture`](../packages/commands/src/pluxel/service.ts) 共用[目录解析逻辑](../packages/commands/src/pluxel/directory.ts)。已知的静态定义直接提供冻结地址和规格身份，动态描述符按地址解析。查不到已提交成员时返回 `CommandNotFoundError`。只有静态定义还要核对规格对象，同名登记换了规格会返回 `PublicationGoneError`。直接执行在提供方的调用期内完成输入解码、输出校验与复制。
+[`execute` 和 `capture`](../packages/commands/src/pluxel/service.ts) 共用[目录解析逻辑](../packages/commands/src/pluxel/directory.ts)。已知的静态定义直接提供冻结地址和规格身份；动态目标接受 `CommandTarget`（`{ definition: PluginDefinitionTarget, name }`，经 `resolvePluginDefinitionAddress` 规范化）。查不到已提交成员时返回 `CommandNotFoundError`。只有静态定义还要核对规格对象，同名登记换了规格会返回 `PublicationGoneError`。直接执行在提供方的调用期内完成输入解码、输出校验与复制。
 
 ### 登记身份与目录版本
 
 审批或模型推理期间可能发生同契约重挂。目录可以沿用展示快照，已经选定的那次登记却已撤回。把 `revision` 当作登记身份会放行同名新实现，也会让其他命令的变动误伤这次选择。
 
-`capture(def)` 和 `capture(address)` 成功时返回指向本次登记的引用。静态捕获保留输入、输出、可信上下文和领域错误类型。引用持有冻结的描述符和指向私有登记对象的 `WeakRef`。目录强引用当前登记，旧选择不会阻止被撤回的处理器和 owner 回收。
+`capture(def)` 和 `capture(target)` 成功时返回指向本次登记的引用。静态捕获保留输入、输出、可信上下文和领域错误类型。引用持有冻结的描述符和指向私有登记对象的 `WeakRef`。目录强引用当前登记，旧选择不会阻止被撤回的处理器和 owner 回收。
 
 `current` 和延后调用都会检查该登记是否仍是已提交表中的同一对象。撤回立即生效，无需等待垃圾回收。延后调用失败时返回 `PublicationGoneError`，已接纳的调用仍由原 owner 跟踪。捕获本身不取得调用租约，也不保存授权。
 

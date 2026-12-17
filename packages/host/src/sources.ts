@@ -5,8 +5,10 @@ export {
 	readPluginSourceImpact,
 	PluginSourceBusyError,
 	type PluginSourceImpact,
+	type PluginSourcePackageInput,
 } from './source-impact'
 export type {
+	PluginSourceDependencies,
 	PluginSourceDefinition,
 	PluginSourcePublication,
 	PluginSourceDependencyReview,

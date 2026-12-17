@@ -61,10 +61,10 @@ function declarationRule(description: string, ...ids: ConfigIssue['id'][]) {
 const configsUseNoEarlyRead = createRule(
 	{
 		type: 'problem',
-		docs: { description: 'Prevent reading configs.use sentinels before runtime injection' },
+		docs: { description: 'Prevent reading this.$use.config sentinels before runtime injection' },
 		messages: {
 			earlyRead:
-				'`this.{{field}}` comes from `this.configs.use(...)`; do not read it in field initializers or constructors. Read it in `init()` or later methods.',
+				'`this.{{field}}` comes from `this.$use.config(...)`; do not read it in field initializers or constructors. Read it in `init()` or later methods.',
 		},
 	},
 	(context) => {
@@ -86,7 +86,7 @@ const configsUseNoEarlyRead = createRule(
 const configsUseNoRedefault = createRule(
 	{
 		type: 'problem',
-		docs: { description: 'Prevent re-defaulting configs.use outputs with ?? or ||' },
+		docs: { description: 'Prevent re-defaulting this.$use.config outputs with ?? or ||' },
 		fixable: 'code',
 		messages: {
 			redefault:

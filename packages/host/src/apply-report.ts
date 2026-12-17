@@ -106,8 +106,13 @@ export function projectPluginConfigResult<O extends object = Readonly<Record<str
 	result: HostPluginConfigResult<PluginApplyReport, O>,
 ): HostPluginConfigResult<PluginApplyReportSnapshot, O> {
 	if (result.ok === false) return result
-	const { report, ...snapshot } = result
-	return { ...snapshot, ...(report ? { report: projectPluginApplyReport(ctx, report) } : {}) }
+	const report = result.report ? projectPluginApplyReport(ctx, result.report) : undefined
+	if (result.application === 'saved-not-applied') {
+		const { report: _ignored, ...snapshot } = result
+		return { ...snapshot, ...(report ? { report } : {}) }
+	}
+	const { report: _ignored, ...snapshot } = result
+	return { ...snapshot, ...(report ? { report } : {}) }
 }
 
 /** The policy domain result with the same address-only lifecycle report. */
@@ -231,7 +236,7 @@ function projectReconciliationIssue(issue: PluginReconciliationIssue): PluginRec
 				kind: issue.kind,
 				binding: issue.binding,
 				consumer: parsePluginNodeAddress(issue.consumer),
-				requirement: parsePluginDefinitionAddress(issue.requirement),
+				token: parsePluginDefinitionAddress(issue.token),
 				provider: parsePluginNodeAddress(issue.provider),
 				message: issue.message,
 			})
@@ -244,7 +249,7 @@ function projectReconciliationIssue(issue: PluginReconciliationIssue): PluginRec
 				...(issue.consumer === undefined
 					? {}
 					: { consumer: parsePluginNodeAddress(issue.consumer) }),
-				requirement: parsePluginDefinitionAddress(issue.requirement),
+				token: parsePluginDefinitionAddress(issue.token),
 				provider: parsePluginNodeAddress(issue.provider),
 				message: issue.message,
 			})
@@ -258,7 +263,7 @@ function projectReconciliationIssue(issue: PluginReconciliationIssue): PluginRec
 		case 'provider_default_requires_abstract':
 			return Object.freeze({
 				kind: issue.kind,
-				requirement: parsePluginDefinitionAddress(issue.requirement),
+				token: parsePluginDefinitionAddress(issue.token),
 				provider: parsePluginNodeAddress(issue.provider),
 				message: issue.message,
 			})
@@ -266,7 +271,7 @@ function projectReconciliationIssue(issue: PluginReconciliationIssue): PluginRec
 			return Object.freeze({
 				kind: issue.kind,
 				consumer: parsePluginNodeAddress(issue.consumer),
-				requirement: parsePluginDefinitionAddress(issue.requirement),
+				token: parsePluginDefinitionAddress(issue.token),
 				message: issue.message,
 			})
 	}

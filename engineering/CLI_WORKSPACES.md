@@ -32,7 +32,7 @@ command 在声明目录前台继承终端/退出码，CLI 注入 `PLUXEL_DEV_PRO
 
 scripts 默认 true，`show-dev-status` 给出所有匹配实例及其状态。仅 Pitchfork profile 可设 false（如 docs），启动等待原生 readiness 后重读状态和 URL，`show-dev-status` 此时查 Pitchfork。需要控制台的 `run-script`、`control-hmr` 或显式 `--instance` 在副作用前报 `unsupported_scripts`。create 只声明真实默认 app/前台 local。
 
-Vite presenter 拥有控制台 URL，runtime environment 解析公开 origin。启动不新增 supervisor/就绪轮询，复用实例时读取当前地址；Pitchfork 始终为可选启动集成。细节见[项目入口](../docs/development/dev-console.md#项目入口与启动方式)。`agent run-script`、统一 receipt/输出/退出码归 [Agent Workflow](AGENT_WORKFLOW.md#运行身份失败和预算)，材料 module/exportName 与快照归 [Plugin Control](PLUGIN_CONTROL.md#同步与脚本输入)。
+Vite presenter 拥有控制台 URL，runtime environment 解析公开 origin。启动不新增 supervisor/就绪轮询，复用实例时读取当前地址；Pitchfork 始终为可选启动集成。细节见[项目入口](../docs/development/dev-console.md#配置-profile-与启动方式)。`agent run-script`、统一 receipt/输出/退出码归 [Agent Workflow](AGENT_WORKFLOW.md#运行身份失败和预算)，材料 module/exportName 与快照归 [Plugin Control](PLUGIN_CONTROL.md#同步与脚本输入)。
 
 ## Independent source workspaces
 
@@ -88,4 +88,4 @@ pluxel pncat 在 launcher 来源校验后委托内联 CAC parser，临时恢复 
 
 根 `vite.config.ts` 按工作区成员聚合任务。包的 `vite.config.ts` 声明命令、依赖、输入和输出，`scripts/vite-tasks.ts` 提供共用默认值。发布依赖允许成环，构建前置通过 `package#compile` 显式声明。
 
-CI 从同一个原生包清单生成任务选择与 typed lint 排除项。聚合构建完成后检查源码目录的声明污染。mise 配置、共用任务策略和延迟加载的 pack 配置都是缓存输入。应用用 `lazyPlugins` 避免任务发现启动服务或要求预先构建。命令见[工作区工具链](../docs/development/workspace-toolchain.md#github-actions)，缓存边界见[工程测试](TESTING.md#ci-scheduling-and-cache)。
+CI 从同一个原生包清单生成任务选择与 typed lint 排除项。聚合构建完成后检查源码目录的声明污染。mise 配置、共用任务策略和延迟加载的 pack 配置都是缓存输入。应用用 `lazyPlugins` 避免任务发现启动服务或要求预先构建。命令见[工作区工具链](../docs/development/workspace-toolchain.md#github-actions-ci-配置)，缓存边界见[工程测试](TESTING.md#ci-scheduling-and-cache)。

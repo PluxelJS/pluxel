@@ -19,9 +19,12 @@ export function assertDataField(key: string, path: string, output: boolean): voi
 		throw new TypeError(`Command wire data cannot project ${path}.${key}`)
 }
 
-export const wireJsonChecks = Object.freeze({
+export const wireJsonChecks: Readonly<{
+	readonly maxDepth: number
+	readonly onKey: (key: string) => void
+}> = Object.freeze({
 	maxDepth: maxWireDepth,
-	onKey: (key: string) => assertDataField(key, 'output', true),
+	onKey: (key: string): void => assertDataField(key, 'output', true),
 })
 
 function checkSchemaFields(

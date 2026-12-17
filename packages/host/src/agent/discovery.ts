@@ -1,10 +1,11 @@
 import {
-	parsePluginDefinitionAddress,
 	parsePluginEntryAddress,
 	pluginDefinitionIndexKey,
 	pluginNodeIndexKey,
 	type PluginDefinitionAddress,
+	type PluginDefinitionTarget,
 } from '@pluxel/core'
+import { resolveDefinitionTarget } from '@pluxel/core/internal'
 import { hash } from 'ohash'
 import {
 	captureHostPluginCatalogIdentity,
@@ -19,11 +20,12 @@ import { ScriptError, type ScriptOperationError } from './sdk-outcomes'
 /** Query input is captured at list() invocation. Both identity filters may be combined. */
 export interface ScriptPluginListOptions {
 	readonly packageName?: string
-	readonly definition?: PluginDefinitionAddress
+	readonly definition?: PluginDefinitionTarget
 	/** Default 50; maximum 200. */
 	readonly limit?: number
 	/** Continue the same query on this Host. No resources or execution authority are retained. */
 	readonly cursor?: string
+	readonly signal?: AbortSignal
 }
 
 /** One bounded committed discovery page. Each page observes current state. */
@@ -120,7 +122,7 @@ export function captureScriptPluginListOptions(input: ScriptPluginListOptions = 
 	if (!input || typeof input !== 'object' || Array.isArray(input))
 		throw new TypeError('Plugin discovery requires an options object')
 	for (const key of Object.keys(input)) {
-		if (!['packageName', 'definition', 'limit', 'cursor'].includes(key))
+		if (!['packageName', 'definition', 'limit', 'cursor', 'signal'].includes(key))
 			throw new TypeError(`Unknown plugin discovery option: ${key}`)
 	}
 	const { packageName, definition, limit: requestedLimit, cursor } = input
@@ -132,7 +134,7 @@ export function captureScriptPluginListOptions(input: ScriptPluginListOptions = 
 	if (packageName !== undefined) parsePluginEntryAddress({ kind: 'package-root', packageName })
 	return Object.freeze({
 		...(packageName === undefined ? {} : { packageName }),
-		...(definition === undefined ? {} : { definition: parsePluginDefinitionAddress(definition) }),
+		...(definition === undefined ? {} : { definition: resolveDefinitionTarget(definition) }),
 		limit,
 		cursor,
 	})

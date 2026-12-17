@@ -1,7 +1,7 @@
 import {
 	type Workbench,
-	assertWorkbenchPortableValue,
 	createWorkbenchWatch,
+	validateWorkbenchPortableValue,
 } from '@pluxel/workbench'
 
 import { ElysiaApp } from '@pluxel/services/elysia'
@@ -14,7 +14,13 @@ import { Result } from '@pluxel/core/better-result'
 import { EChartsPlugin } from '@pluxel/plugin-echarts'
 import { Otel } from '@pluxel/plugin-otel'
 import { Rates, type RateDecision, type RateLimiter } from '@pluxel/plugin-rates'
-import { BasePlugin, defineServiceRef, formatPluginNodeReference, Plugin } from '@pluxel/core'
+import {
+	BasePlugin,
+	defineServiceRef,
+	formatPluginNodeReference,
+	Plugin,
+	PLUXEL_SPEC,
+} from '@pluxel/core'
 import * as f from 'valibot-form'
 import * as v from 'valibot'
 import { RpcTarget } from 'capnweb'
@@ -45,10 +51,10 @@ const WorkbenchRef = defineServiceRef<Workbench>()
 const MAX_ARTIFACTS = 8
 const WIDTH = 720
 const HEIGHT = 405
-const renderTask = defineWorkerTask<ReportRenderInput, Uint8Array>(
-	import.meta.url,
-	'./report-render.task.tsx',
-)
+const renderTask = defineWorkerTask<ReportRenderInput, Uint8Array>({
+	moduleUrl: import.meta.url,
+	entry: './report-render.task.tsx',
+})
 
 type RenderedPreview = Readonly<{
 	engine: ShowcaseRendererKind
@@ -89,7 +95,8 @@ const StudioConfig = v.object({
 /** Render and publish report previews, inspect recent artifacts, and monitor the preview cache. */
 @Plugin({ displayName: 'Report Studio · Architecture Lab' })
 export class ReportStudioPlugin extends BasePlugin {
-	private readonly config = this.configs.use(StudioConfig)
+	static readonly [PLUXEL_SPEC] = { config: StudioConfig }
+	private readonly config = this.$use.config(StudioConfig)
 	/** Emits the artifact after the draft and release writes succeed. */
 	readonly generated = this.ctx.events.channel<readonly [artifact: ShowcaseArtifact]>()
 	private cache?: CacheScope
@@ -478,9 +485,7 @@ class ReportStudioTarget extends RpcTarget implements ReportStudioApi {
 	}
 
 	snapshotDto(): ShowcaseSnapshot {
-		const snapshot = this.studio.snapshot()
-		assertWorkbenchPortableValue(snapshot)
-		return snapshot
+		return validateWorkbenchPortableValue(this.studio.snapshot())
 	}
 
 	watch(observer: ShowcaseObserver): RpcTarget {
@@ -492,21 +497,15 @@ class ReportStudioTarget extends RpcTarget implements ReportStudioApi {
 	}
 
 	async generateDto(request: ShowcaseRenderRequest): Promise<ShowcaseArtifact> {
-		const result = await this.studio.generate(request)
-		assertWorkbenchPortableValue(result)
-		return result
+		return validateWorkbenchPortableValue(await this.studio.generate(request))
 	}
 
 	async probeOutboundDto(): Promise<NonNullable<ShowcaseSnapshot['lastOutbound']>> {
-		const result = await this.studio.probeOutbound()
-		assertWorkbenchPortableValue(result)
-		return result
+		return validateWorkbenchPortableValue(await this.studio.probeOutbound())
 	}
 
 	async clearCacheDto(): Promise<ShowcaseCacheStats> {
-		const result = await this.studio.clearCache()
-		assertWorkbenchPortableValue(result)
-		return result
+		return validateWorkbenchPortableValue(await this.studio.clearCache())
 	}
 }
 

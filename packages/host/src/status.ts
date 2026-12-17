@@ -6,7 +6,9 @@ import {
 	type PluginDefinitionAddress,
 	type PluginNodeAddress,
 } from '@pluxel/core'
+import type { PluginCatalogSnapshot } from './catalog'
 import type {
+	HostOperationOptions,
 	HostPluginGraphCommittedState,
 	HostPluginGraphCommittedView,
 	HostPluginGraphExclusiveSession,
@@ -47,26 +49,29 @@ export type HostPluginCatalogEntry = Readonly<{
 	rootExportName: string
 }>
 
-export type HostPluginControlSnapshot = {
+export type HostPluginControlSnapshot = Readonly<{
 	autoStart: boolean
 	sessionIntent: PluginSessionIntent
 	desiredState: 'running' | 'stopped'
 	activationReason: PluginActivationReason | null
 	lifecycleState: 'running' | 'stopped'
-}
+}>
 
 export type HostPluginStatusSnapshot = HostPluginCatalogEntry &
-	HostPluginControlSnapshot & {
+	HostPluginControlSnapshot &
+	Readonly<{
 		availability: HostPluginAvailability
 		issues: readonly HostPluginStatusIssue[]
 		execution: PluginExecutionSnapshot
 		recentUpdate: PluginRecentUpdateSnapshot | null
-	}
+	}>
 
-export type HostPluginStatusOverview = {
-	statuses: HostPluginStatusSnapshot[]
-	summary: { total: number; running: number; stopped: number; autoStart: number }
-}
+export type HostPluginStatusOverview = Readonly<{
+	catalogRevision: number
+	policyRevision: number
+	statuses: readonly HostPluginStatusSnapshot[]
+	summary: Readonly<{ total: number; running: number; stopped: number; autoStart: number }>
+}>
 
 export interface PluginRecentUpdateRead {
 	latestUpdate?(): RuntimeUpdateSnapshot | null
@@ -191,7 +196,7 @@ function projectHostPluginStatus(
 		)
 	}
 	const recentUpdate = projection.recentUpdate?.resolveRecentUpdate(entry.address) ?? null
-	return {
+	return Object.freeze({
 		...entry,
 		...projectHostPluginControl(projection, nodeKey, projection.isRunning(entry.address)),
 		availability: available ? 'available' : 'unavailable',
@@ -204,7 +209,7 @@ function projectHostPluginStatus(
 						recentUpdate,
 						`Recent update for ${pluginNodeIndexKey(entry.address)}`,
 					),
-	}
+	})
 }
 
 function projectHostPluginControl(
@@ -213,22 +218,33 @@ function projectHostPluginControl(
 	running: boolean,
 ): HostPluginControlSnapshot {
 	const activationReason = view.desiredControl.get(nodeKey)?.activationReason ?? null
-	return {
+	return Object.freeze({
 		autoStart: indexHostGraphPolicy(view.graphPolicy.snapshot).autoStartKeys.has(nodeKey),
 		sessionIntent: view.sessionIntents.get(nodeKey)?.intent ?? 'inherit',
 		desiredState: activationReason === null ? 'stopped' : 'running',
 		activationReason,
 		lifecycleState: running ? 'running' : 'stopped',
-	}
+	})
 }
 
 export async function readHostPluginStatusOverview(
 	ctx: Context,
 	recentUpdate?: PluginRecentUpdateRead,
+	options?: Pick<HostOperationOptions, 'signal'>,
+	catalogFallback?: () => PluginCatalogSnapshot,
 ): Promise<HostPluginStatusOverview> {
-	return await requirePluginHostCoordinator(ctx).readCommitted((view) =>
-		hostPluginStatusOverviewFromView(committedHostPluginStatusView(ctx, view, recentUpdate)),
-	)
+	return await requirePluginHostCoordinator(ctx).readCommitted((view) => {
+		const effectiveView =
+			view.catalog.revision === 0 && catalogFallback
+				? { ...view, catalog: catalogFallback() }
+				: view
+		const overview = hostPluginStatusOverviewFromView(
+			committedHostPluginStatusView(ctx, effectiveView, recentUpdate),
+		)
+		return view.catalog.revision === 0 && catalogFallback
+			? Object.freeze({ ...overview, catalogRevision: 0 })
+			: overview
+	}, options)
 }
 
 /** Only materialize diagnostics when a desired node failed admission. */
@@ -263,9 +279,12 @@ export async function readHostPluginStatus(
 	ctx: Context,
 	address: PluginNodeAddress,
 	recentUpdate?: PluginRecentUpdateRead,
+	options?: Pick<HostOperationOptions, 'signal'>,
 ): Promise<HostPluginStatusSnapshot | null> {
-	return await requirePluginHostCoordinator(ctx).readCommitted((view) =>
-		hostPluginStatusFromView(committedHostPluginStatusView(ctx, view, recentUpdate), address),
+	return await requirePluginHostCoordinator(ctx).readCommitted(
+		(view) =>
+			hostPluginStatusFromView(committedHostPluginStatusView(ctx, view, recentUpdate), address),
+		options,
 	)
 }
 
@@ -348,15 +367,17 @@ export function hostPluginStatusOverviewFromView(
 		if (status.lifecycleState === 'running') running++
 		if (status.autoStart) autoStart++
 	}
-	return {
-		statuses,
-		summary: {
+	return Object.freeze({
+		catalogRevision: view.catalog.revision,
+		policyRevision: view.graphPolicy.revision,
+		statuses: Object.freeze(statuses),
+		summary: Object.freeze({
 			total: statuses.length,
 			running,
 			autoStart,
 			stopped: statuses.length - running,
-		},
-	}
+		}),
+	})
 }
 
 /** @internal Projects a selected identity page, sharing the overview's status authority. */

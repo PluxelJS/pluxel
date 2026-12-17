@@ -145,9 +145,15 @@ it('skips parsing plain utility modules while preserving all source lint trigger
 	expect(errors).toEqual([])
 
 	// Escaped identifier / string syntax must never bypass the prefilter.
-	expect(mayTriggerSourceLint('class A { x = \\u0074his.configs.use(schema) }')).toBe(true)
+	expect(mayTriggerSourceLint('class A { x = \\u0074his.$use.config(schema) }')).toBe(true)
 	expect(mayTriggerSourceLint("import { BasePlugin } from '@pluxel/\\core'")).toBe(true)
-	expect(mayTriggerSourceLint('class A { x = this.parts.use(Part) }')).toBe(true)
+	expect(mayTriggerSourceLint('class A { x = this.$use.part(Part) }')).toBe(true)
+	expect(mayTriggerSourceLint('static readonly [PLUXEL_SPEC] = {}')).toBe(true)
+	expect(
+		mayTriggerSourceLint(
+			"import { defineApplication } from '@pluxel/host'; export default defineApplication(() => ({ externalPlugins: [] }))",
+		),
+	).toBe(true)
 	expect(mayTriggerSourceLint('dialog.error(err)')).toBe(true)
 	expect(mayTriggerSourceLint('dialog.error(err)', { logging: false })).toBe(false)
 
@@ -165,6 +171,7 @@ it('skips parsing plain utility modules while preserving all source lint trigger
 		'configs-use-no-redefault',
 		'configs-use-single-object-schema',
 		'configs-use-top-level-class',
+		'external-plugins-no-unregistered-value-import',
 		'log-canonical-error-prop',
 		'log-no-rendered-error',
 		'no-direct-logtape-get-logger',
@@ -174,5 +181,6 @@ it('skips parsing plain utility modules while preserving all source lint trigger
 		'plugin-part-class-contract',
 		'plugin-part-static-occurrences',
 		'plugin-ref-type-import',
+		'plugin-spec-sync',
 	])
 })

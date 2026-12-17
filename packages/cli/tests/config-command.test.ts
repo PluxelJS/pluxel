@@ -29,20 +29,21 @@ it('preflights the YAML file and the supplied built application without starting
 		await writeFile(
 			join(root, 'app.mjs'),
 			`
-import {Plugin,BasePlugin} from '@pluxel/core'
+import {Plugin,BasePlugin,PLUXEL_SPEC} from '@pluxel/core'
 import * as v from 'valibot'
-import {plugin, fromEnv} from '@pluxel/host'
+import {defineApplication, plugin, fromEnv} from '@pluxel/host'
 import {__setPluginDefinition,__setPluginConfig,PLUGIN_LOWERING_ABI_VERSION} from '@pluxel/core/toolchain'
 const schema={'~standard':{version:1,vendor:'test',validate(input){return typeof input.count === 'bigint'?{value:input}:{issues:[{message:'Expected bigint',path:['count']}]}}}}
-export class Bot extends BasePlugin {init(){throw new Error('unexpected startup')}}
+const chartSchema=v.object({label:v.optional(v.string(),'report')})
+export class Bot extends BasePlugin {static [PLUXEL_SPEC]={config:schema};init(){throw new Error('unexpected startup')}}
 Plugin()(Bot)
 __setPluginConfig(Bot,{abiVersion:PLUGIN_LOWERING_ABI_VERSION,fieldName:'config',schema})
 __setPluginDefinition(Bot,{abiVersion:PLUGIN_LOWERING_ABI_VERSION,kind:'plugin',definition:{entry:{kind:'package-root',packageName:'offline-test'},exportName:'Bot'}})
-export class Chart extends BasePlugin {}
-Plugin({forkable:true})(Chart)
-__setPluginConfig(Chart,{abiVersion:PLUGIN_LOWERING_ABI_VERSION,fieldName:'config',schema:v.object({label:v.optional(v.string(),'report')})})
-__setPluginDefinition(Chart,{abiVersion:PLUGIN_LOWERING_ABI_VERSION,kind:'plugin',definition:{entry:{kind:'package-root',packageName:'offline-test'},exportName:'Chart'}})
-export default (startup) => {
+export class Chart extends BasePlugin {static [PLUXEL_SPEC]={forkable:true,config:chartSchema}}
+Plugin()(Chart)
+__setPluginConfig(Chart,{abiVersion:PLUGIN_LOWERING_ABI_VERSION,fieldName:'config',schema:chartSchema})
+__setPluginDefinition(Chart,{abiVersion:PLUGIN_LOWERING_ABI_VERSION,kind:'plugin',forkable:true,definition:{entry:{kind:'package-root',packageName:'offline-test'},exportName:'Chart'}})
+export default defineApplication((startup) => {
 	if (!startup.validateOnly) throw new Error('expected declaration-only mode')
 	return {
 		plugins:[
@@ -51,7 +52,7 @@ export default (startup) => {
 		],
 		prepare(){throw new Error('unexpected preparation')},
 	}
-}
+})
 `,
 		)
 		const source = (count: string) =>

@@ -7,7 +7,7 @@ description: 从零构建一个包含业务方法、Valibot 配置校验、结�
 
 ## 初始化插件包
 
-准备[工作区工具链](../development/workspace-toolchain.md#准备-checkout)中的全局 Vite+ 与 Node.js 26+。插件模板与应用脚手架采用相同的 `vp` 命令约定。
+准备[工作区工具链](../development/workspace-toolchain.md#准备本地开发环境)中的全局 Vite+ 与 Node.js 26+。插件模板与应用脚手架采用相同的 `vp` 命令约定。
 
 在终端中执行以下命令生成一个插件模板并安装基础开发依赖：
 
@@ -28,7 +28,7 @@ vp run verify
 打开 `src/status.ts`，写入以下代码：
 
 ```ts twoslash
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, Plugin, PLUXEL_SPEC } from '@pluxel/core'
 import * as v from 'valibot'
 
 // 1. 定义配置 Schema：包含默认值与校验规则
@@ -40,11 +40,14 @@ export const StatusConfig = v.object({
 // 2. 声明插件类
 @Plugin({ displayName: 'Status' })
 export class StatusPlugin extends BasePlugin {
-	// 3. 注入配置：框架自动校验并返回深度冻结的配置对象
-	private readonly config = this.configs.use(StatusConfig)
+	// 3. 静态契约槽（也可由 vp exec pluxel lint --fix 自动补全）
+	static readonly [PLUXEL_SPEC] = { config: StatusConfig }
+
+	// 4. 注入配置：框架自动校验并返回深度冻结的配置对象
+	private readonly config = this.$use.config(StatusConfig)
 	private samples = 0
 
-	// 4. 插件初始化：启动后台采样任务
+	// 5. 插件初始化：启动后台采样任务
 	protected override init(): void {
 		this.ctx.logger.info('Status sampler started', { label: this.config.label })
 
@@ -52,11 +55,11 @@ export class StatusPlugin extends BasePlugin {
 			this.samples += 1
 		}, this.config.intervalMs)
 
-		// 5. 登记资源清理：插件卸载、重启或热重载时自动执行
+		// 6. 登记资源清理：插件卸载、重启或热重载时自动执行
 		this.ctx.effects.defer(() => clearInterval(timer), { tag: 'status-sampler' })
 	}
 
-	// 6. 暴露业务方法给调用方
+	// 7. 暴露业务方法给调用方
 	snapshot() {
 		return { label: this.config.label, samples: this.samples }
 	}
@@ -86,7 +89,7 @@ it('能够正确读取配置，并在停止后销毁定时器', async () => {
 		await using host = await createTestHost()
 
 		// 启动待测插件，并传入自定义初始配置
-		const plugin = await host.start(StatusPlugin.nodeAddress(), {
+		const plugin = await host.start(StatusPlugin, {
 			initialConfig: { label: 'healthy', intervalMs: 1_000 },
 		})
 
@@ -98,7 +101,7 @@ it('能够正确读取配置，并在停止后销毁定时器', async () => {
 		expect(plugin.snapshot().samples).toBe(1)
 
 		// 停止插件
-		await host.stop(StatusPlugin.nodeAddress())
+		await host.stop(StatusPlugin)
 
 		// 再次推进时间，确认后台定时器已彻底停止
 		vi.advanceTimersByTime(1_000)

@@ -23,7 +23,7 @@ export function createAssetLoader(
 						discardBody(response)
 						throw new Error(`HTTP ${response.status}`)
 					}
-					return readBoundedBytes(response, 256 * 1024, active)
+					return readBoundedBytes(response, 256 * 1024, { signal: active })
 				},
 				signal ? { signal } : {},
 			)

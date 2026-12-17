@@ -13,7 +13,10 @@ import type {
 } from './protocol'
 import { RuntimeProtocolValidationError } from './validation'
 
-export function isDefaultTarget(requirement: PluginDefinitionAddress, provider: PluginNodeAddress) {
+export function isDefaultTarget(
+	requirement: PluginDefinitionAddress,
+	provider: PluginNodeAddress,
+): boolean {
 	return (
 		provider.variant === 'default' && pluginDefinitionAddressEqual(provider.definition, requirement)
 	)

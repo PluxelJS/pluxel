@@ -1,14 +1,20 @@
-import { formatPluginNodeReference, secret, type PluginForkNodeAddress } from '@pluxel/core'
-import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
+import {
+	BasePlugin,
+	PLUXEL_SPEC,
+	Plugin,
+	formatPluginNodeReference,
+	secret,
+	type ConfigControl,
+	type PluginInit,
+} from '@pluxel/core'
 import { requirePluginService, requireVaultHost } from '@pluxel/core/internal'
-import { BasePlugin, Plugin } from '@pluxel/core/internal/test'
 import { VaultError } from '@pluxel/core/vault'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as v from 'valibot'
 import { expect, it } from 'vitest'
-import { createHost, fromEnv, fromFile, fromSecret, plugin } from '../../src/index'
+import { createHost, fromEnv, fromFile, inlineSecret, plugin } from '../../src/index'
 import { createEmbeddedHost } from '../../src/embedded'
 import { createDocumentStorage } from '../support/document-storage'
 
@@ -28,15 +34,17 @@ const Config = v.object({
 	),
 	credential: v.optional(secret(Credential)),
 })
-@Plugin({ forkable: true })
+@Plugin()
 class Configured extends BasePlugin {
-	declare static readonly [CONFIG_SCHEMA]: typeof Config
-	readonly settings = this.configs.use(Config)
+	static readonly [PLUXEL_SPEC] = { forkable: true, config: Config } as const
+	readonly settings = this.$use.config(Config)
+	private settingsControl!: ConfigControl<typeof Config>
 	ownConfig() {
-		return this.configs.get(this.settings)
+		return this.settingsControl.get()
 	}
-	protected init() {
-		this.configs.onUpdate(this.settings, () => undefined)
+	protected init(init: PluginInit) {
+		this.settingsControl = init.configControl(this.settings)
+		init.onConfigUpdate(this.settings, () => undefined)
 	}
 }
 
@@ -50,12 +58,12 @@ it.each(['json', 'binary'] as const)(
 )
 
 it('requires a defined portable value when declaring an in-memory credential', () => {
-	expect(() => fromSecret(undefined as never)).toThrow(
+	expect(() => inlineSecret(undefined as never)).toThrow(
 		expect.objectContaining({ code: 'invalid_binding' }),
 	)
-	expect(() => fromSecret({ tokens: [fromEnv('TOKEN')] } as never)).toThrow(/symbol key/)
-	expect(fromSecret(null).value).toBeNull()
-	expect(fromSecret('').value).toBe('')
+	expect(() => inlineSecret({ tokens: [fromEnv('TOKEN')] } as never)).toThrow(/symbol key/)
+	expect(inlineSecret(null).value).toBeNull()
+	expect(inlineSecret('').value).toBe('')
 })
 
 it('merges layers and derives env/JSON/text transports while isolating credential values', async () => {
@@ -76,23 +84,24 @@ it('merges layers and derives env/JSON/text transports while isolating credentia
 		)
 		await writeFile(token, 'mounted-secret\r\n')
 		const owner = Configured.nodeAddress()
+		const sharedLayers = [
+			fromFile(path),
+			{
+				limit: fromEnv('LIMIT'),
+				label: fromEnv('LABEL', { optional: true }),
+				bots: { 'ops/~eu': { token: fromFile(token) } },
+				credential: inlineSecret({ user: 'user', password: 'private-password' }),
+			},
+		] as const
 		await using host = await createHost({
-			document: false,
+			document: 'session',
 			env: { LIMIT: '3' },
 			plugins: [
 				plugin(Configured, {
 					autoStart: true,
-					config: [
-						fromFile(path),
-						{
-							limit: fromEnv('LIMIT'),
-							label: fromEnv('LABEL', { optional: true }),
-							bots: { 'ops/~eu': { token: fromFile(token) } },
-							credential: fromSecret({ user: 'user', password: 'private-password' }),
-						},
-					],
-					vault: { session: fromSecret('private-vault') },
-					forks: { inherited: {}, independent: { config: {} } },
+					config: sharedLayers,
+					vault: { session: inlineSecret('private-vault') },
+					forks: { explicit: { config: sharedLayers }, independent: {} },
 				}),
 			],
 		})
@@ -120,10 +129,10 @@ it('merges layers and derives env/JSON/text transports while isolating credentia
 			ok: true,
 			config: { credential: { password: 'private-password' } },
 		})
-		await expect(host.config.get(Configured.nodeAddress('inherited'))).resolves.toMatchObject({
+		await expect(host.config.get(Configured.fork('explicit'))).resolves.toMatchObject({
 			secrets: view.ok ? view.secrets : [],
 		})
-		await expect(host.config.get(Configured.nodeAddress('independent'))).resolves.toMatchObject({
+		await expect(host.config.get(Configured.fork('independent'))).resolves.toMatchObject({
 			secrets: [],
 		})
 	} finally {
@@ -161,7 +170,7 @@ it('stores and clears credentials in Vault without writing YAML for a secret-onl
 			plugin(Configured, {
 				autoStart: true,
 				configMode: 'saved-first',
-				config: { credential: fromSecret({ user: 'declared', password: 'declared-value' }) },
+				config: { credential: inlineSecret({ user: 'declared', password: 'declared-value' }) },
 			}),
 		],
 	})
@@ -237,7 +246,7 @@ it('confirms YAML before removing credentials and rolls back preliminary writes 
 
 it('rejects YAML credentials and keeps fork credentials scoped and cleared on removal', async () => {
 	const document = createDocumentStorage()
-	const owner = Configured.nodeAddress('east') as PluginForkNodeAddress
+	const owner = Configured.fork('east').nodeAddress()
 	await using host = await createHost({
 		document: { storage: () => document },
 		coreConfig: { vault: { backend: 'encrypted' } },
@@ -261,7 +270,9 @@ it('rejects YAML credentials and keeps fork credentials scoped and cleared on re
 		].join('\n'),
 	)
 
-	await expect(host.config.reload()).rejects.toMatchObject({ code: 'secret_in_plaintext_config' })
+	await expect(host.deployment.reload()).rejects.toMatchObject({
+		code: 'secret_in_plaintext_config',
+	})
 })
 
 it('reads more than 100 saved secret config entries without truncation', async () => {
@@ -289,7 +300,7 @@ it('reads more than 100 saved secret config entries without truncation', async (
 	expect(instance.settings.bots?.['bot-104']?.token).toBe('secret-token-104')
 
 	// Reload from persisted YAML + Vault to verify readConfigSecrets paginates past 100 keys.
-	await host.config.reload()
+	await host.deployment.reload()
 	const reloaded = requirePluginService(host.ctx).getInstance(Configured)!
 	expect(Object.keys(reloaded.settings.bots ?? {})).toHaveLength(105)
 	expect(reloaded.settings.bots?.['bot-104']?.token).toBe('secret-token-104')

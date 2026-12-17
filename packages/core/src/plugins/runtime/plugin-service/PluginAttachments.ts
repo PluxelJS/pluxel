@@ -1,6 +1,7 @@
 import type { Context, PluginContext } from '../../../context/Context'
 import type { ResolvedCoreExecutionConfig } from '../../../context/plugin-execution'
 import { createOwnerContext } from '../../../context/context-factory'
+import { contextState } from '../../../context/context-state'
 import { coreContextScope } from '../../../context/core-context'
 import {
 	closeConsumerInvocations,
@@ -8,7 +9,11 @@ import {
 	ownerInvocationSignal,
 	waitConsumerInvocations,
 } from '../../../internal/owner-invocations'
-import { EffectsService } from '../../../services/effects/EffectsService'
+import {
+	EffectsService,
+	invokeDisposableLike,
+	isDisposableLike,
+} from '../../../services/effects/EffectsService'
 import {
 	type BasePlugin,
 	generationAttachmentDrains,
@@ -16,8 +21,8 @@ import {
 	type PluginCleanup,
 } from '../../composition/BasePlugin'
 import { createAttachmentGenerationView } from '../../composition/caller-view'
-import { inheritPinnedPluginInfo, pinContextValue } from '../../composition/context-projection'
-import type { PluginAttachmentContext } from '../../composition/OptionalPluginBindings'
+import { inheritPinnedPluginInfo } from '../../composition/context-projection'
+import type { PluginAttachmentContext } from '../../composition/PluginInit'
 import {
 	pluginDefinitionIndexKey,
 	pluginDefinitionAddressEqual,
@@ -56,7 +61,7 @@ function createAttachmentContext(binding: Binding): PluginAttachmentContext {
 		}),
 	) as PluginAttachmentContext
 	inheritPinnedPluginInfo(ctx, binding.owner)
-	pinContextValue(ctx, 'signal', ownerInvocationSignal(ctx))
+	contextState(ctx).signal = ownerInvocationSignal(ctx)
 	return Object.preventExtensions(ctx)
 }
 
@@ -158,7 +163,7 @@ export class PluginAttachments {
 				if (unowned) {
 					try {
 						if (typeof unowned === 'function') await unowned()
-						else await unowned.dispose()
+						else await invokeDisposableLike(unowned)
 					} catch (error) {
 						this.failure(report, binding, 'cleanup', error)
 					}
@@ -192,7 +197,7 @@ export class PluginAttachments {
 		try {
 			view = createAttachmentGenerationView(provider, ctx)
 			const resource = binding.setup(view.provider, ctx)
-			if (typeof resource === 'function' || (resource && typeof resource.dispose === 'function')) {
+			if (typeof resource === 'function' || isDisposableLike(resource)) {
 				unowned = resource
 				if (typeof resource === 'function') ctx.effects.defer(resource)
 				else ctx.effects.own(resource)

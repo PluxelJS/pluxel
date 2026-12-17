@@ -43,7 +43,7 @@ const input = Type.Object({ project: Type.String() })
 const output = Type.String()
 it('admits each call against a live policy and generation, preserving CLI source across the asynchronous check', async () => {
 	const onInvoke = vi.fn<(event: CommandInvocationEvent) => void>()
-	const tenant = defineRootPermissionScope('request.tenant', String)
+	const tenant = defineRootPermissionScope({ key: 'request.tenant', type: String })
 	await using host = await createServiceInternalTestHost({
 		services: [commands({ onInvoke }), permissions({ scopes: [tenant] })],
 	})
@@ -153,7 +153,7 @@ it('admits each call against a live policy and generation, preserving CLI source
 		}
 	}
 	lowerTestPlugin(Policy)
-	const [, reports] = await host.start([Policy.nodeAddress(), Reports.nodeAddress()] as const)
+	const [, reports] = await host.start([Policy, Reports] as const)
 	const catalog = host.ctx.service(Commands)
 	const descriptor = catalog.snapshot().descriptors.find((d) => d.name === readReport.name)!
 	const alice = createPermContext('user:alice', { scopes: [tenant.of('north')] })
@@ -312,7 +312,7 @@ it('admits each call against a live policy and generation, preserving CLI source
 		const aborted = new Promise<void>((resolve) =>
 			stopSignal.addEventListener('abort', () => resolve(), { once: true }),
 		)
-		const stopped = host.stop(Reports.nodeAddress())
+		const stopped = host.stop(Reports)
 		await aborted
 		stopping.release.resolve()
 		expect(await inFlight).toMatchObject({ error: { _tag: 'AbortedError' } })
@@ -321,10 +321,10 @@ it('admits each call against a live policy and generation, preserving CLI source
 			error: { _tag: 'CommandNotFoundError' },
 		})
 		await expect(reports.read('A', alice)).rejects.toMatchObject({ reason: 'not_ready' })
-		await host.start(Reports.nodeAddress())
+		await host.start(Reports)
 		expect(await invokeAsAlice({ project: 'A' })).toMatchObject({ status: 'ok', value: '2/A' })
 		expect(await retained.invoke('reports.read', { project: 'A' })).toBe('2/A')
-		await host.stop(Policy.nodeAddress())
+		await host.stop(Policy)
 		expect(await invokeAsAlice({ project: 'A' })).toMatchObject({
 			error: { _tag: 'DependencyError', cause: { reason: 'not_ready' } },
 		})
@@ -341,7 +341,7 @@ it('keeps static command registration with the declaring plugin', async () => {
 	const issued = definePluginCommands(lowerTestPluginRef(Issuer), {
 		read: defineCommandSpec({ description: 'Read', input, output }),
 	})
-	await host.start(Issuer.nodeAddress())
+	await host.start(Issuer)
 	@Plugin()
 	class Republisher extends BasePlugin {
 		override init() {
@@ -351,7 +351,7 @@ it('keeps static command registration with the declaring plugin', async () => {
 		}
 	}
 	lowerTestPlugin(Republisher)
-	await host.start(Republisher.nodeAddress())
+	await host.start(Republisher)
 	expect(host.commands.snapshot().descriptors).toHaveLength(0)
 })
 
@@ -435,10 +435,7 @@ it('shares a scoped business method and its domain errors across direct and comm
 	}
 
 	lowerTestPlugin(MultiPolicy)
-	const [, reports] = await host.start([
-		MultiPolicy.nodeAddress(),
-		MultiScopeReports.nodeAddress(),
-	] as const)
+	const [, reports] = await host.start([MultiPolicy, MultiScopeReports] as const)
 
 	const alice = createPermContext('user:alice')
 	const context = [permContext.of(alice)] as const

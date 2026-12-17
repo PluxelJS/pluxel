@@ -1,5 +1,5 @@
 type Factory = (startup: never) => unknown
-type ExtraFields<A, D> = A extends unknown ? Exclude<keyof A, keyof D> : never
+export type ExtraFields<A, D> = A extends unknown ? Exclude<keyof A, keyof D> : never
 
 /** Each entry supplies the startup context and result shape of its driver. */
 export type ApplicationDefinition<F extends Factory> = <const T extends F>(

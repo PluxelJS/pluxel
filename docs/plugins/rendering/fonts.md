@@ -137,15 +137,20 @@ plugin(FontsPlugin, {
 下面的报表插件在自己的详情页放置“默认字体”标签。构造函数注入的 `this.fonts` 指定实际保存偏好的节点。
 
 ```ts no-twoslash
-import { BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'
+import { BasePlugin, definePluginRef, defineServiceRef, Plugin } from '@pluxel/core'
 import { FontsPlugin } from '@pluxel/plugin-fonts'
 import { FontsWorkbench } from '@pluxel/plugin-fonts/workbench'
 import { workbench, type Workbench } from '@pluxel/workbench'
 
 const WorkbenchRef = defineServiceRef<Workbench>()
+const ReportsRef = definePluginRef<ReportsPlugin>()
 
-export const ReportsWorkbench = workbench.define(import.meta.url, {
-	fonts: FontsWorkbench.selection.place({ kind: 'tab', label: '默认字体' }),
+export const ReportsWorkbench = workbench.define({
+	owner: ReportsRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		fonts: FontsWorkbench.selection.place({ kind: 'tab', label: '默认字体' }),
+	},
 })
 
 @Plugin()

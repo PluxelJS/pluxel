@@ -17,7 +17,6 @@ import {
 	type HostForkRemoveOptions,
 	type HostForkRemoveResult,
 } from './forks'
-import { hostGraphPolicyPatch } from './state'
 import {
 	pluginConfigGet,
 	pluginConfigValidate,
@@ -29,14 +28,16 @@ import {
 	previewPendingDeployment,
 	reloadSavedConfig,
 	refreshUnlockedConfig,
+	type HostDeployment,
 	type HostPluginConfig,
 } from './config'
 import {
 	formatPluginNodeReference,
 	type PluginConstructor,
 	type PluginNodeAddress,
-	type PluginForkNodeAddress,
+	type PluginForkNodeTarget,
 	type PluginDefinitionAddress,
+	type PluginNodeTarget,
 	type RootContext,
 } from '@pluxel/core'
 import { PluginLoweringError } from '@pluxel/core/toolchain'
@@ -50,6 +51,7 @@ import {
 	requireConfigService,
 	requirePluginService,
 	requireVaultHost,
+	resolveNodeTarget,
 } from '@pluxel/core/internal'
 import { planHostServices, prepareHostServices, createHostServiceLifecycle } from './services'
 import {
@@ -100,39 +102,23 @@ export type HostApplication<Startup = import('./node-application').HostStartupCo
 export interface PluginHost extends AsyncDisposable {
 	readonly vaultInventory?: HostVaultInventory
 	readonly ctx: RootContext
+	readonly deployment: HostDeployment
 	readonly config: HostPluginConfig
 	readonly policy: HostPolicy
 	/** A snapshot of availability, running intent and lifecycle outcomes from one committed graph. */
-	status(): Promise<HostPluginStatusOverview>
-	/** Persist startup intent and reconcile the same committed graph. */
-	setAutoStart(
-		address: PluginNodeAddress,
-		autoStart: boolean,
-		options?: HostOperationOptions,
-	): Promise<PluginApplyReport>
-	setProviderDefault(
-		token: PluginDefinitionAddress,
-		provider: PluginNodeAddress | null,
-		options?: HostOperationOptions,
-	): Promise<PluginApplyReport>
-	setDependencyOverride(
-		consumer: PluginNodeAddress,
-		requirement: PluginDefinitionAddress,
-		provider: PluginNodeAddress | null,
-		options?: HostOperationOptions,
-	): Promise<PluginApplyReport>
+	status(options?: Pick<HostOperationOptions, 'signal'>): Promise<HostPluginStatusOverview>
 	readonly forks: {
 		ensure(
-			fork: PluginForkNodeAddress,
+			fork: PluginForkNodeTarget,
 			options?: HostForkEnsureOptions,
 		): Promise<HostForkEnsureResult>
 		remove(
-			fork: PluginForkNodeAddress,
+			fork: PluginForkNodeTarget,
 			options?: HostForkRemoveOptions,
 		): Promise<HostForkRemoveResult>
 	}
 	/** Idempotently publishes the initial catalog and reconciles startup policy. */
-	start(): Promise<PluginApplyReport>
+	start(options?: Pick<HostOperationOptions, 'signal'>): Promise<PluginApplyReport>
 	catalog(): PluginCatalogSnapshot
 	/** Replaces the complete definition catalog, preserving running intent for retained addresses. */
 	updateCatalog(
@@ -140,11 +126,21 @@ export interface PluginHost extends AsyncDisposable {
 		options?: Readonly<{
 			/** Publish prepared references synchronously before startup. The graph stays committed if publication throws. */
 			onGraphCommitted?: () => undefined
+			signal?: AbortSignal
 		}>,
 	): Promise<PluginApplyReport>
-	startNode(address: PluginNodeAddress): Promise<PluginApplyReport>
-	stopNode(address: PluginNodeAddress): Promise<PluginApplyReport>
-	restartNode(address: PluginNodeAddress): Promise<PluginApplyReport>
+	startNode(
+		target: PluginNodeTarget,
+		options?: Pick<HostOperationOptions, 'signal'>,
+	): Promise<PluginApplyReport>
+	stopNode(
+		target: PluginNodeTarget,
+		options?: Pick<HostOperationOptions, 'signal'>,
+	): Promise<PluginApplyReport>
+	restartNode(
+		target: PluginNodeTarget,
+		options?: Pick<HostOperationOptions, 'signal'>,
+	): Promise<PluginApplyReport>
 	/** Stops admission, drains accepted graph operations, stops generations, and disposes the root. */
 	close(): Promise<void>
 }
@@ -266,47 +262,70 @@ async function createPreparedHost(
 	await reloadSavedConfig(ctx, catalogSnapshot, 'initial')
 	await store.observe(() => reloadSavedConfig(ctx, catalogSnapshot))
 
-	const policy = createHostPolicy(ctx, requireHostPolicyStore(ctx))
+	const policy = createHostPolicy(ctx, requireHostPolicyStore(ctx), catalogSnapshot)
 	let start: Promise<PluginApplyReport> | undefined
+	let started = false
 	let closing: Promise<void> | undefined
 	let revision = initialCatalog.revision
 	let catalogTail = Promise.resolve()
 	const assertOpen = (): void => {
 		if (closing) throw new Error('[host] host is closed')
 	}
-	const startHost = (): Promise<PluginApplyReport> => {
+	const assertStarted = (action: string): void => {
 		assertOpen()
-		if (start) return start
-		const ready = Promise.withResolvers<PluginApplyReport>()
-		start = ready.promise
-		try {
-			const accepted = attachPluginCatalogProvenance(startupCatalog!, ({ implementation }) =>
-				readHostCatalogProvenance(ctx, implementation),
-			)
-			void coordinator.reconcileStartup(accepted).then((report) => {
-				startupCatalog = undefined
-				return ready.resolve(report)
-			}, ready.reject)
-		} catch (error) {
-			ready.reject(error)
-		}
-		return start
+		if (!started) throw new Error(`[host] cannot ${action} before host.start() completes`)
 	}
-	const updateCatalog: PluginHost['updateCatalog'] = async (plugins, { onGraphCommitted } = {}) => {
+	const startHost = (
+		options?: Pick<HostOperationOptions, 'signal'>,
+	): Promise<PluginApplyReport> => {
 		assertOpen()
+		if (options?.signal?.aborted) return Promise.reject(options.signal.reason)
+		if (!start) {
+			const ready = Promise.withResolvers<PluginApplyReport>()
+			start = ready.promise
+			try {
+				const accepted = attachPluginCatalogProvenance(startupCatalog!, ({ implementation }) =>
+					readHostCatalogProvenance(ctx, implementation),
+				)
+				void coordinator.reconcileStartup(accepted).then((report) => {
+					startupCatalog = undefined
+					started = true
+					return ready.resolve(report)
+				}, ready.reject)
+			} catch (error) {
+				ready.reject(error)
+			}
+		}
+		return untilAbort(start, options?.signal)
+	}
+	const updateCatalog: PluginHost['updateCatalog'] = async (plugins, options = {}) => {
+		assertStarted('update the catalog')
+		assertDataObject(options, 'updateCatalog options', ['onGraphCommitted', 'signal'])
+		const { onGraphCommitted, signal } = options
+		if (onGraphCommitted !== undefined && typeof onGraphCommitted !== 'function')
+			throw new TypeError('[host] updateCatalog options.onGraphCommitted must be a function')
+		signal?.throwIfAborted()
 		const next = [...plugins]
-		await startHost()
-		assertOpen()
 		const operation = async () => {
 			assertOpen()
+			signal?.throwIfAborted()
 			await store.prepareDefinitions(next)
+			signal?.throwIfAborted()
 			const nextCatalog = catalog(++revision, next, ctx)
 			assertDeclaredForks(nextCatalog, declaredNodes)
-			const report = await coordinator.update({
-				catalog: nextCatalog,
-				reason: 'catalog-update',
-				onGraphCommitted,
-			})
+			const report = await coordinator.update(
+				{
+					catalog: nextCatalog,
+					reason: 'catalog-update',
+					onGraphCommitted: onGraphCommitted
+						? () => {
+								if (onGraphCommitted() !== undefined)
+									throw new TypeError('[host] updateCatalog onGraphCommitted must return undefined')
+							}
+						: undefined,
+				},
+				signal ? { signal } : undefined,
+			)
 			return report
 		}
 		const task = catalogTail.then(operation)
@@ -383,164 +402,165 @@ async function createPreparedHost(
 		vaultInventory,
 		ctx,
 		start: startHost,
-		async status() {
-			await startHost()
+		async status(readOptions?: Pick<HostOperationOptions, 'signal'>) {
 			assertOpen()
-			return readHostPluginStatusOverview(ctx)
-		},
-		async setAutoStart(
-			address: PluginNodeAddress,
-			autoStart: boolean,
-			mutation?: HostOperationOptions,
-		) {
-			await startHost()
-			assertOpen()
-			return coordinator.updateGraphPolicy(
-				hostGraphPolicyPatch({ type: 'set-auto-start', node: address, autoStart }),
-				'plugin-auto-start-set',
-				mutation,
-			)
-		},
-		async setProviderDefault(
-			token: PluginDefinitionAddress,
-			provider: PluginNodeAddress | null,
-			mutation?: HostOperationOptions,
-		) {
-			await startHost()
-			assertOpen()
-			return coordinator.updateGraphPolicy(
-				hostGraphPolicyPatch({ type: 'set-provider-default', token, provider }),
-				'plugin-provider-default-set',
-				mutation,
-			)
-		},
-		async setDependencyOverride(
-			consumer: PluginNodeAddress,
-			requirement: PluginDefinitionAddress,
-			provider: PluginNodeAddress | null,
-			mutation?: HostOperationOptions,
-		) {
-			await startHost()
-			assertOpen()
-			return coordinator.updateGraphPolicy(
-				hostGraphPolicyPatch({ type: 'set-dependency-override', consumer, requirement, provider }),
-				'plugin-dependency-override-set',
-				mutation,
-			)
+			readOptions?.signal?.throwIfAborted()
+			return readHostPluginStatusOverview(ctx, undefined, readOptions, catalogSnapshot)
 		},
 		forks: Object.freeze({
-			async ensure(fork: PluginForkNodeAddress, forkOptions?: Parameters<typeof ensureFork>[2]) {
-				await startHost()
-				assertOpen()
+			async ensure(fork: PluginForkNodeTarget, forkOptions?: HostForkEnsureOptions) {
+				assertStarted('ensure a plugin fork')
+				forkOptions?.signal?.throwIfAborted()
 				return ensureFork(ctx, fork, forkOptions)
 			},
-			async remove(fork: PluginForkNodeAddress, mutation?: Parameters<typeof removeFork>[2]) {
-				await startHost()
-				assertOpen()
+			async remove(fork: PluginForkNodeTarget, mutation?: HostForkRemoveOptions) {
+				assertStarted('remove a plugin fork')
+				mutation?.signal?.throwIfAborted()
 				return removeFork(ctx, fork, mutation)
 			},
 		}),
 		policy: Object.freeze({
-			async get(mutation) {
-				await startHost()
+			async get(readOptions) {
 				assertOpen()
-				return policy.get(mutation)
+				readOptions?.signal?.throwIfAborted()
+				return policy.get(readOptions)
 			},
-			async validate(values, mutation) {
-				await startHost()
+			async validate(values, readOptions) {
 				assertOpen()
-				return policy.validate(values, mutation)
+				readOptions?.signal?.throwIfAborted()
+				return policy.validate(values, readOptions)
 			},
 			async patch(values, mutation) {
-				await startHost()
-				assertOpen()
+				assertStarted('patch host policy')
+				mutation?.signal?.throwIfAborted()
 				return policy.patch(values, mutation)
 			},
 			async reset(keys, mutation) {
-				await startHost()
-				assertOpen()
+				assertStarted('reset host policy')
+				mutation?.signal?.throwIfAborted()
 				return policy.reset(keys, mutation)
 			},
+			async setAutoStart(input, mutation) {
+				assertStarted('update autoStart policy')
+				mutation?.signal?.throwIfAborted()
+				return policy.setAutoStart(input, mutation)
+			},
+			async setProviderDefault(input, mutation) {
+				assertStarted('update providerDefault policy')
+				mutation?.signal?.throwIfAborted()
+				return policy.setProviderDefault(input, mutation)
+			},
+			async setDependencyOverride(input, mutation) {
+				assertStarted('update dependencyOverride policy')
+				mutation?.signal?.throwIfAborted()
+				return policy.setDependencyOverride(input, mutation)
+			},
 		} satisfies HostPolicy),
-		config: Object.freeze({
-			status: (owner) => readHostConfigState(ctx, owner),
-			async reload(reloadOptions) {
-				reloadOptions?.signal?.throwIfAborted()
-				await startHost()
+		deployment: Object.freeze({
+			status(owner) {
 				assertOpen()
-				return reloadSavedConfig(ctx, () => coordinator.catalogSnapshot(), 'adopt', reloadOptions)
+				return readHostConfigState(ctx, owner)
 			},
 			async previewPendingDeployment(readOptions) {
-				readOptions?.signal?.throwIfAborted()
-				await startHost()
 				assertOpen()
+				readOptions?.signal?.throwIfAborted()
 				return previewPendingDeployment(ctx, readOptions)
 			},
-			async apply(
-				owner: PluginNodeAddress,
-				desiredRevision: number,
-				mutation?: HostOperationOptions,
-			) {
-				await startHost()
-				assertOpen()
-				return pluginConfigApply(ctx, owner, desiredRevision, mutation)
+			async reload(reloadOptions) {
+				assertStarted('reload deployment')
+				reloadOptions?.signal?.throwIfAborted()
+				return reloadSavedConfig(ctx, () => coordinator.catalogSnapshot(), 'adopt', reloadOptions)
+			},
+		} satisfies HostDeployment),
+		config: Object.freeze({
+			async apply(owner, desiredRevision, applyOptions) {
+				assertStarted('apply plugin config')
+				applyOptions?.signal?.throwIfAborted()
+				return pluginConfigApply(
+					ctx,
+					resolveNodeTarget(owner).address,
+					desiredRevision,
+					applyOptions,
+				)
 			},
 			async get(owner, readOptions) {
+				assertOpen()
 				readOptions?.signal?.throwIfAborted()
-				await startHost()
-				assertOpen()
-				return pluginConfigGet(ctx, owner, readOptions)
+				return pluginConfigGet(
+					ctx,
+					resolveNodeTarget(owner).address,
+					readOptions,
+					undefined,
+					false,
+					catalogSnapshot,
+				)
 			},
-			async validate(
-				owner: PluginNodeAddress,
-				patch: Parameters<HostPluginConfig['validate']>[1],
-				mutation?: HostOperationOptions,
-			) {
-				await startHost()
+			async validate(owner, patch, readOptions) {
 				assertOpen()
-				return pluginConfigValidate(ctx, owner, patch, mutation)
+				readOptions?.signal?.throwIfAborted()
+				return pluginConfigValidate(
+					ctx,
+					resolveNodeTarget(owner).address,
+					patch,
+					readOptions,
+					undefined,
+					catalogSnapshot,
+				)
 			},
-			async patch(
-				owner: PluginNodeAddress,
-				patch: Parameters<HostPluginConfig['patch']>[1],
-				mutation?: HostOperationOptions,
-			) {
-				await startHost()
-				assertOpen()
-				return pluginConfigPatch(ctx, owner, patch, mutation)
+			async patch(owner, patch, mutation) {
+				assertStarted('patch plugin config')
+				mutation?.signal?.throwIfAborted()
+				return pluginConfigPatch(ctx, resolveNodeTarget(owner).address, patch, mutation)
 			},
-			async reset(
-				owner: PluginNodeAddress,
-				keys?: Parameters<HostPluginConfig['reset']>[1],
-				mutation?: HostOperationOptions,
-			) {
-				await startHost()
-				assertOpen()
-				return pluginConfigReset(ctx, owner, keys, mutation)
+			async reset(owner, keys, mutation) {
+				assertStarted('reset plugin config')
+				mutation?.signal?.throwIfAborted()
+				return pluginConfigReset(ctx, resolveNodeTarget(owner).address, keys, mutation)
 			},
 		} satisfies HostPluginConfig),
-		catalog: () => coordinator.catalogSnapshot(),
+		catalog() {
+			assertOpen()
+			return coordinator.catalogSnapshot()
+		},
 		updateCatalog,
-		async startNode(address: PluginNodeAddress) {
-			assertOpen()
-			await startHost()
-			assertOpen()
-			return coordinator.startNode(address)
+		async startNode(target: PluginNodeTarget, opOptions?: Pick<HostOperationOptions, 'signal'>) {
+			assertStarted('start a plugin node')
+			opOptions?.signal?.throwIfAborted()
+			return coordinator.startNode(resolveNodeTarget(target).address, 'plugin-start', opOptions)
 		},
-		async stopNode(address: PluginNodeAddress) {
-			assertOpen()
-			await startHost()
-			assertOpen()
-			return coordinator.stopNode(address)
+		async stopNode(target: PluginNodeTarget, opOptions?: Pick<HostOperationOptions, 'signal'>) {
+			assertStarted('stop a plugin node')
+			opOptions?.signal?.throwIfAborted()
+			return coordinator.stopNode(resolveNodeTarget(target).address, 'plugin-stop', opOptions)
 		},
-		async restartNode(address: PluginNodeAddress) {
-			assertOpen()
-			await startHost()
-			assertOpen()
-			return coordinator.restartNode(address)
+		async restartNode(target: PluginNodeTarget, opOptions?: Pick<HostOperationOptions, 'signal'>) {
+			assertStarted('restart a plugin node')
+			opOptions?.signal?.throwIfAborted()
+			return coordinator.restartNode(resolveNodeTarget(target).address, 'plugin-restart', opOptions)
 		},
 		close,
 		[Symbol.asyncDispose]: close,
+	})
+}
+
+function untilAbort<T>(task: Promise<T>, signal?: AbortSignal): Promise<T> {
+	if (!signal) return task
+	if (signal.aborted) return Promise.reject(signal.reason)
+	return new Promise((resolve, reject) => {
+		const abort = () => reject(signal.reason)
+		signal.addEventListener('abort', abort, { once: true })
+		task.then(
+			(value): undefined => {
+				signal.removeEventListener('abort', abort)
+				resolve(value)
+				return undefined
+			},
+			(error): undefined => {
+				signal.removeEventListener('abort', abort)
+				reject(error)
+				return undefined
+			},
+		)
 	})
 }
 
@@ -567,7 +587,7 @@ function catalog(
 			if (typeof plugin !== 'function')
 				throw new PluginLoweringError(
 					'plugin_declaration_invalid',
-					`[host] plugins[${index}] must be a Plugin constructor; supply implementations through plugins or application sources, and use nodeAddress() in policy/config targets`,
+					`[host] plugins[${index}] must be a Plugin constructor; supply implementations through plugins or application sources`,
 				)
 			return {
 				candidate: consumePluginDefinitionCandidate(plugin),

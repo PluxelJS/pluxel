@@ -1,3 +1,4 @@
+import { PLUXEL_SPEC } from '@pluxel/core'
 import {
 	BasePlugin,
 	Plugin,
@@ -79,8 +80,9 @@ it('leaves a rejected graph running and drains a committed cascade consumer firs
 
 let drainTogether: () => Promise<void>
 
-@Plugin({ forkable: true })
+@Plugin()
 class IndependentWorker extends BasePlugin {
+	static readonly [PLUXEL_SPEC] = { forkable: true } as const
 	override init() {
 		return drainTogether
 	}

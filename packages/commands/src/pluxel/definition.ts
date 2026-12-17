@@ -259,7 +259,7 @@ export function definePluginCommands<Owner extends BasePlugin, const Tree extend
 		throw new CommandConfigError({
 			message: 'Expected a PluginRef from definePluginRef<Plugin>() that owns these commands',
 		})
-	const ownerDefinition = owner.definition
+	const ownerDefinition = owner.definitionAddress()
 	const ancestors = new Set<unknown>()
 	function group(branch: unknown, prefix: readonly string[]): CommandGroup {
 		const label = prefix.join('.') || 'command tree'

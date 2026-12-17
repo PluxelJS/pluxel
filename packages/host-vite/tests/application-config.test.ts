@@ -36,7 +36,7 @@ const server = await createServer({
 });
 try {
  assert.equal(nativeConfig,JSON.stringify('native-vite'));
- assert.equal(prepared.config.status().readonly,true);
+ assert.equal(prepared.deployment.status().readonly,true);
  console.log('NATIVE_VITE_AND_APPLICATION_CONFIG_OK');
 } finally {await server.close()}
 `,
@@ -71,10 +71,13 @@ it('preserves raw saved config across application factory HMR and configuration 
 		await writeFile(
 			resolve(root, 'owner.ts'),
 			`
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
 const schema = { '~standard': { version: 1, vendor: 'config-hmr', validate(value) { return { value } } } }
 @Plugin()
-export class Owner extends BasePlugin { readonly config = this.configs.use(schema) }
+export class Owner extends BasePlugin {
+	static readonly [PLUXEL_SPEC] = { config: schema }
+	readonly config = this.$use.config(schema)
+}
 `,
 		)
 		await writeFile(
@@ -89,7 +92,7 @@ const configMode = 'saved-first'
 export default startup => ({
  plugins: [plugin(Owner, { config: { limit: declaredLimit } })],
  config: { mode: configMode },
- policy: { execution: { startTimeoutMs: 12345 } },
+ policy: { startTimeoutMs: 12345 },
  coreConfig: {
   zenfs: { mounts: { '/': { backend: Passthrough, fs, prefix: startup.bindings.prefix } } },
  },

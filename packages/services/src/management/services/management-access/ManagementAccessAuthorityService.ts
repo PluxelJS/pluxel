@@ -41,9 +41,10 @@ export type ManagementAccessAdmission = Readonly<{
 	state: ManagementAccessState
 	signal: AbortSignal
 	release(): void
+	[Symbol.dispose](): void
 }>
 
-export interface ManagementAuthenticationSession {
+export interface ManagementAuthenticationSession extends Disposable {
 	readonly signal: AbortSignal
 	/** Authority lifetime only; physical connection closure does not revoke admitted script runs. */
 	readonly authorizationSignal: AbortSignal
@@ -134,6 +135,10 @@ class FixedAuthenticationSession implements ManagementAuthenticationSession {
 	}
 
 	release(): void {}
+
+	[Symbol.dispose](): void {
+		this.release()
+	}
 }
 
 class ProviderAuthenticationSession implements ManagementAuthenticationSession {
@@ -199,6 +204,10 @@ class ProviderAuthenticationSession implements ManagementAuthenticationSession {
 		} finally {
 			this.lease.dispose()
 		}
+	}
+
+	[Symbol.dispose](): void {
+		this.release()
 	}
 
 	private expired(): boolean {
@@ -337,6 +346,7 @@ export class ManagementAccessAuthorityService {
 			session.release()
 			return denied(authenticationReason(step), request.signal)
 		}
+		const release = () => session.release()
 		return Object.freeze({
 			state: Object.freeze({
 				allow: true,
@@ -344,7 +354,8 @@ export class ManagementAccessAuthorityService {
 				principal: providerPrincipal(step.principal, session.providerId),
 			}),
 			signal: session.signal,
-			release: () => session.release(),
+			release,
+			[Symbol.dispose]: release,
 		})
 	}
 
@@ -452,11 +463,13 @@ export class ManagementAccessAuthorityService {
 			cleanup()
 			throw error
 		}
+		const dispose = (): void => {
+			guard.cancel()
+			cleanup()
+		}
 		return Object.freeze({
-			dispose: () => {
-				guard.cancel()
-				cleanup()
-			},
+			dispose,
+			[Symbol.dispose]: dispose,
 		})
 	}
 
@@ -554,6 +567,7 @@ function denied(reason: ManagementAccessReason, signal: AbortSignal): Management
 		state: Object.freeze({ allow: false, reason }),
 		signal,
 		release: NOOP_RELEASE,
+		[Symbol.dispose]: NOOP_RELEASE,
 	})
 }
 
@@ -562,6 +576,7 @@ function localRecovery(signal: AbortSignal): ManagementAccessAdmission {
 		state: Object.freeze({ allow: true, method: 'local' }),
 		signal,
 		release: NOOP_RELEASE,
+		[Symbol.dispose]: NOOP_RELEASE,
 	})
 }
 

@@ -20,7 +20,7 @@ import {
 	type PluginLogPolicyStore,
 	type VersionedPluginLogPolicySnapshot,
 } from './policy'
-import { createRuntimeLogSink, type RuntimeLogSinkOptions } from './sink'
+import { createRuntimeLogSink, type RuntimeLogSinkConfig } from './sink'
 import { RuntimeLogStoreRegistry } from './store'
 import { assertRuntimeLoggingInput, assertRuntimeLoggingOptions } from './validation'
 
@@ -53,7 +53,7 @@ export type RuntimeLoggingOptions = {
 export type RuntimeLoggingSetup = Readonly<{
 	rootId: string
 	/** Creates a bounded native sink owned by this manager; usable only during configuration. */
-	createRuntimeLogSink(options?: Omit<RuntimeLogSinkOptions, 'registry'>): Sink
+	createRuntimeLogSink(options?: RuntimeLogSinkConfig): Sink
 }>
 
 /** Native LogTape configuration, or a synchronous factory for Host-owned bounded stores. */

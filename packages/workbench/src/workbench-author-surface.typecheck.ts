@@ -9,6 +9,7 @@ const WorkbenchRef = defineServiceRef<Workbench>()
 type ContentActionResult = import('@pluxel/workbench').WorkbenchContentActionResult
 type Principal = import('@pluxel/workbench').WorkbenchPrincipal
 type View = import('@pluxel/workbench').WorkbenchView<never>
+type StateView = import('@pluxel/workbench').WorkbenchStateView<{ count: number }>
 type Icon = import('@pluxel/workbench').WorkbenchIcon
 type Attachment = import('@pluxel/workbench').WorkbenchAttachment<never>
 type AttachmentPlacement = import('@pluxel/workbench').WorkbenchAttachmentPlacement<never>
@@ -58,6 +59,7 @@ type ViewOpenContext = import('@pluxel/workbench').WorkbenchViewOpenContext
 void (null as unknown as ContentActionResult)
 void (null as unknown as Principal)
 void (null as unknown as View)
+void (null as unknown as StateView)
 void (null as unknown as Icon)
 void (null as unknown as AnyDefinition)
 void (null as unknown as PluginWorkbench)

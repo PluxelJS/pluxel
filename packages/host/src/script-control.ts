@@ -25,12 +25,20 @@ export type ScriptTargetDescription = Readonly<{
 	protocol: typeof SCRIPT_PROTOCOL
 	instanceId: string
 	codeKinds: readonly ('project' | 'artifact')[]
-	[key: string]: unknown
 }>
 
 export type ScriptControlResponse<T> =
 	| Readonly<{ ok: true; value: T }>
 	| Readonly<{ ok: false; error: ScriptFailure }>
+
+export type ScriptControlCallOptions = Readonly<{
+	signal?: AbortSignal
+}>
+
+export type ScriptControlResultOptions = Readonly<{
+	waitMs?: number
+	signal?: AbortSignal
+}>
 
 /** The same target is carried by local sockets and authenticated runtime sessions. */
 export interface ScriptControlTarget extends RpcTarget {
@@ -44,12 +52,21 @@ export interface ScriptControlTarget extends RpcTarget {
 }
 
 export interface ScriptControlClient extends Disposable {
-	describe(): Promise<ScriptTargetDescription>
-	submit(input: ScriptSubmission): Promise<ScriptRunSnapshot>
+	describe(options?: ScriptControlCallOptions): Promise<ScriptTargetDescription>
+	submit(input: ScriptSubmission, options?: ScriptControlCallOptions): Promise<ScriptRunSnapshot>
 	/** Wait up to waitMs (0..1000) for settlement; omission reads immediately. */
-	result(runId: string, waitMs?: number): Promise<ScriptRunSnapshot>
-	cancel(runId: string): Promise<ScriptRunSnapshot>
-	control(input: ScriptControlSubmission): Promise<ScriptRunSnapshot>
-	materials(input?: PluginControlManifestRequest): Promise<PluginControlManifestIndex>
-	materialFile(input: PluginControlFileRequest): Promise<PluginControlFileChunk>
+	result(runId: string, options?: ScriptControlResultOptions): Promise<ScriptRunSnapshot>
+	cancel(runId: string, options?: ScriptControlCallOptions): Promise<ScriptRunSnapshot>
+	control(
+		input: ScriptControlSubmission,
+		options?: ScriptControlCallOptions,
+	): Promise<ScriptRunSnapshot>
+	materials(
+		input?: PluginControlManifestRequest,
+		options?: ScriptControlCallOptions,
+	): Promise<PluginControlManifestIndex>
+	materialFile(
+		input: PluginControlFileRequest,
+		options?: ScriptControlCallOptions,
+	): Promise<PluginControlFileChunk>
 }

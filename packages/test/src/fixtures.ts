@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import type * as nodeFs from 'node:fs'
+import type * as nodeFsPromises from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve, sep } from 'node:path'
 import { Writable } from 'node:stream'
@@ -11,36 +13,34 @@ import {
 } from 'fs-fixture'
 import { create, MemoryProvider, type VirtualFileSystem } from '@platformatic/vfs'
 
-export { assertContractExports } from './contract-exports'
-
 const require = createRequire(import.meta.url)
-const realFs = require('node:fs') as typeof import('node:fs')
-const realFsPromises = require('node:fs/promises') as typeof import('node:fs/promises')
+const realFs = require('node:fs') as typeof nodeFs
+const realFsPromises = require('node:fs/promises') as typeof nodeFsPromises
 const realOs = require('node:os') as typeof import('node:os')
 
-type PathLike = string | URL | Buffer
-type CopyOptions = { recursive?: boolean; force?: boolean }
-type RmOptions = {
+export type FixturePathLike = string | URL | Buffer
+export type FixtureCopyOptions = { recursive?: boolean; force?: boolean }
+export type FixtureRmOptions = {
 	recursive?: boolean
 	force?: boolean
 	maxRetries?: number
 	retryDelay?: number
 }
-type RmdirOptions = { recursive?: boolean }
-const DISK_FIXTURE_CLEANUP_OPTIONS: RmOptions = {
+export type FixtureRmdirOptions = { recursive?: boolean }
+const DISK_FIXTURE_CLEANUP_OPTIONS: FixtureRmOptions = {
 	recursive: true,
 	force: true,
 	maxRetries: 5,
 	retryDelay: 100,
 }
 type NamedEntry = string | { name: string }
-type SupportedDirEntry = {
+export type FixtureDirEntry = {
 	name: string
 	isDirectory?: () => boolean
 	isFile?: () => boolean
 	isSymbolicLink?: () => boolean
 }
-type SupportedStats = {
+export type FixtureStats = {
 	isDirectory?: () => boolean
 	isFile?: () => boolean
 	isSymbolicLink?: () => boolean
@@ -48,262 +48,325 @@ type SupportedStats = {
 	mtimeMs?: number
 }
 
-type FixtureMode = 'memory' | 'disk'
+export type FixtureMode = 'memory' | 'disk'
+
+export type FixtureSymlinkType = 'file' | 'dir' | 'junction'
+
+export type FixtureSymlink = Readonly<{
+	readonly target: string
+	readonly type?: FixtureSymlinkType
+}>
+
+export type FixtureFileBuilderApi = Readonly<{
+	readonly fixturePath: string
+	readonly filePath: string
+	getPath(...subpaths: string[]): string
+	symlink(targetPath: string, type?: FixtureSymlinkType): FixtureSymlink
+}>
+
+export type FixtureFileTree = {
+	readonly [path: string]:
+		| string
+		| Buffer
+		| FixtureFileTree
+		| ((api: FixtureFileBuilderApi) => string | Buffer | FixtureSymlink | FixtureFileTree)
+}
 
 type VirtualFixtureState = {
 	root: string
 	vfs: VirtualFileSystem
 }
 
-type SupportedFsPromises = {
-	access(path: PathLike, mode?: number): Promise<void>
+export type FixtureFsPromises = {
+	access(path: FixturePathLike, mode?: number): Promise<void>
 	appendFile(
-		path: PathLike,
+		path: FixturePathLike,
 		data: string | NodeJS.ArrayBufferView,
 		options?: BufferEncoding | { encoding?: BufferEncoding; mode?: number },
 	): Promise<void>
-	copyFile(source: PathLike, destination: PathLike): Promise<void>
-	cp(source: PathLike, destination: PathLike, options?: CopyOptions): Promise<void>
-	lstat(path: PathLike, options?: { bigint?: boolean }): Promise<SupportedStats>
-	mkdir(path: PathLike, options?: { recursive?: boolean }): Promise<string | undefined>
+	copyFile(source: FixturePathLike, destination: FixturePathLike): Promise<void>
+	cp(
+		source: FixturePathLike,
+		destination: FixturePathLike,
+		options?: FixtureCopyOptions,
+	): Promise<void>
+	lstat(path: FixturePathLike, options?: { bigint?: boolean }): Promise<FixtureStats>
+	mkdir(path: FixturePathLike, options?: { recursive?: boolean }): Promise<string | undefined>
 	mkdtemp(prefix: string): Promise<string>
-	readFile(
-		path: PathLike,
-		options?: BufferEncoding | { encoding?: BufferEncoding | null } | null,
-	): Promise<string | Buffer>
-	readdir: {
-		(path: PathLike, options: { withFileTypes: true }): Promise<SupportedDirEntry[]>
-		(path: PathLike, options?: { withFileTypes?: false }): Promise<string[]>
+	readFile: {
+		(path: FixturePathLike, options?: { encoding?: null | undefined } | null): Promise<Buffer>
+		(path: FixturePathLike, options: BufferEncoding | { encoding: BufferEncoding }): Promise<string>
+		(
+			path: FixturePathLike,
+			options?: BufferEncoding | { encoding?: BufferEncoding | null } | null,
+		): Promise<string | Buffer>
 	}
-	readlink(path: PathLike, options?: { encoding?: BufferEncoding }): Promise<string>
-	realpath(path: PathLike, options?: { encoding?: BufferEncoding }): Promise<string>
-	rename(source: PathLike, destination: PathLike): Promise<void>
-	rm(path: PathLike, options?: RmOptions): Promise<void>
-	rmdir(path: PathLike, options?: RmdirOptions): Promise<void>
-	stat(path: PathLike, options?: { bigint?: boolean }): Promise<SupportedStats>
-	symlink(target: string, path: PathLike, type?: string): Promise<void>
-	unlink(path: PathLike): Promise<void>
+	readdir: {
+		(path: FixturePathLike, options: { withFileTypes: true }): Promise<FixtureDirEntry[]>
+		(path: FixturePathLike, options?: { withFileTypes?: false }): Promise<string[]>
+	}
+	readlink(path: FixturePathLike, options?: { encoding?: BufferEncoding }): Promise<string>
+	realpath(path: FixturePathLike, options?: { encoding?: BufferEncoding }): Promise<string>
+	rename(source: FixturePathLike, destination: FixturePathLike): Promise<void>
+	rm(path: FixturePathLike, options?: FixtureRmOptions): Promise<void>
+	rmdir(path: FixturePathLike, options?: FixtureRmdirOptions): Promise<void>
+	stat(path: FixturePathLike, options?: { bigint?: boolean }): Promise<FixtureStats>
+	symlink(target: string, path: FixturePathLike, type?: string): Promise<void>
+	unlink(path: FixturePathLike): Promise<void>
 	writeFile(
-		path: PathLike,
+		path: FixturePathLike,
 		data: string | NodeJS.ArrayBufferView,
 		options?: BufferEncoding | { encoding?: BufferEncoding; mode?: number } | null,
 	): Promise<void>
 }
 
-type SupportedFs = {
-	access(path: PathLike, callback: (error: NodeJS.ErrnoException | null) => void): void
+export type FixtureFs = {
+	access(path: FixturePathLike, callback: (error: NodeJS.ErrnoException | null) => void): void
 	access(
-		path: PathLike,
+		path: FixturePathLike,
 		mode: number,
 		callback: (error: NodeJS.ErrnoException | null) => void,
 	): void
-	accessSync(path: PathLike, mode?: number): void
+	accessSync(path: FixturePathLike, mode?: number): void
 	appendFile(
-		path: PathLike,
+		path: FixturePathLike,
 		data: string | NodeJS.ArrayBufferView,
 		callback: (error: NodeJS.ErrnoException | null) => void,
 	): void
 	appendFile(
-		path: PathLike,
+		path: FixturePathLike,
 		data: string | NodeJS.ArrayBufferView,
 		options: BufferEncoding | { encoding?: BufferEncoding; mode?: number },
 		callback: (error: NodeJS.ErrnoException | null) => void,
 	): void
 	appendFileSync(
-		path: PathLike,
+		path: FixturePathLike,
 		data: string | NodeJS.ArrayBufferView,
 		options?: BufferEncoding | { encoding?: BufferEncoding; mode?: number },
 	): void
 	copyFile(
-		source: PathLike,
-		destination: PathLike,
+		source: FixturePathLike,
+		destination: FixturePathLike,
 		callback: (error: NodeJS.ErrnoException | null) => void,
 	): void
-	copyFileSync(source: PathLike, destination: PathLike): void
+	copyFileSync(source: FixturePathLike, destination: FixturePathLike): void
 	cp(
-		source: PathLike,
-		destination: PathLike,
+		source: FixturePathLike,
+		destination: FixturePathLike,
 		callback: (error: NodeJS.ErrnoException | null) => void,
 	): void
 	cp(
-		source: PathLike,
-		destination: PathLike,
-		options: CopyOptions,
+		source: FixturePathLike,
+		destination: FixturePathLike,
+		options: FixtureCopyOptions,
 		callback: (error: NodeJS.ErrnoException | null) => void,
 	): void
-	cpSync(source: PathLike, destination: PathLike, options?: CopyOptions): void
+	cpSync(source: FixturePathLike, destination: FixturePathLike, options?: FixtureCopyOptions): void
 	createReadStream(
-		path: PathLike,
-		options?: Parameters<typeof realFs.createReadStream>[1],
-	): ReturnType<typeof realFs.createReadStream>
+		path: FixturePathLike,
+		options?: Parameters<typeof nodeFs.createReadStream>[1],
+	): nodeFs.ReadStream
 	createWriteStream(
-		path: PathLike,
-		options?: Parameters<typeof realFs.createWriteStream>[1],
-	): ReturnType<typeof realFs.createWriteStream>
-	existsSync(path: PathLike): boolean
+		path: FixturePathLike,
+		options?: Parameters<typeof nodeFs.createWriteStream>[1],
+	): nodeFs.WriteStream
+	existsSync(path: FixturePathLike): boolean
 	lstat(
-		path: PathLike,
-		callback: (error: NodeJS.ErrnoException | null, stats?: SupportedStats) => void,
+		path: FixturePathLike,
+		callback: (error: NodeJS.ErrnoException | null, stats?: FixtureStats) => void,
 	): void
 	lstat(
-		path: PathLike,
+		path: FixturePathLike,
 		options: { bigint?: boolean },
-		callback: (error: NodeJS.ErrnoException | null, stats?: SupportedStats) => void,
+		callback: (error: NodeJS.ErrnoException | null, stats?: FixtureStats) => void,
 	): void
 	lstatSync(
-		path: PathLike,
+		path: FixturePathLike,
 		options?: { bigint?: boolean; throwIfNoEntry?: boolean },
-	): SupportedStats | undefined
+	): FixtureStats | undefined
 	mkdir(
-		path: PathLike,
+		path: FixturePathLike,
 		callback: (error: NodeJS.ErrnoException | null, createdPath?: string) => void,
 	): void
 	mkdir(
-		path: PathLike,
+		path: FixturePathLike,
 		options: { recursive?: boolean },
 		callback: (error: NodeJS.ErrnoException | null, createdPath?: string) => void,
 	): void
-	mkdirSync(path: PathLike, options?: { recursive?: boolean }): string | undefined
+	mkdirSync(path: FixturePathLike, options?: { recursive?: boolean }): string | undefined
 	mkdtemp(
 		prefix: string,
 		callback: (error: NodeJS.ErrnoException | null, directory?: string) => void,
 	): void
 	mkdtempSync(prefix: string): string
-	promises: SupportedFsPromises
+	promises: FixtureFsPromises
 	readFile(
-		path: PathLike,
+		path: FixturePathLike,
+		callback: (error: NodeJS.ErrnoException | null, data?: Buffer) => void,
+	): void
+	readFile(
+		path: FixturePathLike,
+		options: { encoding?: null | undefined } | null | undefined,
+		callback: (error: NodeJS.ErrnoException | null, data?: Buffer) => void,
+	): void
+	readFile(
+		path: FixturePathLike,
+		options: BufferEncoding | { encoding: BufferEncoding },
+		callback: (error: NodeJS.ErrnoException | null, data?: string) => void,
+	): void
+	readFile(
+		path: FixturePathLike,
+		options: BufferEncoding | { encoding?: BufferEncoding | null } | null | undefined,
 		callback: (error: NodeJS.ErrnoException | null, data?: string | Buffer) => void,
 	): void
-	readFile(
-		path: PathLike,
-		options: BufferEncoding | { encoding?: BufferEncoding | null } | null,
-		callback: (error: NodeJS.ErrnoException | null, data?: string | Buffer) => void,
-	): void
-	readFileSync(
-		path: PathLike,
-		options?: BufferEncoding | { encoding?: BufferEncoding | null } | null,
-	): string | Buffer
+	readFileSync: {
+		(path: FixturePathLike, options?: { encoding?: null | undefined } | null): Buffer
+		(path: FixturePathLike, options: BufferEncoding | { encoding: BufferEncoding }): string
+		(
+			path: FixturePathLike,
+			options?: BufferEncoding | { encoding?: BufferEncoding | null } | null,
+		): string | Buffer
+	}
 	readdir(
-		path: PathLike,
-		callback: (
-			error: NodeJS.ErrnoException | null,
-			entries?: string[] | SupportedDirEntry[],
-		) => void,
+		path: FixturePathLike,
+		callback: (error: NodeJS.ErrnoException | null, entries?: string[] | FixtureDirEntry[]) => void,
 	): void
 	readdir(
-		path: PathLike,
+		path: FixturePathLike,
 		options: { withFileTypes?: boolean },
-		callback: (
-			error: NodeJS.ErrnoException | null,
-			entries?: string[] | SupportedDirEntry[],
-		) => void,
+		callback: (error: NodeJS.ErrnoException | null, entries?: string[] | FixtureDirEntry[]) => void,
 	): void
-	readdirSync(path: PathLike, options: { withFileTypes: true }): SupportedDirEntry[]
-	readdirSync(path: PathLike, options?: { withFileTypes?: false }): string[]
+	readdirSync(path: FixturePathLike, options: { withFileTypes: true }): FixtureDirEntry[]
+	readdirSync(path: FixturePathLike, options?: { withFileTypes?: false }): string[]
 	readlink(
-		path: PathLike,
+		path: FixturePathLike,
 		callback: (error: NodeJS.ErrnoException | null, linkString?: string) => void,
 	): void
 	readlink(
-		path: PathLike,
+		path: FixturePathLike,
 		options: { encoding?: BufferEncoding },
 		callback: (error: NodeJS.ErrnoException | null, linkString?: string) => void,
 	): void
-	readlinkSync(path: PathLike, options?: { encoding?: BufferEncoding }): string
+	readlinkSync(path: FixturePathLike, options?: { encoding?: BufferEncoding }): string
 	realpath(
-		path: PathLike,
+		path: FixturePathLike,
 		callback: (error: NodeJS.ErrnoException | null, resolvedPath?: string) => void,
 	): void
 	realpath(
-		path: PathLike,
+		path: FixturePathLike,
 		options: { encoding?: BufferEncoding },
 		callback: (error: NodeJS.ErrnoException | null, resolvedPath?: string) => void,
 	): void
-	realpathSync(path: PathLike, options?: { encoding?: BufferEncoding }): string
+	realpathSync(path: FixturePathLike, options?: { encoding?: BufferEncoding }): string
 	rename(
-		source: PathLike,
-		destination: PathLike,
+		source: FixturePathLike,
+		destination: FixturePathLike,
 		callback: (error: NodeJS.ErrnoException | null) => void,
 	): void
-	renameSync(source: PathLike, destination: PathLike): void
-	rm(path: PathLike, callback: (error: NodeJS.ErrnoException | null) => void): void
+	renameSync(source: FixturePathLike, destination: FixturePathLike): void
+	rm(path: FixturePathLike, callback: (error: NodeJS.ErrnoException | null) => void): void
 	rm(
-		path: PathLike,
-		options: RmOptions,
+		path: FixturePathLike,
+		options: FixtureRmOptions,
 		callback: (error: NodeJS.ErrnoException | null) => void,
 	): void
-	rmSync(path: PathLike, options?: RmOptions): void
-	rmdir(path: PathLike, callback: (error: NodeJS.ErrnoException | null) => void): void
+	rmSync(path: FixturePathLike, options?: FixtureRmOptions): void
+	rmdir(path: FixturePathLike, callback: (error: NodeJS.ErrnoException | null) => void): void
 	rmdir(
-		path: PathLike,
-		options: RmdirOptions,
+		path: FixturePathLike,
+		options: FixtureRmdirOptions,
 		callback: (error: NodeJS.ErrnoException | null) => void,
 	): void
-	rmdirSync(path: PathLike): void
+	rmdirSync(path: FixturePathLike): void
 	stat(
-		path: PathLike,
-		callback: (error: NodeJS.ErrnoException | null, stats?: SupportedStats) => void,
+		path: FixturePathLike,
+		callback: (error: NodeJS.ErrnoException | null, stats?: FixtureStats) => void,
 	): void
 	stat(
-		path: PathLike,
+		path: FixturePathLike,
 		options: { bigint?: boolean },
-		callback: (error: NodeJS.ErrnoException | null, stats?: SupportedStats) => void,
+		callback: (error: NodeJS.ErrnoException | null, stats?: FixtureStats) => void,
 	): void
 	statSync(
-		path: PathLike,
+		path: FixturePathLike,
 		options?: { bigint?: boolean; throwIfNoEntry?: boolean },
-	): SupportedStats | undefined
+	): FixtureStats | undefined
 	symlink(
 		target: string,
-		path: PathLike,
+		path: FixturePathLike,
 		callback: (error: NodeJS.ErrnoException | null) => void,
 	): void
 	symlink(
 		target: string,
-		path: PathLike,
+		path: FixturePathLike,
 		type: string,
 		callback: (error: NodeJS.ErrnoException | null) => void,
 	): void
-	symlinkSync(target: string, path: PathLike, type?: string): void
-	unlink(path: PathLike, callback: (error: NodeJS.ErrnoException | null) => void): void
-	unlinkSync(path: PathLike): void
+	symlinkSync(target: string, path: FixturePathLike, type?: string): void
+	unlink(path: FixturePathLike, callback: (error: NodeJS.ErrnoException | null) => void): void
+	unlinkSync(path: FixturePathLike): void
 	writeFile(
-		path: PathLike,
+		path: FixturePathLike,
 		data: string | NodeJS.ArrayBufferView,
 		callback: (error: NodeJS.ErrnoException | null) => void,
 	): void
 	writeFile(
-		path: PathLike,
+		path: FixturePathLike,
 		data: string | NodeJS.ArrayBufferView,
 		options: BufferEncoding | { encoding?: BufferEncoding; mode?: number } | null,
 		callback: (error: NodeJS.ErrnoException | null) => void,
 	): void
 	writeFileSync(
-		path: PathLike,
+		path: FixturePathLike,
 		data: string | NodeJS.ArrayBufferView,
 		options?: BufferEncoding | { encoding?: BufferEncoding; mode?: number },
 	): void
 }
 
+export type FixtureReaddir = typeof nodeFsPromises.readdir & (() => Promise<string[]>)
+
 type FixtureFsApi = {
 	mode: FixtureMode
 	root: string
-	fs: SupportedFs
-	fsp: SupportedFsPromises
+	fs: FixtureFs
+	fsp: FixtureFsPromises
 	tmpdir(): string
-	vfs?: VirtualFileSystem
 }
 
-export type TestFixture = Omit<FsFixture, 'fs'> & FixtureFsApi
+export interface TestFixture extends AsyncDisposable {
+	readonly mode: FixtureMode
+	readonly root: string
+	readonly path: string
+	readonly fs: FixtureFs
+	readonly fsp: FixtureFsPromises
+	tmpdir(): string
+	getPath(...subpaths: string[]): string
+	exists(subpath?: string): Promise<boolean>
+	rm(subpath?: string): Promise<void>
+	cp(sourcePath: string, destinationSubpath?: string, options?: nodeFs.CopyOptions): Promise<void>
+	mkdir(folderPath: string): Promise<string | undefined>
+	mv(sourcePath: string, destinationPath: string): Promise<void>
+	readFile: typeof nodeFsPromises.readFile
+	readdir: FixtureReaddir
+	writeFile: typeof nodeFsPromises.writeFile
+	readJson<T = unknown>(filePath: string): Promise<T>
+	writeJson(filePath: string, json: unknown, space?: string | number): Promise<void>
+	/** Idempotently removes this fixture's files and directory. Alias for `[Symbol.asyncDispose]()`. */
+	close(): Promise<void>
+	[Symbol.asyncDispose](): Promise<void>
+}
 
-export type MemoryFixtureOptions = Omit<CreateFixtureOptions, 'fs' | 'tempDir'> & {
+export type MemoryFixtureOptions = Readonly<{
+	templateFilter?: nodeFs.CopyOptions['filter']
 	fs?: never
 	tempDir?: never
-}
+}>
 
-export type DiskFixtureOptions = Omit<CreateFixtureOptions, 'fs'> & {
+export type DiskFixtureOptions = Readonly<{
+	tempDir?: string | URL
+	templateFilter?: nodeFs.CopyOptions['filter']
 	fs?: never
-}
+}>
 
 function randomSuffix(): string {
 	if (typeof randomUUID === 'function') return randomUUID()
@@ -317,7 +380,7 @@ function createMemoryState(): VirtualFixtureState {
 	}
 }
 
-function toPath(path: PathLike): string {
+function toPath(path: FixturePathLike): string {
 	if (Buffer.isBuffer(path)) return path.toString()
 	return path instanceof URL ? fileURLToPath(path) : path
 }
@@ -371,12 +434,12 @@ function callbackify<T>(
 }
 
 function createVirtualRuntime(state: VirtualFixtureState): FixtureFsApi {
-	function isVirtualPath(path: PathLike): boolean {
+	function isVirtualPath(path: FixturePathLike): boolean {
 		const abs = resolve(toPath(path))
 		return abs === state.root || abs.startsWith(`${state.root}${sep}`)
 	}
 
-	function ensureSameWorld(source: PathLike, destination: PathLike) {
+	function ensureSameWorld(source: FixturePathLike, destination: FixturePathLike) {
 		const sourceVirtual = isVirtualPath(source)
 		const destinationVirtual = isVirtualPath(destination)
 		return { sourceVirtual, destinationVirtual }
@@ -450,7 +513,7 @@ function createVirtualRuntime(state: VirtualFixtureState): FixtureFsApi {
 		realFs.unlinkSync(path)
 	}
 
-	async function rmdirAny(path: string, options: RmdirOptions = {}): Promise<void> {
+	async function rmdirAny(path: string, options: FixtureRmdirOptions = {}): Promise<void> {
 		if (options.recursive) {
 			await rmAny(path, { recursive: true })
 			return
@@ -544,7 +607,7 @@ function createVirtualRuntime(state: VirtualFixtureState): FixtureFsApi {
 	async function copyAny(
 		source: string,
 		destination: string,
-		options: CopyOptions = {},
+		options: FixtureCopyOptions = {},
 	): Promise<void> {
 		const sourceStat = await lstatAny(source)
 		if (sourceStat.isSymbolicLink()) {
@@ -567,7 +630,11 @@ function createVirtualRuntime(state: VirtualFixtureState): FixtureFsApi {
 		await writeFileRaw(destination, data)
 	}
 
-	function copyAnySync(source: string, destination: string, options: CopyOptions = {}): void {
+	function copyAnySync(
+		source: string,
+		destination: string,
+		options: FixtureCopyOptions = {},
+	): void {
 		const sourceStat = lstatAnySync(source)
 		if (sourceStat.isSymbolicLink()) {
 			mkdirAnySync(dirname(destination), { recursive: true })
@@ -589,7 +656,7 @@ function createVirtualRuntime(state: VirtualFixtureState): FixtureFsApi {
 		writeFileRawSync(destination, data)
 	}
 
-	async function rmAny(path: string, options: RmOptions = {}): Promise<void> {
+	async function rmAny(path: string, options: FixtureRmOptions = {}): Promise<void> {
 		try {
 			const stats = await lstatAny(path)
 			if (stats.isDirectory() && !stats.isSymbolicLink()) {
@@ -609,7 +676,7 @@ function createVirtualRuntime(state: VirtualFixtureState): FixtureFsApi {
 		}
 	}
 
-	function rmAnySync(path: string, options: RmOptions = {}): void {
+	function rmAnySync(path: string, options: FixtureRmOptions = {}): void {
 		try {
 			const stats = lstatAnySync(path)
 			if (stats.isDirectory() && !stats.isSymbolicLink()) {
@@ -674,26 +741,26 @@ function createVirtualRuntime(state: VirtualFixtureState): FixtureFsApi {
 		return `${prefix}${randomSuffix()}`
 	}
 
-	const fsp: SupportedFsPromises = {
+	const fsp: FixtureFsPromises = {
 		...realFsPromises,
-		access(path: PathLike, mode?: number) {
+		access(path: FixturePathLike, mode?: number) {
 			if (isVirtualPath(path)) return state.vfs.promises.access(toPath(path), mode)
 			return realFsPromises.access(path, mode)
 		},
-		appendFile(path: PathLike, data, options) {
+		appendFile(path: FixturePathLike, data, options) {
 			return appendFileRaw(toPath(path), data, options)
 		},
-		copyFile(source: PathLike, destination: PathLike) {
+		copyFile(source: FixturePathLike, destination: FixturePathLike) {
 			return copyAny(toPath(source), toPath(destination))
 		},
-		cp(source: PathLike, destination: PathLike, options?: CopyOptions) {
+		cp(source: FixturePathLike, destination: FixturePathLike, options?: FixtureCopyOptions) {
 			return copyAny(toPath(source), toPath(destination), options)
 		},
-		lstat: ((path: PathLike, options?: { bigint?: boolean }) => {
+		lstat: ((path: FixturePathLike, options?: { bigint?: boolean }) => {
 			if (isVirtualPath(path)) return state.vfs.promises.lstat(toPath(path), options)
 			return realFsPromises.lstat(path, options)
-		}) as SupportedFsPromises['lstat'],
-		mkdir(path: PathLike, options?: { recursive?: boolean }) {
+		}) as FixtureFsPromises['lstat'],
+		mkdir(path: FixturePathLike, options?: { recursive?: boolean }) {
 			return mkdirAny(toPath(path), options)
 		},
 		async mkdtemp(prefix: string) {
@@ -702,63 +769,67 @@ function createVirtualRuntime(state: VirtualFixtureState): FixtureFsApi {
 			await mkdirAny(dir, { recursive: true })
 			return dir
 		},
-		readFile(
-			path: PathLike,
+		readFile: ((
+			path: FixturePathLike,
 			options?: BufferEncoding | { encoding?: BufferEncoding | null } | null,
-		) {
+		) => {
 			if (isVirtualPath(path)) return state.vfs.promises.readFile(toPath(path), options as never)
 			return realFsPromises.readFile(path, options as never)
-		},
-		readdir: ((path: PathLike, options?: { withFileTypes?: boolean }) => {
+		}) as FixtureFsPromises['readFile'],
+		readdir: ((path: FixturePathLike, options?: { withFileTypes?: boolean }) => {
 			return readdirAny(toPath(path), options)
-		}) as SupportedFsPromises['readdir'],
-		readlink(path: PathLike, options?: { encoding?: BufferEncoding }) {
+		}) as FixtureFsPromises['readdir'],
+		readlink(path: FixturePathLike, options?: { encoding?: BufferEncoding }) {
 			if (isVirtualPath(path)) return state.vfs.promises.readlink(toPath(path), options)
 			return realFsPromises.readlink(path, options)
 		},
-		realpath(path: PathLike, options?: { encoding?: BufferEncoding }) {
+		realpath(path: FixturePathLike, options?: { encoding?: BufferEncoding }) {
 			if (isVirtualPath(path)) return state.vfs.promises.realpath(toPath(path), options)
 			return realFsPromises.realpath(path, options)
 		},
-		rename(source: PathLike, destination: PathLike) {
+		rename(source: FixturePathLike, destination: FixturePathLike) {
 			return renameAny(toPath(source), toPath(destination))
 		},
-		rm(path: PathLike, options?: RmOptions) {
+		rm(path: FixturePathLike, options?: FixtureRmOptions) {
 			return rmAny(toPath(path), options)
 		},
-		rmdir(path: PathLike, options?: RmdirOptions) {
+		rmdir(path: FixturePathLike, options?: FixtureRmdirOptions) {
 			return rmdirAny(toPath(path), options)
 		},
-		stat: ((path: PathLike, options?: { bigint?: boolean }) => {
+		stat: ((path: FixturePathLike, options?: { bigint?: boolean }) => {
 			if (isVirtualPath(path)) return state.vfs.promises.stat(toPath(path), options)
 			return realFsPromises.stat(path, options)
-		}) as SupportedFsPromises['stat'],
-		symlink(target: string, path: PathLike, type?: string) {
+		}) as FixtureFsPromises['stat'],
+		symlink(target: string, path: FixturePathLike, type?: string) {
 			return symlinkAny(target, toPath(path), type)
 		},
-		unlink(path: PathLike) {
+		unlink(path: FixturePathLike) {
 			return unlinkAny(toPath(path))
 		},
-		writeFile(path: PathLike, data, options) {
+		writeFile(path: FixturePathLike, data, options) {
 			return writeFileRaw(toPath(path), data, options)
 		},
 	}
 
-	const fs: SupportedFs = {
+	const fs: FixtureFs = {
 		...realFs,
-		access(path: PathLike, mode: any, callback?: (error: NodeJS.ErrnoException | null) => void) {
+		access(
+			path: FixturePathLike,
+			mode: any,
+			callback?: (error: NodeJS.ErrnoException | null) => void,
+		) {
 			const resolvedCallback = typeof mode === 'function' ? mode : callback
 			const resolvedMode = typeof mode === 'function' ? undefined : mode
 			if (typeof resolvedCallback !== 'function')
 				throw new TypeError('A callback is required; use fixture.fsp for Promise operations')
 			callbackify(() => fsp.access(path, resolvedMode), resolvedCallback)
 		},
-		accessSync(path: PathLike, mode?: number) {
+		accessSync(path: FixturePathLike, mode?: number) {
 			if (isVirtualPath(path)) return state.vfs.accessSync(toPath(path), mode)
 			return realFs.accessSync(path, mode)
 		},
 		appendFile(
-			path: PathLike,
+			path: FixturePathLike,
 			data,
 			options: any,
 			callback?: (error: NodeJS.ErrnoException | null) => void,
@@ -772,15 +843,15 @@ function createVirtualRuntime(state: VirtualFixtureState): FixtureFsApi {
 				resolvedCallback,
 			)
 		},
-		appendFileSync(path: PathLike, data, options?) {
+		appendFileSync(path: FixturePathLike, data, options?) {
 			return appendFileRawSync(toPath(path), data, options)
 		},
-		copyFile(source: PathLike, destination: PathLike, callback) {
+		copyFile(source: FixturePathLike, destination: FixturePathLike, callback) {
 			callbackify(() => fsp.copyFile(source, destination), callback)
 		},
 		cp(
-			source: PathLike,
-			destination: PathLike,
+			source: FixturePathLike,
+			destination: FixturePathLike,
 			options: any,
 			callback?: (error: NodeJS.ErrnoException | null) => void,
 		) {
@@ -790,21 +861,25 @@ function createVirtualRuntime(state: VirtualFixtureState): FixtureFsApi {
 				throw new TypeError('A callback is required; use fixture.fsp for Promise operations')
 			callbackify(() => fsp.cp(source, destination, resolvedOptions), resolvedCallback)
 		},
-		cpSync(source: PathLike, destination: PathLike, options?: CopyOptions) {
+		cpSync(source: FixturePathLike, destination: FixturePathLike, options?: FixtureCopyOptions) {
 			return copyAnySync(toPath(source), toPath(destination), options)
 		},
-		copyFileSync(source: PathLike, destination: PathLike) {
+		copyFileSync(source: FixturePathLike, destination: FixturePathLike) {
 			return copyAnySync(toPath(source), toPath(destination))
 		},
-		createReadStream(path: PathLike, options?: Parameters<typeof realFs.createReadStream>[1]) {
+		createReadStream(
+			path: FixturePathLike,
+			options?: Parameters<typeof nodeFs.createReadStream>[1],
+		) {
 			if (isVirtualPath(path)) {
-				return state.vfs.createReadStream(toPath(path), options as never) as ReturnType<
-					typeof realFs.createReadStream
-				>
+				return state.vfs.createReadStream(toPath(path), options as never) as nodeFs.ReadStream
 			}
 			return realFs.createReadStream(path, options)
 		},
-		createWriteStream(path: PathLike, options?: Parameters<typeof realFs.createWriteStream>[1]) {
+		createWriteStream(
+			path: FixturePathLike,
+			options?: Parameters<typeof nodeFs.createWriteStream>[1],
+		) {
 			if (!isVirtualPath(path)) return realFs.createWriteStream(path, options)
 			const targetPath = toPath(path)
 			const chunks: Buffer[] = []
@@ -836,16 +911,16 @@ function createVirtualRuntime(state: VirtualFixtureState): FixtureFsApi {
 						}
 					})()
 				},
-			}) as ReturnType<typeof realFs.createWriteStream>
+			}) as nodeFs.WriteStream
 		},
-		existsSync(path: PathLike) {
+		existsSync(path: FixturePathLike) {
 			if (isVirtualPath(path)) return state.vfs.existsSync(toPath(path))
 			return realFs.existsSync(path)
 		},
 		lstat(
-			path: PathLike,
+			path: FixturePathLike,
 			options: any,
-			callback?: (error: NodeJS.ErrnoException | null, stats?: SupportedStats) => void,
+			callback?: (error: NodeJS.ErrnoException | null, stats?: FixtureStats) => void,
 		) {
 			const resolvedCallback = typeof options === 'function' ? options : callback
 			const resolvedOptions = typeof options === 'function' ? undefined : options
@@ -853,7 +928,7 @@ function createVirtualRuntime(state: VirtualFixtureState): FixtureFsApi {
 				throw new TypeError('A callback is required; use fixture.fsp for Promise operations')
 			callbackify(() => fsp.lstat(path, resolvedOptions), resolvedCallback as never)
 		},
-		lstatSync(path: PathLike, options?: { bigint?: boolean; throwIfNoEntry?: boolean }) {
+		lstatSync(path: FixturePathLike, options?: { bigint?: boolean; throwIfNoEntry?: boolean }) {
 			try {
 				if (isVirtualPath(path)) return state.vfs.lstatSync(toPath(path), options)
 				return realFs.lstatSync(path, options as never)
@@ -863,7 +938,7 @@ function createVirtualRuntime(state: VirtualFixtureState): FixtureFsApi {
 			}
 		},
 		mkdir(
-			path: PathLike,
+			path: FixturePathLike,
 			options: any,
 			callback?: (error: NodeJS.ErrnoException | null, createdPath?: string) => void,
 		) {
@@ -873,7 +948,7 @@ function createVirtualRuntime(state: VirtualFixtureState): FixtureFsApi {
 				throw new TypeError('A callback is required; use fixture.fsp for Promise operations')
 			callbackify(() => fsp.mkdir(path, resolvedOptions), resolvedCallback as never)
 		},
-		mkdirSync(path: PathLike, options?: { recursive?: boolean }) {
+		mkdirSync(path: FixturePathLike, options?: { recursive?: boolean }) {
 			return mkdirAnySync(toPath(path), options)
 		},
 		mkdtemp(prefix: string, callback) {
@@ -886,30 +961,30 @@ function createVirtualRuntime(state: VirtualFixtureState): FixtureFsApi {
 			return dir
 		},
 		promises: fsp,
-		readFile(
-			path: PathLike,
+		readFile: ((
+			path: FixturePathLike,
 			options: any,
 			callback?: (error: NodeJS.ErrnoException | null, data?: string | Buffer) => void,
-		) {
+		) => {
 			const resolvedCallback = typeof options === 'function' ? options : callback
 			const resolvedOptions = typeof options === 'function' ? undefined : options
 			if (typeof resolvedCallback !== 'function')
 				throw new TypeError('A callback is required; use fixture.fsp for Promise operations')
-			callbackify(() => fsp.readFile(path, resolvedOptions), resolvedCallback as never)
-		},
-		readFileSync(
-			path: PathLike,
+			callbackify(() => fsp.readFile(path, resolvedOptions as never), resolvedCallback as never)
+		}) as FixtureFs['readFile'],
+		readFileSync: ((
+			path: FixturePathLike,
 			options?: BufferEncoding | { encoding?: BufferEncoding | null } | null,
-		) {
+		) => {
 			if (isVirtualPath(path)) return state.vfs.readFileSync(toPath(path), options as never)
 			return realFs.readFileSync(path, options as never)
-		},
+		}) as FixtureFs['readFileSync'],
 		readdir(
-			path: PathLike,
+			path: FixturePathLike,
 			options: any,
 			callback?: (
 				error: NodeJS.ErrnoException | null,
-				entries?: string[] | SupportedDirEntry[],
+				entries?: string[] | FixtureDirEntry[],
 			) => void,
 		) {
 			const resolvedCallback = typeof options === 'function' ? options : callback
@@ -918,11 +993,11 @@ function createVirtualRuntime(state: VirtualFixtureState): FixtureFsApi {
 				throw new TypeError('A callback is required; use fixture.fsp for Promise operations')
 			callbackify(() => fsp.readdir(path, resolvedOptions), resolvedCallback as never)
 		},
-		readdirSync: ((path: PathLike, options?: { withFileTypes?: boolean }) => {
+		readdirSync: ((path: FixturePathLike, options?: { withFileTypes?: boolean }) => {
 			return readdirAnySync(toPath(path), options)
-		}) as SupportedFs['readdirSync'],
+		}) as FixtureFs['readdirSync'],
 		readlink(
-			path: PathLike,
+			path: FixturePathLike,
 			options: any,
 			callback?: (error: NodeJS.ErrnoException | null, linkString?: string) => void,
 		) {
@@ -932,12 +1007,12 @@ function createVirtualRuntime(state: VirtualFixtureState): FixtureFsApi {
 				throw new TypeError('A callback is required; use fixture.fsp for Promise operations')
 			callbackify(() => fsp.readlink(path, resolvedOptions), resolvedCallback as never)
 		},
-		readlinkSync(path: PathLike, options?: { encoding?: BufferEncoding }) {
+		readlinkSync(path: FixturePathLike, options?: { encoding?: BufferEncoding }) {
 			if (isVirtualPath(path)) return state.vfs.readlinkSync(toPath(path), options)
 			return realFs.readlinkSync(path, options)
 		},
 		realpath(
-			path: PathLike,
+			path: FixturePathLike,
 			options: any,
 			callback?: (error: NodeJS.ErrnoException | null, resolvedPath?: string) => void,
 		) {
@@ -947,38 +1022,46 @@ function createVirtualRuntime(state: VirtualFixtureState): FixtureFsApi {
 				throw new TypeError('A callback is required; use fixture.fsp for Promise operations')
 			callbackify(() => fsp.realpath(path, resolvedOptions), resolvedCallback as never)
 		},
-		realpathSync(path: PathLike, options?: { encoding?: BufferEncoding }) {
+		realpathSync(path: FixturePathLike, options?: { encoding?: BufferEncoding }) {
 			if (isVirtualPath(path)) return state.vfs.realpathSync(toPath(path), options)
 			return realFs.realpathSync(path, options)
 		},
-		rename(source: PathLike, destination: PathLike, callback) {
+		rename(source: FixturePathLike, destination: FixturePathLike, callback) {
 			callbackify(() => fsp.rename(source, destination), callback)
 		},
-		renameSync(source: PathLike, destination: PathLike) {
+		renameSync(source: FixturePathLike, destination: FixturePathLike) {
 			return renameAnySync(toPath(source), toPath(destination))
 		},
-		rm(path: PathLike, options: any, callback?: (error: NodeJS.ErrnoException | null) => void) {
+		rm(
+			path: FixturePathLike,
+			options: any,
+			callback?: (error: NodeJS.ErrnoException | null) => void,
+		) {
 			const resolvedCallback = typeof options === 'function' ? options : callback
 			const resolvedOptions = typeof options === 'function' ? undefined : options
 			if (typeof resolvedCallback !== 'function')
 				throw new TypeError('A callback is required; use fixture.fsp for Promise operations')
 			callbackify(() => fsp.rm(path, resolvedOptions), resolvedCallback)
 		},
-		rmSync(path: PathLike, options?: RmOptions) {
+		rmSync(path: FixturePathLike, options?: FixtureRmOptions) {
 			return rmAnySync(toPath(path), options)
 		},
-		rmdir(path: PathLike, options: any, callback?: (error: NodeJS.ErrnoException | null) => void) {
+		rmdir(
+			path: FixturePathLike,
+			options: any,
+			callback?: (error: NodeJS.ErrnoException | null) => void,
+		) {
 			const resolvedCallback = typeof options === 'function' ? options : callback
 			const resolvedOptions = typeof options === 'function' ? undefined : options
 			if (typeof resolvedCallback !== 'function')
 				throw new TypeError('A callback is required; use fixture.fsp for Promise operations')
 			callbackify(() => fsp.rmdir(path, resolvedOptions), resolvedCallback)
 		},
-		rmdirSync(path: PathLike) {
+		rmdirSync(path: FixturePathLike) {
 			return rmdirAnySync(toPath(path))
 		},
 		stat(
-			path: PathLike,
+			path: FixturePathLike,
 			options: any,
 			callback?: (error: NodeJS.ErrnoException | null, stats?: unknown) => void,
 		) {
@@ -988,7 +1071,7 @@ function createVirtualRuntime(state: VirtualFixtureState): FixtureFsApi {
 				throw new TypeError('A callback is required; use fixture.fsp for Promise operations')
 			callbackify(() => fsp.stat(path, resolvedOptions), resolvedCallback as never)
 		},
-		statSync(path: PathLike, options?: { bigint?: boolean; throwIfNoEntry?: boolean }) {
+		statSync(path: FixturePathLike, options?: { bigint?: boolean; throwIfNoEntry?: boolean }) {
 			try {
 				if (isVirtualPath(path)) return state.vfs.statSync(toPath(path), options)
 				return realFs.statSync(path, options as never)
@@ -999,7 +1082,7 @@ function createVirtualRuntime(state: VirtualFixtureState): FixtureFsApi {
 		},
 		symlink(
 			target: string,
-			path: PathLike,
+			path: FixturePathLike,
 			type: any,
 			callback?: (error: NodeJS.ErrnoException | null) => void,
 		) {
@@ -1009,17 +1092,17 @@ function createVirtualRuntime(state: VirtualFixtureState): FixtureFsApi {
 				throw new TypeError('A callback is required; use fixture.fsp for Promise operations')
 			callbackify(() => fsp.symlink(target, path, resolvedType), resolvedCallback)
 		},
-		symlinkSync(target: string, path: PathLike, type?: string) {
+		symlinkSync(target: string, path: FixturePathLike, type?: string) {
 			return symlinkAnySync(target, toPath(path), type)
 		},
-		unlink(path: PathLike, callback) {
+		unlink(path: FixturePathLike, callback) {
 			callbackify(() => fsp.unlink(path), callback)
 		},
-		unlinkSync(path: PathLike) {
+		unlinkSync(path: FixturePathLike) {
 			return unlinkAnySync(toPath(path))
 		},
 		writeFile(
-			path: PathLike,
+			path: FixturePathLike,
 			data,
 			options: any,
 			callback?: (error: NodeJS.ErrnoException | null) => void,
@@ -1030,7 +1113,7 @@ function createVirtualRuntime(state: VirtualFixtureState): FixtureFsApi {
 				throw new TypeError('A callback is required; use fixture.fsp for Promise operations')
 			callbackify(() => fsp.writeFile(path, data, resolvedOptions), resolvedCallback)
 		},
-		writeFileSync(path: PathLike, data, options?) {
+		writeFileSync(path: FixturePathLike, data, options?) {
 			return writeFileRawSync(toPath(path), data, options)
 		},
 	}
@@ -1041,11 +1124,16 @@ function createVirtualRuntime(state: VirtualFixtureState): FixtureFsApi {
 		fs,
 		fsp,
 		tmpdir: () => state.root,
-		vfs: state.vfs,
 	}
 }
 
 function wrapFixture(raw: FsFixture, runtime: FixtureFsApi): TestFixture {
+	let closing: Promise<void> | undefined
+	const close = (): Promise<void> =>
+		(closing ??= runtime.fsp.rm(
+			raw.path,
+			runtime.mode === 'disk' ? DISK_FIXTURE_CLEANUP_OPTIONS : { recursive: true, force: true },
+		))
 	// Keep fs-fixture's promise-backed instance intact: its convenience methods close over
 	// `raw.fs`, while TestFixture intentionally exposes the Node-style API as `fixture.fs`.
 	const fixture = Object.assign(Object.create(raw) as object, runtime, {
@@ -1061,18 +1149,14 @@ function wrapFixture(raw: FsFixture, runtime: FixtureFsApi): TestFixture {
 		writeFile: raw.writeFile,
 		readJson: raw.readJson.bind(raw),
 		writeJson: raw.writeJson.bind(raw),
-		async [Symbol.asyncDispose]() {
-			await runtime.fsp.rm(
-				raw.path,
-				runtime.mode === 'disk' ? DISK_FIXTURE_CLEANUP_OPTIONS : { recursive: true, force: true },
-			)
-		},
+		close,
+		[Symbol.asyncDispose]: close,
 	})
 	return fixture as TestFixture
 }
 
 export async function createMemoryFixture(
-	source?: string | FileTree,
+	source?: string | FixtureFileTree,
 	options: MemoryFixtureOptions = {},
 ): Promise<TestFixture> {
 	if ('fs' in options || 'tempDir' in options)
@@ -1081,27 +1165,34 @@ export async function createMemoryFixture(
 		)
 	const state = createMemoryState()
 	const runtime = createVirtualRuntime(state)
-	const raw = await createRawFixture(source, {
+	const raw = await createRawFixture(source as string | FileTree | undefined, {
 		tempDir: state.root,
 		fs: runtime.fsp as unknown as CreateFixtureOptions['fs'],
-		...options,
+		...(options.templateFilter === undefined
+			? {}
+			: { templateFilter: options.templateFilter as CreateFixtureOptions['templateFilter'] }),
 	})
 	return wrapFixture(raw, runtime)
 }
 
 export async function createDiskFixture(
-	source?: string | FileTree,
+	source?: string | FixtureFileTree,
 	options: DiskFixtureOptions = {},
 ): Promise<TestFixture> {
 	if ('fs' in options)
 		throw new TypeError('Disk fixtures use the native filesystem; fs cannot be overridden')
-	const raw = await createRawFixture(source, options)
+	const raw = await createRawFixture(source as string | FileTree | undefined, {
+		...(options.tempDir === undefined ? {} : { tempDir: options.tempDir }),
+		...(options.templateFilter === undefined
+			? {}
+			: { templateFilter: options.templateFilter as CreateFixtureOptions['templateFilter'] }),
+	})
 	const root = dirname(raw.path)
 	return wrapFixture(raw, {
 		mode: 'disk',
 		root,
-		fs: realFs as unknown as SupportedFs,
-		fsp: realFsPromises as unknown as SupportedFsPromises,
+		fs: realFs as unknown as FixtureFs,
+		fsp: realFsPromises as unknown as FixtureFsPromises,
 		tmpdir: () => root,
 	})
 }

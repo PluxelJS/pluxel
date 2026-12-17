@@ -12,11 +12,12 @@ export {
 	type CallContextEntry,
 } from './internal/call-context'
 export type { ContextLogger } from './logging/LoggerService'
-export { StateError } from './state/error'
+export { StateError, type StateErrorCode } from './state/error'
 export type {
 	StateService,
 	StateInitial,
 	OpenStateOptions,
+	FlushStateOptions,
 	StateHostService,
 	StateConfig,
 	StateIdentity,
@@ -26,9 +27,11 @@ export { OutboundHttpError, type OutboundHttpErrorCode } from './http/admission'
 export type { OutboundFetch, OutboundHttpConfig, OutboundHttpRecords } from './http/types'
 
 export {
+	SERVICE_ACCESS,
 	ContextServiceMissingError,
 	ContextServiceAccessError,
 	type ServiceAccess,
+	type ServiceAccessOf,
 	type ServiceClass,
 	type ServiceDefinition,
 	type ServiceRef,
@@ -36,12 +39,16 @@ export {
 
 export {
 	BasePlugin,
-	OptionalPluginBindings,
-	type PluginAttachmentContext,
-	PluginConfigs,
+	PLUXEL_SPEC,
 	PluginPart,
+	type PluginAttachmentContext,
+	type PluginInit,
+	type PluginUse,
+	type PluginSpecDeclaration,
+	type PluginPartSpecDeclaration,
 } from './plugins'
 export type {
+	ConfigControl,
 	ConfigUpdate,
 	ConfigUpdateListener,
 	ConfigApplyFailure,
@@ -49,20 +56,33 @@ export type {
 	ConfigPath,
 	ConfigSnapshot,
 	ConfigInputPatch,
+	ConfigPatch,
+	ConfigResetOptions,
 	PluginConfigChange,
 	PluginOwnConfigResult,
 	PluginCleanup,
 	PluginConstructor,
-	PluginContextOf,
+	ForkablePluginConstructor,
 	PluginPartClass,
 	PluginToken,
 } from './plugins'
 
 export { Plugin, pluginMethodDecorator } from './plugins'
-export type { PluginOptions } from './plugins'
+export type { PluginMethodDecoratorSpec, PluginOptions } from './plugins'
 
 export { definePluginRef } from './plugins'
 export type { PluginRef } from './plugins'
+
+export {
+	DetachedPluginTargetError,
+	resolvePluginDefinitionAddress,
+	resolvePluginNodeAddress,
+	type PluginDefaultNodeTarget,
+	type PluginDefinitionTarget,
+	type PluginForkNodeTarget,
+	type PluginNodeTarget,
+	type PluginSourceForkTarget,
+} from './internal/plugin-target'
 
 export {
 	comparePluginDefinitionAddress,
@@ -91,7 +111,6 @@ export type {
 	PluginEntryAddress,
 	PluginForkNodeAddress,
 	PluginNodeAddress,
-	PluginInstanceNodeAddress,
 	PluginNodeInfo,
 	PluginNodeSlot,
 } from './plugins'
@@ -119,7 +138,7 @@ export type {
 } from './plugins'
 
 export { PASS, type ChainResult, type EventChannel } from './services'
-export type { Events, EventsService, EventsConfig } from './services'
+export type { Events, EventsBus, EventsService, EventsConfig } from './services'
 export type { Cleanup, DisposableLike, Effects, EffectsScope } from './services'
 
 export {
@@ -133,7 +152,7 @@ export type { ServiceDefinitionAddress } from './services/definition'
 
 export {
 	secret,
-	type CompositeConfigSchema,
+	type ConfigSchemaError,
 	type SecretInput,
 	type SecretSchema,
 } from './services/config/secret'

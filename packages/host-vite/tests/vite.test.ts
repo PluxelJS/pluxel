@@ -15,6 +15,7 @@ import {
 import { createHostVitePipeline } from '@pluxel/rolldown/internal/vite'
 
 import { hostVite, hostViteSingletons } from '../src/index'
+import { closeHostViteSession } from '../src/internal'
 import { invalidateHostChangedModules } from '../src/invalidation'
 import { createHostModuleClassifier } from '../src/host-modules'
 import { PRODUCTION_SESSION_PLUGIN } from '../src/profile'
@@ -229,7 +230,7 @@ export default startup => ({ plugins: [], prepare(){ startup.bindings.capture(sh
 				// New source can opt a formerly local module back into cross-file checks.
 				await writeFile(
 					middle,
-					"import { name } from './leaf'; export const message = { configs: name }.configs",
+					"import { name } from './leaf'; export const message = { $use: name }.$use",
 				)
 				await update([middle])
 				await writeFile(leaf, "export const name = 'four'")
@@ -304,13 +305,95 @@ export default startup => ({ plugins: [], prepare(){ startup.bindings.capture(sh
 		).resolves.toBeDefined()
 	})
 
-	it('rejects unknown Host options rather than silently ignoring misspelled configuration', () => {
-		const options = { entry: 'app.ts', devConsol: true }
+	it('rejects unknown Host options and invalid controls modes rather than silently ignoring them', () => {
+		const options = { entry: 'app.ts', devConsol: true } as unknown as Parameters<
+			typeof hostVite
+		>[0]
 		expect(() => hostVite(options)).toThrow('[host-vite] unsupported devConsol')
-		expect(() => hostVite({ entry: 'app.ts', onUpdateSettled: null })).toThrow(
+		expect(() => hostVite({ entry: 'app.ts', onUpdateSettled: null as never })).toThrow(
 			'[host-vite] onUpdateSettled must be a function',
 		)
+		expect(() => hostVite({ entry: 'app.ts', controls: true as never })).toThrow(
+			"[host-vite] controls must be 'on-demand' or 'eager'",
+		)
+		expect(() => hostVite({ entry: 'app.ts', controls: false as never })).toThrow(
+			"[host-vite] controls must be 'on-demand' or 'eager'",
+		)
+		expect(() => hostVite({ entry: 'app.ts', controls: 'off' as never })).toThrow(
+			"[host-vite] controls must be 'on-demand' or 'eager'",
+		)
+		expect(() => hostVite({ entry: 'app.ts', controls: 'on-demand' })).not.toThrow()
+		expect(() => hostVite({ entry: 'app.ts', controls: 'eager' })).not.toThrow()
+		expect(() => hostViteSingletons({ packages: ['@acme/services'] } as never)).toThrow(
+			'[host-vite] unsupported packages',
+		)
+		expect(() => hostViteSingletons({ unknownOption: true } as never)).toThrow(
+			'[host-vite] unsupported unknownOption',
+		)
+		expect(() => hostViteSingletons([] as never)).toThrow(
+			'[host-vite] singletons options must be a plain object',
+		)
 	})
+
+	it.each(['resolve', 'reject'] as const)(
+		'drains in-flight asynchronous onUpdateSettled callbacks on close() when the observer will %s',
+		async (outcome) => {
+			await using fixture = await createDiskFixture({
+				'app.ts': "export default () => ({ plugins: [], document: 'session' })\n",
+			})
+			const observerEntered = Promise.withResolvers<void>()
+			const releaseObserver = Promise.withResolvers<void>()
+			let observerCompleted = false
+			const errors: string[] = []
+			const server = await createServer({
+				root: fixture.path,
+				configFile: false,
+				server: { middlewareMode: true, watch: null },
+				customLogger: {
+					hasWarned: false,
+					info() {},
+					warn() {},
+					warnOnce() {},
+					clearScreen() {},
+					hasErrorLogged: () => false,
+					error(message) {
+						errors.push(message)
+					},
+				},
+				plugins: hostVite({
+					entry: 'app.ts',
+					async onUpdateSettled() {
+						observerEntered.resolve()
+						await releaseObserver.promise
+						observerCompleted = true
+						if (outcome === 'reject') throw new Error('OBSERVER_CLOSE_FAILURE')
+					},
+				}),
+			})
+			try {
+				await observerEntered.promise
+				let sessionClosed = false
+				const closing = closeHostViteSession(server)!.then((): void => {
+					sessionClosed = true
+					return undefined
+				})
+				await new Promise<void>((resolveTick) => setImmediate(resolveTick))
+				expect(sessionClosed).toBe(false)
+				expect(observerCompleted).toBe(false)
+				releaseObserver.resolve()
+				await closing
+				expect(observerCompleted).toBe(true)
+				expect(sessionClosed).toBe(true)
+				expect(errors.some((message) => message.includes('OBSERVER_CLOSE_FAILURE'))).toBe(
+					outcome === 'reject',
+				)
+				expect(errors).toHaveLength(outcome === 'reject' ? 1 : 0)
+			} finally {
+				releaseObserver.resolve()
+				await server.close()
+			}
+		},
+	)
 
 	it('pins selected service entries to their native application installation', async () => {
 		await using fixture = await createDiskFixture()
@@ -348,7 +431,7 @@ export default startup => ({ plugins: [], prepare(){ startup.bindings.capture(sh
 							expect(mod.token).toBe(native.token)
 						},
 					},
-					hostViteSingletons({ packages: ['@acme/services'] }),
+					hostViteSingletons({ sharedPackages: ['@acme/services'] }),
 				],
 			},
 			async (server) => {
@@ -380,9 +463,9 @@ export default startup => ({ plugins: [], prepare(){ startup.bindings.capture(sh
 				{ name, version: '1.0.0', type: 'module', exports: './index.js', pluxel: {} },
 				'export const token = {}',
 			)
-		const packages = ['fixture-shared']
-		const singletons = hostViteSingletons({ packages })
-		packages.length = 0
+		const sharedPackages = ['fixture-shared']
+		const singletons = hostViteSingletons({ sharedPackages })
+		sharedPackages.length = 0
 		const entry = join(root, 'entry.ts')
 		const lateEntry = join(root, 'late.ts')
 		await writeFile(entry, "export { token } from 'fixture-shared'")
@@ -402,7 +485,7 @@ export default startup => ({ plugins: [], prepare(){ startup.bindings.capture(sh
 			async (server) => {
 				const shared = await importHostModule<{ token: object }>(server, entry)
 				expect(shared.token).toBe(sharedNative.token)
-				packages.push('fixture-unselected')
+				sharedPackages.push('fixture-unselected')
 				const unselected = await importHostModule<{ token: object }>(server, lateEntry)
 				expect(unselected.token).not.toBe(unselectedNative.token)
 			},
@@ -924,20 +1007,20 @@ import { BasePlugin, Plugin } from '@pluxel/core'
 @Plugin() export class Audit extends BasePlugin {}
 `,
 			'plugin.ts': `
-import { BasePlugin, definePluginRef, Plugin, PluginPart } from '@pluxel/core'
+import { BasePlugin, definePluginRef, Plugin, PluginPart, type PluginInit } from '@pluxel/core'
 import { consumePluginDefinitionCandidate } from '@pluxel/core/internal'
 import type { Audit } from './optional'
 const AuditRef = definePluginRef<Audit>()
 @Plugin() export class Provider extends BasePlugin {}
 class Leaf extends PluginPart<Branch> {
 	constructor(readonly provider: Provider) { super() }
-	init() { this.plugins.optional(AuditRef) }
+	protected override init(init: PluginInit) { init.optional(AuditRef) }
 }
-class Branch extends PluginPart<Consumer> { readonly leaf = this.parts.use(Leaf) }
+class Branch extends PluginPart<Consumer> { readonly leaf = this.$use.part(Leaf) }
 @Plugin() export class Consumer extends BasePlugin {
 	constructor(readonly provider: Provider) { super() }
-	readonly first = this.parts.use(Branch)
-	readonly second = this.parts.use(Branch)
+	readonly first = this.$use.part(Branch)
+	readonly second = this.$use.part(Branch)
 }
 export function readDeclaration() { return consumePluginDefinitionCandidate(Consumer).declaration }
 `,

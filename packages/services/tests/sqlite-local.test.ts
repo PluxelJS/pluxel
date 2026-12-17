@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, Plugin, PLUXEL_SPEC } from '@pluxel/core'
 import { sqlite, Sqlite, defineSqliteDatabase } from '@pluxel/services/sqlite'
 import { libsql } from '@pluxel/services/sqlite/libsql'
 import { createTestHost } from '@pluxel/test'
@@ -47,8 +47,9 @@ function definition(entries: string[][], lineage = 'main'): Sqlite.Definition<ty
 	])
 }
 
-@Plugin({ forkable: true })
+@Plugin()
 class Store extends BasePlugin {
+	static readonly [PLUXEL_SPEC] = { forkable: true } as const
 	open(database: Sqlite.Definition<typeof schema>) {
 		return this.ctx.service(Sqlite).use(database)
 	}
@@ -59,8 +60,7 @@ it('binds the native client to each fork and preserves the owner file on reopen'
 	await using host = await createTestHost({
 		services: [sqlite(libsql({ directory: directory.path }))],
 	})
-	const address = Store.nodeAddress()
-	const [owner, fork] = await host.start([address, Store.nodeAddress('tenant')])
+	const [owner, fork] = await host.start([Store, Store.fork('tenant')])
 	const initial = definition([baseline])
 	const main = await owner.open(initial)
 	expect(await owner.open(initial)).toBe(main)
@@ -75,7 +75,7 @@ it('binds the native client to each fork and preserves the owner file on reopen'
 	await using peer = await createTestHost({
 		services: [sqlite(libsql({ directory: directory.path }))],
 	})
-	const reader = await peer.start(address)
+	const reader = await peer.start(Store)
 	const writing = Promise.withResolvers<void>()
 	const release = Promise.withResolvers<void>()
 	const write = main.run((db) =>
@@ -111,15 +111,15 @@ it('binds the native client to each fork and preserves the owner file on reopen'
 	expectTypeOf(batch).toEqualTypeOf<[{ id: number }[], { id: number; parentId: number }[]]>()
 	expect(batch).toEqual([[{ id: 2 }], [{ id: 9, parentId: 2 }]])
 
-	await host.stop(address)
+	await host.stop(Store)
 	await expect(main.run((db) => db.select().from(parents))).rejects.toThrow(
 		/stopped|withdrawn|closed|inactive/i,
 	)
-	const restarted = await host.start(address)
+	const restarted = await host.start(Store)
 	const fresh = await restarted.open(definition([baseline], 'new'))
 	expect(await fresh.run((db) => db.select().from(parents))).toEqual([])
-	await host.stop(address)
-	const reopened = await host.start(address)
+	await host.stop(Store)
+	const reopened = await host.start(Store)
 	const restored = await reopened.open(initial)
 	expect(await restored.run((db) => db.select().from(parents))).toEqual([{ id: 1 }])
 })
@@ -129,8 +129,7 @@ it('retries opening an existing journal while the SQLite file is exclusively loc
 	const provider = sqlite(libsql({ directory: directory.path }))
 	await using first = await createTestHost({ services: [provider] })
 	await using second = await createTestHost({ services: [provider] })
-	const address = Store.nodeAddress()
-	const [writer, reader] = await Promise.all([first.start(address), second.start(address)])
+	const [writer, reader] = await Promise.all([first.start(Store), second.start(Store)])
 	const current = definition([baseline])
 	const database = await writer.open(current)
 	await database.run((db) => db.run(sql`PRAGMA locking_mode = EXCLUSIVE`))
@@ -152,8 +151,7 @@ it('rolls back invalid history or foreign keys and applies a concurrent table re
 	await using directory = await createDiskFixture({})
 	const provider = sqlite(libsql({ directory: directory.path }))
 	await using first = await createTestHost({ services: [provider] })
-	const address = Store.nodeAddress()
-	const owner = await first.start(address)
+	const owner = await first.start(Store)
 	const original = await owner.open(definition([baseline]))
 	await original.run((db) =>
 		db.batch([
@@ -164,8 +162,8 @@ it('rolls back invalid history or foreign keys and applies a concurrent table re
 
 	await using second = await createTestHost({ services: [provider] })
 	await using third = await createTestHost({ services: [provider] })
-	const left = await second.start(address)
-	const right = await third.start(address)
+	const left = await second.start(Store)
+	const right = await third.start(Store)
 	await expect(left.open(definition([[...baseline, 'SELECT 1']]))).rejects.toThrow(
 		/prefix|history/i,
 	)

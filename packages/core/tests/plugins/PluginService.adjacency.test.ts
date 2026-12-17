@@ -4,7 +4,12 @@ import {
 	definePluginRef,
 	withCoreInternalTestHost,
 } from '@pluxel/core/internal/test'
-import { comparePluginNodeAddress, parsePluginNodeAddress } from '@pluxel/core'
+import {
+	PLUXEL_SPEC,
+	comparePluginNodeAddress,
+	parsePluginNodeAddress,
+	type PluginInit,
+} from '@pluxel/core'
 import { requirePluginService } from '@pluxel/core/internal'
 import { describe, expect, it } from 'vitest'
 
@@ -22,8 +27,8 @@ const AdjacencyProviderRef = definePluginRef<AdjacencyProvider>()
 
 @Plugin()
 class AdjacencyOptionalConsumer extends BasePlugin {
-	override init(): void {
-		this.plugins.optional(AdjacencyProviderRef)
+	override init(init: PluginInit): void {
+		init.optional(AdjacencyProviderRef)
 	}
 }
 
@@ -99,8 +104,9 @@ describe('PluginService committed dependency adjacency', () => {
 	})
 })
 
-@Plugin({ forkable: true })
+@Plugin()
 class SharedProvider extends BasePlugin {
+	static readonly [PLUXEL_SPEC] = { forkable: true } as const
 	identity() {
 		return this.ctx.pluginInfo.nodeAddress
 	}
@@ -113,8 +119,8 @@ class ReroutedClient extends BasePlugin {
 	constructor(readonly selected: SharedProvider) {
 		super()
 	}
-	override init() {
-		const snapshot = this.plugins.optional(SharedRef)
+	override init(init: PluginInit) {
+		const snapshot = init.optional(SharedRef)
 		this.snapshot = snapshot
 	}
 }
