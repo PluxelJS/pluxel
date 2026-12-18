@@ -444,7 +444,7 @@ export const custom = [extra, peer, __FIXTURE_DEFINE__]
 			'dist/previous.mjs': 'old successful build',
 			'tests/unmarked.ts': [
 				"import { BasePlugin } from '@pluxel/core'",
-				`// oxlint-${'disable-next-line'} pluxel/plugin-base-class-requires-plugin-registration`,
+				`// oxlint-${'disable-next-line'} pluxel/plugin-declaration`,
 				'export class Missing extends BasePlugin {}',
 			].join('\n'),
 		})
@@ -457,9 +457,7 @@ export const custom = [extra, peer, __FIXTURE_DEFINE__]
 				dts: false,
 				hooks: { 'build:prepare': buildPrepare },
 			}),
-		).rejects.toThrow(
-			/unmarked\.ts:3:\d+ \[pluxel\/plugin-base-class-requires-plugin-registration\]/,
-		)
+		).rejects.toThrow(/unmarked\.ts:3:\d+ \[pluxel\/plugin-declaration\]/)
 		expect(buildPrepare).not.toHaveBeenCalled()
 		expect(await readFile(resolve(fixture.path, 'dist/previous.mjs'), 'utf8')).toBe(
 			'old successful build',

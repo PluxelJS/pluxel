@@ -217,7 +217,7 @@ export default defineHostApplication((startup) => {
 })
 ```
 
-同一节点只写一份代码声明。`externalPlugins` 采用平铺的 `{ target, ... }` 条目（默认节点用 `Ref.nodeAddress()` 或 `/control` 描述符，fork 节点用 `Ref.nodeAddress('east')` 或 `Descriptor.fork('east')`），推荐使用 `import type` + `definePluginRef<T>()`（或无实现的 `/control` 描述符），`pluxel lint` 的 `external-plugins-no-unregistered-value-import` 规则会拦截对未装配动态插件的值导入，防止把动态实现误打进主应用 bundle。固定类与发现的实现使用同一 catalog；预置目标在实现缺失时显示为 unavailable。生产默认要求预期运行的节点已运行，应用可用 `acceptStartup` 判定是否接受等待后续发布的状态。
+同一节点只写一份代码声明。`externalPlugins` 采用平铺的 `{ target, ... }` 条目（默认节点用 `Ref.nodeAddress()` 或 `/control` 描述符，fork 节点用 `Ref.nodeAddress('east')` 或 `Descriptor.fork('east')`），推荐使用 `import type` + `definePluginRef<T>()`（或无实现的 `/control` 描述符），`pluxel lint` 的 `app-external-plugins` 规则会拦截对未装配动态插件的值导入，防止把动态实现误打进主应用 bundle；`app-assembly-contract` 同时检查 `plugins` 中 fork 必配默认节点、重复目标与 `deploy: false` 选项约束。固定类与发现的实现使用同一 catalog；预置目标在实现缺失时显示为 unavailable。生产默认要求预期运行的节点已运行，应用可用 `acceptStartup` 判定是否接受等待后续发布的状态。
 
 Vite 观察匹配的 TypeScript 和预编译 ESM 入口。Node 原生启动和 modules 交付在启动时发现预编译 `.js` 和 `.mjs`。standalone 构建采用固定清单，`sources` 可以省略或填写 `[]`。
 

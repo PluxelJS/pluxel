@@ -98,16 +98,13 @@ export class Child extends PluginPart { constructor(readonly dep: Required) { su
 		exec(process.execPath, [bin, 'lint', '--root', 'consumer', ...args], { cwd: tree.path })
 	const read = (path: string) => readFile(join(root, path), 'utf8')
 	const rules = await lint('--rules')
-	expect(rules.stdout).toMatch(/plugin-ref-type-import.*fix/)
-	expect(rules.stdout).toMatch(/plugin-ref-type-import.*correctness.*true/)
+	expect(rules.stdout).toMatch(/plugin-ref-contract.*fix/)
+	expect(rules.stdout).toMatch(/plugin-ref-contract.*correctness.*true/)
 	expect(rules.stdout).toMatch(/plugin-spec-sync.*correctness.*true.*fix/)
-	expect(rules.stdout).toMatch(
-		/external-plugins-no-unregistered-value-import.*correctness.*true.*diagnostic/,
-	)
+	expect(rules.stdout).toMatch(/app-external-plugins.*correctness.*true.*diagnostic/)
+	expect(rules.stdout).toMatch(/app-assembly-contract.*correctness.*true.*diagnostic/)
 	expect(rules.stdout).toMatch(/log-canonical-error-prop.*logging.*false/)
-	await expect(lint()).rejects.toThrow(
-		/plugin-base-class-requires-plugin-registration|plugin-ref-type-import/,
-	)
+	await expect(lint()).rejects.toThrow(/plugin-declaration|plugin-ref-contract/)
 	expect(await read('package.json')).toBe(original)
 	expect(await read('lib/index.ts')).toBe(source)
 	await lint('--fix')
@@ -292,7 +289,7 @@ it('discovers public Plugins across actual workspace members and fixes an unmark
 	await symlink(toolchain, join(scope, 'rolldown'))
 	const lint = (...args: string[]) =>
 		exec(process.execPath, [bin, 'lint', '--workspace', ...args], { cwd: tree.path })
-	await expect(lint()).rejects.toThrow(/plugin-base-class-requires-plugin-registration/)
+	await expect(lint()).rejects.toThrow(/plugin-declaration/)
 	const repaired = await lint('--fix')
 	expect(repaired.stdout).toContain('Verified 1 package')
 	const verifiedAfterFix = await runLintWorkspace(tree.path, false)
@@ -346,7 +343,7 @@ it('checks and repairs application packages using their lint groups', async () =
 	const optOutSource = join(tree.path, 'applications/opt-out/app.ts')
 
 	await expect(runLintWorkspace(tree.path, false)).rejects.toThrow(
-		/host[\\/]app\.ts.*log-canonical-error-prop[\s\S]*opt-out[\\/]app\.ts.*plugin-base-class-requires-plugin-registration/,
+		/host[\\/]app\.ts.*log-canonical-error-prop[\s\S]*opt-out[\\/]app\.ts.*plugin-declaration/,
 	)
 	expect(await readFile(hostSource, 'utf8')).toBe(logging)
 	const { checked } = await runLintWorkspace(tree.path, true)
@@ -442,9 +439,19 @@ it('repairs canonical i18n imports together with dependency declarations only on
 	expect(JSON.parse(await readFile(file, 'utf8')).imports).toEqual({ '#keep': './internal.js' })
 }, 30_000)
 
-it('passes through plugin-spec-sync --fix and external-plugins-no-unregistered-value-import diagnostics', async () => {
-	const pluginSource = `import { BasePlugin, Plugin } from '@pluxel/core'
+it('passes through plugin-spec-sync --fix (including cross-file configured Parts) and app-external-plugins diagnostics', async () => {
+	const pluginSource = `import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
 import * as v from 'valibot'
+import { CachePart } from './cache-part'
+
+class LocalPart extends PluginPart {
+	private readonly nestedCache = this.$use.part(CachePart)
+}
+
+@Plugin()
+export class NestedPlugin extends BasePlugin {
+	private readonly local = this.$use.part(LocalPart)
+}
 
 const CounterConfig = v.object({
 	step: v.optional(v.number(), 1),
@@ -453,6 +460,19 @@ const CounterConfig = v.object({
 @Plugin()
 export class CounterPlugin extends BasePlugin {
 	private readonly config = this.$use.config(CounterConfig)
+	private readonly cache = this.$use.part(CachePart)
+}
+`
+	const partSource = `import { PluginPart } from '@pluxel/core'
+import * as v from 'valibot'
+
+const CacheConfig = v.object({
+	ttlSeconds: v.optional(v.number(), 60),
+})
+
+export class CachePart extends PluginPart {
+	declare static readonly $spec: typeof CacheConfig
+	private readonly config = this.$use.config(CacheConfig)
 }
 `
 	const appSource = `import { defineHostApplication } from '@pluxel/host'
@@ -473,6 +493,7 @@ export default defineHostApplication(() => ({
 			devDependencies: { '@pluxel/core': '^1.1.0' },
 		}),
 		'plugins/counter/src/index.ts': pluginSource,
+		'plugins/counter/src/cache-part.ts': partSource,
 		'apps/web/package.json': JSON.stringify({
 			name: '@fixture/web',
 			type: 'module',
@@ -491,13 +512,17 @@ export default defineHostApplication(() => ({
 	).rejects.toThrow(/pluxel\/plugin-spec-sync/)
 	await exec(process.execPath, [bin, 'lint', '--root', counterRoot, '--fix'], { cwd: tree.path })
 	const fixedCounter = await readFile(join(counterRoot, 'src/index.ts'), 'utf8')
+	expect(fixedCounter).toContain('readonly nestedCache: typeof CachePart')
+	expect(fixedCounter).toContain('readonly local: typeof LocalPart')
 	expect(fixedCounter).not.toContain('PLUXEL_SPEC')
-	expect(fixedCounter).toContain('declare static readonly $spec: typeof CounterConfig')
+	expect(fixedCounter).toContain(
+		'declare static readonly $spec: { readonly config: typeof CounterConfig; readonly parts: { readonly cache: typeof CachePart } }',
+	)
 	await exec(process.execPath, [bin, 'lint', '--root', counterRoot], { cwd: tree.path })
 
 	await expect(
 		exec(process.execPath, [bin, 'lint', '--workspace', '--scope', 'applications'], {
 			cwd: tree.path,
 		}),
-	).rejects.toThrow(/pluxel\/external-plugins-no-unregistered-value-import/)
+	).rejects.toThrow(/pluxel\/app-external-plugins/)
 }, 60_000)

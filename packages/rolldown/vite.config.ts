@@ -14,7 +14,7 @@ export default defineConfig({
 	pack: {
 		exports: {
 			customExports(exports, { isPublish }) {
-				const { './oxlint-plugin': _fixer, ...publicEntries } = exports
+				const { './oxlint-plugin': _plugin, ...publicEntries } = exports
 				return {
 					...publicEntries,
 					'./distribution/schema.json': isPublish
@@ -58,7 +58,7 @@ export default defineConfig({
 			'resolver/oxc': 'src/resolver/oxc.ts',
 			'workbench/artifact': 'src/workbench/artifact.ts',
 			vite: 'src/vite/index.ts',
-			'oxlint-plugin': 'src/lint/oxlint-fixer.ts',
+			'oxlint-plugin': 'src/lint/oxlint-plugin.ts',
 		},
 		copy: ['schemas'],
 		dts: {

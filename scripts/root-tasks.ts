@@ -330,7 +330,6 @@ export function createRootTasks(): Record<string, Task> {
 				'packages/cli/bin/**',
 				'packages/cli/dist/**',
 				'packages/rolldown/dist/**',
-				'packages/rolldown/plugin-lint.config.mjs',
 				'projects/**',
 				'packages/*/package.json',
 				'plugins/*/package.json',

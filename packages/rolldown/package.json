@@ -9,14 +9,13 @@
 		"directory": "packages/rolldown"
 	},
 	"files": [
-		"plugin-lint.config.mjs",
 		"dist",
 		"!**/*.map"
 	],
 	"type": "module",
 	"imports": {
 		"#oxlint-plugin": {
-			"@pluxel/source": "./src/lint/oxlint-fixer.ts",
+			"@pluxel/source": "./src/lint/oxlint-plugin.ts",
 			"default": "./dist/oxlint-plugin.mjs"
 		}
 	},

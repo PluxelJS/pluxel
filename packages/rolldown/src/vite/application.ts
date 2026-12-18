@@ -10,15 +10,10 @@ import {
 	type AstNode,
 	type EstreeNode,
 } from '../compiler/ast'
+import { HOST_APP_SOURCES, matchSafeForkCall as matchFork } from '../compiler/application-ast'
 import { readApplicationDeclaration, unwrapExpression } from '../compiler/deploy-env/analyze'
 
 const query = '?pluxel-assembly'
-const HOST_APP_ENTRIES = new Set([
-	'@pluxel/host',
-	'@pluxel/host/application',
-	'@pluxel/host/embedded',
-	'@pluxel/host/cloudflare',
-])
 
 type ForkAlias = Readonly<{
 	aliasName: string
@@ -420,7 +415,7 @@ function isPluginHelperCall(
 		return Boolean(
 			helper &&
 			!helper.namespace &&
-			HOST_APP_ENTRIES.has(helper.source) &&
+			HOST_APP_SOURCES.has(helper.source) &&
 			helper.imported === 'plugin',
 		)
 	}
@@ -429,7 +424,7 @@ function isPluginHelperCall(
 		return Boolean(
 			helper &&
 			helper.namespace &&
-			HOST_APP_ENTRIES.has(helper.source) &&
+			HOST_APP_SOURCES.has(helper.source) &&
 			readIdentifier(callee.property) === 'plugin',
 		)
 	}
@@ -437,14 +432,8 @@ function isPluginHelperCall(
 }
 
 function matchSafeForkCall(node: AstNode): { target: AstNode } | undefined {
-	if (node.type !== 'CallExpression' || node.optional === true) return undefined
-	const callee = unwrapExpression(node.callee as AstNode)
-	if (callee.type !== 'MemberExpression' || callee.computed === true || callee.optional === true)
-		return undefined
-	if (readIdentifier(callee.property) !== 'fork') return undefined
-	const args = (node.arguments as AstNode[] | undefined) ?? []
-	if (args.length !== 1 || !args[0] || args[0].type === 'SpreadElement') return undefined
-	return { target: unwrapExpression(callee.object as AstNode) }
+	const matched = matchFork(node as unknown as EstreeNode)
+	return matched ? { target: matched.target as unknown as AstNode } : undefined
 }
 
 function collectFactoryForkAliases(

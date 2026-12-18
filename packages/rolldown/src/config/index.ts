@@ -1,5 +1,5 @@
 export { checkPluxelWorkspace, type CheckPluxelWorkspaceOptions } from './governance'
-export { pluxelOxlintConfig } from './oxlint'
+export { pluxelOxlintConfig, type PluxelOxlintConfigOptions } from './oxlint'
 export {
 	lazyPackPlugins,
 	pluxelApplication,

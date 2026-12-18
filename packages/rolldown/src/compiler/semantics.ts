@@ -5,14 +5,24 @@ import MagicString from 'magic-string'
 import { hasPluginSourceEntry, readSourceExportEntries } from '../source-exports'
 import {
 	dollarUseCall,
-	findDollarSpecMembers,
 	findDollarSpecValueReads,
-	findForkableMembers,
-	findPluginMarker,
+	pluginClassBindings,
+	pluginInheritance,
 	frameworkBinding,
+	indexModule,
 	pluginDeclarationPackages,
 } from './plugin-ast'
-import { bindingNames, factoryBindings } from './config-scope.ts'
+import {
+	findLocalPartCycles,
+	validateCallerViewMembers,
+	validateClassPartOccurrences,
+	validateDollarSpecMember,
+	validateForkableContract,
+	validatePluginInit,
+	validatePluginMarker,
+	type ContractIssue,
+	type PluginClassRole,
+} from './plugin-contracts'
 import { findNearestPackageJson } from '../workspace/manifest'
 import { createReadStream } from 'node:fs'
 import { readFile as readSourceFile, realpath } from 'node:fs/promises'
@@ -25,13 +35,12 @@ import {
 	type PluginDefinitionAddress,
 	type PluginEntryAddress,
 } from '@pluxel/core'
-import { isStartTimeoutMs, PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
+import { PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
 import { visitorKeys, type Program } from 'oxc-parser'
 import { allowOptionalQuerySuffix, type ViteCompatPlugin } from './compat.ts'
 import {
 	type AstNode,
 	type EstreeNode,
-	getNodeField,
 	normalizePatterns,
 	parseStandaloneWithLang as parseCachedStandaloneWithLang,
 	readIdentifier,
@@ -1089,9 +1098,7 @@ export function analyzePluginSemantics(
 	validateDollarSpecValueReads(ast, id, error)
 	for (const raw of analysis.classes.values()) {
 		validateDollarSpec(raw, id, error)
-		validateCallerViewPrivateBrand(raw, analysis, id, error)
-		validateCallerViewCallableFields(raw, analysis, id, error)
-		validateCallerViewDeclaredFields(raw, analysis, id, error)
+		validateCallerView(raw, analysis, id, error)
 		if (raw.marked && raw.abstract) {
 			error(`[pluxel:plugin-marker] ${id} abstract class ${raw.name} must not use @Plugin`)
 		}
@@ -1400,9 +1407,7 @@ async function analyzeSemanticModule(options: SemanticModuleOptions) {
 	const owners: InspectedSemanticOwner[] = []
 	for (const raw of analysis.classes.values()) {
 		validateDollarSpec(raw, id, options.error)
-		validateCallerViewPrivateBrand(raw, analysis, id, options.error)
-		validateCallerViewCallableFields(raw, analysis, id, options.error)
-		validateCallerViewDeclaredFields(raw, analysis, id, options.error)
+		validateCallerView(raw, analysis, id, options.error)
 		if (raw.marked && raw.abstract) {
 			options.error(`[pluxel:plugin-marker] ${id} abstract class ${raw.name} must not use @Plugin`)
 		}
@@ -1779,18 +1784,18 @@ function analyzeModule(ast: Program): ModuleAnalysis {
 	const registerClass = (node: AstNode) => {
 		const name = readIdentifier(node.id)
 		if (!name) return
-		const marker = findPluginMarker(node, imports)
+		const { marker, base, part } = pluginClassBindings(
+			ast as unknown as EstreeNode,
+			node as unknown as EstreeNode,
+			[],
+		)
 		classes.set(name, {
 			node,
 			name,
 			marked: Boolean(marker),
 			abstract: node.abstract === true,
-			basePluginSubclass: Boolean(
-				frameworkBinding(node.superClass as AstNode, 'BasePlugin', imports),
-			),
-			pluginPartSubclass: Boolean(
-				frameworkBinding(node.superClass as AstNode, 'PluginPart', imports),
-			),
+			basePluginSubclass: Boolean(base),
+			pluginPartSubclass: Boolean(part),
 			...(marker ? { marker } : {}),
 		})
 	}
@@ -2044,68 +2049,20 @@ async function constructorRequirements(
 	return out
 }
 
-const INIT_RUNTIME_MEMBERS = new Set(['signal', 'onConfigUpdate', 'configControl'])
-const TS_RUNTIME_EXPRESSION_TYPES = new Set([
-	'TSAsExpression',
-	'TSSatisfiesExpression',
-	'TSTypeAssertion',
-	'TSNonNullExpression',
-	'TSInstantiationExpression',
-	'TSParameterProperty',
-	'TSEnumDeclaration',
-])
-const SKIPPED_AST_KEYS = new Set([
-	'parent',
-	'typeAnnotation',
-	'typeParameters',
-	'typeArguments',
-	'returnType',
-	'superTypeArguments',
-	'implements',
-	'decorators',
-])
-
-function unwrapParentheses(value: unknown): AstNode | undefined {
-	let current = value as AstNode | undefined
-	while (current?.type === 'ParenthesizedExpression') {
-		current = current.expression as AstNode | undefined
-	}
-	return current
+function throwFirstContractIssue(
+	issues: readonly ContractIssue[],
+	id: string,
+	error: (message: string) => never,
+): void {
+	const first = issues[0]
+	if (first) error(`[${first.compilerTag}] ${id} ${first.message}`)
 }
 
-function directLexicalBlockBindings(statements: readonly unknown[]): Set<string> {
-	const names = new Set<string>()
-	for (const raw of statements) {
-		const stmt = raw as AstNode | undefined
-		if (!stmt) continue
-		if (stmt.type === 'VariableDeclaration' && stmt.kind !== 'var') {
-			for (const decl of arrayOf(stmt.declarations)) {
-				bindingNames((decl as AstNode).id as AstNode, names)
-			}
-		} else if (stmt.type === 'FunctionDeclaration' || stmt.type === 'ClassDeclaration') {
-			bindingNames(stmt.id as AstNode, names)
-		}
-	}
-	return names
-}
-
-function isSuperInitCallWithArg(call: AstNode, argIdent: AstNode): boolean {
-	if (call.type !== 'CallExpression') return false
-	const callee = unwrapParentheses(call.callee)
-	if (
-		callee?.type !== 'MemberExpression' ||
-		(callee.object as AstNode | undefined)?.type !== 'Super'
-	)
-		return false
-	const method = callee.computed
-		? readLiteralString(callee.property)
-		: readIdentifier(callee.property)
-	if (method !== 'init') return false
-	const args = arrayOf(call.arguments)
-	if (args.length !== 1) return false
-	const first = args[0] as AstNode
-	if (first.type === 'SpreadElement') return false
-	return unwrapParentheses(first) === argIdent
+function classRoleOf(raw: RawClass): PluginClassRole {
+	if (raw.abstract) return 'abstract'
+	if (raw.pluginPartSubclass) return 'part'
+	if (raw.marked) return 'plugin'
+	return 'other'
 }
 
 function optionalDeclarations(
@@ -2114,272 +2071,24 @@ function optionalDeclarations(
 	id: string,
 	error: (message: string) => never,
 ): { optional: PluginDefinitionAddress[]; attachments: AttachmentSite[] } {
+	const validated = validatePluginInit(
+		raw.node as unknown as EstreeNode,
+		raw.name,
+		raw.abstract,
+		new Set(refs.keys()),
+	)
+	throwFirstContractIssue(validated.issues, id, error)
 	const optional = new Map<string, PluginDefinitionAddress>()
-	const attachments: AttachmentSite[] = []
-	const acceptedMembers = new Set<AstNode>()
-	const member = arrayOf((raw.node.body as AstNode).body).find((item) => {
-		const method = item as AstNode
-		return (
-			method.type === 'MethodDefinition' &&
-			!method.static &&
-			method.kind === 'method' &&
-			propertyName(method.key) === 'init'
-		)
-	}) as AstNode | undefined
-	const fn = member?.value as AstNode | undefined
-	const body = fn?.body as AstNode | undefined
-	if (!fn || !body) return { optional: [], attachments: [] }
-
-	const params = arrayOf(fn.params) as AstNode[]
-	const firstParamIndex =
-		params[0]?.type === 'Identifier' && readIdentifier(params[0]) === 'this' ? 1 : 0
-	const firstParam = params[firstParamIndex]
-	if (!firstParam) return { optional: [], attachments: [] }
-	if (firstParam.type !== 'Identifier') {
-		error(
-			`[pluxel:plugin-init] ${id} ${raw.name} init() first parameter must be a simple identifier`,
-		)
+	for (const item of validated.optionals) {
+		const definition = refs.get(item.refName)!
+		optional.set(definitionKey(definition), definition)
 	}
-	const paramName = readIdentifier(firstParam)!
-
-	const matchParamCall = (
-		call: AstNode,
-	): Readonly<{ method: 'optional' | 'attachTo'; member: AstNode }> | undefined => {
-		if (call.type !== 'CallExpression' || call.optional === true) return undefined
-		const callee = unwrapParentheses(call.callee)
-		if (callee?.type !== 'MemberExpression' || callee.optional === true) return undefined
-		const obj = callee.object as AstNode | undefined
-		if (obj?.type !== 'Identifier' || readIdentifier(obj) !== paramName) return undefined
-		const name = callee.computed
-			? readLiteralString(callee.property)
-			: readIdentifier(callee.property)
-		if (name !== 'optional' && name !== 'attachTo') return undefined
-		return { method: name, member: callee }
-	}
-
-	for (const item of arrayOf(body.body)) {
-		const statement = item as AstNode
-		const variable = statement.type === 'VariableDeclaration' && statement.kind === 'const'
-		const values = variable
-			? arrayOf(statement.declarations).map((declarator) => (declarator as AstNode).init)
-			: statement.type === 'ExpressionStatement'
-				? [statement.expression]
-				: []
-		for (const rawValue of values) {
-			const call = unwrapParentheses(rawValue)
-			if (!call) continue
-			const matched = matchParamCall(call)
-			if (!matched) continue
-			const { method, member: calleeMember } = matched
-			if (method === 'attachTo' && variable) continue
-			if (raw.abstract) {
-				error(
-					`[pluxel:plugin-init] ${id} abstract class ${raw.name} must not call ${paramName}.${method}()`,
-				)
-			}
-			const args = arrayOf(call.arguments) as AstNode[]
-			const ref = readIdentifier(args[0])
-			const definition = ref && refs.get(ref)
-			if (!definition || args.length !== (method === 'optional' ? 1 : 2)) {
-				error(
-					`[pluxel:plugin-ref] ${id} ${raw.name} ${paramName}.${method}() requires a module-level PluginRef${method === 'attachTo' ? ' and one callback' : ''}`,
-				)
-			}
-			acceptedMembers.add(calleeMember)
-			if (method === 'optional') {
-				optional.set(definitionKey(definition), definition)
-				continue
-			}
-			const argument = args[1]!
-			const setup = unwrapParentheses(argument)
-			if (
-				!setup ||
-				(setup.type !== 'ArrowFunctionExpression' && setup.type !== 'FunctionExpression') ||
-				setup.async ||
-				setup.generator
-			) {
-				error(
-					`[pluxel:plugin-ref] ${id} ${raw.name} ${paramName}.attachTo() callback must be synchronous`,
-				)
-			}
-			attachments.push({
-				definition,
-				start: numberPosition(call.start, error, 'attachTo start'),
-				end: numberPosition(call.end, error, 'attachTo end'),
-				callbackEnd: numberPosition(argument.end, error, 'attachTo callback end'),
-			})
-		}
-	}
-
-	const checkParamReference = (ident: AstNode, parent: AstNode | undefined): void => {
-		if (parent && isSuperInitCallWithArg(parent, ident)) return
-		if (parent?.type === 'MemberExpression' && parent.object === ident) {
-			const prop = parent.computed
-				? readLiteralString(parent.property)
-				: readIdentifier(parent.property)
-			if (prop && INIT_RUNTIME_MEMBERS.has(prop)) return
-			if (prop === 'optional' || prop === 'attachTo') {
-				if (acceptedMembers.has(parent) && parent.optional !== true) return
-				if (raw.abstract) {
-					error(
-						`[pluxel:plugin-init] ${id} abstract class ${raw.name} must not call ${paramName}.${prop}()`,
-					)
-				}
-				error(
-					`[pluxel:plugin-ref] ${id} ${raw.name} ${paramName}.${prop}() must be a direct top-level statement in init()${prop === 'optional' ? ' or a direct const initializer' : ''}`,
-				)
-			}
-			error(
-				`[pluxel:plugin-init] ${id} ${raw.name} unsupported property access on init parameter ${paramName}`,
-			)
-		}
-		error(
-			`[pluxel:plugin-init] ${id} ${raw.name} init parameter ${paramName} must not be aliased, destructured, or passed to helpers`,
-		)
-	}
-
-	const visitNode = (
-		node: AstNode | undefined | null,
-		parent: AstNode | undefined,
-		inNestedFunction: boolean,
-	): void => {
-		if (!node || typeof node.type !== 'string') return
-		if (node.type.startsWith('TS') && !TS_RUNTIME_EXPRESSION_TYPES.has(node.type)) return
-
-		if (node.type === 'Identifier') {
-			if (readIdentifier(node) === paramName) {
-				checkParamReference(node, parent)
-			}
-			return
-		}
-
-		if (node.type === 'BlockStatement' && node !== body) {
-			if (directLexicalBlockBindings(arrayOf(node.body)).has(paramName)) return
-		} else if (node.type === 'StaticBlock') {
-			if (directLexicalBlockBindings(arrayOf(node.body)).has(paramName)) return
-		} else if (node.type === 'SwitchStatement') {
-			visitNode(node.discriminant as AstNode, node, inNestedFunction)
-			const caseStatements = arrayOf(node.cases).flatMap((item) =>
-				arrayOf((item as AstNode).consequent),
-			)
-			if (directLexicalBlockBindings(caseStatements).has(paramName)) return
-			for (const switchCase of arrayOf(node.cases)) {
-				visitNode(switchCase as AstNode, node, inNestedFunction)
-			}
-			return
-		} else if (node.type === 'CatchClause') {
-			if (bindingNames(node.param as AstNode).has(paramName)) return
-			visitNode(node.body as AstNode, node, inNestedFunction)
-			return
-		} else if (
-			node.type === 'ForStatement' ||
-			node.type === 'ForInStatement' ||
-			node.type === 'ForOfStatement'
-		) {
-			const header = (node.init ?? node.left) as AstNode | undefined
-			if (header?.type === 'VariableDeclaration' && header.kind !== 'var') {
-				const names = new Set<string>()
-				for (const decl of arrayOf(header.declarations)) {
-					bindingNames((decl as AstNode).id as AstNode, names)
-				}
-				if (names.has(paramName)) return
-			}
-		} else if (
-			node.type === 'FunctionDeclaration' ||
-			node.type === 'FunctionExpression' ||
-			node.type === 'ArrowFunctionExpression'
-		) {
-			if (factoryBindings(node).has(paramName)) return
-			for (const param of arrayOf(node.params)) {
-				visitBindingDefaults(param as AstNode, true)
-			}
-			visitNode(node.body as AstNode, node, true)
-			return
-		} else if (node.type === 'ClassDeclaration' || node.type === 'ClassExpression') {
-			visitNode(node.superClass as AstNode | undefined, node, inNestedFunction)
-			if (readIdentifier(node.id) === paramName) return
-			visitNode(node.body as AstNode | undefined, node, inNestedFunction)
-			return
-		} else if (node.type === 'VariableDeclaration') {
-			if (!inNestedFunction && node.kind === 'var') {
-				for (const rawDecl of arrayOf(node.declarations)) {
-					const decl = rawDecl as AstNode
-					if (bindingNames(decl.id as AstNode).has(paramName)) {
-						error(
-							`[pluxel:plugin-init] ${id} ${raw.name} init parameter ${paramName} must not be redeclared`,
-						)
-					}
-				}
-			}
-			for (const rawDecl of arrayOf(node.declarations)) {
-				const decl = rawDecl as AstNode
-				visitBindingDefaults(decl.id as AstNode, inNestedFunction)
-				visitNode(decl.init as AstNode | undefined, decl, inNestedFunction)
-			}
-			return
-		} else if (node.type === 'MemberExpression') {
-			visitNode(node.object as AstNode, node, inNestedFunction)
-			if (node.computed) visitNode(node.property as AstNode, node, inNestedFunction)
-			return
-		} else if (node.type === 'Property') {
-			if (node.computed) visitNode(node.key as AstNode, node, inNestedFunction)
-			visitNode(node.value as AstNode, node, inNestedFunction)
-			return
-		} else if (node.type === 'PropertyDefinition' || node.type === 'MethodDefinition') {
-			if (node.computed) visitNode(node.key as AstNode, node, inNestedFunction)
-			visitNode(node.value as AstNode | undefined, node, inNestedFunction)
-			return
-		} else if (node.type === 'LabeledStatement') {
-			visitNode(node.body as AstNode, node, inNestedFunction)
-			return
-		} else if (node.type === 'BreakStatement' || node.type === 'ContinueStatement') {
-			return
-		} else if (node.type === 'ParenthesizedExpression') {
-			visitNode(node.expression as AstNode, parent, inNestedFunction)
-			return
-		}
-
-		for (const [key, value] of Object.entries(node)) {
-			if (SKIPPED_AST_KEYS.has(key)) continue
-			if (Array.isArray(value)) {
-				for (const item of value) {
-					if (item && typeof item === 'object' && 'type' in item) {
-						visitNode(item as AstNode, node, inNestedFunction)
-					}
-				}
-			} else if (value && typeof value === 'object' && 'type' in value) {
-				visitNode(value as AstNode, node, inNestedFunction)
-			}
-		}
-	}
-
-	const visitBindingDefaults = (pattern: AstNode | undefined, inNestedFunction: boolean): void => {
-		if (!pattern || typeof pattern.type !== 'string') return
-		if (pattern.type === 'AssignmentPattern') {
-			visitBindingDefaults(pattern.left as AstNode | undefined, inNestedFunction)
-			visitNode(pattern.right as AstNode | undefined, pattern, inNestedFunction)
-		} else if (pattern.type === 'ArrayPattern') {
-			for (const element of arrayOf(pattern.elements)) {
-				visitBindingDefaults(element as AstNode | undefined, inNestedFunction)
-			}
-		} else if (pattern.type === 'ObjectPattern') {
-			for (const rawProp of arrayOf(pattern.properties)) {
-				const prop = rawProp as AstNode
-				if (prop.type === 'RestElement') {
-					visitBindingDefaults(prop.argument as AstNode | undefined, inNestedFunction)
-				} else {
-					if (prop.computed) visitNode(prop.key as AstNode | undefined, prop, inNestedFunction)
-					visitBindingDefaults(prop.value as AstNode | undefined, inNestedFunction)
-				}
-			}
-		} else if (pattern.type === 'RestElement') {
-			visitBindingDefaults(pattern.argument as AstNode | undefined, inNestedFunction)
-		} else if (pattern.type === 'TSParameterProperty') {
-			visitBindingDefaults(pattern.parameter as AstNode | undefined, inNestedFunction)
-		}
-	}
-
-	visitNode(body, fn, false)
+	const attachments: AttachmentSite[] = validated.attachments.map((item) => ({
+		definition: refs.get(item.refName)!,
+		start: item.start,
+		end: item.end,
+		callbackEnd: item.callbackEnd,
+	}))
 	return { optional: [...optional.values()], attachments }
 }
 
@@ -2397,37 +2106,12 @@ function validateDollarSpecValueReads(
 }
 
 function validateDollarSpec(raw: RawClass, id: string, error: (message: string) => never): void {
-	const specMembers = findDollarSpecMembers(raw.node as unknown as EstreeNode)
-	if (specMembers.length === 0) return
-	if (raw.abstract) {
-		error(`[pluxel:plugin-spec] ${id} abstract class ${raw.name} must not declare $spec`)
-	}
-	if (!raw.marked && !raw.pluginPartSubclass) {
-		error(
-			`[pluxel:plugin-spec] ${id} ${raw.name} $spec is only valid on a concrete @Plugin or PluginPart`,
-		)
-	}
-	if (specMembers.length > 1) {
-		error(`[pluxel:plugin-spec] ${id} ${raw.name} must declare $spec at most once`)
-	}
-	const member = specMembers[0]!
-	const memberValue = getNodeField(member, 'value')
-	if (member.type !== 'PropertyDefinition' || member.declare !== true || memberValue !== null) {
-		error(
-			`[pluxel:plugin-spec] ${id} ${raw.name}.$spec must be type-only (declare static readonly $spec: ...), not a runtime property`,
-		)
-	}
-	if (
-		member.static !== true ||
-		member.readonly !== true ||
-		member.optional === true ||
-		member.computed === true ||
-		!getNodeField(member, 'typeAnnotation')
-	) {
-		error(
-			`[pluxel:plugin-spec] ${id} ${raw.name} must declare $spec as declare static readonly $spec: ...`,
-		)
-	}
+	const validated = validateDollarSpecMember(
+		raw.node as unknown as EstreeNode,
+		raw.name,
+		classRoleOf(raw),
+	)
+	throwFirstContractIssue(validated.issues, id, error)
 }
 
 function extractForkableFlag(
@@ -2444,43 +2128,13 @@ function extractForkableFlag(
 	) {
 		return false
 	}
-	const members = findForkableMembers(raw.node as unknown as EstreeNode)
-	if (members.length === 0) return false
-	if (raw.abstract) {
-		error(
-			`[pluxel:plugin-spec] ${id} abstract class ${raw.name} must not declare static readonly forkable`,
-		)
-	}
-	if (raw.pluginPartSubclass) {
-		error(`[pluxel:plugin-spec] ${id} ${raw.name} PluginPart must not declare forkable`)
-	}
-	if (!raw.marked) {
-		error(
-			`[pluxel:plugin-spec] ${id} ${raw.name} forkable is only valid on a concrete @Plugin class`,
-		)
-	}
-	if (members.length > 1) {
-		error(
-			`[pluxel:plugin-spec] ${id} ${raw.name} must declare static readonly forkable at most once`,
-		)
-	}
-	const member = members[0]!
-	if (
-		member.type !== 'PropertyDefinition' ||
-		member.static !== true ||
-		member.readonly !== true ||
-		member.declare === true ||
-		member.optional === true ||
-		member.computed === true
-	) {
-		error(`[pluxel:plugin-spec] ${id} ${raw.name} must declare static readonly forkable = true`)
-	}
-	const value = getNodeField(member, 'value')
-	const unwrapped = value ? unwrapParentheses(value) : undefined
-	if (unwrapped?.type !== 'Literal' || unwrapped.value !== true) {
-		error(`[pluxel:plugin-spec] ${id} ${raw.name}.forkable must be the boolean literal true`)
-	}
-	return true
+	const validated = validateForkableContract(
+		raw.node as unknown as EstreeNode,
+		raw.name,
+		classRoleOf(raw),
+	)
+	throwFirstContractIssue(validated.issues, id, error)
+	return validated.forkable
 }
 
 async function markerProvider(
@@ -2504,84 +2158,9 @@ function validateMarker(
 	_analysis: ModuleAnalysis,
 	error: (message: string) => never,
 ): string | undefined {
-	const expression = raw.marker?.expression as AstNode | undefined
-	if (!expression || expression.type !== 'CallExpression') return undefined
-	const args = arrayOf(expression.arguments)
-	if (args.length === 0) return undefined
-	if (args.length > 1) {
-		error(
-			`[pluxel:plugin-marker] ${id} ${raw.name} @Plugin() accepts at most one options object argument`,
-		)
-	}
-	const optionsNode = args[0] as AstNode
-	if (optionsNode.type !== 'ObjectExpression') {
-		error(
-			`[pluxel:plugin-marker] ${id} ${raw.name} @Plugin() options must be a plain object literal (use @Plugin({ provides: Token }) instead of positional arguments)`,
-		)
-	}
-	const seen = new Set<string>()
-	let providesName: string | undefined
-	for (const rawProperty of arrayOf(optionsNode.properties)) {
-		const property = rawProperty as AstNode
-		if (
-			property.type !== 'Property' ||
-			property.computed === true ||
-			property.kind !== 'init' ||
-			property.method === true
-		) {
-			error(`[pluxel:plugin-marker] ${id} ${raw.name} @Plugin() options must use literal fields`)
-		}
-		const key = propertyName(property.key)
-		if (!key || seen.has(key)) {
-			error(
-				`[pluxel:plugin-marker] ${id} ${raw.name} duplicate or invalid @Plugin option ${JSON.stringify(key)}`,
-			)
-		}
-		seen.add(key)
-		if (key === 'provides') {
-			const value = property.value as AstNode | undefined
-			if (value?.type !== 'Identifier') {
-				error(
-					`[pluxel:plugin-marker] ${id} ${raw.name} @Plugin({ provides }) must be a Plugin token identifier`,
-				)
-			}
-			const name = readIdentifier(value)
-			if (!name || name === 'undefined') {
-				error(
-					`[pluxel:plugin-marker] ${id} ${raw.name} @Plugin({ provides }) must not be undefined`,
-				)
-			}
-			providesName = name
-			continue
-		}
-		if (key === 'displayName') {
-			const value = readLiteralString(property.value)
-			if (!value?.trim()) {
-				error(
-					`[pluxel:plugin-marker] ${id} ${raw.name} displayName must be a non-empty string literal`,
-				)
-			}
-			continue
-		}
-		if (key === 'startTimeoutMs') {
-			const value = literalNumber(property.value)
-			if (!isStartTimeoutMs(value)) {
-				error(
-					`[pluxel:plugin-marker] ${id} ${raw.name} startTimeoutMs must be an integer literal from 1 to 2147483647`,
-				)
-			}
-			continue
-		}
-		if (key === 'forkable') {
-			error(
-				`[pluxel:plugin-marker] ${id} ${raw.name} forkable moved from @Plugin() to static readonly forkable = true`,
-			)
-		}
-		error(
-			`[pluxel:plugin-marker] ${id} ${raw.name} unsupported @Plugin option ${JSON.stringify(key)}`,
-		)
-	}
-	return providesName
+	const validated = validatePluginMarker(raw.name, raw.marker as unknown as EstreeNode | undefined)
+	throwFirstContractIssue(validated.issues, id, error)
+	return validated.providesName
 }
 
 async function resolveTypeAddress(
@@ -2936,66 +2515,17 @@ function partOccurrences(
 	id: string,
 	error: (message: string) => never,
 ): readonly Readonly<{ fieldName: string; partName: string }>[] {
-	const members = arrayOf((raw.node.body as AstNode | undefined)?.body)
-	const occurrences: Array<Readonly<{ fieldName: string; partName: string }>> = []
-	const directCalls = new Set<unknown>()
-	const fields = new Set<string>()
-	for (const rawMember of members) {
-		const member = rawMember as AstNode
-		if (member.type !== 'PropertyDefinition') continue
-		const call = partsUse(member.value)
-		if (!call) continue
-		directCalls.add(call.start)
-		if (!raw.marked && !raw.pluginPartSubclass) {
-			error(
-				`[pluxel:plugin-part] ${id} ${raw.name} declares this.$use.part() but is not a concrete @Plugin or PluginPart`,
-			)
-		}
-		if (member.static === true) {
-			error(`[pluxel:plugin-part] ${id} ${raw.name} this.$use.part() must be an instance field`)
-		}
-		if ((member.key as AstNode | undefined)?.type === 'PrivateIdentifier') {
-			error(`[pluxel:plugin-part] ${id} ${raw.name} Part field must not use #private syntax`)
-		}
-		const fieldName = propertyName(member.key)
-		if (!fieldName || member.computed === true) {
-			error(`[pluxel:plugin-part] ${id} ${raw.name} Part field name must be static`)
-		}
-		if (fields.has(fieldName)) {
-			error(`[pluxel:plugin-part] ${id} ${raw.name} declares duplicate Part field ${fieldName}`)
-		}
-		fields.add(fieldName)
-		const args = arrayOf(call.arguments)
-		const argument = args[0] as AstNode | undefined
-		const partName = args.length === 1 ? readIdentifier(argument) : undefined
-		if (!partName || argument?.type === 'SpreadElement') {
-			error(
-				`[pluxel:plugin-part] ${id} ${raw.name}.${fieldName} expects this.$use.part(PluginPartClass) with one value identifier`,
-			)
-		}
-		const binding = analysis.imports.get(partName)
-		if (binding?.typeOnly) {
-			error(
-				`[pluxel:plugin-part] ${id} ${raw.name}.${fieldName} Part ${partName} must use a value import`,
-			)
-		}
-		const local = analysis.classes.get(partName)
-		if (!binding && !local?.pluginPartSubclass) {
-			error(
-				`[pluxel:plugin-part] ${id} ${raw.name}.${fieldName} target ${partName} must be an imported value or direct PluginPart subclass`,
-			)
-		}
-		occurrences.push(Object.freeze({ fieldName, partName }))
-	}
-	walkAst(raw.node, (node) => {
-		if (node.type !== 'CallExpression' || !isPartsUseCall(node)) return
-		if (!directCalls.has(node.start)) {
-			error(
-				`[pluxel:plugin-part] ${id} ${raw.name} this.$use.part() must be the complete initializer of a normal class field`,
-			)
-		}
-	})
-	return Object.freeze(occurrences)
+	const validated = validateClassPartOccurrences(
+		raw.node as unknown as EstreeNode,
+		raw.name,
+		classRoleOf(raw),
+		indexModule(analysis.ast as unknown as EstreeNode),
+		(name) => Boolean(analysis.classes.get(name)?.pluginPartSubclass),
+	)
+	throwFirstContractIssue(validated.issues, id, error)
+	return Object.freeze(
+		validated.occurrences.map(({ fieldName, partName }) => Object.freeze({ fieldName, partName })),
+	)
 }
 
 function validateLocalPartContainment(
@@ -3004,24 +2534,20 @@ function validateLocalPartContainment(
 	id: string,
 	error: (message: string) => never,
 ): void {
-	const edges = new Map(owners.map((owner) => [owner.className, owner.occurrences]))
-	const visit = (name: string, path: readonly string[], ancestry: Set<string>) => {
-		for (const occurrence of edges.get(name) ?? []) {
-			if (!analysis.classes.get(occurrence.partName)?.pluginPartSubclass) continue
-			const nextPath = [...path, occurrence.fieldName]
-			if (ancestry.has(occurrence.partName)) {
-				error(
-					`[pluxel:plugin-part] ${id} local PluginPart containment cycle at ${nextPath.join('.')}`,
-				)
-			}
-			const next = new Set([...ancestry, occurrence.partName])
-			visit(occurrence.partName, nextPath, next)
-		}
-	}
-	for (const raw of analysis.classes.values()) {
-		if (!raw.marked) continue
-		visit(raw.name, [], new Set([raw.name]))
-	}
+	const cycles = findLocalPartCycles(
+		owners.map((owner) => ({
+			className: owner.className,
+			isPlugin: Boolean(analysis.classes.get(owner.className)?.marked),
+			occurrences: owner.occurrences.map(({ fieldName, partName }) => ({
+				fieldName,
+				partName,
+				member: analysis.classes.get(owner.className)!.node as unknown as EstreeNode,
+				call: analysis.classes.get(owner.className)!.node as unknown as EstreeNode,
+			})),
+		})),
+		(name) => Boolean(analysis.classes.get(name)?.pluginPartSubclass),
+	)
+	throwFirstContractIssue(cycles, id, error)
 }
 
 function validatePluginPartConstructor(
@@ -3034,95 +2560,29 @@ function validatePluginPartConstructor(
 	}
 }
 
-function validateCallerViewPrivateBrand(
+function validateCallerView(
 	raw: RawClass,
 	analysis: ModuleAnalysis,
 	id: string,
 	error: (message: string) => never,
 ): void {
 	if (!participatesInPluginInheritance(raw, analysis)) return
-	for (const value of arrayOf((raw.node.body as AstNode | undefined)?.body)) {
-		const member = value as AstNode
-		if (member.static === true) continue
-		if ((member.key as AstNode | undefined)?.type !== 'PrivateIdentifier') continue
-		error(
-			`[pluxel:plugin-caller-view] plugin_caller_view_private_brand_unsupported: ${id} ${raw.name} declares an ECMAScript instance #private member; Plugin dependency facades require closure-backed or ordinary TypeScript-private state`,
-		)
-	}
-}
-
-function validateCallerViewCallableFields(
-	raw: RawClass,
-	analysis: ModuleAnalysis,
-	id: string,
-	error: (message: string) => never,
-): void {
-	if (!participatesInPluginInheritance(raw, analysis)) return
-	for (const value of arrayOf((raw.node.body as AstNode | undefined)?.body)) {
-		const member = value as AstNode
-		if (member.static === true || member.type !== 'PropertyDefinition') continue
-		const initializer = member.value as AstNode | undefined
-		if (!initializer || !isStaticallyCallableFieldInitializer(initializer)) continue
-		const name = propertyName(member.key) ?? '<computed>'
-		error(
-			`[pluxel:plugin-caller-view] plugin_caller_view_callable_field_unsupported: ${id} ${raw.name}.${name} is a function-valued instance field; Plugin dependency callable surfaces must use prototype methods`,
-		)
-	}
-}
-
-function validateCallerViewDeclaredFields(
-	raw: RawClass,
-	analysis: ModuleAnalysis,
-	id: string,
-	error: (message: string) => never,
-): void {
-	if (!participatesInPluginInheritance(raw, analysis)) return
-	for (const value of arrayOf((raw.node.body as AstNode | undefined)?.body)) {
-		const member = value as AstNode
-		if (member.static === true || member.type !== 'PropertyDefinition' || member.declare !== true) {
-			continue
-		}
-		const name = propertyName(member.key) ?? '<computed>'
-		error(
-			`[pluxel:plugin-caller-view] plugin_caller_view_declared_field_unsupported: ${id} ${raw.name}.${name} is a type-only declared instance field; Plugin dependency facades require construction-time fields or prototype methods`,
-		)
-	}
-}
-
-function isStaticallyCallableFieldInitializer(initializer: AstNode): boolean {
-	if (initializer.type === 'ArrowFunctionExpression' || initializer.type === 'FunctionExpression') {
-		return true
-	}
-	if (initializer.type !== 'CallExpression') return false
-	const callee = initializer.callee as AstNode | undefined
-	return callee?.type === 'MemberExpression' && propertyName(callee.property) === 'bind'
+	const issues = validateCallerViewMembers(raw.node as unknown as EstreeNode, raw.name)
+	throwFirstContractIssue(issues, id, error)
 }
 
 function participatesInPluginInheritance(raw: RawClass, analysis: ModuleAnalysis): boolean {
-	if (raw.marked || raw.basePluginSubclass) return true
-	for (const candidate of analysis.classes.values()) {
-		if (!candidate.marked) continue
-		const seen = new Set<string>()
-		let current: RawClass | undefined = candidate
-		while (current) {
-			const baseName = readIdentifier(current.node.superClass)
-			if (!baseName || seen.has(baseName)) break
-			seen.add(baseName)
-			const base = analysis.classes.get(baseName)
-			if (!base) break
-			if (base === raw) return true
-			current = base
-		}
-	}
-	return false
+	return (
+		raw.basePluginSubclass ||
+		raw.marked ||
+		pluginInheritance(analysis.ast as unknown as EstreeNode).markedHierarchy.has(
+			raw.node as unknown as EstreeNode,
+		)
+	)
 }
 
 function partsUse(value: unknown): AstNode | undefined {
 	return (dollarUseCall(value, 'part') as AstNode | null) ?? undefined
-}
-
-function isPartsUseCall(expression: AstNode): boolean {
-	return Boolean(dollarUseCall(expression, 'part'))
 }
 
 function parameterTypeName(value: unknown): string | undefined {
@@ -3290,7 +2750,7 @@ function semanticModuleKey(id: string): string {
 	return resolve(stripQuery(id))
 }
 
-function originKey(id: string, className: string): string {
+export function originKey(id: string, className: string): string {
 	return `${semanticModuleKey(id)}\0${className}`
 }
 
@@ -3303,11 +2763,6 @@ function stripQuery(id: string): string {
 
 function propertyName(value: unknown): string | undefined {
 	return readIdentifier(value) ?? readLiteralString(value)
-}
-
-function literalNumber(value: unknown): number | undefined {
-	const node = value as { type?: unknown; value?: unknown } | undefined
-	return node?.type === 'Literal' && typeof node.value === 'number' ? node.value : undefined
 }
 
 function arrayOf(value: unknown): unknown[] {

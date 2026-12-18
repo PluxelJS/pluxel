@@ -9,7 +9,7 @@ import { createSemanticsPlugin } from '../compiler/semantics'
 import { sourceLintPlugin } from '../compiler/source-lint'
 import { controlPlugin } from '../control/plugin'
 import { i18nRolldownPlugin } from '../i18n/rolldown-plugin'
-import type { PluxelLintGroups } from '../lint/rule-set'
+import type { PluxelLintGroups } from '../lint/lint-groups'
 import type { TsconfigDecoratorOptions } from '../typescript/tsconfig'
 import {
 	createPluginTransformOptions,

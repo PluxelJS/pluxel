@@ -262,6 +262,10 @@ describe('static application configuration', () => {
 			),
 		).rejects.toThrow('cannot pass PluginRef LocalRef directly')
 
+		await expect(parse(entry(`plugins: [Alpha, Alpha.fork('bad/id')]`))).rejects.toThrow(
+			'Plugin fork id must match',
+		)
+
 		await expect(parse(entry(`plugins: [Alpha.fork('east')]`))).rejects.toThrow(
 			'without registering its default Plugin node',
 		)

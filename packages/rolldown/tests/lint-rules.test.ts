@@ -2,9 +2,17 @@ import { RuleTester } from 'vite-plus/lint/plugins-dev'
 import { describe, expect, it } from 'vitest'
 import { parseSync, visitorKeys } from 'oxc-parser'
 import { analyzeConfigDeclarations } from '../src/compiler/config-declarations.ts'
-import { lintSource, collectLintFindings, formatLintDiagnostic } from '../src/lint/checker.ts'
-import { pluxelRules } from '../src/lint/oxlint-fixer.ts'
-import { pluxelRulePolicy, resolveLintGroups, type PluxelRuleName } from '../src/lint/rule-set.ts'
+import {
+	lintSource,
+	runSourceRules,
+	collectLintFindings,
+	formatLintDiagnostic,
+} from '../src/lint/checker.ts'
+import { fixSource } from '../src/lint/fixer.ts'
+import { pluxelRules } from '../src/lint/oxlint-plugin.ts'
+import { resolveLintGroups } from '../src/lint/manifest.ts'
+import { pluxelRuleNames, type PluxelRuleName } from '../src/lint/lint-groups.ts'
+import { mayTriggerSourceLint, pluxelRulePolicy } from '../src/lint/rule-set.ts'
 import type { EstreeNode } from '../src/compiler/ast.ts'
 import type { OxRule } from '../src/lint/types.ts'
 
@@ -13,10 +21,10 @@ RuleTester.it = it
 
 it('advertises the remediation supported by every registered source rule', () => {
 	const rules = Object.values(pluxelRulePolicy)
-	expect(rules).toHaveLength(16)
+	expect(rules).toHaveLength(14)
 	expect(
 		rules.filter(({ category, mandatory }) => category === 'correctness' && mandatory),
-	).toHaveLength(13)
+	).toHaveLength(11)
 	expect(
 		rules.filter(({ category, mandatory }) => category === 'logging' && !mandatory),
 	).toHaveLength(3)
@@ -64,32 +72,56 @@ const tester = new RuleTester({
 
 function runRule(name: PluxelRuleName, implementation: OxRule, tests: TestedCases) {
 	tester.run(name, implementation as unknown as TestedRule, tests)
-	it(`${name} shares acceptance and rejection with source checks`, () => {
+	it(`${name} shares acceptance, rejection, and native fixes with source checks`, () => {
 		function rejects(code: string, filename = 'test.ts') {
 			const { program, errors } = parseSync(filename, code, { lang: 'ts', sourceType: 'module' })
 			expect(errors).toEqual([])
+			const ast = program as unknown as EstreeNode
+			const all = runSourceRules(ast, code, filename, visitorKeys, pluxelRuleNames)
+			const selected = mayTriggerSourceLint(code)
+				? collectLintFindings(ast, code, filename, visitorKeys)
+				: []
+			expect(selected).toEqual(all)
 			return lintSource(program, code, filename).some(({ rule }) => rule === name)
 		}
-		const cases: { code: string; filename?: string; expected: boolean }[] = []
 		for (const input of tests.valid ?? []) {
 			const { code, filename } = typeof input === 'string' ? { code: input } : input
-			cases.push({ code, filename, expected: false })
+			expect({ code, rejected: rejects(code, filename) }).toEqual({ code, rejected: false })
 		}
-		for (const { code, filename, output } of tests.invalid ?? []) {
-			cases.push({ code, filename, expected: true })
-			if (typeof output === 'string') cases.push({ code: output, filename, expected: false })
+		for (const { code, filename } of tests.invalid ?? []) {
+			expect({ code, rejected: rejects(code, filename) }).toEqual({ code, rejected: true })
 		}
-		for (const { code, filename, expected } of cases) {
-			expect({ code, rejected: rejects(code, filename) }).toEqual({ code, rejected: expected })
+		const fixableCases = (tests.invalid ?? []).filter(
+			(item): item is typeof item & { output: string } => typeof item.output === 'string',
+		)
+		for (const { code, filename, output } of fixableCases) {
+			expect({ code: output, rejected: rejects(output, filename) }).toEqual({
+				code: output,
+				rejected: false,
+			})
+			const repaired = fixSource(code, filename ?? 'test.ts')
+			expect(repaired.converged).toBe(true)
+			expect(repaired.diagnostics.some(({ rule }) => rule === name)).toBe(false)
 		}
 	})
 }
 
+// ============================================================================
+// 1. Logging group (3 rules)
+// ============================================================================
+
 runRule('log-no-rendered-error', pluxelRules['log-no-rendered-error'], {
 	valid: [
 		{ code: "logger.error('failed', { error })" },
+		{ code: "logger.error('failed', { code: error.code, error })" },
+		{ code: "logger.error('failed', { error: error.cause })" },
 		{ code: 'logger.error((l) => l`failed ${label}`)' },
 		{ code: "logger.with({ error }).error('failed')" },
+		// Non-logger words containing `log` as a substring must never false-positive.
+		{ code: "dialog.error('failed: {error}', { error })" },
+		{ code: 'catalog.warn(`failed ${error}`)' },
+		{ code: "blog.error('failed: ' + String(error))" },
+		{ code: 'analog.fatal`failed ${error}`' },
 	],
 	invalid: [
 		{
@@ -101,11 +133,11 @@ runRule('log-no-rendered-error', pluxelRules['log-no-rendered-error'], {
 			errors: [{ messageId: 'rendered' }],
 		},
 		{
-			code: "logger.error('failed: ' + String(error))",
+			code: "cacheDebug.error('failed: ' + String(error))",
 			errors: [{ messageId: 'rendered' }],
 		},
 		{
-			code: 'logger.fatal`failed ${error}`',
+			code: 'jobLog.fatal`failed ${error}`',
 			errors: [{ messageId: 'rendered' }],
 		},
 	],
@@ -114,169 +146,233 @@ runRule('log-no-rendered-error', pluxelRules['log-no-rendered-error'], {
 runRule('log-canonical-error-prop', pluxelRules['log-canonical-error-prop'], {
 	valid: [
 		{ code: "logger.error('failed', { error })" },
+		{ code: "logger.error('failed', { code: error.code, error })" },
+		{ code: "logger.error('failed', { error: error.cause })" },
 		{ code: 'logger.warn({ err })' },
 		{ code: "logger.with({ error }).error('failed')" },
 		{ code: "logger.error('failed', () => ({ error, debug: details() }))" },
+		// Non-logger receivers must not false-positive.
+		{ code: "dialog.error('failed', { reason: error })" },
+		{ code: "catalog.warn('failed', { cause: err })" },
 	],
 	invalid: [
 		{
-			code: "logger.error('failed', { e })",
-			output: "logger.error('failed', { error: e })",
-			errors: [
-				{
-					messageId: 'alias',
-					suggestions: [
-						{ messageId: 'renameToError', output: "logger.error('failed', { error: e })" },
-					],
-				},
-			],
-		},
-		{
-			code: "logger.error('failed', { reason: error, cause: err })",
-			output: null,
-			errors: [{ messageId: 'alias' }, { messageId: 'alias' }],
-		},
-		{
-			code: "logger.error('failed', { exception: error })",
+			code: "logger.error('failed', { reason: error })",
 			output: "logger.error('failed', { error: error })",
 			errors: [
 				{
 					messageId: 'alias',
 					suggestions: [
-						{ messageId: 'renameToError', output: "logger.error('failed', { error: error })" },
+						{
+							messageId: 'renameToError',
+							output: "logger.error('failed', { error: error })",
+						},
 					],
 				},
 			],
 		},
 		{
-			code: 'logger.warn({ error, err })',
-			errors: [{ messageId: 'duplicate' }],
-		},
-		{
-			code: "logger.with({ cause: error }).error('failed')",
-			output: "logger.with({ error: error }).error('failed')",
-			errors: [
-				{
-					messageId: 'alias',
-					suggestions: [
-						{ messageId: 'renameToError', output: "logger.with({ error: error }).error('failed')" },
-					],
-				},
-			],
-		},
-		{
-			code: "logger.warn('failed', { reason: err })",
+			code: "logger.warn('failed', { cause: err })",
 			output: "logger.warn('failed', { err: err })",
 			errors: [
 				{
 					messageId: 'alias',
 					suggestions: [
-						{ messageId: 'renameToErr', output: "logger.warn('failed', { err: err })" },
+						{
+							messageId: 'renameToErr',
+							output: "logger.warn('failed', { err: err })",
+						},
 					],
 				},
 			],
 		},
 		{
+			code: "logger.error('failed', { error, err })",
+			errors: [{ messageId: 'duplicate' }],
+		},
+		{
 			code: "logger.error('failed', { error: String(error) })",
 			errors: [{ messageId: 'raw' }],
 		},
-	],
-})
-
-runRule('configs-use-top-level-class', pluxelRules['configs-use-top-level-class'], {
-	valid: [
-		"import { Plugin } from '@pluxel/core'; @Plugin() class P { cfg = this.$use.config(schema) }",
-		"import * as c from '@pluxel/core'; class Part extends c.PluginPart { cfg = this['$use'].config(schema) }",
-		'class Other { init() { return this.$use.config(schema) } }',
-	],
-	invalid: [
-		...[
-			'init() { this.$use.config(schema) }',
-			'constructor() { this.$use.config(schema) }',
-			'static cfg = this.$use.config(schema)',
-			'cfg = () => this.$use.config(schema)',
-			'[key] = this.$use.config(schema)',
-		].map((member) => ({
-			code: `import { Plugin as Mark } from '@pluxel/core'; @Mark() class P { ${member} }`,
-			errors: [{ messageId: 'topLevel' }],
-		})),
 		{
-			code: 'function make() { return class { cfg = this.$use.config(schema) } }',
-			errors: [{ messageId: 'topLevel' }],
+			code: "logger.error('failed', { error: error.message })",
+			errors: [{ messageId: 'raw' }],
+		},
+		{
+			code: "logger.with({ reason: error }).error('failed')",
+			output: "logger.with({ error: error }).error('failed')",
+			errors: [
+				{
+					messageId: 'alias',
+					suggestions: [
+						{
+							messageId: 'renameToError',
+							output: "logger.with({ error: error }).error('failed')",
+						},
+					],
+				},
+			],
 		},
 	],
 })
 
-runRule('configs-use-no-private-field', pluxelRules['configs-use-no-private-field'], {
+runRule('log-no-direct-get-logger', pluxelRules['log-no-direct-get-logger'], {
 	valid: [
+		{ code: "import { lazy } from '@logtape/logtape'" },
+		{ code: "import type { Logger } from '@logtape/logtape'" },
 		{
-			code: `
-				class PluginA extends BasePlugin {
-					config = this.$use.config(ConfigSchema)
-				}
-			`,
+			code: "import { getLogger } from '@logtape/logtape'; const logger = getLogger(['core'])",
+			filename: '/repo/packages/core/src/logging/index.ts',
+		},
+		{
+			code: "import * as logtape from '@logtape/logtape'; function f(logtape: any) { return logtape.getLogger() }",
 		},
 	],
 	invalid: [
 		{
-			code: `
-				class PluginA extends BasePlugin {
-					#config = this.$use.config(ConfigSchema)
-				}
-			`,
-			errors: [{ messageId: 'privateField' }],
+			code: "import { getLogger } from '@logtape/logtape'",
+			errors: [{ messageId: 'direct' }],
+		},
+		{
+			code: "import * as logtape from '@logtape/logtape'; logtape.getLogger(['app'])",
+			errors: [{ messageId: 'direct' }],
 		},
 	],
 })
 
-runRule('configs-use-no-early-read', pluxelRules['configs-use-no-early-read'], {
+// ============================================================================
+// 2. Plugin declaration, $use, CallerView, process.exit (4 rules)
+// ============================================================================
+
+runRule('plugin-declaration', pluxelRules['plugin-declaration'], {
 	valid: [
-		"import { Plugin } from '@pluxel/core'; @Plugin() class P { cfg = this.$use.config(schema); deferred = () => this.cfg }",
 		{
 			code: `
-				class PluginA extends BasePlugin {
-					config = this.$use.config(ConfigSchema)
-					override init() {
-						return this.config
-					}
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin({ displayName: 'Orders', startTimeoutMs: 5000 })
+				export class OrdersPlugin extends BasePlugin {
+					static readonly forkable = true
 				}
 			`,
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				export abstract class Cache extends BasePlugin {}
+				@Plugin({ provides: Cache })
+				export class MemoryCache extends Cache {}
+			`,
+		},
+		{
+			code: `
+				import { PluginPart } from '@pluxel/core'
+				export class CachePart extends PluginPart {}
+			`,
+		},
+		{
+			// Unrelated class may freely have a `forkable` property.
+			code: `export class Box { static forkable = false }`,
 		},
 	],
 	invalid: [
 		{
-			code: `
-				class PluginA extends BasePlugin {
-					config = this.$use.config(ConfigSchema)
-					ready = this.config
-				}
-			`,
-			errors: [{ messageId: 'earlyRead' }],
+			code: `import { BasePlugin, Plugin } from '@pluxel/core'
+abstract class Root extends BasePlugin {}
+abstract class Token extends Root {}
+export class Example extends Token {}`,
+			output: `import { BasePlugin, Plugin } from '@pluxel/core'
+abstract class Root extends BasePlugin {}
+abstract class Token extends Root {}
+@Plugin({ provides: Token })
+export class Example extends Token {}`,
+			errors: [{ messageId: 'missingMarker' }],
 		},
 		{
-			code: `
-				class PluginA extends BasePlugin {
-					config = this.$use.config(ConfigSchema)
-					constructor() {
-						super()
-						void this.config
-					}
-				}
-			`,
-			errors: [{ messageId: 'earlyRead' }],
+			code: `import { BasePlugin } from '@pluxel/core'\nexport class Orders extends BasePlugin {}`,
+			output: `import { BasePlugin, Plugin } from '@pluxel/core'\n@Plugin()\nexport class Orders extends BasePlugin {}`,
+			errors: [{ messageId: 'missingMarker' }],
+		},
+		{
+			// Concrete subclass of same-file abstract token receives @Plugin({ provides: Token }) autofix.
+			code: `import { BasePlugin } from '@pluxel/core'\nexport abstract class Cache extends BasePlugin {}\nexport class MemoryCache extends Cache {}`,
+			output: `import { BasePlugin, Plugin } from '@pluxel/core'\nexport abstract class Cache extends BasePlugin {}\n@Plugin({ provides: Cache })\nexport class MemoryCache extends Cache {}`,
+			errors: [{ messageId: 'missingMarker' }],
+		},
+		{
+			code: `import { BasePlugin, Plugin } from '@pluxel/core'\n@Plugin()\nexport abstract class Token extends BasePlugin {}`,
+			errors: [{ messageId: 'abstractMarked' }],
+		},
+		{
+			code: `import { PluginPart } from '@pluxel/core'\nexport abstract class BasePart extends PluginPart {}`,
+			errors: [{ messageId: 'abstractPart' }],
+		},
+		{
+			code: `import { Plugin, PluginPart } from '@pluxel/core'\n@Plugin()\nexport class BadPart extends PluginPart {}`,
+			errors: [{ messageId: 'markedPart' }],
+		},
+		{
+			code: `import { BasePlugin, Plugin } from '@pluxel/core'\nexport abstract class Cache extends BasePlugin {}\n@Plugin(Cache)\nexport class MemoryCache extends Cache {}`,
+			errors: [{ messageId: 'invalidMarker' }],
+		},
+		{
+			code: `import { BasePlugin, Plugin } from '@pluxel/core'\n@Plugin({ displayName: '   ' })\nexport class BadName extends BasePlugin {}`,
+			errors: [{ messageId: 'invalidMarker' }],
+		},
+		{
+			code: `import { BasePlugin, Plugin } from '@pluxel/core'\n@Plugin({ startTimeoutMs: 0 })\nexport class BadTimeout extends BasePlugin {}`,
+			errors: [{ messageId: 'invalidMarker' }],
+		},
+		{
+			code: `import { BasePlugin, Plugin } from '@pluxel/core'\n@Plugin({ unknownOpt: true })\nexport class BadOpt extends BasePlugin {}`,
+			errors: [{ messageId: 'invalidMarker' }],
+		},
+		{
+			// Legacy @Plugin({ forkable: true }) autofixes to static readonly forkable = true.
+			code: `import { BasePlugin, Plugin } from '@pluxel/core'\n@Plugin({ forkable: true })\nexport class Invoice extends BasePlugin {\n\tping() {}\n}`,
+			output: `import { BasePlugin, Plugin } from '@pluxel/core'\n@Plugin()\nexport class Invoice extends BasePlugin {\n\tstatic readonly forkable = true\n\tping() {}\n}`,
+			errors: [{ messageId: 'invalidMarker' }],
+		},
+		{
+			code: `import { BasePlugin, Plugin } from '@pluxel/core'\n@Plugin({ displayName: 'Invoice', forkable: true })\nexport class Invoice extends BasePlugin {\n\tping() {}\n}`,
+			output: `import { BasePlugin, Plugin } from '@pluxel/core'\n@Plugin({ displayName: 'Invoice' })\nexport class Invoice extends BasePlugin {\n\tstatic readonly forkable = true\n\tping() {}\n}`,
+			errors: [{ messageId: 'invalidMarker' }],
+		},
+		{
+			// Missing `readonly` on `static forkable = true` autofixes.
+			code: `import { BasePlugin, Plugin } from '@pluxel/core'\n@Plugin()\nexport class Invoice extends BasePlugin {\n\tstatic forkable = true\n}`,
+			output: `import { BasePlugin, Plugin } from '@pluxel/core'\n@Plugin()\nexport class Invoice extends BasePlugin {\n\tstatic readonly forkable = true\n}`,
+			errors: [{ messageId: 'invalidForkable' }],
+		},
+		{
+			code: `import { BasePlugin, Plugin } from '@pluxel/core'\n@Plugin()\nexport class BadForkable extends BasePlugin {\n\tstatic readonly forkable = false\n}`,
+			errors: [{ messageId: 'invalidForkable' }],
+		},
+		{
+			code: `import { PluginPart } from '@pluxel/core'\nexport class BadPart extends PluginPart {\n\tstatic readonly forkable = true\n}`,
+			errors: [{ messageId: 'invalidForkable' }],
+		},
+		{
+			code: `import { BasePlugin } from '@pluxel/core'\nexport abstract class Token extends BasePlugin {\n\tstatic readonly forkable = true\n}`,
+			errors: [{ messageId: 'invalidForkable' }],
 		},
 	],
 })
 
-runRule('configs-use-no-redefault', pluxelRules['configs-use-no-redefault'], {
+runRule('plugin-use-contract', pluxelRules['plugin-use-contract'], {
 	valid: [
 		{
 			code: `
-				class PluginA extends BasePlugin {
-					config = this.$use.config(ConfigSchema)
-					override init() {
-						return this.config
-					}
+				import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
+				import * as v from 'valibot'
+				const S = v.object({ enabled: v.boolean() })
+				class CachePart extends PluginPart {
+					private readonly config = this.$use.config(S)
+				}
+				@Plugin()
+				export class Orders extends BasePlugin {
+					declare static readonly $spec: { readonly config: typeof S; readonly parts: { readonly cache: typeof CachePart } }
+					private readonly config = this.$use.config(S)
+					private readonly cache = this.$use.part(CachePart)
 				}
 			`,
 		},
@@ -284,113 +380,193 @@ runRule('configs-use-no-redefault', pluxelRules['configs-use-no-redefault'], {
 	invalid: [
 		{
 			code: `
-				class PluginA extends BasePlugin {
-					config = this.$use.config(ConfigSchema)
-					override init() {
-						return this.config ?? {}
-					}
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				class A extends BasePlugin {
+					init() { return this.$use.config(schema) }
 				}
 			`,
-			output: `
-				class PluginA extends BasePlugin {
-					config = this.$use.config(ConfigSchema)
-					override init() {
-						return this.config
-					}
-				}
-			`,
-			errors: [{ messageId: 'redefault' }],
+			errors: [{ messageId: 'configIssue' }],
 		},
 		{
 			code: `
-				class PluginA extends BasePlugin {
-					config = this.$use.config(ConfigSchema)
-					override init() {
-						return this.config || {}
-					}
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				class A extends BasePlugin {
+					#config = this.$use.config(schema)
 				}
 			`,
-			errors: [{ messageId: 'redefault' }],
+			errors: [{ messageId: 'configIssue' }],
 		},
 		{
 			code: `
-				class PluginA extends BasePlugin {
-					config = this.$use.config(ConfigSchema)
-					override init() {
-						return (this.config ??= {})
-					}
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				import * as v from 'valibot'
+				const Bad = v.string()
+				@Plugin()
+				class A extends BasePlugin {
+					config = this.$use.config(Bad)
 				}
 			`,
-			output: `
-				class PluginA extends BasePlugin {
-					config = this.$use.config(ConfigSchema)
-					override init() {
-						return (this.config)
-					}
+			errors: [{ messageId: 'configIssue' }],
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				class A extends BasePlugin {
+					a = this.$use.config(s1)
+					b = this.$use.config(s2)
 				}
 			`,
-			errors: [{ messageId: 'redefault' }],
+			errors: [{ messageId: 'configIssue' }, { messageId: 'configIssue' }],
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				import type { RemotePart } from './part'
+				@Plugin()
+				class A extends BasePlugin {
+					part = this.$use.part(RemotePart)
+				}
+			`,
+			errors: [{ messageId: 'partIssue' }],
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
+				class PartA extends PluginPart { b = this.$use.part(PartB) }
+				class PartB extends PluginPart { a = this.$use.part(PartA) }
+				@Plugin()
+				class Owner extends BasePlugin { a = this.$use.part(PartA) }
+			`,
+			errors: [{ messageId: 'partIssue' }],
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
+				class Child extends PluginPart {}
+				function factory() {
+					@Plugin()
+					class Nested extends BasePlugin { child = this.$use.part(Child) }
+					return Nested
+				}
+			`,
+			errors: [{ messageId: 'partTopLevel' }],
+		},
+	],
+})
+
+runRule('plugin-caller-view', pluxelRules['plugin-caller-view'], {
+	valid: [
+		{
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				export class Clean extends BasePlugin {
+					static #internalCounter = 0
+					declare static readonly $spec: typeof Schema
+					private readonly state = { ok: true }
+					run() { return Clean.#internalCounter }
+				}
+			`,
+		},
+		{
+			// PluginPart is internal (not a Plugin dependency facade) and may use #private fields.
+			code: `
+				import { PluginPart } from '@pluxel/core'
+				export class HelperPart extends PluginPart {
+					#cache = new Map()
+				}
+			`,
+		},
+	],
+	invalid: [
+		{
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				export class BadPrivate extends BasePlugin {
+					#secret = 1
+				}
+			`,
+			errors: [{ messageId: 'privateBrand' }],
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				export class BadCallable extends BasePlugin {
+					handle = () => 'nope'
+				}
+			`,
+			errors: [{ messageId: 'callableField' }],
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				export class BadBound extends BasePlugin {
+					handle = this.run.bind(this)
+					run() {}
+				}
+			`,
+			errors: [{ messageId: 'callableField' }],
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				export class BadDeclared extends BasePlugin {
+					declare readonly token: string
+				}
+			`,
+			errors: [{ messageId: 'declaredField' }],
 		},
 	],
 })
 
 runRule('plugin-no-process-exit', pluxelRules['plugin-no-process-exit'], {
 	valid: [
-		"import { Plugin } from 'another-framework'; @Plugin() class Other { stop() { process.exit(0) } }",
-		"import { Plugin as Mark } from '@pluxel/core'; function nested(Mark) { @Mark() class Other { stop() { process.exit(0) } } }",
-		"import { Plugin as Mark } from '@pluxel/core'; @Mark() class P { run(process) { process.exit(0) } }",
-		"import { Plugin as Mark } from '@pluxel/core'; @Mark() class P { run() { if (cond) { var process = other }; process.exit(0) } }",
+		{ code: 'export function cli() { process.exit(1) }' },
 		{
 			code: `
-				process.exit(1)
-			`,
-		},
-		{
-			code: `
-				class HostEntrypoint {
-					stop() {
-						process.exit(1)
-					}
-				}
-			`,
-		},
-		{
-			code: `
-				import { BasePlugin, Plugin as Mark } from '@pluxel/core'
-				@Mark({ displayName: 'Plugin P' })
-				class P extends BasePlugin {
-					override init() {
-						throw new Error('not ready')
-					}
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				export class Safe extends BasePlugin {
+					run(process: { exit(code: number): void }) { process.exit(1) }
 				}
 			`,
 		},
 	],
 	invalid: [
 		{
-			code: "import * as core from '@pluxel/core'; class P extends core.PluginPart { run() { process['exit'](0) } }",
-			errors: [{ messageId: 'exit' }],
-		},
-		{
 			code: `
-				import { BasePlugin, Plugin as Mark } from '@pluxel/core'
-				@Mark({ displayName: 'Plugin P' })
-				class P extends BasePlugin {
-					override init() {
-						process.exit(1)
-					}
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				export class Bad extends BasePlugin {
+					init() { process.exit(1) }
 				}
 			`,
 			errors: [{ messageId: 'exit' }],
 		},
 		{
 			code: `
-				import { BasePlugin, Plugin as Mark } from '@pluxel/core'
-				@Mark({ displayName: 'Plugin P' })
-				class P extends BasePlugin {
-					override init() {
-						setTimeout(() => process.exit(1), 10)
-					}
+				import { exit as die } from 'node:process'
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				export class BadNamed extends BasePlugin {
+					init() { die(1) }
+				}
+			`,
+			errors: [{ messageId: 'exit' }],
+		},
+		{
+			code: `
+				import * as proc from 'node:process'
+				import { PluginPart } from '@pluxel/core'
+				export class BadPart extends PluginPart {
+					init() { proc.exit(1) }
 				}
 			`,
 			errors: [{ messageId: 'exit' }],
@@ -398,318 +574,22 @@ runRule('plugin-no-process-exit', pluxelRules['plugin-no-process-exit'], {
 	],
 })
 
-runRule('no-direct-logtape-get-logger', pluxelRules['no-direct-logtape-get-logger'], {
-	valid: [
-		"import { type getLogger } from '@logtape/logtape'",
-		"import * as lt from '@logtape/logtape'; function local(lt) { return lt.getLogger() }",
-		"import * as lt from '@logtape/logtape'; 'lt'.getLogger()",
-		{
-			filename: '/repo/packages/core/src/logging/debug.ts',
-			code: "import * as lt from '@logtape/logtape'; lt.getLogger()",
-		},
-		{
-			filename: '/repo/packages/core/src/logger/debug.ts',
-			code: "import { getLogger } from '@logtape/logtape'",
-		},
-		{
-			filename: '/repo/packages/runtime/src/services/Foo.ts',
-			code: "import type { Logger } from '@logtape/logtape'",
-		},
-	],
-	invalid: [
-		{
-			code: "import * as lt from '@logtape/logtape'; lt['getLogger']('orders')",
-			errors: [{ messageId: 'direct' }],
-		},
-		{
-			filename: '/repo/packages/runtime/src/services/Foo.ts',
-			code: "import { getLogger } from '@logtape/logtape'",
-			errors: [{ messageId: 'direct' }],
-		},
-	],
-})
+// ============================================================================
+// 3. Plugin config usage, DI, init, ref contracts (4 rules)
+// ============================================================================
 
-const baseImport = "import { BasePlugin } from '@pluxel/core'"
-const markedImport = "import { BasePlugin, Plugin } from '@pluxel/core'"
-const namespaceImport = "import * as framework from '@pluxel/core'"
-const refImport = "import { definePluginRef as ref } from '@pluxel/core'"
-
-runRule(
-	'plugin-base-class-requires-plugin-registration',
-	pluxelRules['plugin-base-class-requires-plugin-registration'],
-	{
-		valid: [
-			`${markedImport}\n@Plugin({ displayName: 'A' }) export class A extends BasePlugin {}`,
-			`${baseImport}\nabstract class A extends BasePlugin {}`,
-			`${baseImport}\nexport declare class A extends BasePlugin {}`,
-			`${namespaceImport}\n@framework.Plugin() class A extends framework.BasePlugin {}`,
-			"import { BasePlugin } from 'another-framework'; class A extends BasePlugin {}",
-			"import { BasePlugin as B, Plugin as Mark } from '@pluxel/core'; @Mark() class A extends B {}",
-		],
-		invalid: [
-			{
-				code: `${baseImport}\nexport class A extends BasePlugin {}`,
-				output: `${markedImport}\n@Plugin()\nexport class A extends BasePlugin {}`,
-				errors: [{ messageId: 'missing' }],
-			},
-			{
-				code: `${namespaceImport}\nexport class A extends framework.BasePlugin {}`,
-				output: `${namespaceImport}\n@framework.Plugin()\nexport class A extends framework.BasePlugin {}`,
-				errors: [{ messageId: 'missing' }],
-			},
-			{
-				code: "import { BasePlugin as B, Plugin as Mark } from '@pluxel/core'; class A extends B {}",
-				output:
-					"import { BasePlugin as B, Plugin as Mark } from '@pluxel/core'; @Mark()\nclass A extends B {}",
-				errors: [{ messageId: 'missing' }],
-			},
-			{
-				code: `${baseImport}\nconst Plugin = 1; export class A extends BasePlugin {}`,
-				output: null,
-				errors: [{ messageId: 'missing' }],
-			},
-			{
-				code: `${markedImport}\nclass A extends BasePlugin {}\nPlugin({ displayName: 'kept' })(A)`,
-				output: null,
-				errors: [{ messageId: 'missing' }],
-			},
-		],
-	},
-)
-
-const pluginRefImport = "import { Provider as P } from 'providers'"
-const pluginRefSource = `${refImport}\n${pluginRefImport}\nconst target = ref<P>()`
-runRule('plugin-ref-type-import', pluxelRules['plugin-ref-type-import'], {
-	valid: [
-		pluginRefSource.replace(pluginRefImport, "import type { Provider as P } from 'providers'"),
-		pluginRefSource.replace("'@pluxel/core'", "'another-framework'"),
-		`${refImport}\nclass P {}; const target = ref<P>()`,
-	],
-	invalid: [
-		{
-			code: pluginRefSource,
-			output: pluginRefSource.replace('import { Provider', 'import type { Provider'),
-			errors: [{ messageId: 'typeOnly' }],
-		},
-		{
-			code:
-				pluginRefSource +
-				'; interface Shape extends P {} type Detail = P.Detail; export type { P }; function f(P: number) { return P }',
-			output:
-				pluginRefSource.replace('import { Provider', 'import type { Provider') +
-				'; interface Shape extends P {} type Detail = P.Detail; export type { P }; function f(P: number) { return P }',
-			errors: [{ messageId: 'typeOnly' }],
-		},
-		{
-			code: pluginRefSource.replace('Provider as P', 'value, Provider as P'),
-			output: pluginRefSource.replace('Provider as P', 'value, type Provider as P'),
-			errors: [{ messageId: 'typeOnly' }],
-		},
-		{
-			code: pluginRefSource.replace('Provider as P', 'type /*keep*/ T, type Provider as P'),
-			output: pluginRefSource.replace(
-				'import { Provider as P',
-				'import type { /*keep*/ T, Provider as P',
-			),
-			errors: [{ messageId: 'typeOnly' }],
-		},
-		{
-			code: pluginRefSource + '; new P()',
-			output: null,
-			errors: [{ messageId: 'mixed' }],
-		},
-		{
-			code:
-				pluginRefSource +
-				`;\n${markedImport}\n@Plugin() class C extends BasePlugin {constructor(readonly p: P) { super() }}`,
-			output: null,
-			errors: [{ messageId: 'mixed' }],
-		},
-		{
-			code:
-				pluginRefSource +
-				`;\nimport { PluginPart as Part } from '@pluxel/core'; class C extends Part {constructor(readonly p: P) { super() }}`,
-			output: null,
-			errors: [{ messageId: 'mixed' }],
-		},
-	],
-})
-
-runRule(
-	'plugin-constructor-canonical-dependencies',
-	pluxelRules['plugin-constructor-canonical-dependencies'],
-	{
-		valid: [
-			"import { Plugin } from 'another-framework'; @Plugin() class Other { constructor(key: string) {} }",
-			{
-				filename: '/repo/packages/core/tests/plugin-a.ts',
-				code: `
-					import { BasePlugin, Plugin } from '@pluxel/core'
-					import { PluginB } from '@pluxel/plugin-b/backend'
-
-					@Plugin({ displayName: 'Plugin A' })
-					class PluginA extends BasePlugin {
-						constructor(pluginB: PluginB) {
-							super()
-							void pluginB
-						}
-					}
-				`,
-			},
-			{
-				filename: '/repo/packages/core/tests/plugin-a.ts',
-				code: `
-					import { BasePlugin, Plugin } from '@pluxel/core'
-					import { PluginB } from '@pluxel/plugin-b'
-
-					@Plugin({ displayName: 'Plugin A' })
-					class PluginA extends BasePlugin {
-						constructor(pluginB: PluginB) {
-							super()
-							void pluginB
-						}
-					}
-				`,
-			},
-			{
-				filename: '/repo/packages/core/tests/plugin-a.ts',
-				code: `
-					import { BasePlugin, Plugin } from '@pluxel/core'
-					import { PluginB as Dependency } from '@pluxel/plugin-b'
-
-					@Plugin({ displayName: 'Plugin A' })
-					class PluginA extends BasePlugin {
-						constructor(dependency: Dependency) {
-							super()
-							void dependency
-						}
-					}
-				`,
-			},
-			{
-				filename: '/repo/packages/core/tests/plugin-a.ts',
-				code: `
-					import { BasePlugin, Plugin } from '@pluxel/core'
-					abstract class PluginBackend extends BasePlugin {}
-
-					@Plugin({ displayName: 'Plugin B' })
-					class PluginB extends BasePlugin {}
-
-					@Plugin({ displayName: 'Plugin A' })
-					class PluginA extends BasePlugin {
-						constructor(backend: PluginBackend, pluginB: PluginB) {
-							super()
-							void backend
-							void pluginB
-						}
-					}
-				`,
-			},
-			{
-				filename: '/repo/packages/core/tests/helper.ts',
-				code: `
-					import type { PluginB } from './PluginB'
-
-					class Helper {
-						constructor(pluginB: PluginB) {
-							void pluginB
-						}
-					}
-				`,
-			},
-		],
-		invalid: [
-			{
-				code: "import { PluginPart as Part } from '@pluxel/core'; import type { Provider } from 'providers'; class P extends Part { constructor(provider: Provider) { super() } }",
-				errors: [{ messageId: 'typeOnly' }],
-			},
-			{
-				filename: '/repo/packages/core/tests/plugin-a.ts',
-				code: `
-					import { BasePlugin, Plugin } from '@pluxel/core'
-					import type { PluginB } from '@pluxel/plugin-b'
-
-					@Plugin({ displayName: 'Plugin A' })
-					class PluginA extends BasePlugin {
-						constructor(pluginB: PluginB) {
-							super()
-							void pluginB
-						}
-					}
-				`,
-				errors: [{ messageId: 'typeOnly' }],
-			},
-			{
-				filename: '/repo/packages/core/tests/plugin-a.ts',
-				code: `
-					import { BasePlugin, Plugin } from '@pluxel/core'
-					import { PluginB } from '@pluxel/plugin-b'
-					type Dependency = PluginB
-
-					@Plugin({ displayName: 'Plugin A' })
-					class PluginA extends BasePlugin {
-						constructor(dependency: Dependency) {
-							super()
-							void dependency
-						}
-					}
-				`,
-				errors: [{ messageId: 'unprovable' }],
-			},
-			{
-				filename: '/repo/packages/core/tests/plugin-a.ts',
-				code: `
-					import { BasePlugin, Plugin } from '@pluxel/core'
-					import { PluginB } from '@pluxel/plugin-b'
-					import { PluginC } from '@pluxel/plugin-c'
-
-					@Plugin({ displayName: 'Plugin A' })
-					class PluginA extends BasePlugin {
-						constructor(dependency: PluginB | PluginC) {
-							super()
-							void dependency
-						}
-					}
-				`,
-				errors: [{ messageId: 'unprovable' }],
-			},
-			{
-				filename: '/repo/packages/core/tests/plugin-a.ts',
-				code: `
-					import { BasePlugin, Plugin } from '@pluxel/core'
-					interface PluginDependency {}
-
-					@Plugin({ displayName: 'Plugin A' })
-					class PluginA extends BasePlugin {
-						constructor(dependency: PluginDependency) {
-							super()
-							void dependency
-						}
-					}
-				`,
-				errors: [{ messageId: 'unprovable' }],
-			},
-		],
-	},
-)
-
-runRule('plugin-part-static-occurrences', pluxelRules['plugin-part-static-occurrences'], {
+runRule('plugin-config-usage', pluxelRules['plugin-config-usage'], {
 	valid: [
 		{
 			code: `
-				import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
-				class CachePart extends PluginPart {}
-				@Plugin() class Owner extends BasePlugin {
-					readonly cache = this.$use.part(CachePart)
-				}
-			`,
-		},
-		{
-			code: `
-				import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
-				class LeafPart extends PluginPart {}
-				class BranchPart extends PluginPart {
-					readonly leaf = this.$use.part(LeafPart)
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				class Ok extends BasePlugin {
+					private readonly config = this.$use.config(Schema)
+					init() {
+						const timeout = this.config.timeout ?? 1000
+						return timeout
+					}
 				}
 			`,
 		},
@@ -717,678 +597,664 @@ runRule('plugin-part-static-occurrences', pluxelRules['plugin-part-static-occurr
 	invalid: [
 		{
 			code: `
-				import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
-				class CachePart extends PluginPart {}
-				@Plugin() class Owner extends BasePlugin {
-					make() { return this.$use.part(CachePart) }
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				class EarlyField extends BasePlugin {
+					private readonly config = this.$use.config(Schema)
+					readonly value = this.config.value
 				}
 			`,
-			errors: [{ messageId: 'field' }],
-		},
-		{
-			code: `
-				import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
-				class CachePart extends PluginPart {}
-				class Helper { readonly cache = this.$use.part(CachePart) }
-			`,
-			errors: [{ messageId: 'owner' }],
-		},
-		{
-			code: `
-				import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
-				class CachePart extends PluginPart {}
-				@Plugin() class Owner extends BasePlugin {
-					readonly cache = this.$use.part(makePart())
-				}
-			`,
-			errors: [{ messageId: 'argument' }],
-		},
-		{
-			code: `
-				import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
-				function defineOwner() {
-					@Plugin() class Owner extends BasePlugin {
-						readonly cache = this.$use.part(CachePart)
-					}
-				}
-			`,
-			errors: [{ messageId: 'topLevel' }],
-		},
-	],
-})
-
-runRule('plugin-part-class-contract', pluxelRules['plugin-part-class-contract'], {
-	valid: [
-		{
-			code: "import { PluginPart } from '@pluxel/core'; class CachePart extends PluginPart { override init() {} }",
-		},
-		{
-			code: "import { PluginPart } from '@pluxel/core'; class CachePart extends PluginPart { constructor(readonly cache: CachePlugin) { super() } }",
-		},
-	],
-	invalid: [
-		{
-			code: "import { PluginPart as Part } from '@pluxel/core'; abstract class CachePart extends Part {}",
-			errors: [{ messageId: 'abstract' }],
-		},
-		{
-			code: "import * as core from '@pluxel/core'; @core.Plugin() class CachePart extends core.PluginPart {}",
-			errors: [{ messageId: 'marked' }],
-		},
-	],
-})
-
-runRule('configs-use-single-object-schema', pluxelRules['configs-use-single-object-schema'], {
-	valid: [
-		...[
-			'v.strictObject({})',
-			'v.looseObject({})',
-			'v.pipe(v.object({}))',
-			'thirdParty.schema()',
-		].map(
-			(schema) => `import * as v from 'valibot'; class P { cfg = this.$use.config(${schema}) }`,
-		),
-		{
-			code: `
-				class PluginA extends BasePlugin {
-					config = this.$use.config(v.object({ enabled: v.boolean() }))
-				}
-			`,
-		},
-		{
-			code: `
-				class PluginA extends BasePlugin {
-					config = this.$use.config(ConfigSchema)
-				}
-			`,
+			errors: [{ messageId: 'earlyRead' }],
 		},
 		{
 			code: `
 				import { BasePlugin, Plugin } from '@pluxel/core'
-				import * as v from 'valibot'
-				const Config = v.object({ enabled: v.boolean() })
 				@Plugin()
-				class PluginA extends BasePlugin {
-					declare static readonly $spec: typeof Config
-					config = this.$use.config(Config)
+				class EarlyDestructure extends BasePlugin {
+					private readonly config = this.$use.config(Schema)
+					constructor() {
+						super()
+						const { config } = this
+						void config
+					}
+				}
+			`,
+			errors: [{ messageId: 'earlyRead' }],
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				class Redefault extends BasePlugin {
+					private readonly config = this.$use.config(Schema)
+					read() { return this.config ?? {} }
+				}
+			`,
+			output: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				class Redefault extends BasePlugin {
+					private readonly config = this.$use.config(Schema)
+					read() { return this.config }
+				}
+			`,
+			errors: [{ messageId: 'redefault' }],
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				class RedefaultOr extends BasePlugin {
+					private readonly config = this.$use.config(Schema)
+					read() { return this.config || {} }
+				}
+			`,
+			errors: [{ messageId: 'redefault' }],
+		},
+	],
+})
+
+runRule('plugin-di-contract', pluxelRules['plugin-di-contract'], {
+	valid: [
+		{
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				import { DbPlugin } from '@acme/db'
+				export abstract class Cache extends BasePlugin {}
+				@Plugin()
+				export class Consumer extends BasePlugin {
+					constructor(private readonly db: DbPlugin, private readonly cache: Cache) { super() }
 				}
 			`,
 		},
 	],
 	invalid: [
 		{
-			code: "import { string as scalar } from 'valibot'; const a = scalar(); const b = a; class P { cfg = this.$use.config(b) }",
-			errors: [{ messageId: 'nonObject' }],
-		},
-		{
 			code: `
-				class PluginA extends BasePlugin {
-					server = this.$use.config(ServerSchema)
-					client = this.$use.config(ClientSchema)
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				import type { DbPlugin } from '@acme/db'
+				@Plugin()
+				export class BadTypeOnly extends BasePlugin {
+					constructor(private readonly db: DbPlugin) { super() }
 				}
 			`,
-			errors: [{ messageId: 'multiple' }, { messageId: 'multiple' }],
-		},
-		{
-			code: `
-				import * as v from 'valibot'
-				class PluginA extends BasePlugin {
-					config = this.$use.config(v.string())
-				}
-			`,
-			errors: [{ messageId: 'nonObject' }],
+			errors: [{ messageId: 'typeOnly' }],
 		},
 		{
 			code: `
 				import { BasePlugin, Plugin } from '@pluxel/core'
-				import { string as scalar } from 'valibot'
-				const S = scalar()
-				const Alias = S
+				import { DbPlugin } from '@acme/db'
 				@Plugin()
-				class PluginA extends BasePlugin {
-					config = this.$use.config(Alias)
+				export class BadDuplicate extends BasePlugin {
+					constructor(a: DbPlugin, b: DbPlugin) { super() }
 				}
 			`,
-			errors: [{ messageId: 'nonObject' }],
+			errors: [{ messageId: 'duplicate' }],
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				import { DbPlugin } from '@acme/db'
+				@Plugin()
+				export class BadOptional extends BasePlugin {
+					constructor(db?: DbPlugin) { super() }
+				}
+			`,
+			errors: [{ messageId: 'invalidParam' }],
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				class PlainHelper {}
+				@Plugin()
+				export class BadLocal extends BasePlugin {
+					constructor(helper: PlainHelper) { super() }
+				}
+			`,
+			errors: [{ messageId: 'unprovable' }],
 		},
 	],
 })
+
+runRule('plugin-init-contract', pluxelRules['plugin-init-contract'], {
+	valid: [
+		{
+			code: `
+				import { BasePlugin, Plugin, definePluginRef, type PluginInit } from '@pluxel/core'
+				import type { AuditPlugin } from '@acme/audit'
+				const AuditRef = definePluginRef<AuditPlugin>()
+				@Plugin()
+				export class Good extends BasePlugin {
+					protected override init(setup: PluginInit) {
+						const audit = setup.optional(AuditRef)
+						setup.attachTo(AuditRef, (target) => { void target })
+						if (setup.signal.aborted) return
+						void audit
+					}
+				}
+			`,
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin, type PluginInit } from '@pluxel/core'
+				export abstract class BaseOtel extends BasePlugin {
+					protected override async init(setup: PluginInit) { void setup.signal }
+				}
+				@Plugin({ provides: BaseOtel })
+				export class OtelPlugin extends BaseOtel {
+					protected override async init(setup: PluginInit) {
+						await super.init(setup)
+					}
+				}
+			`,
+		},
+	],
+	invalid: [
+		{
+			code: `
+				import { BasePlugin, Plugin, type PluginInit } from '@pluxel/core'
+				@Plugin()
+				export class BadDestructure extends BasePlugin {
+					protected override init({ optional }: PluginInit) { void optional }
+				}
+			`,
+			errors: [{ messageId: 'paramPattern' }],
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin, definePluginRef, type PluginInit } from '@pluxel/core'
+				import type { AuditPlugin } from '@acme/audit'
+				const AuditRef = definePluginRef<AuditPlugin>()
+				@Plugin()
+				export class BadConditional extends BasePlugin {
+					protected override init(setup: PluginInit) {
+						if (true) setup.optional(AuditRef)
+					}
+				}
+			`,
+			errors: [{ messageId: 'nonTopLevelCall' }],
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin, definePluginRef, type PluginInit } from '@pluxel/core'
+				import type { AuditPlugin } from '@acme/audit'
+				const AuditRef = definePluginRef<AuditPlugin>()
+				@Plugin()
+				export class BadAsyncAttach extends BasePlugin {
+					protected override init(setup: PluginInit) {
+						setup.attachTo(AuditRef, async (target) => { void target })
+					}
+				}
+			`,
+			errors: [{ messageId: 'asyncAttachTo' }],
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin, type PluginInit } from '@pluxel/core'
+				@Plugin()
+				export class BadEscape extends BasePlugin {
+					protected override init(setup: PluginInit) {
+						const alias = setup
+						void alias
+					}
+				}
+			`,
+			errors: [{ messageId: 'escapedParam' }],
+		},
+		{
+			code: `
+				import { BasePlugin, definePluginRef, type PluginInit } from '@pluxel/core'
+				import type { AuditPlugin } from '@acme/audit'
+				const AuditRef = definePluginRef<AuditPlugin>()
+				export abstract class BadAbstract extends BasePlugin {
+					protected override init(setup: PluginInit) {
+						setup.optional(AuditRef)
+					}
+				}
+			`,
+			errors: [{ messageId: 'abstractCall' }],
+		},
+	],
+})
+
+runRule('plugin-ref-contract', pluxelRules['plugin-ref-contract'], {
+	valid: [
+		{
+			code: `
+				import { definePluginRef, defineServiceRef } from '@pluxel/core'
+				import type { AuditPlugin } from '@acme/audit'
+				import { validateWorkbenchPortableValue, type Workbench } from '@pluxel/workbench'
+				const AuditRef = definePluginRef<AuditPlugin>()
+				const WorkbenchRef = defineServiceRef<Workbench>()
+				void [AuditRef, WorkbenchRef, validateWorkbenchPortableValue]
+			`,
+		},
+		{
+			// Service installer files may value-import a service they install while also creating a ref.
+			code: `
+				import { defineServiceRef } from '@pluxel/core'
+				import { Search } from './search'
+				const SearchRef = defineServiceRef<Search>()
+				export const plan = [SearchRef, new Search()]
+			`,
+		},
+	],
+	invalid: [
+		{
+			code: `import { definePluginRef } from '@pluxel/core'\nimport { AuditPlugin } from '@acme/audit'\nconst AuditRef = definePluginRef<AuditPlugin>()`,
+			output: `import { definePluginRef } from '@pluxel/core'\nimport type { AuditPlugin } from '@acme/audit'\nconst AuditRef = definePluginRef<AuditPlugin>()`,
+			errors: [{ messageId: 'typeOnly' }],
+		},
+		{
+			// Upgrades all-inline `import { type T }` to `import type { T }` for verbatimModuleSyntax erasure.
+			code: `import { definePluginRef } from '@pluxel/core'\nimport { type AuditPlugin } from '@acme/audit'\nconst AuditRef = definePluginRef<AuditPlugin>()`,
+			output: `import { definePluginRef } from '@pluxel/core'\nimport type { AuditPlugin } from '@acme/audit'\nconst AuditRef = definePluginRef<AuditPlugin>()`,
+			errors: [{ messageId: 'typeOnly' }],
+		},
+		{
+			// defineServiceRef<Workbench>() also catches accidental value imports!
+			code: `import { defineServiceRef } from '@pluxel/core'\nimport { Workbench } from '@pluxel/workbench'\nconst WorkbenchRef = defineServiceRef<Workbench>()`,
+			output: `import { defineServiceRef } from '@pluxel/core'\nimport type { Workbench } from '@pluxel/workbench'\nconst WorkbenchRef = defineServiceRef<Workbench>()`,
+			errors: [{ messageId: 'typeOnly' }],
+		},
+		{
+			code: `import { defineServiceRef } from '@pluxel/core'\nimport { Workbench, validateWorkbenchPortableValue } from '@pluxel/workbench'\nconst WorkbenchRef = defineServiceRef<Workbench>()\nvoid validateWorkbenchPortableValue`,
+			output: `import { defineServiceRef } from '@pluxel/core'\nimport { type Workbench, validateWorkbenchPortableValue } from '@pluxel/workbench'\nconst WorkbenchRef = defineServiceRef<Workbench>()\nvoid validateWorkbenchPortableValue`,
+			errors: [{ messageId: 'typeOnly' }],
+		},
+		{
+			code: `import { definePluginRef } from '@pluxel/core'\nimport type { AuditPlugin } from '@acme/audit'\nexport const AuditRef = definePluginRef<AuditPlugin>()`,
+			errors: [{ messageId: 'exported' }],
+		},
+		{
+			code: `import { definePluginRef } from '@pluxel/core'\nimport type { AuditPlugin } from '@acme/audit'\nfunction make() { return definePluginRef<AuditPlugin>() }`,
+			errors: [{ messageId: 'nonTopLevel' }],
+		},
+		{
+			code: `import { definePluginRef } from '@pluxel/core'\nimport type { AuditPlugin } from '@acme/audit'\nconst AuditRef = definePluginRef<AuditPlugin>(1 as any)`,
+			errors: [{ messageId: 'runtimeArgs' }],
+		},
+		{
+			code: `import { definePluginRef } from '@pluxel/core'\nimport { AuditPlugin } from '@acme/audit'\nconst AuditRef = definePluginRef<AuditPlugin>()\nvoid AuditPlugin`,
+			errors: [{ messageId: 'mixed' }],
+		},
+	],
+})
+
+// ============================================================================
+// 4. Plugin $spec sync (1 rule)
+// ============================================================================
 
 runRule('plugin-spec-sync', pluxelRules['plugin-spec-sync'], {
 	valid: [
 		{
 			code: `
 				import { BasePlugin, Plugin } from '@pluxel/core'
-				@Plugin({ displayName: 'Counter' })
-				export class CounterPlugin extends BasePlugin {}
-			`,
-		},
-		{
-			code: `
-				import { BasePlugin, Plugin } from '@pluxel/core'
-				@Plugin({ displayName: 'Auth' })
-				export class AuthPlugin extends BasePlugin {
-					declare static readonly $spec: typeof AuthConfig
-					private readonly config = this.$use.config(AuthConfig)
+				@Plugin()
+				export class CounterPlugin extends BasePlugin {
+					declare static readonly $spec: typeof CounterConfig
+					private readonly config = this.$use.config(CounterConfig)
 				}
 			`,
 		},
 		{
+			// Preserves explicit StandardSchemaV1 annotations without forcing typeof.
 			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
 				import type { StandardSchemaV1 } from '@standard-schema/spec'
-				import { BasePlugin, Plugin } from '@pluxel/core'
-				import * as v from 'valibot'
-				@Plugin({ displayName: 'Explicit' })
+				@Plugin()
 				export class ExplicitPlugin extends BasePlugin {
-					declare static readonly $spec: StandardSchemaV1<{ concurrency: number }>
-					private readonly config = this.$use.config(v.object({ concurrency: v.number() }))
+					declare static readonly $spec: StandardSchemaV1<{ port?: number }, { port: number }>
+					private readonly config = this.$use.config(makeSchema())
 				}
-			`,
-		},
-		{
-			code: `
-				import { BasePlugin, Plugin } from '@pluxel/core'
-				import * as v from 'valibot'
-				const WorkerConfig = v.object({ concurrency: v.number() })
-				@Plugin({ displayName: 'Generic' })
-				export class GenericPlugin extends BasePlugin {
-					declare static readonly $spec: v.GenericSchema<{ concurrency: number }>
-					private readonly config = this.$use.config(WorkerConfig)
-				}
-			`,
-		},
-		{
-			code: `
-				import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
-				class PlainPart extends PluginPart {}
-				class CachePart extends PluginPart {
-					declare static readonly $spec: typeof CacheConfig
-					private readonly config = this.$use.config(CacheConfig)
-				}
-				@Plugin({ displayName: 'Search' })
-				export class SearchPlugin extends BasePlugin {
-					static readonly forkable = true
-					declare static readonly $spec: {
-						readonly config: typeof SearchConfig
-						readonly parts: { readonly cache: typeof CachePart }
-					}
-					private readonly config = this.$use.config(SearchConfig)
-					private readonly cache = this.$use.part(CachePart)
-					private readonly plain = this.$use.part(PlainPart)
-				}
-			`,
-		},
-		{
-			code: `
-				import { BasePlugin, Plugin } from '@pluxel/core'
-				@Plugin()
-				export class ForkOnly extends BasePlugin {
-					static readonly forkable = true
-				}
-			`,
-		},
-		{
-			code: `
-				import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
-				class PlainPart extends PluginPart {}
-				@Plugin()
-				export class PlainOwner extends BasePlugin {
-					private readonly plain = this.$use.part(PlainPart)
-				}
-			`,
-		},
-		{
-			code: `
-				import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
-				import * as v from 'valibot'
-				class LocalTestPart extends PluginPart {
-					readonly config = this.$use.config(v.object({ ttl: v.number() }))
-				}
-				@Plugin()
-				class LocalTestPlugin extends BasePlugin {
-					readonly config = this.$use.config(v.object({ port: v.number() }))
-					readonly part = this.$use.part(LocalTestPart)
-				}
-			`,
-		},
-		{
-			code: `
-				import { BasePlugin, Plugin } from '@pluxel/core'
-				import { ExternalPart } from '@acme/parts'
-				@Plugin()
-				export class Owner extends BasePlugin {
-					readonly ext = this.$use.part(ExternalPart)
-				}
-			`,
-		},
-		{
-			code: `
-				import { BasePlugin, Plugin } from '@pluxel/core'
-				import { ExternalPart } from '@acme/parts'
-				@Plugin()
-				export class OwnerWithExternalSpec extends BasePlugin {
-					declare static readonly $spec: { readonly parts: { readonly ext: typeof ExternalPart } }
-					readonly ext = this.$use.part(ExternalPart)
-				}
-			`,
-		},
-		{
-			code: `
-				import { BasePlugin, Plugin } from '@pluxel/core'
-				@Plugin()
-				export class AuthPlugin extends BasePlugin {
-					declare static readonly $spec: typeof AuthConfig
-					private readonly config = this.$use.config(AuthConfig)
-				}
-				export type AuthSpec = typeof AuthPlugin.$spec
-				export type AuthSpecIndexed = (typeof AuthPlugin)['$spec']
-			`,
-		},
-		{
-			code: `
-				import { BasePlugin } from '@pluxel/core'
-				export abstract class Capability extends BasePlugin {}
 			`,
 		},
 	],
 	invalid: [
-		// Case 1a: missing $spec on exported plugin -> shorthand typeof Schema
 		{
-			code: [
-				"import { BasePlugin, Plugin } from '@pluxel/core'",
-				'@Plugin()',
-				'export class AuthPlugin extends BasePlugin {',
-				'\tprivate readonly config = this.$use.config(AuthConfig)',
-				'}',
-			].join('\n'),
-			output: [
-				"import { BasePlugin, Plugin } from '@pluxel/core'",
-				'@Plugin()',
-				'export class AuthPlugin extends BasePlugin {',
-				'\tdeclare static readonly $spec: typeof AuthConfig',
-				'\tprivate readonly config = this.$use.config(AuthConfig)',
-				'}',
-			].join('\n'),
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				export class CounterPlugin extends BasePlugin {
+					private readonly config = this.$use.config(CounterConfig)
+				}
+			`,
+			output: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				export class CounterPlugin extends BasePlugin {
+					declare static readonly $spec: typeof CounterConfig
+					private readonly config = this.$use.config(CounterConfig)
+				}
+			`,
 			errors: [{ messageId: 'missingSpec' }],
 		},
-		// Case 1b: missing $spec on exported plugin + same-file configured part
 		{
-			code: [
-				"import * as core from '@pluxel/core'",
-				'class CachePart extends core.PluginPart {',
-				'\tconfig = this.$use.config(CacheConfig)',
-				'}',
-				'@core.Plugin()',
-				'export class Owner extends core.BasePlugin {',
-				'\tcache = this.$use.part(CachePart)',
-				'}',
-			].join('\n'),
-			output: [
-				"import * as core from '@pluxel/core'",
-				'class CachePart extends core.PluginPart {',
-				'\tdeclare static readonly $spec: typeof CacheConfig',
-				'\tconfig = this.$use.config(CacheConfig)',
-				'}',
-				'@core.Plugin()',
-				'export class Owner extends core.BasePlugin {',
-				'\tdeclare static readonly $spec: { readonly parts: { readonly cache: typeof CachePart } }',
-				'\tcache = this.$use.part(CachePart)',
-				'}',
-			].join('\n'),
-			errors: [{ messageId: 'missingSpec' }, { messageId: 'missingSpec' }],
-		},
-		// Case 1c: inline schema on exported plugin without $spec -> diagnostic only (no invalid typeof autofix)
-		{
-			code: [
-				"import { BasePlugin, Plugin } from '@pluxel/core'",
-				"import * as v from 'valibot'",
-				'@Plugin()',
-				'export class WorkerPlugin extends BasePlugin {',
-				'\tprivate readonly config = this.$use.config(v.object({ concurrency: v.number() }))',
-				'}',
-			].join('\n'),
-			output: null,
-			errors: [{ messageId: 'missingSpec' }],
-		},
-		// Case 2: out-of-sync config & parts (adds configured part, drops stale unmounted part, syncs config)
-		{
-			code: [
-				"import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'",
-				'class PlainPart extends PluginPart {}',
-				'class CachePart extends PluginPart {',
-				'\tdeclare static readonly $spec: typeof CacheConfig',
-				'\tconfig = this.$use.config(CacheConfig)',
-				'}',
-				'@Plugin()',
-				'export class SearchPlugin extends BasePlugin {',
-				'\tdeclare static readonly $spec: { readonly config: typeof OldConfig; readonly parts: { readonly stale: typeof OldPart } }',
-				'\tconfig = this.$use.config(NewConfig)',
-				'\tcache = this.$use.part(CachePart)',
-				'\tplain = this.$use.part(PlainPart)',
-				'}',
-			].join('\n'),
-			output: [
-				"import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'",
-				'class PlainPart extends PluginPart {}',
-				'class CachePart extends PluginPart {',
-				'\tdeclare static readonly $spec: typeof CacheConfig',
-				'\tconfig = this.$use.config(CacheConfig)',
-				'}',
-				'@Plugin()',
-				'export class SearchPlugin extends BasePlugin {',
-				'\tdeclare static readonly $spec: { readonly config: typeof NewConfig; readonly parts: { readonly cache: typeof CachePart } }',
-				'\tconfig = this.$use.config(NewConfig)',
-				'\tcache = this.$use.part(CachePart)',
-				'\tplain = this.$use.part(PlainPart)',
-				'}',
-			].join('\n'),
-			errors: [{ messageId: 'outOfSync' }],
-		},
-		// Case 3: preserves explicit schema annotation when adding missing configured part
-		{
-			code: [
-				"import type { StandardSchemaV1 } from '@standard-schema/spec'",
-				"import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'",
-				'class CachePart extends PluginPart {',
-				'\tdeclare static readonly $spec: typeof CacheConfig',
-				'\tconfig = this.$use.config(CacheConfig)',
-				'}',
-				'@Plugin()',
-				'export class SearchPlugin extends BasePlugin {',
-				'\tdeclare static readonly $spec: StandardSchemaV1<{ limit: number }>',
-				'\tconfig = this.$use.config(SearchConfig)',
-				'\tcache = this.$use.part(CachePart)',
-				'}',
-			].join('\n'),
-			output: [
-				"import type { StandardSchemaV1 } from '@standard-schema/spec'",
-				"import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'",
-				'class CachePart extends PluginPart {',
-				'\tdeclare static readonly $spec: typeof CacheConfig',
-				'\tconfig = this.$use.config(CacheConfig)',
-				'}',
-				'@Plugin()',
-				'export class SearchPlugin extends BasePlugin {',
-				'\tdeclare static readonly $spec: { readonly config: StandardSchemaV1<{ limit: number }>; readonly parts: { readonly cache: typeof CachePart } }',
-				'\tconfig = this.$use.config(SearchConfig)',
-				'\tcache = this.$use.part(CachePart)',
-				'}',
-			].join('\n'),
-			errors: [{ messageId: 'outOfSync' }],
-		},
-		// Case 4: empty $spec cleanup
-		{
-			code: [
-				"import { BasePlugin, Plugin } from '@pluxel/core'",
-				'@Plugin()',
-				'export class CounterPlugin extends BasePlugin {',
-				'\tdeclare static readonly $spec: {}',
-				'}',
-			].join('\n'),
-			output: [
-				"import { BasePlugin, Plugin } from '@pluxel/core'",
-				'@Plugin()',
-				'export class CounterPlugin extends BasePlugin {',
-				'}',
-			].join('\n'),
-			errors: [{ messageId: 'emptySpec' }],
-		},
-		// Case 5: runtime static readonly $spec = ... -> rejected
-		{
-			code: [
-				"import { BasePlugin, Plugin } from '@pluxel/core'",
-				'@Plugin()',
-				'export class RuntimeSpec extends BasePlugin {',
-				'\tstatic readonly $spec = { config: AuthConfig }',
-				'\tconfig = this.$use.config(AuthConfig)',
-				'}',
-			].join('\n'),
-			output: null,
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				export class CounterPlugin extends BasePlugin {
+					static readonly $spec = CounterConfig
+					private readonly config = this.$use.config(CounterConfig)
+				}
+			`,
 			errors: [{ messageId: 'runtimeSpec' }],
 		},
-		// Case 6: missing static / readonly modifier -> rejected
 		{
-			code: [
-				"import { BasePlugin, Plugin } from '@pluxel/core'",
-				'@Plugin()',
-				'export class BadModifier extends BasePlugin {',
-				'\tdeclare static $spec: typeof AuthConfig',
-				'\tconfig = this.$use.config(AuthConfig)',
-				'}',
-			].join('\n'),
-			output: null,
-			errors: [{ messageId: 'invalidModifier' }],
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				export class CounterPlugin extends BasePlugin {
+					declare static readonly $spec: typeof CounterConfig
+					private readonly config = this.$use.config(CounterConfig)
+				}
+				console.log(CounterPlugin.$spec)
+			`,
+			errors: [{ messageId: 'runtimeRead' }],
 		},
-		// Case 7: runtime value reads Class.$spec / Class['$spec'] -> rejected
 		{
-			code: [
-				"import { BasePlugin, Plugin } from '@pluxel/core'",
-				'@Plugin()',
-				'export class Reader extends BasePlugin {',
-				'\tdeclare static readonly $spec: typeof AuthConfig',
-				'\tconfig = this.$use.config(AuthConfig)',
-				'}',
-				'const leak = Reader.$spec',
-				'const leak2 = Reader["$spec"]',
-			].join('\n'),
-			output: null,
-			errors: [{ messageId: 'runtimeRead' }, { messageId: 'runtimeRead' }],
-		},
-		// Case 8: invalid object shape (e.g. forkable inside $spec) -> rejected
-		{
-			code: [
-				"import { BasePlugin, Plugin } from '@pluxel/core'",
-				'@Plugin()',
-				'export class BadShape extends BasePlugin {',
-				'\tdeclare static readonly $spec: { readonly forkable: true }',
-				'}',
-			].join('\n'),
-			output: null,
-			errors: [{ messageId: 'invalidShape' }],
-		},
-		// Case 9: abstract class with $spec -> diagnostic only
-		{
-			code: [
-				"import { BasePlugin } from '@pluxel/core'",
-				'export abstract class Cap extends BasePlugin {',
-				'\tdeclare static readonly $spec: typeof AuthConfig',
-				'}',
-			].join('\n'),
-			output: null,
-			errors: [{ messageId: 'abstractSpec' }],
-		},
-		// Case 10: non-plugin/non-part class with $spec -> diagnostic only
-		{
-			code: [
-				'export class Plain {',
-				'\tdeclare static readonly $spec: typeof AuthConfig',
-				'}',
-			].join('\n'),
-			output: null,
-			errors: [{ messageId: 'invalidOwner' }],
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				export class StalePlugin extends BasePlugin {
+					declare static readonly $spec: typeof OldConfig
+				}
+			`,
+			output: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				export class StalePlugin extends BasePlugin {
+				}
+			`,
+			errors: [{ messageId: 'emptySpec' }],
 		},
 	],
 })
 
-runRule(
-	'external-plugins-no-unregistered-value-import',
-	pluxelRules['external-plugins-no-unregistered-value-import'],
-	{
-		valid: [
-			{
-				code: `
-					import { definePluginRef } from '@pluxel/core'
-					import { defineHostApplication } from '@pluxel/host'
-					import type { ExternalPlugin } from '@acme/external'
-					const ExternalRef = definePluginRef<ExternalPlugin>()
-					export default defineHostApplication(() => ({
-						plugins: [],
-						externalPlugins: [
-							{ target: ExternalRef.nodeAddress() },
-							{ target: ExternalRef.nodeAddress('east') },
-						],
-					}))
-				`,
-			},
-			{
-				code: `
-					import { defineHostApplication } from '@pluxel/host'
-					import { ExternalPluginDescriptor } from '@acme/external/control'
-					export default defineHostApplication(() => ({
-						plugins: [],
-						externalPlugins: [
-							{ target: ExternalPluginDescriptor },
-							{ target: ExternalPluginDescriptor.fork('east') },
-						],
-					}))
-				`,
-			},
-			{
-				code: `
-					import { defineHostApplication } from '@pluxel/host'
-					import { LocalPlugin } from './local-plugin'
-					const app = defineHostApplication(() => ({
-						plugins: [LocalPlugin],
-						externalPlugins: [{ target: LocalPlugin.fork('east') }],
-					}))
-					export default app
-				`,
-			},
-			{
-				code: `
-					import { defineApplication, plugin } from '@pluxel/host/application'
-					import { LocalPlugin } from './local-plugin'
-					export default defineApplication(() => {
-						const east = LocalPlugin.fork('east')
-						return {
-							plugins: [LocalPlugin, plugin(east)],
-							externalPlugins: [{ target: east }],
-						}
-					})
-				`,
-			},
-			{
-				code: `
-					import { BasePlugin, Plugin } from '@pluxel/core'
-					import { defineHostApplication } from '@pluxel/host'
-					@Plugin() class InlinePlugin extends BasePlugin {}
-					export default defineHostApplication(() => ({
-						plugins: [],
-						externalPlugins: [{ target: InlinePlugin }],
-					}))
-				`,
-			},
-		],
-		invalid: [
-			{
-				code: `
-					import { defineHostApplication } from '@pluxel/host'
-					import { ExternalPlugin } from '@acme/external'
-					export default defineHostApplication(() => ({
-						plugins: [],
-						externalPlugins: [{ target: ExternalPlugin }],
-					}))
-				`,
-				errors: [{ messageId: 'unregisteredValueImport' }],
-			},
-			{
-				code: `
-					import { defineHostApplication } from '@pluxel/host'
-					import { ExternalPlugin } from '@acme/external'
-					const app = defineHostApplication(() => ({
-						plugins: [],
-						externalPlugins: [{ target: ExternalPlugin.fork('east') }],
-					}))
-					export default app
-				`,
-				errors: [{ messageId: 'unregisteredValueImport' }],
-			},
-			{
-				code: `
-					import { defineApplication } from '@pluxel/host/embedded'
-					import { ExternalPlugin } from '@acme/external'
-					export default defineApplication(() => ({
-						plugins: [],
-						externalPlugins: [{ target: ExternalPlugin.nodeAddress() }],
-					}))
-				`,
-				errors: [{ messageId: 'unregisteredValueImport' }],
-			},
-			{
-				code: `
-					import { resolvePluginNodeAddress } from '@pluxel/core'
-					import { defineApplication } from '@pluxel/host/cloudflare'
-					import { ExternalPlugin } from '@acme/external'
-					export default defineApplication(() => ({
-						plugins: [],
-						externalPlugins: [{ target: resolvePluginNodeAddress(ExternalPlugin) }],
-					}))
-				`,
-				errors: [{ messageId: 'unregisteredValueImport' }],
-			},
-			{
-				code: `
-					import * as host from '@pluxel/host/application'
-					import * as ext from '@acme/external'
-					export default host.defineApplication(() => ({
-						plugins: [],
-						externalPlugins: [{ target: ext.ExternalPlugin }],
-					}))
-				`,
-				errors: [{ messageId: 'unregisteredValueImport' }],
-			},
-		],
-	},
-)
+// ============================================================================
+// 5. Application assembly & external plugins (2 rules)
+// ============================================================================
 
-it('dispatches rules and collects config facts in one traversal', () => {
-	const code = String.raw`
-		import { Plugin } from '@pluxel/core'
-		import { getLogger } from '@logtape/logtape'
-		@Plugin()
-		class A {
-			cfg = this.$us\u0065.config(schema)
-			value = this.cfg
-		}
-	`
-	const filename = '/repo/orders/src/a.ts'
-	const { program, errors } = parseSync(filename, code, { lang: 'ts' })
-	expect(errors).toEqual([])
-	let programTraversals = 0
-	const keys = {
-		...visitorKeys,
-		get Program() {
-			programTraversals++
-			return visitorKeys.Program
+runRule('app-assembly-contract', pluxelRules['app-assembly-contract'], {
+	valid: [
+		{
+			code: `import { defineHostApplication, plugin } from '@pluxel/host'
+				const wrapped = plugin(Foo)
+				const unused = undefined
+				defineHostApplication(() => ({
+					plugins: [wrapped, plugin(Foo.fork('a'), { deploy: false, autoStart: true, ...options }),
+					plugin(Foo.fork('b'), { deploy: false, dependencyOverrides: undefined }),
+					plugin(Foo.fork('c'), { deploy: false, dependencyOverrides: unused }),
+					plugin(Foo.fork('d'), { deploy: false, dependencyOverrides: pick() })],
+				}))`,
 		},
-	}
-	const ast = program as unknown as EstreeNode
-	const findings = collectLintFindings(ast, code, filename, keys)
-	expect(findings.map((finding) => finding.rule)).toEqual([
-		'no-direct-logtape-get-logger',
-		'configs-use-no-early-read',
-	])
-	expect(
-		collectLintFindings(ast, code, filename, keys, { logging: false }).map(({ rule }) => rule),
-	).toEqual(['configs-use-no-early-read'])
-	expect(analyzeConfigDeclarations(ast, keys).fields.map(({ fieldName }) => fieldName)).toEqual([
-		'cfg',
-	])
-	expect(programTraversals).toBe(1)
+		{
+			code: `import { defineHostApplication, plugin } from '@pluxel/host'
+				function custom(plugin) {
+					return defineHostApplication(() => ({plugins: [plugin(Foo, {deploy: true})]}))
+				}
+				function build(defineHostApplication) {
+					return defineHostApplication(() => ({plugins: [Foo, Foo]}))
+				}
+				defineHostApplication((plugin) => ({plugins: [plugin(Foo, {deploy: true})]}))`,
+		},
+		{
+			code: `
+				import { defineHostApplication, plugin } from '@pluxel/host'
+				import { InvoicePlugin } from '@acme/invoice'
+				export default defineHostApplication(() => {
+					const east = InvoicePlugin.fork('east')
+					return {
+						plugins: [
+							plugin(InvoicePlugin, { autoStart: false }),
+							plugin(east, { config: { region: 'east' } }),
+							plugin(InvoicePlugin.fork('west'), { deploy: false, config: { region: 'west' } }),
+						],
+					}
+				})
+			`,
+		},
+		{
+			// Dynamic spread is conservatively allowed.
+			code: `
+				import { defineApplication } from '@pluxel/host/application'
+				import { InvoicePlugin } from '@acme/invoice'
+				const base = [InvoicePlugin]
+				export const app = defineApplication(() => ({
+					plugins: [...base, InvoicePlugin.fork('east')],
+				}))
+			`,
+		},
+	],
+	invalid: [
+		{
+			code: `import { defineHostApplication, plugin } from '@pluxel/host'
+				defineHostApplication(() => ({plugins: [plugin(Foo, { deploy: false })]}))`,
+			errors: [{ messageId: 'defaultDeploy' }],
+		},
+		{
+			code: `import * as host from '@pluxel/host/application'
+				host.defineApplication(() => {
+					const options = { forks: [] }
+					return { plugins: [host.plugin(Foo, options)] }
+				})`,
+			errors: [{ messageId: 'nestedForks' }],
+		},
+		{
+			code: `import { defineHostApplication } from '@pluxel/host'
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin() class Foo extends BasePlugin {}
+				defineHostApplication(() => ({plugins: [Foo, Foo.fork('a')]}))`,
+			errors: [{ messageId: 'notForkable' }],
+		},
+		...['', ' spaced ', 'a/b', 'a'.repeat(65)].map((id) => ({
+			code: `import { defineHostApplication } from '@pluxel/host'
+				const region = ${JSON.stringify(id)}
+				defineHostApplication(() => ({plugins: [Foo, Foo.fork(region)]}))`,
+			errors: [{ messageId: 'invalidForkId' }],
+		})),
+		{
+			code: `
+				import { defineHostApplication } from '@pluxel/host'
+				import { InvoicePlugin } from '@acme/invoice'
+				export default defineHostApplication(() => ({
+					plugins: [InvoicePlugin.fork('east')],
+				}))
+			`,
+			errors: [{ messageId: 'orphanFork' }],
+		},
+		{
+			code: `
+				import { defineHostApplication, plugin } from '@pluxel/host'
+				import { InvoicePlugin } from '@acme/invoice'
+				export default defineHostApplication(() => ({
+					plugins: [InvoicePlugin, plugin(InvoicePlugin)],
+				}))
+			`,
+			errors: [{ messageId: 'duplicateDefault' }],
+		},
+		{
+			code: `
+				import { defineApplication, plugin } from '@pluxel/host/embedded'
+				import { InvoicePlugin } from '@acme/invoice'
+				const app = defineApplication(() => ({
+					plugins: [InvoicePlugin, InvoicePlugin.fork('east'), plugin(InvoicePlugin.fork('east'))],
+				}))
+				export default app
+			`,
+			errors: [{ messageId: 'duplicateFork' }],
+		},
+		{
+			code: `
+				import { defineHostApplication } from '@pluxel/host'
+				import { InvoicePlugin } from '@acme/invoice'
+				export default defineHostApplication(() => ({
+					plugins: [{ plugin: InvoicePlugin }],
+				}))
+			`,
+			errors: [{ messageId: 'bareObject' }],
+		},
+		{
+			code: `
+				import { defineHostApplication, plugin } from '@pluxel/host'
+				import { InvoicePlugin } from '@acme/invoice'
+				export default defineHostApplication(() => ({
+					plugins: [
+						InvoicePlugin,
+						plugin(InvoicePlugin.fork('east'), { deploy: false, autoStart: true }),
+					],
+				}))
+			`,
+			errors: [{ messageId: 'deployFalseAutoStart' }],
+		},
+		{
+			code: `
+				import { defineHostApplication, plugin } from '@pluxel/host'
+				import { InvoicePlugin } from '@acme/invoice'
+				export default defineHostApplication(() => ({
+					plugins: [
+						InvoicePlugin,
+						plugin(InvoicePlugin.fork('east'), { deploy: false, dependencyOverrides: [] }),
+					],
+				}))
+			`,
+			errors: [{ messageId: 'deployFalseOverrides' }],
+		},
+	],
 })
 
-it('preserves UTF-16 ranges and applies filename-specific diagnostics per filename', () => {
-	const code = "const label = '中文😀'; import { getLogger } from '@logtape/logtape'"
-	const filename = '/repo/packages/orders/a.tsx'
-	const { program, errors } = parseSync(filename, code, { lang: 'tsx' })
+runRule('app-external-plugins', pluxelRules['app-external-plugins'], {
+	valid: [
+		{
+			code: `
+				import { definePluginRef } from '@pluxel/core'
+				import { defineHostApplication } from '@pluxel/host'
+				import type { DynamicPlugin } from '@acme/dynamic'
+				const DynamicRef = definePluginRef<DynamicPlugin>()
+				export default defineHostApplication(() => ({
+					externalPlugins: [{ target: DynamicRef.nodeAddress(), autoStart: true }],
+				}))
+			`,
+		},
+		{
+			code: `
+				import { defineApplication } from '@pluxel/host/application'
+				import { Dynamic } from '@acme/dynamic/control'
+				export const app = defineApplication(() => ({
+					externalPlugins: [{ target: Dynamic, autoStart: true }],
+				}))
+			`,
+		},
+	],
+	invalid: [
+		{
+			code: `
+				import { defineHostApplication } from '@pluxel/host'
+				import { DynamicPlugin } from '@acme/dynamic'
+				export default defineHostApplication(() => ({
+					externalPlugins: [{ target: DynamicPlugin, autoStart: true }],
+				}))
+			`,
+			errors: [{ messageId: 'unregisteredValueImport' }],
+		},
+		{
+			// Factory-local const array and non-default defineApplication() are both caught.
+			code: `
+				import { defineApplication } from '@pluxel/host/application'
+				import { DynamicPlugin } from '@acme/dynamic'
+				export const app = defineApplication(() => {
+					const ext = [{ target: DynamicPlugin.fork('east') }]
+					return { externalPlugins: ext }
+				})
+			`,
+			errors: [{ messageId: 'unregisteredValueImport' }],
+		},
+	],
+})
+
+// ============================================================================
+// 6. Native checker, caching, formatting, and multi-pass in-process fixer
+// ============================================================================
+
+it('caches findings per Program and filters configurable groups cleanly', () => {
+	const filename = '/cache-test.ts'
+	const code = `import { BasePlugin, Plugin } from '@pluxel/core'
+import { getLogger } from '@logtape/logtape'
+@Plugin()
+export class Orders extends BasePlugin {
+	private readonly config = this.$use.config(Schema)
+	readonly early = this.config
+}
+void getLogger`
+	const { program, errors } = parseSync(filename, code, { lang: 'ts', sourceType: 'module' })
 	expect(errors).toEqual([])
-	const findings = lintSource(program, code, filename)
-	const start = code.indexOf('getLogger')
-	expect(findings).toEqual([
-		expect.objectContaining({ rule: 'no-direct-logtape-get-logger', start, end: start + 9 }),
-	])
-	expect(formatLintDiagnostic(findings[0]!, code, filename)).toContain(
-		`${filename}:1:${start + 1} [pluxel/no-direct-logtape-get-logger]`,
+	const ast = program as unknown as EstreeNode
+	const all = collectLintFindings(ast, code, filename, visitorKeys).map(({ rule }) => rule)
+	expect(all).toEqual(['plugin-spec-sync', 'log-no-direct-get-logger', 'plugin-config-usage'])
+	const noLog = collectLintFindings(ast, code, filename, visitorKeys, { logging: false }).map(
+		({ rule }) => rule,
 	)
-	expect(lintSource(program, code, '/repo/packages/core/src/logging/a.tsx')).toEqual([])
+	expect(noLog).toEqual(['plugin-spec-sync', 'plugin-config-usage'])
+
+	const [first] = lintSource(program, code, filename)
+	const start = code.indexOf('getLogger')
+	expect(first).toEqual(
+		expect.objectContaining({ rule: 'log-no-direct-get-logger', start, end: start + 9 }),
+	)
+	expect(formatLintDiagnostic(first!, code, filename)).toContain(
+		`${filename}:2:${code.split('\n')[1]!.indexOf('getLogger') + 1} [pluxel/log-no-direct-get-logger]`,
+	)
+	expect(analyzeConfigDeclarations(ast, visitorKeys).fields).toHaveLength(1)
+})
+
+it('converges multiple overlapping fixes natively in-process without subprocesses', () => {
+	const code = `import { BasePlugin, definePluginRef, defineServiceRef } from '@pluxel/core'
+import { AuditPlugin } from '@acme/audit'
+import { Workbench } from '@pluxel/workbench'
+const AuditRef = definePluginRef<AuditPlugin>()
+const WorkbenchRef = defineServiceRef<Workbench>()
+export class Orders extends BasePlugin {
+	private readonly config = this.$use.config(OrdersConfig)
+	read() {
+		logger.error('failed', { reason: error })
+		return this.config ?? {}
+	}
+}
+void [AuditRef, WorkbenchRef]`
+	const result = fixSource(code, '/multi-fix.ts')
+	expect(result.converged).toBe(true)
+	expect(result.changed).toBe(true)
+	expect(result.diagnostics).toEqual([])
+	expect(result.code).toContain('import type { AuditPlugin }')
+	expect(result.code).toContain('import type { Workbench }')
+	expect(result.code).toContain('@Plugin()\nexport class Orders extends BasePlugin')
+	expect(result.code).toContain('declare static readonly $spec: typeof OrdersConfig')
+	expect(result.code).toContain("logger.error('failed', { error: error })")
+	expect(result.code).toContain('return this.config\n')
+})
+
+it.each(['<Widget />', '<Widget.Panel />'])('preserves value imports used in %s', (jsx) => {
+	const code = `import { definePluginRef } from '@pluxel/core'
+import { Widget } from '@demo/widget'
+const ref = definePluginRef<Widget>()
+const view = ${jsx}`
+	const result = fixSource(code, '/component.tsx')
+	expect(result.changed).toBe(false)
+	expect(result.diagnostics).toMatchObject([{ rule: 'plugin-ref-contract' }])
+})
+
+it('preserves comments around removed decorator options and stops at the fix budget', () => {
+	const code = `import { BasePlugin, Plugin } from '@pluxel/core'
+@Plugin({forkable:true /* keep */, displayName:'Orders'})
+export class Orders extends BasePlugin {}`
+	expect(fixSource(code, '/decorator.ts', undefined, { maxPasses: 0 })).toMatchObject({
+		changed: false,
+		converged: false,
+	})
+	const fixed = fixSource(code, '/decorator.ts')
+	expect(fixed.converged).toBe(true)
+	expect(fixed.changed).toBe(true)
+	expect(fixed.code).toContain('/* keep */')
+	expect(fixed.code).toContain("displayName:'Orders'")
+	expect(fixed.diagnostics).toEqual([])
 })

@@ -17,7 +17,8 @@ import {
 	type PluginSemanticsCollector,
 	type PluginSemanticsPluginOptions,
 } from '../compiler/semantics.ts'
-import { resolveLintGroups, type PluxelLintGroups } from '../lint/rule-set.ts'
+import { resolveLintGroups } from '../lint/manifest.ts'
+import { type PluxelLintGroups } from '../lint/lint-groups.ts'
 import { resolveTsconfigEmitDecoratorMetadata } from '../typescript/tsconfig.ts'
 import { findNearestPackageJson } from '../workspace/manifest.ts'
 import { isBrowserConsumerEnvironment } from './environment.ts'

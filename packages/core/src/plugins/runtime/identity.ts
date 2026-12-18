@@ -206,7 +206,7 @@ function readExportName(value: unknown): string {
 	return exportName
 }
 
-function readForkId(value: unknown): string {
+export function readForkId(value: unknown): string {
 	const forkId = readText(value, 'Plugin fork id', MAX_FORK_ID_BYTES)
 	if (!FORK_ID_RE.test(forkId)) {
 		throw new TypeError('[pluxel/core] Plugin fork id must match [A-Za-z0-9][A-Za-z0-9._-]*')

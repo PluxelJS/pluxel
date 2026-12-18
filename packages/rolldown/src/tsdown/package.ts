@@ -10,7 +10,7 @@ import {
 	PluginPackageTargetError,
 	type CheckedPluginPackage,
 } from '../lint/package'
-import { resolveLintGroups } from '../lint/rule-set'
+import { resolveLintGroups } from '../lint/manifest'
 import { packageTargetsPlugin } from '../targets/package-plugin'
 import { resolveTsconfigDecoratorOptions } from '../typescript/tsconfig'
 import { preparePluginDtsCache, type DtsCacheController } from './dts-cache'

@@ -5,6 +5,8 @@ import {
 	type PluginDefinitionAddress,
 	type PluginNodeAddress,
 } from '@pluxel/core'
+import { readForkId } from '@pluxel/core/toolchain'
+import { HOST_APP_SOURCES, PORTABLE_HOST_APP_SOURCES } from '../application-ast.ts'
 import { validateVaultKey } from '@pluxel/core/internal'
 import { projectRawInput, type RawInputProjectionFailureKind, type FormSchema } from 'valibot-form'
 import * as v from 'valibot'
@@ -317,7 +319,14 @@ function readForkIdArgument(
 			file,
 		})
 	}
-	return forkId
+	try {
+		return readForkId(forkId)
+	} catch (cause) {
+		error(
+			`[static-application] ${file} ${label} ${cause instanceof Error ? cause.message : String(cause)}`,
+			{ code: 'invalid_declaration', node: arg, file },
+		)
+	}
 }
 
 function resolveAliasedTarget(
@@ -814,17 +823,11 @@ async function resolveExternalNodeTarget(
 	return { name, kind: 'reference', symbol }
 }
 
-const PORTABLE_HOST_APP_ENTRIES = new Set([
-	'@pluxel/host/application',
-	'@pluxel/host/embedded',
-	'@pluxel/host/cloudflare',
-])
-const HOST_APP_ENTRIES = new Set(['@pluxel/host', ...PORTABLE_HOST_APP_ENTRIES])
-const HOST_ENTRIES = new Set(['@pluxel/host/bindings', ...HOST_APP_ENTRIES])
+const HOST_ENTRIES = new Set(['@pluxel/host/bindings', ...HOST_APP_SOURCES])
 
 function isApplicationDefinitionHelper(source: string, imported: string | undefined): boolean {
 	if (source === '@pluxel/host') return imported === 'defineHostApplication'
-	if (PORTABLE_HOST_APP_ENTRIES.has(source)) return imported === 'defineApplication'
+	if (PORTABLE_HOST_APP_SOURCES.has(source)) return imported === 'defineApplication'
 	return false
 }
 

@@ -1,10 +1,18 @@
-import { parseSync } from 'oxc-parser'
+import { parseSync, visitorKeys } from 'oxc-parser'
 import { afterEach, expect, it, vi } from 'vitest'
-import { parseModule, parseSource, parseStandaloneWithLang } from '../src/compiler/ast.ts'
+import {
+	type EstreeNode,
+	parseModule,
+	parseSource,
+	parseStandaloneWithLang,
+} from '../src/compiler/ast.ts'
 import { readModuleImports } from '../src/compiler/imports.ts'
-import { mayTriggerSourceLint, sourceLintPlugin } from '../src/compiler/source-lint.ts'
+import { lintRules, mayTriggerSourceLint } from '../src/lint/rule-set.ts'
+import { sourceLintPlugin } from '../src/compiler/source-lint.ts'
+import { fixSource } from '../src/lint/fixer.ts'
+import { pluxelRules } from '../src/lint/oxlint-plugin.ts'
 import { lintSource } from '../src/lint/checker.ts'
-import { pluxelRuleNames } from '../src/lint/rule-set.ts'
+import { pluxelRuleNames } from '../src/lint/lint-groups.ts'
 
 vi.mock(import('oxc-parser'), async (original) => {
 	const parser = await original()
@@ -60,14 +68,14 @@ logger.error('Order failed', { reason: error })`
 	expect(program).toBeDefined()
 	const diagnostics = lintSource(program!, code, file)
 	expect(diagnostics.map(({ rule }) => rule)).toEqual([
-		'no-direct-logtape-get-logger',
-		'plugin-base-class-requires-plugin-registration',
+		'log-no-direct-get-logger',
+		'plugin-declaration',
 		'log-no-rendered-error',
 		'log-canonical-error-prop',
 	])
 	expect(lintSource(program!, code, file, { logging: false })).toEqual([
 		expect.objectContaining({
-			rule: 'plugin-base-class-requires-plugin-registration',
+			rule: 'plugin-declaration',
 			start: code.indexOf('class Orders'),
 		}),
 	])
@@ -155,33 +163,82 @@ it('skips parsing plain utility modules while preserving all source lint trigger
 			"import { defineHostApplication } from '@pluxel/host'; export default defineHostApplication(() => ({ externalPlugins: [] }))",
 		),
 	).toBe(true)
-	expect(mayTriggerSourceLint('dialog.error(err)')).toBe(true)
-	expect(mayTriggerSourceLint('dialog.error(err)', { logging: false })).toBe(false)
+	expect(
+		mayTriggerSourceLint(
+			"import { defineHostApplication } from '@pluxel/host'; export default defineHostApplication(() => ({ plugins: [] }))",
+		),
+	).toBe(true)
+	expect(mayTriggerSourceLint('dialog.error(err)')).toBe(false)
+	expect(mayTriggerSourceLint('catalog.warn(err)')).toBe(false)
+	expect(mayTriggerSourceLint('logger.error(err)')).toBe(true)
+	expect(mayTriggerSourceLint('logger.error(err)', { logging: false })).toBe(false)
+	expect(mayTriggerSourceLint('cacheDebug.warn(err)')).toBe(true)
+	expect(mayTriggerSourceLint('cacheDebug.warn(err)', { logging: false })).toBe(false)
 
 	Reflect.apply(handler, context, [
 		"import { getLogger } from '@logtape/logtape'\nexport const x = getLogger(['a'])\n",
 		'/logger-violation.ts',
 	])
 	expect(parseSync).toHaveBeenCalledTimes(1)
-	expect(errors).toEqual([expect.stringContaining('[pluxel/no-direct-logtape-get-logger]')])
+	expect(errors).toEqual([expect.stringContaining('[pluxel/log-no-direct-get-logger]')])
 
-	// Keep mayTriggerSourceLint synchronized whenever new source lint rules are added.
+	// Keep the declarative rule inventory synchronized whenever source lint rules change.
 	expect([...pluxelRuleNames].sort()).toEqual([
-		'configs-use-no-early-read',
-		'configs-use-no-private-field',
-		'configs-use-no-redefault',
-		'configs-use-single-object-schema',
-		'configs-use-top-level-class',
-		'external-plugins-no-unregistered-value-import',
+		'app-assembly-contract',
+		'app-external-plugins',
 		'log-canonical-error-prop',
+		'log-no-direct-get-logger',
 		'log-no-rendered-error',
-		'no-direct-logtape-get-logger',
-		'plugin-base-class-requires-plugin-registration',
-		'plugin-constructor-canonical-dependencies',
+		'plugin-caller-view',
+		'plugin-config-usage',
+		'plugin-declaration',
+		'plugin-di-contract',
+		'plugin-init-contract',
 		'plugin-no-process-exit',
-		'plugin-part-class-contract',
-		'plugin-part-static-occurrences',
-		'plugin-ref-type-import',
+		'plugin-ref-contract',
 		'plugin-spec-sync',
+		'plugin-use-contract',
 	])
 })
+
+it('keeps syntax checks on the fast path without materializing a clean Program', () => {
+	const filename = '/syntax-only.ts'
+	const code = 'export const answer = 42'
+	const parsed = parseModule(code, filename)
+	using program = vi.spyOn(parsed, 'program', 'get')
+	vi.mocked(parseSync).mockReturnValueOnce(parsed)
+	expect(fixSource(code, filename).converged).toBe(true)
+	expect(program).not.toHaveBeenCalled()
+	expect(fixSource('export const broken = ;', filename).parsed.error).toBeDefined()
+})
+
+it('dispatches only enabled Oxlint rules and shares their traversal', () => {
+	const filename = '/oxlint.ts'
+	const text = `import { BasePlugin } from '@pluxel/core'
+	class Orders extends BasePlugin {}
+	getlogger().error(err)`
+	const { program } = parseSource(text, filename)
+	using disabled = vi.spyOn(lintRules['log-no-rendered-error'], 'create')
+	using enabled = vi.spyOn(lintRules['plugin-declaration'], 'create')
+	const report = vi.fn()
+	const visitors = (['plugin-declaration', 'plugin-use-contract'] as const).map((name) =>
+		pluxelRules[name].create({ filename, sourceCode: { text, visitorKeys }, report }),
+	)
+	for (const visitor of visitors) visitor.Program!(program as unknown as EstreeNode)
+	for (const visitor of visitors) visitor['Program:exit']!(program as unknown as EstreeNode)
+	expect(disabled).not.toHaveBeenCalled()
+	expect(enabled).toHaveBeenCalledOnce()
+	expect(report).toHaveBeenCalledOnce()
+})
+
+it.each(['getlogger()', 'getLoggerForOrders()'])(
+	'retains the logger pattern %s in candidate selection',
+	(receiver) => {
+		const code = `${receiver}.error(err)`
+		expect(mayTriggerSourceLint(code)).toBe(true)
+		const file = '/logger-candidate.ts'
+		expect(lintSource(parseSource(code, file).program!, code, file)).toMatchObject([
+			{ rule: 'log-no-rendered-error' },
+		])
+	},
+)

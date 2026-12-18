@@ -145,7 +145,7 @@ async function verifyPluginLintPreflightAndFix(plugin: string): Promise<void> {
 	const previousOutput = join(plugin, 'dist/previous.txt')
 	await writeFile(previousOutput, 'previous build')
 
-	const missingMarker = /pluxel\/plugin-base-class-requires-plugin-registration/
+	const missingMarker = /pluxel\/plugin-declaration/
 	await assert.rejects(runVpCapture(['pack'], plugin), missingMarker)
 	assert.equal(await readFile(previousOutput, 'utf8'), 'previous build')
 	await runVp(['exec', 'pluxel', 'lint', '--fix'], plugin)

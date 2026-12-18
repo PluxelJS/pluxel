@@ -96,11 +96,15 @@ provider 按同次 facts 保持 external peer。optional type import 不生成�
 
 ### 作者规则
 
-`pluxel lint` 和源码 transform 共用 16 条规则，默认全量执行。`correctness` 的 13 条规则始终执行（包含同步纯类型 `declare static readonly $spec` 且尊重手写显式 schema 注解的 `pluxel/plugin-spec-sync`，以及检查 `externalPlugins[].target` 未注册值导入的 `pluxel/external-plugins-no-unregistered-value-import`），`logging` 的 3 条规则可按组关闭。各入口用同一配置解析器校验 `package.json#pluxel.lint` 和编译选项，显式选项覆盖清单的同名组。Vite 按注册范围选择清单，工作区检查按包选择，并支持 `--scope plugins|applications|all` 筛选。非 watch 构建的预检已验证精确源码，未改写的模块在 transform 中跳过重复规则检查。规则分发接收只读 `Program`，用 visitor keys 驱动一次主遍历。从同一份树提取导入、类和配置声明，配置降阶继续消费同版本的结构事实。解析缓存按文件、语言、解析模式保留每模块至多两份修订并用原文引用核对，改写后的源码和最终输出分别取树。[规则策略](../packages/rolldown/src/lint/rule-set.ts) · [共享检查](../packages/rolldown/src/lint/checker.ts) · [解析入口](../packages/rolldown/src/compiler/ast.ts)
+[规则目录](../packages/rolldown/src/lint/lint-groups.ts)定义 ID、分组和可配置项。[公开规则参考](../docs/reference/oxlint.md)列出各规则的检查范围与修复能力。同步配置入口只读目录，按需解析 Oxlint 插件路径，加载配置不引入编译器。[清单解析](../packages/rolldown/src/lint/manifest.ts)分别校验 `package.json#pluxel.lint` 和显式选项，同名组以显式值为准。Vite 按注册范围选择清单，工作区检查按包选择。
 
-工作区模式按 `pnpm-workspace.yaml` 发现成员。公开运行时导出含 `@pluxel/hmr` 的包执行源码和插件清单检查。其余直接依赖 Core、Host 或 Host Vite 且无 `@pluxel/source` 导出的应用包执行源码检查。包检查排除依赖、嵌套包、软链接、生成目录、声明和 typecheck 文件，再按 `.gitignore` 选择作者文件。清单指定的源码入口及依赖图由解析条件决定。编译期处理进入 transform 的源码，应用 include/exclude 和模块用途过滤。
+工作区模式按 `pnpm-workspace.yaml` 发现成员，支持 `--scope plugins|applications|all`。公开运行时导出含 `@pluxel/hmr` 且不直接依赖 Host 的包检查源码和插件清单。其余无 `@pluxel/source` 导出、依赖 Host 或 Host Vite 的包，以及无 exports 且依赖 Core 的包按应用检查。目录枚举排除依赖、嵌套包、软链接、生成目录、声明和 typecheck 文件，并遵守 `.gitignore`。清单入口的依赖图按解析条件展开。非 watch 构建只跳过预检已验证且原文完全相同的模块。
 
-`lint --fix` 将已启用的可修复规则交给包内私有 Oxlint 适配器，使用原生作用域、token 和补丁信息修正可证明的源码改动。原生 checker 以新文本复检，再用现有原子写入协议修复插件清单。只读 lint、包构建、应用编译、Vite 和 Vitest 直接调用同一 checker。[公开规则参考](../docs/reference/oxlint.md)
+[规则注册表](../packages/rolldown/src/lint/rule-set.ts)将每个 ID 映射到实现。`pluxel lint` 对所选文件做语法检查，[解析器](../packages/rolldown/src/compiler/ast.ts)按需取出 JS AST。transform 可在解析前按启用规则的 `hints` 跳过无关文件。含反斜杠的输入可能藏有转义标识符或字符串，跳过文本筛选。[共享检查器](../packages/rolldown/src/lint/checker.ts)再按模块绑定筛选规则，只有需要子节点或配置声明时才执行主遍历。[规则测试](../packages/rolldown/tests/lint-rules.test.ts)用未筛选的同一规则集核对诊断、编辑与建议。
+
+单文件事实绑定到只读 `Program`，缓存按文件、语言、解析模式和原文区分修订。插件规则和语义编译共享[类契约](../packages/rolldown/src/compiler/plugin-contracts.ts)。两条应用规则在同一轮调用表达式遍历中共享[工厂及装配条目](../packages/rolldown/src/compiler/application-ast.ts)。部署分析复用工厂来源和 Core 的 `readForkId`，独立处理默认导出与跨文件解析。[Oxlint 适配器](../packages/rolldown/src/lint/oxlint-plugin.ts)在 `Program` 收集实际启用的规则，在首次 `Program:exit` 运行一次检查，再按 ID 报告诊断和修复。
+
+[原生修复器](../packages/rolldown/src/lint/fixer.ts)按组应用互不冲突的编辑，逐轮重解析并检查重复状态、无进展和轮数上限。候选文本语法有效且收敛后，[写入器](../packages/rolldown/src/cli/write-checked-file.ts)复核原文、保留权限并逐文件原子替换。插件包另用 `inspectPluginPackage()` 解析挂载目标。[`$spec` 检查](../packages/rolldown/src/lint/rules/plugin-spec-sync.ts)从导出根标记可达节点，再从直接声明配置的节点沿反向挂载边传播到所有上游，单文件和包级共用图算法与编辑逻辑。包级只写已通过本包源码检查且版本一致的文件，写后只读复检，最后独立校验并提交清单。
 
 多格式输出共用一次 facts snapshot，buildStart 才重置；连续构建与 ESM/CJS 保持幂等，metadata transaction 失败则整次失败。
 

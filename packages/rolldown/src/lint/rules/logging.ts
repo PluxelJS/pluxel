@@ -1,19 +1,30 @@
 import {
+	getNodeArrayField,
+	getNodeField,
+	getStaticPropertyName,
+	isNodeLike,
+	nodeSpan,
+	unwrapExpression,
+	type EstreeNode,
+} from '../../compiler/ast.ts'
+import { isModuleBindingVisible } from '../../compiler/plugin-ast.ts'
+import {
+	ALLOWED_GET_LOGGER_PATHS,
 	CANONICAL_ERROR_KEYS,
 	ERROR_LIKE_IDENTIFIERS,
 	ERROR_LOG_METHODS,
 	LOG_METHODS,
 } from '../shared/constants.ts'
-import {
-	getNodeArrayField,
-	getNodeField,
-	getStaticPropertyName,
-	isNodeLike,
-	unwrapExpression,
-	type EstreeNode,
-} from '../../compiler/ast.ts'
-import { createRule, report, type SourceLintRule } from '../shared/rule.ts'
-import type { OxFixFn, OxRuleContext } from '../types.ts'
+import { createRule, report, type SourceLintRule, type TextEdit } from '../shared/rule.ts'
+
+// Match standalone or camelCase/snake_case logger/log/dbg/debug tokens without matching words like `dialog`, `catalog`, or `blog`.
+const LOGGER_NAME_PATTERN =
+	/(?:^|[_$])(?:logger|log|dbg|debug)(?=$|[_$0-9A-Z])|(?:Logger|Log|Dbg|Debug)(?=$|[_$0-9A-Z])/
+
+const LOGGER_SOURCE_HINT =
+	/(?:^|[^a-zA-Z0-9])(?:logger|log|dbg|debug)(?=$|[^a-z])|(?:Logger|Log|Dbg|Debug)(?=$|[^a-z])/
+const LOGGER_FACTORY = /get(Debug)?Logger/iu
+const ERROR_LOG_METHOD_HINT = /\b(?:warn|error|fatal)\b/
 
 function isErrorLikeIdentifier(node: unknown): boolean {
 	return isNodeLike(node) && node.type === 'Identifier' && typeof node.name === 'string'
@@ -28,9 +39,9 @@ function isRawErrorLikeExpression(node: unknown): boolean {
 	if (expression.type === 'MemberExpression') {
 		const propertyName = getStaticPropertyName(expression.property, Boolean(expression.computed))
 		return (
-			isRawErrorLikeExpression(getNodeField(expression, 'object')) ||
 			propertyName === 'error' ||
-			propertyName === 'err'
+			propertyName === 'err' ||
+			(propertyName === 'cause' && isRawErrorLikeExpression(getNodeField(expression, 'object')))
 		)
 	}
 	if (expression.type === 'NewExpression') {
@@ -79,23 +90,27 @@ function isRenderedErrorExpression(node: unknown): boolean {
 	return false
 }
 
+function isLikelyLoggerName(name: string): boolean {
+	return LOGGER_NAME_PATTERN.test(name)
+}
+
 function isLikelyLoggerReceiver(node: unknown): boolean {
 	const expression = unwrapExpression(node)
 	if (!expression) return false
 	if (expression.type === 'Identifier') {
-		return typeof expression.name === 'string' && /(logger|log|dbg|debug)/iu.test(expression.name)
+		return typeof expression.name === 'string' && isLikelyLoggerName(expression.name)
 	}
 	if (expression.type === 'MemberExpression') {
 		const propertyName = getStaticPropertyName(expression.property, Boolean(expression.computed))
 		return (
-			(typeof propertyName === 'string' && /(logger|log|dbg|debug)/iu.test(propertyName)) ||
+			(typeof propertyName === 'string' && isLikelyLoggerName(propertyName)) ||
 			isLikelyLoggerReceiver(getNodeField(expression, 'object'))
 		)
 	}
 	if (expression.type === 'CallExpression') {
 		const callee = unwrapExpression(expression.callee)
 		if (callee?.type === 'Identifier' && typeof callee.name === 'string') {
-			return /get(Debug)?Logger/iu.test(callee.name)
+			return LOGGER_FACTORY.test(callee.name)
 		}
 		if (callee?.type === 'MemberExpression') {
 			const propertyName = getStaticPropertyName(callee.property, Boolean(callee.computed))
@@ -218,16 +233,6 @@ function getPreferredCanonicalErrorKey(value: EstreeNode | null): 'error' | 'err
 	return value?.type === 'Identifier' && value.name === 'err' ? 'err' : 'error'
 }
 
-function renameErrorProp(
-	property: EstreeNode,
-	key: EstreeNode,
-	preferredKey: 'error' | 'err',
-	source: OxRuleContext['sourceCode'],
-): OxFixFn {
-	const replacement = property.shorthand ? `${preferredKey}: ${source.getText(key)}` : preferredKey
-	return (fixer) => fixer.replaceText(key, replacement)
-}
-
 const logNoRenderedError = createRule(
 	{
 		type: 'problem',
@@ -239,6 +244,10 @@ const logNoRenderedError = createRule(
 				'Do not interpolate or stringify errors in the log message; pass the raw error via structured props.',
 		},
 	},
+	[
+		[ERROR_LOG_METHOD_HINT, LOGGER_SOURCE_HINT],
+		[ERROR_LOG_METHOD_HINT, LOGGER_FACTORY],
+	],
 	(context) => ({
 		CallExpression(node) {
 			const call = getErrorLoggerCall(node)
@@ -267,7 +276,7 @@ const logNoRenderedError = createRule(
 			const call = getErrorLoggerCall(node)
 			const template = call?.taggedTemplate
 			if (!template) return
-			const quasi = template ? getNodeField(template, 'quasi') : null
+			const quasi = getNodeField(template, 'quasi')
 			if (!quasi) return
 			const expressions = getNodeArrayField(quasi, 'expressions')
 			if (expressions.length === 0) return
@@ -292,6 +301,10 @@ const logCanonicalErrorProp = createRule(
 			renameToErr: 'Rename this field to `err`.',
 		},
 	},
+	[
+		[ERROR_LOG_METHOD_HINT, LOGGER_SOURCE_HINT],
+		[ERROR_LOG_METHOD_HINT, LOGGER_FACTORY],
+	],
 	(context) => {
 		function inspectObjectExpression(objectExpression: EstreeNode): void {
 			const properties = Array.isArray(objectExpression.properties)
@@ -321,23 +334,34 @@ const logCanonicalErrorProp = createRule(
 				const canFix = canonicalProps.length === 0 && aliasProps.length === 1 && !property.computed
 				const propertyKey = getNodeField(property, 'key')
 				if (!propertyKey) continue
+				let extra:
+					| Readonly<{
+							edits: readonly TextEdit[]
+							suggestions: readonly Readonly<{
+								messageId: string
+								edits: readonly TextEdit[]
+							}>[]
+					  }>
+					| undefined
+				if (canFix) {
+					const [keyStart, keyEnd] = nodeSpan(propertyKey)
+					const replacement = property.shorthand
+						? `${preferredKey}: ${context.code.slice(keyStart, keyEnd)}`
+						: preferredKey
+					const edits: readonly TextEdit[] = [{ start: keyStart, end: keyEnd, text: replacement }]
+					extra = {
+						edits,
+						suggestions: [
+							{ messageId: preferredKey === 'err' ? 'renameToErr' : 'renameToError', edits },
+						],
+					}
+				}
 				report(
 					context,
 					propertyKey,
 					'alias',
 					{ key: getStaticPropertyName(property.key) ?? '' },
-					canFix
-						? (finding, source) => {
-								const fix = renameErrorProp(property, propertyKey, preferredKey, source)
-								return {
-									...finding,
-									fix,
-									suggest: [
-										{ messageId: preferredKey === 'err' ? 'renameToErr' : 'renameToError', fix },
-									],
-								}
-							}
-						: undefined,
+					extra,
 				)
 			}
 			for (const duplicate of canonicalProps.slice(1)) {
@@ -364,10 +388,65 @@ const logCanonicalErrorProp = createRule(
 	},
 )
 
+const logNoDirectGetLogger = createRule(
+	{
+		type: 'problem',
+		docs: { description: 'Keep direct getLogger() usage inside logger infrastructure only' },
+		messages: {
+			direct:
+				'Use `ctx.logger`, its `getDebugChannel(...)`, or pluxel logger helpers instead of using LogTape `getLogger()` directly here.',
+		},
+	},
+	[['@logtape/logtape', 'getLogger']],
+	(context) => {
+		if (ALLOWED_GET_LOGGER_PATHS.some((segment) => context.filename.includes(segment))) return {}
+		const { imports } = context.module
+		const logtape = [...imports.values()].filter(
+			(binding) => binding.source === '@logtape/logtape' && !binding.typeOnly,
+		)
+		if (logtape.length === 0) return {}
+		const hasNamespace = logtape.some((binding) => binding.namespace)
+		return {
+			ImportDeclaration(node) {
+				if (
+					node.importKind === 'type' ||
+					getNodeField(node, 'source')?.value !== '@logtape/logtape'
+				)
+					return
+				for (const specifier of getNodeArrayField(node, 'specifiers')) {
+					if (specifier.type !== 'ImportSpecifier' || specifier.importKind === 'type') continue
+					if (getStaticPropertyName(specifier.imported) === 'getLogger')
+						report(context, specifier, 'direct')
+				}
+			},
+			MemberExpression: hasNamespace
+				? (node) => {
+						if (getStaticPropertyName(node.property, Boolean(node.computed)) !== 'getLogger') return
+						const receiver = unwrapExpression(node.object)
+						const local =
+							receiver?.type === 'Identifier' && typeof receiver.name === 'string'
+								? receiver.name
+								: undefined
+						const binding = local ? imports.get(local) : undefined
+						if (
+							local &&
+							binding?.source === '@logtape/logtape' &&
+							binding.namespace &&
+							!binding.typeOnly &&
+							isModuleBindingVisible(local, context.ancestors)
+						)
+							report(context, node, 'direct')
+					}
+				: undefined,
+		}
+	},
+)
+
 export const loggingRules: Record<
-	'log-no-rendered-error' | 'log-canonical-error-prop',
+	'log-no-rendered-error' | 'log-canonical-error-prop' | 'log-no-direct-get-logger',
 	SourceLintRule
 > = {
 	'log-no-rendered-error': logNoRenderedError,
 	'log-canonical-error-prop': logCanonicalErrorProp,
+	'log-no-direct-get-logger': logNoDirectGetLogger,
 }

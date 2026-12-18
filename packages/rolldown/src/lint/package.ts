@@ -1,10 +1,8 @@
-import { spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, join, relative, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { visitorKeys } from 'oxc-parser'
 import { assertPluginControlExports, controlEntry } from '../cli/control-exports'
 import {
 	assertManifestIssues,
@@ -14,15 +12,23 @@ import {
 } from '../cli/manifest-issues'
 import { pluginDependencyIssues, pluginPublicationDependencyIssues } from '../cli/rules/plugin-deps'
 import { collectPluginTargetIssues } from '../cli/rules/plugin-targets'
+import { writeCheckedFile } from '../cli/write-checked-file'
 import type { BuildLogger } from '../cli/types'
-import { parseSource, readIdentifier, readStaticString, walkAst } from '../compiler/ast'
-import { mayUseConfigs } from '../compiler/config-declarations'
+import {
+	parseSource,
+	readIdentifier,
+	readStaticString,
+	walkAst,
+	type EstreeNode,
+} from '../compiler/ast'
+import { analyzeConfigDeclarations, mayUseConfigs } from '../compiler/config-declarations'
 import {
 	assertConfigDeclarationContracts,
 	createConfigSchemaSourceResolver,
 	extractConfigDeclarationFacts,
 } from '../compiler/config-schema'
-import { inspectPluginPackage } from '../compiler/semantics'
+import { indexModule } from '../compiler/plugin-ast'
+import { inspectPluginPackage, originKey, type InspectedPluginPackage } from '../compiler/semantics'
 import {
 	isPluxelParaglideImport,
 	paraglideImportIssue,
@@ -39,7 +45,12 @@ import { loadWorkspaceInfo } from '../workspace/info'
 import { readRawManifest } from '../workspace/manifest'
 import type { WorkspacePackageJson } from '../workspace/package-json'
 import { formatLintDiagnostic, lintSource, sourceLocation } from './checker'
-import { pluxelRulePolicy, resolveLintGroups, type PluxelLintGroups } from './rule-set'
+import { applyTextEditGroups, fixSource } from './fixer'
+import { resolveLintGroups } from './manifest'
+import { type PluxelLintGroups } from './lint-groups'
+import { analyzePartGraph, checkCrossFilePartSpec } from './rules/plugin-spec-sync'
+import type { TextEdit } from './shared/rule'
+import { mayTriggerSourceLint } from './rule-set'
 import { listLintSources } from './sources'
 
 function collectI18nImports(ast: NonNullable<ReturnType<typeof parseSource>['program']>) {
@@ -79,57 +90,69 @@ type SourceCheckOptions = {
 	inspectPluginFacts?: boolean
 }
 
-async function inspectSources({
+async function checkSources({
 	root,
 	sources,
 	fix,
 	lint,
+	log,
 	inspectPluginFacts,
 }: SourceCheckOptions) {
 	const diagnostics: string[] = []
-	const fixCandidates = new Map<string, string>()
 	const verifiedSources = new Map<string, string>()
 	const configDeclarations: ReturnType<typeof extractConfigDeclarationFacts>[] = []
 	const invalidImports: ManifestIssue[] = []
 	let usesI18n = false
+
 	for (const file of sources) {
-		const code = await readFile(file, 'utf8')
-		const { program, error } = parseSource(code, file)
-		if (error) {
-			const { line, column } = sourceLocation(code, error.start)
-			diagnostics.push(`${file}:${line}:${column + 1} ${error.message}`)
+		const original = await readFile(file, 'utf8')
+		const fixed = fix ? fixSource(original, file, lint) : undefined
+		const code = fixed?.code ?? original
+		const parsed = fixed?.parsed ?? parseSource(code, file)
+		if (parsed.error) {
+			const { line, column } = sourceLocation(code, parsed.error.start)
+			const reason = fixed?.changed ? 'Invalid lint fix, file unchanged. ' : ''
+			diagnostics.push(`${file}:${line}:${column + 1} ${reason}${parsed.error.message}`)
 			continue
 		}
-
-		const issues = lintSource(program, code, file, lint)
+		const issues =
+			fixed?.diagnostics ??
+			(mayTriggerSourceLint(code, lint) ? lintSource(parsed.program, code, file, lint) : [])
+		if (fixed && !fixed.converged) {
+			const messages = issues.map((issue) => formatLintDiagnostic(issue, code, file))
+			throw new Error(
+				`Source lint fixes did not converge for ${file}, file unchanged.\n${messages.join('\n')}`,
+			)
+		}
+		if (fixed?.changed) {
+			await writeCheckedFile(file, original, code)
+			log(`Fixed ${relative(root, file)}`)
+		}
 		if (issues.length > 0) {
 			for (const issue of issues) diagnostics.push(formatLintDiagnostic(issue, code, file))
-			if (fix && issues.some(({ rule }) => pluxelRulePolicy[rule].remediation === 'fix'))
-				fixCandidates.set(file, code)
 			continue
 		}
 		verifiedSources.set(resolve(file), code)
 		if (!inspectPluginFacts) continue
 		if (code.includes('#i18n') || code.includes('\\')) {
-			for (const specifier of collectI18nImports(program)) {
+			for (const specifier of collectI18nImports(parsed.program)) {
 				usesI18n = true
 				const issue = paraglideImportIssue(specifier)
 				if (issue) invalidImports.push({ message: `${relative(root, file)}: ${issue}` })
 			}
 		}
 
-		// Source lint already populated this Program's structural config facts.
 		if (mayUseConfigs(code)) {
 			configDeclarations.push(
-				extractConfigDeclarationFacts(program, code, file, (message) => {
+				extractConfigDeclarationFacts(parsed.program, code, file, (message) => {
 					throw new TypeError(message)
 				}),
 			)
 		}
 	}
+
+	if (diagnostics.length > 0) throw new Error(diagnostics.join('\n'))
 	return {
-		diagnostics,
-		fixCandidates,
 		verifiedSources,
 		configDeclarations,
 		invalidImports,
@@ -137,66 +160,112 @@ async function inspectSources({
 	}
 }
 
-function runSourceFixer(
-	root: string,
-	files: readonly string[],
-	lint: PluxelLintGroups,
-): string | undefined {
-	const config = fileURLToPath(
-		new URL('plugin-lint.config.mjs', import.meta.resolve('@pluxel/rolldown/package.json')),
-	)
-	const vitePlusBin = fileURLToPath(import.meta.resolve('vite-plus/bin'))
-	const result = spawnSync(
-		process.execPath,
-		[vitePlusBin, 'lint', '-c', config, '--quiet', '--fix', ...files],
-		{
-			cwd: root,
-			encoding: 'utf8',
-			maxBuffer: 4 * 1024 * 1024,
-			env: { ...process.env, PLUXEL_SOURCE_FIXER_LINT: JSON.stringify(lint) },
-		},
-	)
-	if (result.error)
-		throw new Error('Could not run the Pluxel source fixer', { cause: result.error })
-	if (result.status !== 0)
-		return (
-			[result.stderr.trim(), result.stdout.trim()].filter(Boolean).join('\n') ||
-			`Pluxel source fixer exited with ${result.signal ?? result.status}`
-		)
-	return undefined
-}
-
-async function checkSources(options: SourceCheckOptions) {
-	const { root, lint, log } = options
-	const seen = new Set<string>()
-	const changed = new Set<string>()
-	for (;;) {
-		const facts = await inspectSources(options)
-		if (facts.diagnostics.length === 0) return facts
-		const diagnostics = facts.diagnostics.join('\n')
-		const candidates = [...facts.fixCandidates]
-		if (candidates.length === 0) throw new Error(diagnostics)
-
-		// An import edit and a decorator edit can overlap. Inspect the written text
-		// again before attempting additional edits to the same file.
-		const state = createHash('sha256').update(JSON.stringify(candidates)).digest('hex')
-		if (seen.has(state))
-			throw new Error(`Source lint fixes did not converge in ${root}\n${diagnostics}`)
-		seen.add(state)
-		const fixerFailure = runSourceFixer(
-			root,
-			candidates.map(([file]) => file),
-			lint,
-		)
-		let edited = false
-		for (const [file, previous] of candidates) {
-			if ((await readFile(file, 'utf8')) === previous) continue
-			edited = true
-			if (!changed.has(file)) log(`Fixed ${relative(root, file)}`)
-			changed.add(file)
+async function verifyCrossFilePartSpecs(options: {
+	sources: Awaited<ReturnType<typeof checkSources>>
+	root: string
+	semantic: InspectedPluginPackage
+	fix: boolean
+	log: BuildLogger
+}): Promise<boolean> {
+	const { root, semantic, fix, log } = options
+	const fileCodes = new Map(semantic.files.map(({ id, code }) => [id, code]))
+	const { verifiedSources, configDeclarations } = options.sources
+	const declarations = new Map(configDeclarations.map((entry) => [entry.module.id, entry]))
+	const directConfig = new Set<string>()
+	// A semantic import may lead outside the package's enumerated lint sources.
+	for (const id of new Set(semantic.owners.map((owner) => owner.moduleId))) {
+		const code = fileCodes.get(id)
+		if (!code || !mayUseConfigs(code)) continue
+		const known = declarations.get(id)
+		if (known?.module.code === code) {
+			for (const declaration of known.declarations)
+				directConfig.add(originKey(id, declaration.className))
+		} else {
+			const { program, error } = parseSource(code, id)
+			if (error) throw new Error(`${id}: ${error.message}`)
+			for (const field of analyzeConfigDeclarations(program as unknown as EstreeNode, visitorKeys)
+				.fields)
+				directConfig.add(originKey(id, field.className))
 		}
-		if (!edited) throw new Error(diagnostics, { cause: fixerFailure && new Error(fixerFailure) })
 	}
+	if (directConfig.size === 0) return false
+	const { reachable, configured } = analyzePartGraph(
+		new Map(
+			semantic.owners.map((owner) => [
+				owner.key,
+				owner.parts.flatMap(({ target }) =>
+					target ? [originKey(target.moduleId, target.className)] : [],
+				),
+			]),
+		),
+		semantic.definitions
+			.filter((d) => d.kind === 'plugin')
+			.map((d) => originKey(d.moduleId, d.className)),
+		directConfig,
+	)
+
+	const editsByFile = new Map<string, TextEdit[]>()
+	const diagnostics: string[] = []
+	for (const owner of semantic.owners) {
+		if (!reachable.has(owner.key) || owner.parts.length === 0) continue
+		const configuredParts = owner.parts.filter((part) => {
+			if (!part.target) return false
+			return configured.has(originKey(part.target.moduleId, part.target.className))
+		})
+		if (configuredParts.length === 0) continue
+		const code = fileCodes.get(owner.moduleId)
+		if (!code) continue
+		const { program } = parseSource(code, owner.moduleId)
+		if (!program) continue
+		const classNode = indexModule(program as unknown as EstreeNode).classesByName.get(
+			owner.className,
+		)
+		if (!classNode) continue
+		const issue = checkCrossFilePartSpec({
+			code,
+			classNode,
+			className: owner.className,
+			requiredPartFields: configuredParts.map(({ fieldName }) => fieldName),
+		})
+		if (!issue) continue
+		if (fix && issue.edit && verifiedSources.get(owner.moduleId) === code) {
+			const list = editsByFile.get(owner.moduleId) ?? []
+			list.push(issue.edit)
+			editsByFile.set(owner.moduleId, list)
+		} else {
+			diagnostics.push(
+				formatLintDiagnostic(
+					{
+						rule: 'plugin-spec-sync',
+						message: issue.message,
+						start: issue.start,
+						end: issue.end,
+					},
+					code,
+					owner.moduleId,
+				),
+			)
+		}
+	}
+
+	if (editsByFile.size > 0) {
+		for (const [file, edits] of editsByFile) {
+			const original = fileCodes.get(file)!
+			const { code: next, applied } = applyTextEditGroups(
+				original,
+				edits.map((edit) => [edit]),
+			)
+			if (applied !== edits.length || next === original)
+				throw new Error(`${file}: conflicting or ineffective $spec edits, file unchanged.`)
+			const { error } = parseSource(next, file)
+			if (error) throw new Error(`${file}: invalid $spec fix, file unchanged. ${error.message}`)
+			await writeCheckedFile(file, original, next)
+			log(`Fixed ${relative(root, file)}`)
+		}
+		return true
+	}
+	if (diagnostics.length > 0) throw new Error(diagnostics.join('\n'))
+	return false
 }
 
 const hostApplicationDependencies = ['@pluxel/host', '@pluxel/host-vite']
@@ -380,43 +449,52 @@ export async function lintPluginPackage({
 
 	const sources = listLintSources(root, outputDirectories)
 	if (sources.length === 0) throw new Error(`${packageJsonPath}: no Plugin source files to lint`)
-	const { configDeclarations, invalidImports, usesI18n, verifiedSources } = await checkSources({
-		root,
-		sources,
-		fix,
-		log,
-		lint,
-		inspectPluginFacts: true,
-	})
-
-	const resolver = createConfigSchemaSourceResolver({
-		async resolve(source, importer) {
-			if (!importer) return null
-			let id: string | undefined
-			if (source.startsWith('.')) {
-				const base = resolve(dirname(importer), source)
-				const stem = base.replace(/\.[cm]?js$/, '')
-				id = [
-					base,
-					...['.ts', '.mts', '.tsx', '.js', '.mjs'].map((ext) => stem + ext),
-					join(base, 'index.ts'),
-				].find((path) => existsSync(path) && statSync(path).isFile())
-			} else {
-				try {
-					id = createRequire(importer).resolve(source)
-				} catch {
-					return null
+	const inspect = async (repair: boolean) => {
+		const checked = await checkSources({
+			root,
+			sources,
+			fix: repair,
+			log,
+			lint,
+			inspectPluginFacts: true,
+		})
+		const resolver = createConfigSchemaSourceResolver({
+			async resolve(source, importer) {
+				if (!importer) return null
+				let id: string | undefined
+				if (source.startsWith('.')) {
+					const base = resolve(dirname(importer), source)
+					const stem = base.replace(/\.[cm]?js$/, '')
+					id = [
+						base,
+						...['.ts', '.mts', '.tsx', '.js', '.mjs'].map((ext) => stem + ext),
+						join(base, 'index.ts'),
+					].find((path) => existsSync(path) && statSync(path).isFile())
+				} else {
+					try {
+						id = createRequire(importer).resolve(source)
+					} catch {
+						return null
+					}
 				}
-			}
-			return id ? { id, external: false, moduleSideEffects: null, meta: {} } : null
-		},
-	})
-	for (const { module, declarations } of configDeclarations)
-		await assertConfigDeclarationContracts(module, declarations, resolver)
+				return id ? { id, external: false, moduleSideEffects: null, meta: {} } : null
+			},
+		})
+		for (const { module, declarations } of checked.configDeclarations)
+			await assertConfigDeclarationContracts(module, declarations, resolver)
+		const semantic = await inspectPluginPackage({ packageJsonPath, cacheAst: true })
+		if (!semantic.definitions.some(({ kind }) => kind === 'plugin'))
+			throw new Error(`${packageJsonPath}: public entries do not export a marked Plugin`)
+		return { checked, semantic }
+	}
+	let { checked, semantic } = await inspect(fix)
+	if (await verifyCrossFilePartSpecs({ root, semantic, fix, log, sources: checked })) {
+		// All missing fields are known in one pass. A second read-only pass must succeed.
+		;({ checked, semantic } = await inspect(false))
+		await verifyCrossFilePartSpecs({ root, semantic, fix: false, log, sources: checked })
+	}
+	const { invalidImports, usesI18n, verifiedSources } = checked
 
-	const semantic = await inspectPluginPackage({ packageJsonPath, cacheAst: true })
-	if (!semantic.definitions.some(({ kind }) => kind === 'plugin'))
-		throw new Error(`${packageJsonPath}: public entries do not export a marked Plugin`)
 	// Diagnose a misplaced Plugin dependency before its peer has a built entry.
 	const dependencies = { ...pkg.dependencies }
 	for (const name of semantic.packageDependencies.keys()) delete dependencies[name]

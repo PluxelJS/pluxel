@@ -50,7 +50,7 @@ Host-vite 与 Management 委托同一 Host 用例。共享 report 投影将 Slot
 
 ## 不变量
 
-- 每个具体 Plugin/direct PluginPart subclass 最多一个普通 field 调用 `this.$use.config(ObjectSchema)`（构造结束即闭闸），且不能是 `#private`；导出插件及同文件挂载的带配置 Part 与本类纯类型 `declare static readonly $spec` 保持一致。
+- 每个具体 Plugin/direct PluginPart subclass 最多一个普通 field 调用 `this.$use.config(ObjectSchema)`（构造结束即闭闸），且不能是 `#private`；导出插件及所挂带配置 Part 与本类纯类型 `declare static readonly $spec` 保持一致。
 - Plugin schema 为 flat root，Part schema 按 occurrence field path 嵌套；owner output 不与直接 Part field 重名。
 - schema 同时拥有默认值和展示 metadata。注入字段是 `ConfigHandle<S>`，值按 `ConfigSnapshot<InferOutput<S>>` 冻结或隔离复制。普通对象和 array/tuple 深冻结，富类型按原生值拷贝到各运行代与监听器。
 - 配置在构造后、init 前注入；constructor/其他 field initializer 不读取配置值。
@@ -85,7 +85,7 @@ Host-vite 与 Management 委托同一 Host 用例。共享 report 投影将 Slot
 
 `ConfigPath<T>` 从 schema 输入或对象类型推导非空的属性元组。动态 record 键使用字符串。原子凭据、数组、元组和原生 Date、Map、Set、Uint8Array、Blob 只生成字段本身的路径。开放值及超过六层的对象子路径交给运行时校验。
 
-可分叉能力与静态配置类型彻底正交：可分叉性在类体用 `static readonly forkable = true` 单写一次（无需 `as const`，同时作为运行时、编译器 lowering 与 TS 字面量收窄的唯一事实，原生通过 `--isolatedDeclarations`；`PluginPart` 与抽象类禁止声明 `forkable`；不沿原型链继承；泛型构造器可用 `isForkablePlugin(ctor)` 做编译期与运行期收窄）。配置与 Part 类型桥使用 100% 纯编译期 `declare static readonly $spec: typeof Schema`（或 `{ readonly config?: StandardSchemaV1; readonly parts?: Readonly<Record<string, PluginPartClass>> }`），零 import、零运行期分配、原生通过 `--isolatedDeclarations`（运行期读取或赋值 `.$spec` 由编译器、lint 与 Core `Object.hasOwn(ctor, '$spec')` 守卫共同拒绝）。Owner 输入键与 Part 字段名重名在类型层报错；无配置 Part 由 `PartsConfigInput` 键重映射自动过滤。具体无配置类（无 `$spec`）自动拒绝 `config`；擦除态 `PluginConstructor`（`$spec?` 可选）自动回退到动态 `HostConfigDeclaration`。`pluxel/plugin-spec-sync` 规则及 `pluxel lint --fix` 同步导出插件与同文件 Part 的 `declare static readonly $spec`，并尊重已手写的显式 `StandardSchemaV1` 注解。 [插件作者写法](../docs/plugin-development/configuration.md#嵌套相关设置与-part-config)
+可分叉能力与静态配置类型彻底正交：可分叉性在类体用 `static readonly forkable = true` 单写一次（无需 `as const`，同时作为运行时、编译器 lowering 与 TS 字面量收窄的唯一事实，原生通过 `--isolatedDeclarations`；`PluginPart` 与抽象类禁止声明 `forkable`；不沿原型链继承；泛型构造器可用 `isForkablePlugin(ctor)` 做编译期与运行期收窄）。配置与 Part 类型桥使用 100% 纯编译期 `declare static readonly $spec: typeof Schema`（或 `{ readonly config?: StandardSchemaV1; readonly parts?: Readonly<Record<string, PluginPartClass>> }`），零 import、零运行期分配、原生通过 `--isolatedDeclarations`（运行期读取或赋值 `.$spec` 由编译器、lint 与 Core `Object.hasOwn(ctor, '$spec')` 守卫共同拒绝）。Owner 输入键与 Part 字段名重名在类型层报错；无配置 Part 由 `PartsConfigInput` 键重映射自动过滤。具体无配置类（无 `$spec`）自动拒绝 `config`；擦除态 `PluginConstructor`（`$spec?` 可选）自动回退到动态 `HostConfigDeclaration`。`pluxel/plugin-spec-sync` 在单文件阶段同步导出插件与同文件 Part 的 `declare static readonly $spec`，包级 `pluxel lint` / `--fix` 另补全跨文件带配置 Part 的 `$spec` 闭合检查，并尊重已手写的显式 `StandardSchemaV1` 注解。 [插件作者写法](../docs/plugin-development/configuration.md#嵌套相关设置与-part-config)
 
 每个 node mode 按 `节点.configMode → config.mode → declared-first` 选择：
 
@@ -162,7 +162,7 @@ Core revision cache 按 owner 索引；Host 按节点索引代码声明。冷启
 
 `configSchemaPlugin()` 在 class field lowering 前直接从 `this.$use.config(...)` 写入 field name、schema object 和可选 diagnostic source；Plugin semantic pass 写入 Part occurrence paths 与 `extractForkableFlag` 提取的 `forkable` 布尔事实，并拒绝非法 `forkable` 以及任何运行期 `$spec` 赋值或值读取。Core 按 path 划分 raw input，分别执行 owner/Part defaults、transform 和 validation，冻结 aggregate，仅向各 field 注入所属 slice。
 
-运行期 `consumePluginDefinitionCandidate` 仅核对 `(Object.hasOwn(ctor, 'forkable') && ctor.forkable === true) === facts.forkable` 并拒绝自有运行时 `$spec` 属性与抽象类上的 `forkable`；`pluxel lint`（`pluxel/plugin-spec-sync`）仅基于单文件 AST 核对导出插件及同文件 `PluginPart` 的 `declare static readonly $spec` 同步（无跨文件读盘解析器），`--fix` 自动补齐并保留已手写的显式 schema 类型注解。
+运行期 `consumePluginDefinitionCandidate` 仅核对 `(Object.hasOwn(ctor, 'forkable') && ctor.forkable === true) === facts.forkable` 并拒绝自有运行时 `$spec` 属性与抽象类上的 `forkable`；`pluxel/plugin-spec-sync` 在单文件 AST 阶段核对导出插件及同文件 `PluginPart` 的 `declare static readonly $spec` 同步，包级 `lintPluginPackage()` 在 `inspectPluginPackage()` 之后再复核跨文件带配置 `PluginPart` 的 `$spec` 闭合，`--fix` 自动补齐并保留已手写的显式 schema 类型注解。
 
 输入和 normalized output 均以普通对象为根。Core 递归复制并冻结普通对象和稠密数组，按值隔离原生日期、集合及二进制字段。Map/Set 比较顺序和递归值，Blob/File 比较字节与元数据；函数、symbol、访问器、自定义原型和循环引用在快照边界拒绝。文件标记及实际支持范围见[配置文件中的类型](../docs/plugin-development/configuration.md#配置文件中的类型)。
 

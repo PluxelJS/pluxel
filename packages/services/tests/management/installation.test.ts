@@ -1,6 +1,6 @@
 import { defineServiceRef } from '@pluxel/core'
-import { CatalogLayout, Management } from '@pluxel/services/management'
-import { ManagementAccessAuthority } from '@pluxel/services/management/access'
+import type { CatalogLayout, Management } from '@pluxel/services/management'
+import type { ManagementAccessAuthority } from '@pluxel/services/management/access'
 import { createServiceInternalTestHost } from '@pluxel/services/internal/test'
 import { describe, expect, it, vi } from 'vitest'
 import { RpcStub, RpcTarget } from 'capnweb'

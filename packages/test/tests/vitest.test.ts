@@ -111,7 +111,7 @@ it('checks all logging rules in the Vitest source graph by default', async () =>
 			'[pluxel/log-canonical-error-prop]',
 		)
 		await expect(ssr.transformRequest('/src/logtape.ts')).rejects.toThrow(
-			'[pluxel/no-direct-logtape-get-logger]',
+			'[pluxel/log-no-direct-get-logger]',
 		)
 	})
 })
@@ -123,7 +123,7 @@ it('keeps correctness rules in the Vitest source graph when logging is disabled'
 			code: expect.stringContaining('logger.error'),
 		})
 		await expect(ssr.transformRequest('/src/plugin.ts')).rejects.toThrow(
-			'[pluxel/plugin-base-class-requires-plugin-registration]',
+			'[pluxel/plugin-declaration]',
 		)
 	})
 })

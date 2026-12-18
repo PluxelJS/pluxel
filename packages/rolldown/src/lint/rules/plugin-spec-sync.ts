@@ -2,6 +2,7 @@ import {
 	getNodeArrayField,
 	getNodeField,
 	getStaticPropertyName,
+	nodeSpan,
 	readIdentifier,
 	unwrapExpression,
 	type EstreeNode,
@@ -13,7 +14,14 @@ import {
 	isInsideTypeOnlyBranch,
 	pluginClassBindings,
 } from '../../compiler/plugin-ast.ts'
-import { createRule, report, type AdaptFinding, type SourceLintRule } from '../shared/rule.ts'
+import { validateDollarSpecMember, type PluginClassRole } from '../../compiler/plugin-contracts.ts'
+import {
+	createRule,
+	report,
+	lineIndentAt,
+	type SourceLintRule,
+	type TextEdit,
+} from '../shared/rule.ts'
 
 type MountedPart = Readonly<{ fieldName: string; partName: string; member: EstreeNode }>
 type ConfigFieldInfo = Readonly<{ member: EstreeNode; dottedName: string | null }>
@@ -71,18 +79,18 @@ function readEntityName(node: EstreeNode | null): string | null {
 	return null
 }
 
-function readTypeQueryName(node: EstreeNode | null): string | null {
-	const unwrapped = unwrapTypeNode(node)
-	if (unwrapped?.type !== 'TSTypeQuery' || getNodeField(unwrapped, 'typeArguments')) return null
-	return readEntityName(getNodeField(unwrapped, 'exprName'))
-}
-
 function unwrapTypeNode(node: EstreeNode | null): EstreeNode | null {
 	let current = node
 	while (current?.type === 'TSParenthesizedType') {
 		current = getNodeField(current, 'typeAnnotation')
 	}
 	return current
+}
+
+function readTypeQueryName(node: EstreeNode | null): string | null {
+	const unwrapped = unwrapTypeNode(node)
+	if (unwrapped?.type !== 'TSTypeQuery' || getNodeField(unwrapped, 'typeArguments')) return null
+	return readEntityName(getNodeField(unwrapped, 'exprName'))
 }
 
 function unwrapReadonlyTypeLiteral(node: EstreeNode | null): EstreeNode | null {
@@ -100,7 +108,7 @@ function unwrapReadonlyTypeLiteral(node: EstreeNode | null): EstreeNode | null {
 	return null
 }
 
-function parseSpecType(annotation: EstreeNode): ParsedSpecType {
+function parseDollarSpecType(annotation: EstreeNode): ParsedSpecType {
 	const raw = unwrapTypeNode(getNodeField(annotation, 'typeAnnotation'))
 	if (!raw) return { kind: 'invalid' }
 	const literal = unwrapReadonlyTypeLiteral(raw)
@@ -167,36 +175,6 @@ function parseSpecType(annotation: EstreeNode): ParsedSpecType {
 		hasParts,
 		parts,
 	}
-}
-
-function collectExportedNames(program: EstreeNode): Set<string> {
-	const exported = new Set<string>()
-	for (const statement of getNodeArrayField(program, 'body')) {
-		if (statement.type === 'ExportDefaultDeclaration') {
-			const decl = getNodeField(statement, 'declaration')
-			const name =
-				decl?.type === 'ClassDeclaration'
-					? getStaticPropertyName(decl.id)
-					: decl
-						? readIdentifier(decl)
-						: undefined
-			if (name) exported.add(name)
-		} else if (statement.type === 'ExportNamedDeclaration' && statement.exportKind !== 'type') {
-			const decl = getNodeField(statement, 'declaration')
-			if (decl?.type === 'ClassDeclaration') {
-				const name = getStaticPropertyName(decl.id)
-				if (name) exported.add(name)
-			}
-			if (!getNodeField(statement, 'source')) {
-				for (const spec of getNodeArrayField(statement, 'specifiers')) {
-					if (spec.exportKind === 'type') continue
-					const local = getStaticPropertyName(spec.local)
-					if (local) exported.add(local)
-				}
-			}
-		}
-	}
-	return exported
 }
 
 function collectConfigAndParts(
@@ -276,12 +254,7 @@ function formatDollarSpec(
 	return `declare static readonly $spec: { ${entries.join('; ')} }${semi}`
 }
 
-function lineIndentAt(text: string, offset: number): string {
-	const lineStart = text.lastIndexOf('\n', Math.max(0, offset - 1)) + 1
-	return text.slice(lineStart, offset).match(/^[ \t]*/)?.[0] ?? ''
-}
-
-function lineRemovalRange(text: string, start: number, end: number): [number, number] {
+function lineRemovalRange(text: string, start: number, end: number): readonly [number, number] {
 	let removeStart = start
 	let removeEnd = end
 	const lineStart = text.lastIndexOf('\n', Math.max(0, start - 1)) + 1
@@ -293,6 +266,101 @@ function lineRemovalRange(text: string, start: number, end: number): [number, nu
 	return [removeStart, removeEnd]
 }
 
+function sliceNode(code: string, node: EstreeNode): string {
+	const [start, end] = nodeSpan(node)
+	return code.slice(start, end)
+}
+
+/** Local classes and resolved package owners differ only in the identity used for a mount. */
+export function analyzePartGraph(
+	children: ReadonlyMap<string, readonly string[]>,
+	roots: Iterable<string>,
+	directConfig: Iterable<string>,
+): { reachable: ReadonlySet<string>; configured: ReadonlySet<string> } {
+	const parents = new Map<string, string[]>()
+	for (const [owner, parts] of children) {
+		for (const part of parts) {
+			const list = parents.get(part)
+			if (list) list.push(owner)
+			else parents.set(part, [owner])
+		}
+	}
+	// Set iteration includes newly added nodes. Each owner is expanded at most once per direction.
+	const reachable = new Set(roots)
+	for (const owner of reachable) for (const part of children.get(owner) ?? []) reachable.add(part)
+	const configured = new Set(directConfig)
+	for (const part of configured) for (const owner of parents.get(part) ?? []) configured.add(owner)
+	return { reachable, configured }
+}
+
+function specEdit(
+	code: string,
+	cls: EstreeNode,
+	configField: ConfigFieldInfo | undefined,
+	parts: readonly MountedPart[],
+	existing?: { member: EstreeNode; parsed: Exclude<ParsedSpecType, { kind: 'invalid' }> },
+): TextEdit | undefined {
+	const parsed = existing?.parsed
+	let configType: string | undefined
+	if (configField) {
+		if (parsed?.configTypeNode && parsed.configQueryName === null)
+			configType = sliceNode(code, parsed.configTypeNode)
+		else if (configField.dottedName) configType = `typeof ${configField.dottedName}`
+		else return undefined
+	}
+	const entries = parts.map(({ fieldName, partName }) => {
+		const entry = parsed?.parts.get(fieldName)
+		return {
+			fieldName,
+			typeText:
+				entry?.partQueryName === null ? sliceNode(code, entry.typeNode) : `typeof ${partName}`,
+		}
+	})
+	if (existing) {
+		const [start, end] = nodeSpan(existing.member)
+		const semicolon = code.slice(start, end).trimEnd().endsWith(';')
+		return { start, end, text: formatDollarSpec(configType, entries, semicolon) }
+	}
+	const body = getNodeField(cls, 'body')
+	const first = body && getNodeArrayField(body, 'body')[0]
+	if (!first) return undefined
+	const [start] = nodeSpan(first)
+	const spec = formatDollarSpec(configType, entries, false)
+	return { start, end: start, text: `${spec}\n${lineIndentAt(code, start)}` }
+}
+
+/** Only a package scan can prove which imported Parts contribute configuration. */
+export function checkCrossFilePartSpec(options: {
+	code: string
+	classNode: EstreeNode
+	className: string
+	requiredPartFields: readonly string[]
+}): Readonly<{ message: string; start: number; end: number; edit?: TextEdit }> | undefined {
+	const { code, classNode, className, requiredPartFields } = options
+	const { configField, hasInvalidConfig, parts, hasInvalidPart } = collectConfigAndParts(classNode)
+	if (hasInvalidConfig || hasInvalidPart) return undefined
+	const member = findDollarSpecMembers(classNode)[0]
+	const annotation = member && getNodeField(member, 'typeAnnotation')
+	const parsed = annotation && parseDollarSpecType(annotation)
+	if (parsed?.kind === 'invalid' || (member && !parsed)) return undefined
+	const existing = member && parsed ? { member, parsed } : undefined
+	const missing = requiredPartFields.filter((name) => !existing?.parsed.parts.has(name))
+	if (missing.length === 0) return undefined
+	const required = new Set(requiredPartFields)
+	const desired = parts.filter(
+		({ fieldName }) => required.has(fieldName) || existing?.parsed.parts.has(fieldName),
+	)
+	const [start, end] = nodeSpan(member ?? configField?.member ?? classNode)
+	return {
+		message: member
+			? `${className}.$spec is missing configured PluginPart fields: ${missing.join(', ')}.`
+			: `${className} mounts configured PluginParts (${missing.join(', ')}) and must declare \`declare static readonly $spec: ...\`.`,
+		start,
+		end,
+		edit: specEdit(code, classNode, configField, desired, existing),
+	}
+}
+
 const pluginSpecSync = createRule(
 	{
 		type: 'problem',
@@ -302,7 +370,7 @@ const pluginSpecSync = createRule(
 				'Keep type-only declare static readonly $spec synchronized with this.$use.config() and same-file configured this.$use.part() fields',
 		},
 		messages: {
-			abstractSpec: 'Abstract class {{name}} must not declare $spec.',
+			abstractSpec: 'abstract class {{name}} must not declare $spec.',
 			invalidOwner: '{{name}} declares $spec but is not a concrete @Plugin or PluginPart class.',
 			duplicateSpec: '{{name}} must declare $spec at most once.',
 			runtimeSpec:
@@ -319,217 +387,159 @@ const pluginSpecSync = createRule(
 				'$spec is type-only (`declare static readonly $spec`) and must not be accessed at runtime.',
 		},
 	},
-	(context) => ({
-		MemberExpression(node) {
-			if (isDollarSpecMemberAccess(node) && !isInsideTypeOnlyBranch(context.ancestors)) {
-				report(context, node, 'runtimeRead')
+	['$spec', '$use'],
+	(context) => {
+		const checkNonTopLevelSpec = (node: EstreeNode): void => {
+			if (context.module.classSet.has(node) || node.declare) return
+			const members = findDollarSpecMembers(node)
+			if (members.length > 0) {
+				const name = getStaticPropertyName(node.id) ?? '<anonymous>'
+				report(context, members[0]!, 'invalidOwner', { name })
 			}
-		},
-		Program(program) {
-			if (/\.d\.[cm]?ts$/i.test(context.filename)) return
-			const exportedNames = collectExportedNames(program)
-			const classesByName = new Map<string, ClassInfo>()
-			const candidates: ClassInfo[] = []
+		}
+		return {
+			ClassDeclaration: checkNonTopLevelSpec,
+			ClassExpression: checkNonTopLevelSpec,
+			MemberExpression(node) {
+				if (isDollarSpecMemberAccess(node) && !isInsideTypeOnlyBranch(context.ancestors)) {
+					report(context, node, 'runtimeRead')
+				}
+			},
+			Program(program) {
+				if (/\.d\.[cm]?ts$/i.test(context.filename)) return
+				const exportedNames = context.module.exportedLocals
+				const classesByName = new Map<string, ClassInfo>()
+				const candidates: ClassInfo[] = []
 
-			for (const cls of context.module.classes) {
-				if (cls.declare) continue
-				const className = getStaticPropertyName(cls.id)
-				if (!className) continue
-				const { marker, part } = pluginClassBindings(program, cls, [])
-				const isAbstract = cls.abstract === true
-				const isConcretePlugin = Boolean(marker && !isAbstract && !part)
-				const isConcretePart = Boolean(part && !isAbstract && !marker)
-				const specMembers = findDollarSpecMembers(cls)
-
-				if (isAbstract && specMembers.length > 0) {
-					report(context, specMembers[0]!, 'abstractSpec', { name: className })
-					continue
-				}
-				if (!isConcretePlugin && !isConcretePart) {
-					if (specMembers.length > 0)
-						report(context, specMembers[0]!, 'invalidOwner', { name: className })
-					continue
-				}
-				if (specMembers.length > 1) {
-					report(context, specMembers[1]!, 'duplicateSpec', { name: className })
-					continue
-				}
-				const existingMember = specMembers[0]
-				if (existingMember) {
-					if (
-						existingMember.type !== 'PropertyDefinition' ||
-						existingMember.declare !== true ||
-						getNodeField(existingMember, 'value') !== null
-					) {
-						report(context, existingMember, 'runtimeSpec', { name: className })
+				for (const cls of context.module.classes) {
+					if (cls.declare) continue
+					const className = getStaticPropertyName(cls.id)
+					if (!className) continue
+					const { marker, part } = pluginClassBindings(program, cls, [])
+					const isAbstract = cls.abstract === true
+					const isConcretePlugin = Boolean(marker && !isAbstract && !part)
+					const isConcretePart = Boolean(part && !isAbstract && !marker)
+					const role: PluginClassRole = isAbstract
+						? 'abstract'
+						: isConcretePart
+							? 'part'
+							: isConcretePlugin
+								? 'plugin'
+								: 'other'
+					const validated = validateDollarSpecMember(cls, className, role)
+					if (validated.issues.length > 0) {
+						const issue = validated.issues[0]!
+						report(context, issue.node, issue.code, { name: className })
 						continue
 					}
-					if (
-						existingMember.static !== true ||
-						existingMember.readonly !== true ||
-						existingMember.optional === true ||
-						existingMember.computed === true ||
-						!getNodeField(existingMember, 'typeAnnotation')
-					) {
-						report(context, existingMember, 'invalidModifier', { name: className })
-						continue
+					if (!isConcretePlugin && !isConcretePart) continue
+					const info: ClassInfo = {
+						cls,
+						className,
+						isConcretePart,
+						isExported: exportedNames.has(className),
+						existingMember: validated.member,
+						...collectConfigAndParts(cls),
 					}
-				}
-				const info: ClassInfo = {
-					cls,
-					className,
-					isConcretePart,
-					isExported: exportedNames.has(className),
-					existingMember,
-					...collectConfigAndParts(cls),
-				}
-				classesByName.set(className, info)
-				candidates.push(info)
-			}
-
-			const mountedByExported = new Set<string>()
-			const queue = candidates.filter((info) => info.isExported)
-			while (queue.length > 0) {
-				const current = queue.shift()!
-				for (const mounted of current.parts) {
-					if (mountedByExported.has(mounted.partName)) continue
-					const target = classesByName.get(mounted.partName)
-					if (target?.isConcretePart) {
-						mountedByExported.add(mounted.partName)
-						queue.push(target)
-					}
-				}
-			}
-
-			const partState = (name: string, seen = new Set<string>()): 'yes' | 'no' | 'imported' => {
-				if (seen.has(name)) return 'no'
-				const target = classesByName.get(name)
-				if (!target) return 'imported'
-				if (target.configField) return 'yes'
-				const next = new Set(seen).add(name)
-				let hasImported = false
-				for (const mounted of target.parts) {
-					const child = partState(mounted.partName, next)
-					if (child === 'yes') return 'yes'
-					if (child === 'imported') hasImported = true
-				}
-				return hasImported ? 'imported' : 'no'
-			}
-
-			for (const info of candidates) {
-				if (info.hasInvalidConfig || info.hasInvalidPart) continue
-				const { cls, className, isConcretePart, isExported, existingMember, configField, parts } =
-					info
-				const requiredParts = parts.filter((item) => partState(item.partName) === 'yes')
-
-				if (!existingMember) {
-					const shouldRequire = isExported || (isConcretePart && mountedByExported.has(className))
-					if (!shouldRequire || (!configField && requiredParts.length === 0)) continue
-					const fix: AdaptFinding | undefined =
-						configField && !configField.dottedName
-							? undefined
-							: (finding, source) => {
-									const body = getNodeField(cls, 'body')
-									const firstMember = body ? getNodeArrayField(body, 'body')[0] : undefined
-									if (!firstMember) return finding
-									const firstStart = firstMember.range?.[0] ?? Number(firstMember.start ?? 0)
-									const indent = lineIndentAt(source.text, firstStart)
-									const specLine = formatDollarSpec(
-										configField ? `typeof ${configField.dottedName}` : undefined,
-										requiredParts.map(({ fieldName, partName }) => ({
-											fieldName,
-											typeText: `typeof ${partName}`,
-										})),
-										false,
-									)
-									return {
-										...finding,
-										fix: (fixer) => fixer.insertTextBefore(firstMember, `${specLine}\n${indent}`),
-									}
-								}
-					report(context, configField?.member ?? cls, 'missingSpec', { name: className }, fix)
-					continue
+					classesByName.set(className, info)
+					candidates.push(info)
 				}
 
-				const parsed = parseSpecType(getNodeField(existingMember, 'typeAnnotation')!)
-				if (parsed.kind === 'invalid') {
-					report(context, existingMember, 'invalidShape', { name: className })
-					continue
-				}
-
-				const mountedByField = new Map(parts.map((item) => [item.fieldName, item]))
-				const desiredParts = parts.filter(
-					(item) => partState(item.partName) === 'yes' || parsed.parts.has(item.fieldName),
+				const { reachable, configured } = analyzePartGraph(
+					new Map(
+						candidates.map((info) => [
+							info.className,
+							info.parts
+								.map((part) => part.partName)
+								.filter((name) => classesByName.get(name)?.isConcretePart),
+						]),
+					),
+					candidates.filter((info) => info.isExported).map((info) => info.className),
+					candidates.filter((info) => info.configField).map((info) => info.className),
 				)
 
-				if (!configField && desiredParts.length === 0) {
-					report(context, existingMember, 'emptySpec', { name: className }, (finding, source) => {
-						const start = existingMember.range?.[0] ?? Number(existingMember.start ?? 0)
-						const end = existingMember.range?.[1] ?? Number(existingMember.end ?? start)
-						const range = lineRemovalRange(source.text, start, end)
-						return { ...finding, fix: (fixer) => fixer.removeRange(range) }
-					})
-					continue
-				}
+				for (const info of candidates) {
+					if (info.hasInvalidConfig || info.hasInvalidPart) continue
+					const { cls, className, existingMember, configField, parts } = info
+					const requiredParts = parts.filter((item) => configured.has(item.partName))
 
-				const needsConfigSync = configField
-					? !parsed.configTypeNode ||
-						(parsed.configQueryName !== null &&
-							configField.dottedName !== null &&
-							parsed.configQueryName !== configField.dottedName)
-					: Boolean(parsed.configTypeNode)
-
-				let needsPartsSync =
-					requiredParts.some(({ fieldName }) => !parsed.parts.has(fieldName)) ||
-					(parsed.hasParts && parsed.parts.size === 0)
-				if (!needsPartsSync) {
-					for (const [field, entry] of parsed.parts) {
-						const mounted = mountedByField.get(field)
-						if (
-							!mounted ||
-							(entry.partQueryName !== null && entry.partQueryName !== mounted.partName)
-						) {
-							needsPartsSync = true
-							break
-						}
+					if (!existingMember) {
+						if (!reachable.has(className) || (!configField && requiredParts.length === 0)) continue
+						const edit = specEdit(context.code, cls, configField, requiredParts)
+						report(
+							context,
+							configField?.member ?? cls,
+							'missingSpec',
+							{ name: className },
+							edit ? { edits: [edit] } : undefined,
+						)
+						continue
 					}
-				}
 
-				if (!needsConfigSync && !needsPartsSync) continue
+					const parsed = parseDollarSpecType(getNodeField(existingMember, 'typeAnnotation')!)
+					if (parsed.kind === 'invalid') {
+						report(context, existingMember, 'invalidShape', { name: className })
+						continue
+					}
 
-				const canAutofix =
-					!configField ||
-					Boolean(parsed.configTypeNode && parsed.configQueryName === null) ||
-					configField.dottedName !== null
-				const adapt: AdaptFinding | undefined = canAutofix
-					? (finding, source) => {
-							const semicolon = source.getText(existingMember).trimEnd().endsWith(';')
-							const configTypeText = configField
-								? parsed.configTypeNode && parsed.configQueryName === null
-									? source.getText(parsed.configTypeNode)
-									: `typeof ${configField.dottedName}`
-								: undefined
-							const partEntries = desiredParts.map(({ fieldName, partName }) => {
-								const existing = parsed.parts.get(fieldName)
-								return {
-									fieldName,
-									typeText:
-										existing && existing.partQueryName === null
-											? source.getText(existing.typeNode)
-											: `typeof ${partName}`,
-								}
-							})
-							const replacement = formatDollarSpec(configTypeText, partEntries, semicolon)
-							return {
-								...finding,
-								fix: (fixer) => fixer.replaceText(existingMember, replacement),
+					const mountedByField = new Map(parts.map((item) => [item.fieldName, item]))
+					const desiredParts = parts.filter(
+						(item) => configured.has(item.partName) || parsed.parts.has(item.fieldName),
+					)
+
+					if (!configField && desiredParts.length === 0) {
+						const [start, end] = nodeSpan(existingMember)
+						const [removeStart, removeEnd] = lineRemovalRange(context.code, start, end)
+						report(
+							context,
+							existingMember,
+							'emptySpec',
+							{ name: className },
+							{ edits: [{ start: removeStart, end: removeEnd, text: '' }] },
+						)
+						continue
+					}
+
+					const needsConfigSync = configField
+						? !parsed.configTypeNode ||
+							(parsed.configQueryName !== null &&
+								configField.dottedName !== null &&
+								parsed.configQueryName !== configField.dottedName)
+						: Boolean(parsed.configTypeNode)
+
+					let needsPartsSync =
+						requiredParts.some(({ fieldName }) => !parsed.parts.has(fieldName)) ||
+						(parsed.hasParts && parsed.parts.size === 0)
+					if (!needsPartsSync) {
+						for (const [field, entry] of parsed.parts) {
+							const mounted = mountedByField.get(field)
+							if (
+								!mounted ||
+								(entry.partQueryName !== null && entry.partQueryName !== mounted.partName)
+							) {
+								needsPartsSync = true
+								break
 							}
 						}
-					: undefined
-				report(context, existingMember, 'outOfSync', { name: className }, adapt)
-			}
-		},
-	}),
+					}
+
+					if (!needsConfigSync && !needsPartsSync) continue
+
+					const edit = specEdit(context.code, cls, configField, desiredParts, {
+						member: existingMember,
+						parsed,
+					})
+					report(
+						context,
+						existingMember,
+						'outOfSync',
+						{ name: className },
+						edit ? { edits: [edit] } : undefined,
+					)
+				}
+			},
+		}
+	},
 )
 
 export const pluginSpecSyncRules: Record<'plugin-spec-sync', SourceLintRule> = {
