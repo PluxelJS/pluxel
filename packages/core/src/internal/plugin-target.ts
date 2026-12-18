@@ -13,39 +13,47 @@ import {
 	type PluginForkNodeAddress,
 	type PluginNodeAddress,
 } from '../plugins/runtime/identity'
+import type {
+	IsErasedPluginConstructor,
+	PluginSpecConfigInput,
+	PluginSpecConfigOutput,
+} from '../plugins/spec'
 import type { PluginConstructor, PluginToken } from '../plugins/types'
 import type { PluginControlDescriptorData } from './control-manifest'
 import {
 	DetachedPluginTargetError,
+	isPluginFork,
 	readPluginTargetEvidence,
 	type AnyPluginControlForkTarget,
 	type AnyPluginDescriptor,
 	type PluginControlForkTarget,
+	type PluginControlTypesOf,
 	type PluginDescriptor,
-	type PluginSourceForkTarget,
+	type PluginFork,
 } from './plugin-target-store'
 
 export {
 	DetachedPluginTargetError,
+	isPluginFork,
 	type AnyPluginControlForkTarget,
 	type AnyPluginDescriptor,
 	type PluginControlForkTarget,
 	type PluginDescriptor,
-	type PluginSourceForkTarget,
+	type PluginFork,
 }
 
 export type PluginDefinitionTarget =
 	| PluginToken
 	| AnyPluginDescriptor
 	| PluginRef
-	| PluginSourceForkTarget
+	| PluginFork
 	| AnyPluginControlForkTarget
 	| PluginDefinitionAddress
 	| PluginNodeAddress
 
 export type PluginNodeTarget =
 	| PluginConstructor
-	| PluginSourceForkTarget
+	| PluginFork
 	| AnyPluginDescriptor
 	| AnyPluginControlForkTarget
 	| PluginNodeAddress
@@ -55,10 +63,46 @@ export type PluginDefaultNodeTarget =
 	| AnyPluginDescriptor
 	| PluginDefaultNodeAddress
 
-export type PluginForkNodeTarget =
-	| PluginSourceForkTarget
-	| AnyPluginControlForkTarget
-	| PluginForkNodeAddress
+export type PluginForkNodeTarget = PluginFork | AnyPluginControlForkTarget | PluginForkNodeAddress
+
+type TargetRawConfig = Readonly<Record<string, unknown>>
+type SourceConstructorOfTarget<T> = T extends PluginConstructor
+	? T
+	: T extends PluginFork<infer P>
+		? P
+		: never
+
+/** Derive raw config input type from any `PluginNodeTarget`; pure addresses and erased constructors fall back to open records. */
+export type PluginTargetConfigInput<T extends PluginNodeTarget> = [
+	SourceConstructorOfTarget<T>,
+] extends [never]
+	? T extends AnyPluginDescriptor | AnyPluginControlForkTarget
+		? [PluginControlTypesOf<T>['input']] extends [never]
+			? never
+			: PluginControlTypesOf<T>['input']
+		: TargetRawConfig
+	: SourceConstructorOfTarget<T> extends infer P extends PluginConstructor
+		? IsErasedPluginConstructor<P> extends true
+			? TargetRawConfig
+			: PluginSpecConfigInput<P>
+		: TargetRawConfig
+
+/** Derive validated config output type from any `PluginNodeTarget`; pure addresses and erased constructors fall back to open records. */
+export type PluginTargetConfigOutput<T extends PluginNodeTarget> = [
+	SourceConstructorOfTarget<T>,
+] extends [never]
+	? T extends AnyPluginDescriptor | AnyPluginControlForkTarget
+		? [PluginControlTypesOf<T>['input']] extends [never]
+			? TargetRawConfig
+			: PluginControlTypesOf<T>['output']
+		: TargetRawConfig
+	: SourceConstructorOfTarget<T> extends infer P extends PluginConstructor
+		? IsErasedPluginConstructor<P> extends true
+			? TargetRawConfig
+			: PluginSpecConfigOutput<P> extends object
+				? PluginSpecConfigOutput<P>
+				: TargetRawConfig
+		: TargetRawConfig
 
 export type ResolvedPluginNodeTarget =
 	| Readonly<{
@@ -123,7 +167,7 @@ export function resolveNodeTarget(target: PluginNodeTarget): ResolvedPluginNodeT
 	}
 	if (isPluginRef(target)) {
 		throw new TypeError(
-			'[pluxel/core] PluginRef is a zero-load definition reference and cannot be passed directly as a node target; call .nodeAddress() or .forkNodeAddress(forkId)',
+			'[pluxel/core] PluginRef is a zero-load definition reference and cannot be passed directly as a node target; call .nodeAddress() or .nodeAddress(forkId)',
 		)
 	}
 	const evidence = readPluginTargetEvidence(target)
@@ -147,7 +191,7 @@ export function resolveNodeTarget(target: PluginNodeTarget): ResolvedPluginNodeT
 
 /** @internal Strict normalization for `@pluxel/test` requiring an original concrete source class or its `.fork(id)` target. */
 export function resolveSourceTestTarget(
-	target: PluginConstructor | PluginSourceForkTarget,
+	target: PluginConstructor | PluginFork,
 ): ResolvedSourceTestTarget {
 	if (typeof target === 'function') {
 		const address = pluginDefaultNodeAddressOf(target)

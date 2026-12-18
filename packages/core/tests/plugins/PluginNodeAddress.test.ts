@@ -1,13 +1,14 @@
 import {
 	BasePlugin,
 	DetachedPluginTargetError,
-	PLUXEL_SPEC,
 	Plugin,
 	definePluginRef,
 	formatPluginNodeReference,
+	isForkablePlugin,
 	parsePluginNodeAddress,
 	resolvePluginDefinitionAddress,
 	resolvePluginNodeAddress,
+	type PluginConstructor,
 } from '@pluxel/core'
 import {
 	createPluginControlReference,
@@ -27,7 +28,7 @@ abstract class AddressToken extends BasePlugin {}
 
 @Plugin({ provides: AddressToken })
 class AddressOwner extends AddressToken {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 	constructor() {
 		super()
 		constructions++
@@ -100,13 +101,40 @@ it('projects zero-load PluginRef pure addresses without constructing', () => {
 	expect(AddressOwnerRef.nodeAddress()).toBe(refDefault)
 	expect(parsePluginNodeAddress(refDefault)).toBe(refDefault)
 	expect(refDefault).toEqual(AddressOwner.nodeAddress())
-	const refFork = AddressOwnerRef.forkNodeAddress('east')
+	const refFork = AddressOwnerRef.nodeAddress('east')
 	expect(parsePluginNodeAddress(refFork)).toBe(refFork)
 	expect(refFork).toEqual(AddressOwner.fork('east').nodeAddress())
+	expect('forkNodeAddress' in AddressOwnerRef).toBe(false)
+	expect(() => AddressOwnerRef.nodeAddress(undefined as any)).toThrow(/fork id/i)
+	expect(() => AddressOwnerRef.nodeAddress('')).toThrow(/fork id/i)
 	expect(resolvePluginDefinitionAddress(AddressOwnerRef)).toEqual(AddressOwner.definitionAddress())
 	expect(() => resolvePluginNodeAddress(AddressOwnerRef as never)).toThrow(/PluginRef/)
 	expect(resolvePluginNodeAddress(refDefault)).toBe(refDefault)
 	expect(resolvePluginNodeAddress(refFork)).toBe(refFork)
+})
+
+it('checks own forkable literal via isForkablePlugin without walking the prototype chain', () => {
+	class InheritedForkable extends AddressOwner {}
+	class FalseForkable extends BasePlugin {
+		static readonly forkable = false as unknown as true
+	}
+	class StringForkable extends BasePlugin {
+		static readonly forkable = 'true' as unknown as true
+	}
+
+	expect(isForkablePlugin(AddressOwner)).toBe(true)
+	expect(isForkablePlugin(SingleNode)).toBe(false)
+	expect((InheritedForkable as { forkable?: unknown }).forkable).toBe(true)
+	expect(isForkablePlugin(InheritedForkable)).toBe(false)
+	expect(isForkablePlugin(FalseForkable)).toBe(false)
+	expect(isForkablePlugin(StringForkable)).toBe(false)
+
+	const dynamicCtor: PluginConstructor = AddressOwner
+	expect(isForkablePlugin(dynamicCtor)).toBe(true)
+	if (!isForkablePlugin(dynamicCtor)) {
+		throw new Error('Expected AddressOwner to satisfy isForkablePlugin')
+	}
+	expect(dynamicCtor.fork('east').nodeAddress()).toEqual(AddressOwner.fork('east').nodeAddress())
 })
 
 it('rejects abstract, unlowered, inherited, non-forkable, and malformed identities without constructing', () => {

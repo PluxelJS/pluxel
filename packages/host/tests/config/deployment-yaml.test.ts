@@ -1,4 +1,4 @@
-import { BasePlugin, PLUXEL_SPEC, Plugin, formatPluginNodeReference } from '@pluxel/core'
+import { BasePlugin, Plugin, formatPluginNodeReference } from '@pluxel/core'
 import * as v from 'valibot'
 import { expect, it } from 'vitest'
 import { validateConfigRecord } from '@pluxel/core/services'
@@ -339,7 +339,8 @@ const deployedSchema = v.object({ id: v.bigint() })
 
 @Plugin()
 class Deployed extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true, config: deployedSchema } as const
+	static readonly forkable = true
+	declare static readonly $spec: typeof deployedSchema
 	config = this.$use.config(deployedSchema)
 }
 it('validates and saves fork configuration with deployment intent in one commit', async () => {
@@ -413,7 +414,7 @@ it('holds a mixed file change until explicit adoption and reports rejected sourc
 		config: { id: 1n },
 		managedRevision: before.managedRevision,
 	})
-	const pending = await host.deployment.previewPendingDeployment()
+	const pending = await host.deployment.previewPending()
 	expect(pending).toMatchObject({
 		policy: ['autoStart'],
 		policyChanges: [{ path: ['pluginNodes', ref, 'autoStart'], after: true }],

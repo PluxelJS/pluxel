@@ -6,7 +6,6 @@ import {
 	createKeyedReconciler,
 	formatPluginNodeReference,
 	Plugin,
-	PLUXEL_SPEC,
 	secret,
 	type ConfigControl,
 	type PluginInit,
@@ -35,7 +34,7 @@ const schema = v.object({ bots: v.record(v.string(), bot) })
 
 @Plugin()
 class Bots extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: schema } as const
+	declare static readonly $spec: typeof schema
 	readonly config = this.$use.config(schema)
 	private configControl!: ConfigControl<typeof schema>
 	readonly connections = createKeyedReconciler<v.InferOutput<typeof bot>, { token: string }>(
@@ -51,10 +50,10 @@ class Bots extends BasePlugin {
 		},
 	)
 
-	override async init(init: PluginInit) {
-		this.configControl = init.configControl(this.config)
+	override async init(setup: PluginInit) {
+		this.configControl = setup.configControl(this.config)
 		await this.connections.reconcile(this.config.bots)
-		init.onConfigUpdate(this.config, async ({ desired }) => {
+		setup.onConfigUpdate(this.config, async ({ desired }) => {
 			await this.connections.reconcile(desired.bots)
 		})
 	}

@@ -22,12 +22,12 @@ async function linkPluxelPackages(root: string): Promise<void> {
 
 function providerSource(version: number): string {
 	return `
-import { Plugin, PLUXEL_SPEC } from '@pluxel/core'
+import { Plugin } from '@pluxel/core'
 import { CacheToken } from './token.ts'
 
 @Plugin({ provides: CacheToken })
 export class CacheProvider extends CacheToken {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 	read(): string {
 		return 'provider-v${version}'
 	}
@@ -91,7 +91,7 @@ export abstract class CacheToken extends BasePlugin {
 			'consumer.ts': consumerSource(),
 			'unrelated.ts': unrelatedSource(1),
 			'app.ts': `
-import { defineApplication, plugin } from '@pluxel/host'
+import { defineHostApplication, plugin } from '@pluxel/host'
 import { CacheToken } from './token.ts'
 import { CacheProvider } from './provider.ts'
 import { CacheConsumer } from './consumer.ts'
@@ -99,14 +99,12 @@ import { UnrelatedPlugin } from './unrelated.ts'
 
 globalThis.__partialHmrMetrics.assemblyLoads += 1
 
-export default defineApplication((startup) => ({
+export default defineHostApplication((startup) => ({
 	name: 'partial-hmr-app',
 	document: 'session',
 	plugins: [
-		plugin(CacheProvider, {
-			autoStart: true,
-			forks: { east: { autoStart: true } },
-		}),
+		plugin(CacheProvider, { autoStart: true }),
+		plugin(CacheProvider.fork('east'), { autoStart: true }),
 		plugin(CacheConsumer, {
 			autoStart: true,
 			dependencyOverrides: [{ token: CacheToken, provider: CacheProvider }],
@@ -118,9 +116,12 @@ export default defineApplication((startup) => ({
 	},
 	externalPlugins: [
 		{
-			definition: {
-				entry: { kind: 'source-entry', sourceSpace: 'app', path: 'external.ts' },
-				exportName: 'ExternalPlugin',
+			target: {
+				definition: {
+					entry: { kind: 'source-entry', sourceSpace: 'app', path: 'external.ts' },
+					exportName: 'ExternalPlugin',
+				},
+				variant: 'default',
 			},
 			autoStart: false,
 			dependencyOverrides: [{ token: CacheToken, provider: CacheProvider.fork('east') }],
@@ -261,7 +262,7 @@ export class ExternalPlugin extends BasePlugin {}
 			'unrelated.ts': unrelatedSource(1),
 			'app.ts': `
 import { definePluginRef } from '@pluxel/core'
-import { defineApplication, plugin } from '@pluxel/host'
+import { defineHostApplication, plugin } from '@pluxel/host'
 import type { CacheToken } from './token.ts'
 import type { ExternalPlugin } from './external.ts'
 import { CacheProvider } from './provider.ts'
@@ -273,14 +274,12 @@ const ExternalRef = definePluginRef<ExternalPlugin>()
 
 globalThis.__partialHmrMetrics.assemblyLoads += 1
 
-export default defineApplication((startup) => ({
+export default defineHostApplication((startup) => ({
 	name: 'partial-hmr-app',
 	document: 'session',
 	plugins: [
-		plugin(CacheProvider, {
-			autoStart: true,
-			forks: { east: { autoStart: true } },
-		}),
+		plugin(CacheProvider, { autoStart: true }),
+		plugin(CacheProvider.fork('east'), { autoStart: true }),
 		plugin(CacheConsumer, {
 			autoStart: true,
 			dependencyOverrides: [{ token: CacheTokenRef, provider: CacheProvider }],
@@ -294,7 +293,7 @@ export default defineApplication((startup) => ({
 	},
 	externalPlugins: [
 		{
-			definition: ExternalRef,
+			target: ExternalRef.nodeAddress(),
 			autoStart: false,
 			dependencyOverrides: [{ token: CacheTokenRef, provider: CacheProvider.fork('east') }],
 		},
@@ -421,25 +420,23 @@ export abstract class CacheToken extends BasePlugin {
 			'provider.ts': providerSource(1),
 			'unrelated.ts': unrelatedSource(1),
 			'app.ts': `
-import { defineApplication, plugin } from '@pluxel/host'
+import { defineHostApplication, plugin } from '@pluxel/host'
 import { CacheProvider } from './provider.ts'
 
 globalThis.__partialHmrMetrics.assemblyLoads += 1
 
-export default defineApplication((startup) => {
+export default defineHostApplication((startup) => {
 	const east = CacheProvider.fork('east')
 	return {
 		name: 'fallback-app',
 		document: 'session',
 		plugins: [
-			plugin(CacheProvider, {
-				autoStart: true,
-				forks: { east: { autoStart: true } },
-			}),
+			plugin(CacheProvider, { autoStart: true }),
+			plugin(east, { autoStart: true }),
 		],
 		vaultInventory: [{ owner: east, kv: true }],
 		prepare({ host }) {
-			startup.bindings.onHostPrepared(host)
+			startup.bindings.onHostPrepared(host, east)
 		},
 	}
 })
@@ -504,7 +501,7 @@ try {
 	assert.equal(hosts.length, 1)
 	assert.equal(metrics.assemblyLoads, 1)
 
-	// Hoisting CacheProvider.fork('east') cancels stripping completely when it is the only plugin.
+	// Escaping CacheProvider.fork('east') into prepare() cancels stripping completely when it is the only plugin.
 	const graph = server.environments[HOST_VITE_ENVIRONMENT].moduleGraph
 	const appFile = resolve(root, 'app.ts')
 	assert.equal(graph.getModuleById(\`\${appFile}?pluxel-assembly\`), undefined)
@@ -526,13 +523,13 @@ try {
 	await writeFile(
 		appFile,
 		\`
-import { defineApplication, plugin } from '@pluxel/host'
+import { defineHostApplication, plugin } from '@pluxel/host'
 import { CacheProvider } from './provider.ts'
 import { UnrelatedPlugin } from './unrelated.ts'
 
 globalThis.__partialHmrMetrics.assemblyLoads += 1
 
-export default defineApplication((startup) => ({
+export default defineHostApplication((startup) => ({
 	name: 'mixed-fallback-app',
 	document: 'session',
 	plugins: [
@@ -603,9 +600,9 @@ export class Owner extends BasePlugin {
 }
 `,
 			'app.ts': `
-import { defineApplication, plugin } from '@pluxel/host'
+import { defineHostApplication, plugin } from '@pluxel/host'
 import { Owner } from './owner.ts'
-export default defineApplication((startup) => ({
+export default defineHostApplication((startup) => ({
 	name: 'controls-mode-app',
 	document: 'session',
 	plugins: [plugin(Owner, { autoStart: true })],

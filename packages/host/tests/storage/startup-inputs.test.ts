@@ -1,10 +1,4 @@
-import {
-	formatPluginNodeReference,
-	BasePlugin,
-	PLUXEL_SPEC,
-	Plugin,
-	parsePluginNodeAddress,
-} from '@pluxel/core'
+import { formatPluginNodeReference, BasePlugin, Plugin, parsePluginNodeAddress } from '@pluxel/core'
 import { requireConfigService } from '@pluxel/core/internal'
 import { expect, it, vi } from 'vitest'
 import { plugin, createHost } from '../../src/index'
@@ -14,7 +8,7 @@ import { createDocumentStorage } from '../support/document-storage'
 
 @Plugin()
 class Tenant extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 }
 
 it.each([

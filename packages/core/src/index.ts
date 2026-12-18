@@ -39,13 +39,12 @@ export {
 
 export {
 	BasePlugin,
-	PLUXEL_SPEC,
 	PluginPart,
+	isForkablePlugin,
 	type PluginAttachmentContext,
+	type PluginConfigSpec,
 	type PluginInit,
 	type PluginUse,
-	type PluginSpecDeclaration,
-	type PluginPartSpecDeclaration,
 } from './plugins'
 export type {
 	ConfigControl,
@@ -79,9 +78,9 @@ export {
 	resolvePluginNodeAddress,
 	type PluginDefaultNodeTarget,
 	type PluginDefinitionTarget,
+	type PluginFork,
 	type PluginForkNodeTarget,
 	type PluginNodeTarget,
-	type PluginSourceForkTarget,
 } from './internal/plugin-target'
 
 export {

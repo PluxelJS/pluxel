@@ -3,7 +3,7 @@ title: 权限管理
 description: 声明业务动作，从可信入口传递身份，在读取或修改受保护资源前裁决。
 ---
 
-`definePluginPermissions()` 声明插件的动作和作用域，`definePermissionSubject()` 声明主体键格式（纯静态、与运行时实例无关）。插件启动时用 `ctx.service(Perm)` 登记自己归属的定义，跨插件消费方或管理脚本可直接导入这些静态定义（或通过 `init.attachTo` 传入）进行强类型检查与策略编排，不再需要手工拼接 `Plugin.definitionAddress()` 与字符串键。官方 `@pluxel/plugin-permissions` 提供 SQLite 策略、组继承和管理面。
+`definePluginPermissions()` 声明插件的动作和作用域，`definePermissionSubject()` 声明主体键格式（纯静态、与运行时实例无关）。插件启动时用 `ctx.service(Perm)` 登记自己归属的定义，跨插件消费方或管理脚本可直接导入这些静态定义（或通过 `setup.attachTo` 传入）进行强类型检查与策略编排，不再需要手工拼接 `Plugin.definitionAddress()` 与字符串键。官方 `@pluxel/plugin-permissions` 提供 SQLite 策略、组继承和管理面。
 
 ## 在业务方法中裁决
 
@@ -177,7 +177,7 @@ return verifiedEvent.replyFile(res.value)
 ## 装配与裁决状态
 
 ```ts
-import { defineApplication, plugin } from '@pluxel/host'
+import { defineHostApplication } from '@pluxel/host'
 import { PermissionsPlugin } from '@pluxel/plugin-permissions'
 import { permissions } from '@pluxel/services/permissions'
 import { sqlite } from '@pluxel/services/sqlite'
@@ -186,12 +186,9 @@ import { Reports } from './reports'
 import { commands } from '@pluxel/commands/pluxel'
 import { ReportStore } from './report-store'
 
-export default defineApplication(() => ({
-	plugins: [
-		plugin(PermissionsPlugin, { autoStart: true }),
-		plugin(ReportStore, { autoStart: true }),
-		plugin(Reports, { autoStart: true }),
-	],
+export default defineHostApplication(() => ({
+	policy: { defaultAutoStart: true },
+	plugins: [PermissionsPlugin, ReportStore, Reports],
 	services: [sqlite(libsql({ directory: './data/sqlite' })), permissions(), commands()],
 }))
 ```

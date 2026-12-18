@@ -1,4 +1,4 @@
-import { BasePlugin, Plugin, PLUXEL_SPEC } from '@pluxel/core'
+import { BasePlugin, Plugin } from '@pluxel/core'
 import * as v from 'valibot'
 
 const ProviderConfig = v.object({
@@ -16,7 +16,7 @@ export type Greeting = {
 
 @Plugin()
 export class Provider extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: ProviderConfig }
+	declare static readonly $spec: typeof ProviderConfig
 	private readonly config = this.$use.config(ProviderConfig)
 	private readonly generation = crypto.randomUUID()
 

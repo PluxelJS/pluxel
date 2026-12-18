@@ -1,7 +1,6 @@
 /** Compile-only consumption of the actual public SDK export. */
 import {
 	BasePlugin,
-	PLUXEL_SPEC,
 	PluginPart,
 	type PluginConfigChange,
 	type PluginConstructor,
@@ -57,7 +56,8 @@ class CounterBase extends BasePlugin {
 }
 
 class CounterPlugin extends CounterBase {
-	static readonly [PLUXEL_SPEC] = { forkable: true, config: CounterSchema } as const
+	static readonly forkable = true
+	declare static readonly $spec: typeof CounterSchema
 	readonly config = this.$use.config(CounterSchema)
 	readonly count = 1
 	note = ''
@@ -441,11 +441,11 @@ void sdk.plugin(UnknownInput).config.patch({ set: 3 })
 
 const PartSchema = v.object({ retries: v.optional(v.number(), 3) })
 class ConfiguredPart extends PluginPart<PartOwner> {
-	static readonly [PLUXEL_SPEC] = { config: PartSchema } as const
+	declare static readonly $spec: typeof PartSchema
 	readonly config = this.$use.config(PartSchema)
 }
 class PartOwner extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { parts: { part: ConfiguredPart } } as const
+	declare static readonly $spec: { readonly parts: { readonly part: typeof ConfiguredPart } }
 	readonly part = this.$use.part(ConfiguredPart)
 }
 declare const Owner: PluginDescriptor<never, never, PartOwner, false>

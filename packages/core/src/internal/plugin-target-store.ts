@@ -21,7 +21,7 @@ export type PluginControlTypes<I, O extends object, S extends object> = Readonly
 }>
 
 /** Immutable fork target carrying source constructor evidence; covaries on `P` for typed config & instance inference. */
-export interface PluginSourceForkTarget<out P extends PluginConstructor = PluginConstructor> {
+export interface PluginFork<out P extends PluginConstructor = PluginConstructor> {
 	readonly [PLUGIN_FORK_TARGET]: Readonly<{
 		readonly kind: 'constructor'
 		readonly constructor: () => P
@@ -196,16 +196,16 @@ function mintTarget(proto: object, evidence: PluginTargetEvidence): object {
 }
 
 /** @internal Create a frozen source fork target backed by shared prototype and private WeakMap evidence. */
-export function createPluginSourceForkTarget<P extends PluginConstructor>(
+export function createPluginFork<P extends PluginConstructor>(
 	implementation: P,
 	definition: PluginDefinitionAddress,
 	forkId: string,
-): PluginSourceForkTarget<P> {
+): PluginFork<P> {
 	const address = canonicalForkNodeAddress(definition, forkId)
 	return mintTarget(
 		sourceForkTargetProto,
 		Object.freeze({ kind: 'constructor' as const, implementation, address }),
-	) as PluginSourceForkTarget<P>
+	) as PluginFork<P>
 }
 
 function createPluginControlForkTarget(
@@ -239,4 +239,9 @@ export function readPluginTargetEvidence(value: unknown): PluginTargetEvidence |
 		throw new DetachedPluginTargetError()
 	}
 	return undefined
+}
+
+/** @internal Whether a value is a live source `PluginFork` handle carrying constructor evidence. */
+export function isPluginFork(value: unknown): value is PluginFork {
+	return readPluginTargetEvidence(value)?.kind === 'constructor'
 }

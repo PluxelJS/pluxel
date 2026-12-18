@@ -13,11 +13,11 @@ description: 将特定逻辑编译为独立的 Node ESM 产物，或将 CPU 密�
 在宿主配置中，`servicesPreset()` 默认已包含 Node 模块与 Worker 服务。如果手动装配宿主，请显式挂载 `nodeModules()` 与 `workers()`：
 
 ```ts
-import { defineApplication } from '@pluxel/host'
+import { defineHostApplication } from '@pluxel/host'
 import { nodeModules } from '@pluxel/services/node'
 import { workers } from '@pluxel/services/workers'
 
-export default defineApplication(() => ({
+export default defineHostApplication(() => ({
 	services: [nodeModules(), workers()],
 }))
 ```

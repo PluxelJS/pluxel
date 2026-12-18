@@ -1,5 +1,5 @@
 import {
-	PLUXEL_SPEC,
+	isForkablePlugin,
 	Plugin,
 	type PluginConstructor,
 	type PluginOptions,
@@ -24,13 +24,7 @@ export function lowerTestReplacement<T extends PluginConstructor>(
 			? { ...options.plugin, provides: options.provides }
 			: options.plugin
 	Plugin(pluginOptions)(replacement as never)
-	const spec = Object.hasOwn(replacement, PLUXEL_SPEC)
-		? (replacement as unknown as Record<PropertyKey, unknown>)[PLUXEL_SPEC]
-		: undefined
-	const forkable =
-		spec && typeof spec === 'object' && (spec as { forkable?: unknown }).forkable === true
-			? true
-			: undefined
+	const forkable = isForkablePlugin(replacement)
 	__setPluginDefinition(replacement, {
 		abiVersion: PLUGIN_LOWERING_ABI_VERSION,
 		kind: 'plugin',
@@ -42,7 +36,7 @@ export function lowerTestReplacement<T extends PluginConstructor>(
 			? {}
 			: { optional: options.optional.map((plugin) => plugin.definitionAddress()) }),
 		...(options.provides === undefined ? {} : { provides: options.provides.definitionAddress() }),
-		...(forkable === true ? { forkable: true as const } : {}),
+		...(forkable ? { forkable: true as const } : {}),
 	})
 	return replacement
 }

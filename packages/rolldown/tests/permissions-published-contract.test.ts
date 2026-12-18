@@ -421,7 +421,7 @@ export default ({ ctx }: { ctx: RootContext }) => {
 			join(root, 'app.mjs'),
 			`import { BasePlugin, Plugin } from '@pluxel/core'
 import { __setPluginDefinition } from '@pluxel/core/toolchain'
-import { defineApplication, plugin } from '@pluxel/host'
+import { defineHostApplication, plugin } from '@pluxel/host'
 import { permissions } from '${permissions}'
 class Probe extends BasePlugin {
   init() { globalThis.__probeCtx = this.ctx }
@@ -432,7 +432,7 @@ __setPluginDefinition(Probe, {
   kind: 'plugin',
   definition: { entry: { kind: 'source-entry', sourceSpace: 'app', path: 'app.mjs' }, exportName: 'Probe' },
 })
-export default defineApplication(({ env }) => ({
+export default defineHostApplication(({ env }) => ({
   plugins: [plugin(Probe, { autoStart: true })], document: 'session',
   services: env.PERMISSIONS === 'on' ? [permissions({ mode: 'allow-all' })] : [],
 }))

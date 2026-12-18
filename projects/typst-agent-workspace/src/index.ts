@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { BasePlugin, Plugin, PLUXEL_SPEC } from '@pluxel/core'
+import { BasePlugin, Plugin } from '@pluxel/core'
 import { TypstPlugin, TypstError } from '@pluxel/plugin-typst'
 import * as v from 'valibot'
 
@@ -9,7 +9,7 @@ const ReportRenderConfig = v.object({ job: v.string(), entry: v.string() })
 /** The host injects the compiler. Every requested source revision shares one session. */
 @Plugin()
 export class ReportRenderPlugin extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: ReportRenderConfig }
+	declare static readonly $spec: typeof ReportRenderConfig
 	readonly config = this.$use.config(ReportRenderConfig)
 	constructor(readonly typst: TypstPlugin) {
 		super()

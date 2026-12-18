@@ -44,10 +44,10 @@ export class AssetsPlugin extends BasePlugin {
 默认配置在 `.pluxel/s3` 下创建 `default` 本地 bucket。显式配置时用 ID 作为键，`backend.type` 选择 `local` 或 `remote`。远端公开资源可以选择 `credentials: { type: 'anonymous' }`。下面的应用同时使用本地和带凭据的远端 bucket。
 
 ```ts no-twoslash
-import { defineApplication, fromEnv, fromFile, plugin } from '@pluxel/host'
+import { defineHostApplication, fromEnv, fromFile, plugin } from '@pluxel/host'
 import { S3Plugin } from '@pluxel/plugin-storage'
 
-export default defineApplication(() => ({
+export default defineHostApplication(() => ({
 	plugins: [
 		plugin(S3Plugin, {
 			autoStart: true,

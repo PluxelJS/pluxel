@@ -1,10 +1,4 @@
-import {
-	BasePlugin,
-	PLUXEL_SPEC,
-	Plugin,
-	parsePluginNodeAddress,
-	type PluginInit,
-} from '@pluxel/core'
+import { BasePlugin, Plugin, parsePluginNodeAddress, type PluginInit } from '@pluxel/core'
 import { createNodeScriptOwner } from '@pluxel/host/internal/agent/node'
 import { expect, it } from 'vitest'
 import { plugin, createHost } from '../../src/index'
@@ -26,7 +20,7 @@ const schema = {
 let onChange: (() => Promise<void>) | undefined
 @Plugin()
 class Counter extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: schema } as const
+	declare static readonly $spec: typeof schema
 	readonly config = this.$use.config(schema)
 	count = 2
 	init(init: PluginInit) {

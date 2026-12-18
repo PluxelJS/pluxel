@@ -4,9 +4,10 @@ import { join } from 'node:path'
 import {
 	BasePlugin,
 	DetachedPluginTargetError,
-	PLUXEL_SPEC,
 	Plugin,
+	definePluginRef,
 	type PluginInit,
+	type PluginNodeAddress,
 } from '@pluxel/core'
 import { requireVaultHost } from '@pluxel/core/internal'
 import { createPluginControlReference } from '@pluxel/core/internal/control-reference'
@@ -15,14 +16,15 @@ import * as v from 'valibot'
 import { describe, expect, it } from 'vitest'
 import {
 	createHost,
-	defineApplication,
+	defineHostApplication,
 	fromEnv,
 	fromFile,
 	inlineSecret,
 	plugin,
 	startHost,
 } from '../src/index'
-import { createWorkerApp } from '../src/cloudflare'
+import { defineApplication as definePortableApplication } from '../src/application'
+import { createWorkerHost } from '../src/cloudflare'
 import { setHostCatalogProvenance } from '../src/internal'
 import { createScriptScope, ScriptExecutor } from '../src/agent-runtime'
 import {
@@ -42,7 +44,8 @@ let counterStarts = 0
 
 @Plugin()
 class RedesignCounter extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true, config: CounterSchema } as const
+	static readonly forkable = true
+	declare static readonly $spec: typeof CounterSchema
 	readonly config = this.$use.config(CounterSchema)
 	init(init: PluginInit) {
 		counterStarts++
@@ -52,6 +55,8 @@ class RedesignCounter extends BasePlugin {
 		return this.config.label
 	}
 }
+
+const RedesignCounterRef = definePluginRef<RedesignCounter>()
 
 @Plugin()
 class PlainUnconfigured extends BasePlugin {
@@ -111,14 +116,15 @@ describe('Phase 3 redesign contracts', () => {
 		expect(await host.policy.get()).toMatchObject({ ok: true })
 		expect(await host.policy.validate({ startConcurrency: 2 })).toMatchObject({ ok: true })
 		expect(host.deployment.status().document.state).toBe('confirmed')
-		expect(await host.deployment.previewPendingDeployment()).toBeNull()
+		expect(await host.deployment.previewPending()).toBeNull()
 		expect(counterStarts).toBe(0)
 		expect(host.catalog().revision).toBe(0)
 
 		// Surface separation checks
 		expect('status' in host.config).toBe(false)
 		expect('reload' in host.config).toBe(false)
-		expect('previewPendingDeployment' in host.config).toBe(false)
+		expect('previewPending' in host.config).toBe(false)
+		expect('previewPendingDeployment' in host.deployment).toBe(false)
 		expect('setAutoStart' in host).toBe(false)
 		expect('setProviderDefault' in host).toBe(false)
 		expect('setDependencyOverride' in host).toBe(false)
@@ -164,13 +170,9 @@ describe('Phase 3 redesign contracts', () => {
 		await using host = await createHost({
 			document: 'session',
 			plugins: [
-				plugin(RedesignCounter, {
-					config: { label: 'default-only' },
-					forks: {
-						bare: {},
-						explicit: { config: { label: 'fork-explicit' } },
-					},
-				}),
+				plugin(RedesignCounter, { config: { label: 'default-only' } }),
+				RedesignCounter.fork('bare'),
+				plugin(RedesignCounter.fork('explicit'), { config: { label: 'fork-explicit' } }),
 			],
 		})
 		await host.start()
@@ -339,14 +341,14 @@ describe('Phase 3 redesign contracts', () => {
 
 		await expect(
 			createHost({
-				externalPlugins: [{ definition: detachedDescriptor as never }],
+				externalPlugins: [{ target: detachedDescriptor as never }],
 			}),
 		).rejects.toBeInstanceOf(DetachedPluginTargetError)
 
 		await using host = await createHost({
 			document: 'session',
 			coreConfig: { vault: { backend: 'encrypted' } },
-			plugins: [plugin(RedesignCounter, { autoStart: true, forks: { east: {} } })],
+			plugins: [plugin(RedesignCounter, { autoStart: true }), RedesignCounter.fork('east')],
 		})
 		setHostCatalogProvenance(
 			host.ctx,
@@ -462,8 +464,8 @@ describe('Phase 3 redesign contracts', () => {
 		expect(() => fromFile('a.txt', { unknownOpt: true } as never)).toThrow(/unknownOpt/)
 	})
 
-	it('supports typed bindings in defineApplication + startHost and optional options in WorkerHost.updateCatalog', async () => {
-		const app = defineApplication<{ label: string }>((startup) => ({
+	it('supports typed bindings in defineHostApplication + startHost, PortableApplicationFactory -> startHost, and WorkerHost.updateCatalog', async () => {
+		const app = defineHostApplication<{ label: string }>((startup) => ({
 			document: 'session',
 			plugins: [
 				plugin(RedesignCounter, {
@@ -484,7 +486,23 @@ describe('Phase 3 redesign contracts', () => {
 			config: { label: 'bound:test:eu' },
 		})
 
-		const worker = createWorkerApp(() => ({ plugins: [plugin(PlainUnconfigured)] }))
+		const portable = definePortableApplication(({ env }) => ({
+			document: 'session',
+			policy: { defaultAutoStart: true },
+			plugins: [
+				plugin(RedesignCounter, { config: { label: `portable:${env.REGION ?? ''}` } }),
+				PlainUnconfigured,
+			],
+		}))
+		await using portableHost = await startHost(portable, { env: { REGION: 'ap' } })
+		expect(await portableHost.config.get(RedesignCounter)).toMatchObject({
+			ok: true,
+			config: { label: 'portable:ap' },
+		})
+		const portableStatus = await portableHost.status()
+		expect(portableStatus.summary.running).toBe(2)
+
+		const worker = createWorkerHost(() => ({ plugins: [PlainUnconfigured] }))
 		try {
 			expect(await worker.updateCatalog(() => [PlainUnconfigured])).toBeUndefined()
 			await expect(
@@ -495,5 +513,124 @@ describe('Phase 3 redesign contracts', () => {
 		} finally {
 			await worker.close()
 		}
+	})
+
+	it('supports bare classes, flat forks, fork-without-default rejection, duplicate node rejection, and policy.defaultAutoStart', async () => {
+		// Rejects fork without its corresponding default node registered in plugins
+		await expect(
+			createHost({
+				document: 'session',
+				plugins: [RedesignCounter.fork('orphan')],
+			}),
+		).rejects.toThrow(/requires default node/)
+
+		// Rejects plain { plugin: ... } objects
+		await expect(
+			createHost({
+				document: 'session',
+				plugins: [{ plugin: PlainUnconfigured } as never],
+			}),
+		).rejects.toThrow(/Plugin constructor, Plugin\.fork\(id\), or plugin\(\) declaration/)
+
+		// Rejects duplicate default node and duplicate fork node
+		await expect(
+			createHost({
+				document: 'session',
+				plugins: [PlainUnconfigured, plugin(PlainUnconfigured, { autoStart: true })],
+			}),
+		).rejects.toThrow(/plugins\[1\] duplicates plugins\[0\]/)
+		await expect(
+			createHost({
+				document: 'session',
+				plugins: [
+					RedesignCounter,
+					RedesignCounter.fork('east'),
+					plugin(RedesignCounter.fork('east'), { autoStart: true }),
+				],
+			}),
+		).rejects.toThrow(/plugins\[2\] duplicates plugins\[1\]/)
+
+		// Rejects non-boolean policy.defaultAutoStart
+		await expect(
+			createHost({
+				document: 'session',
+				policy: { defaultAutoStart: 'yes' as never },
+				plugins: [PlainUnconfigured],
+			}),
+		).rejects.toThrow(/policy\.defaultAutoStart must be a boolean/)
+
+		// Rejects bare PluginRef as externalPlugins[].target and deploy on default target
+		await expect(
+			createHost({
+				document: 'session',
+				externalPlugins: [{ target: RedesignCounterRef as never }],
+			}),
+		).rejects.toThrow(/externalPlugins\[0\]\.target must be a Plugin node target/)
+		await expect(
+			createHost({
+				document: 'session',
+				externalPlugins: [{ target: RedesignCounterRef.nodeAddress(), deploy: false } as never],
+			}),
+		).rejects.toThrow(/deploy is only supported on fork targets/)
+
+		// Supports defaultAutoStart: true on plugins while respecting autoStart: false, deploy: false, and externalPlugins isolation
+		const disk = createDocumentStorage()
+		await using host = await createHost({
+			document: { storage: () => disk },
+			policy: { defaultAutoStart: true },
+			plugins: [
+				PlainUnconfigured,
+				plugin(RedesignCounter, { autoStart: false }),
+				RedesignCounter.fork('east'),
+				plugin(RedesignCounter.fork('staged'), {
+					deploy: false,
+					config: { label: 'predeclared' },
+				}),
+			],
+			externalPlugins: [
+				{ target: DefaultServiceImpl.nodeAddress() },
+				{ target: RedesignCounterRef.nodeAddress('ext-fork'), config: { label: 'ext' } },
+			],
+		})
+		await host.start()
+		const overview = await host.status()
+		const stateOf = (node: PluginNodeAddress) =>
+			overview.statuses.find(
+				(s) =>
+					s.address.definition.exportName === node.definition.exportName &&
+					s.address.variant === node.variant &&
+					(node.variant !== 'fork' ||
+						(s.address.variant === 'fork' && s.address.forkId === node.forkId)),
+			)
+		expect(stateOf(PlainUnconfigured.nodeAddress())?.lifecycleState).toBe('running')
+		expect(stateOf(RedesignCounter.nodeAddress())?.lifecycleState).toBe('stopped')
+		expect(stateOf(RedesignCounter.fork('east').nodeAddress())?.lifecycleState).toBe('running')
+		// staged fork has deploy: false -> not deployed (unavailable) and not auto-started, yet config is pre-declared
+		expect(stateOf(RedesignCounter.fork('staged').nodeAddress())).toMatchObject({
+			availability: 'unavailable',
+			autoStart: false,
+			desiredState: 'stopped',
+			lifecycleState: 'stopped',
+		})
+		// externalPlugins do NOT inherit defaultAutoStart
+		const policySnap = await host.policy.get()
+		if (policySnap.ok === false) throw new Error(policySnap.message)
+		expect(policySnap.effective.autoStart).toEqual([
+			PlainUnconfigured.nodeAddress(),
+			RedesignCounter.fork('east').nodeAddress(),
+		])
+		expect(policySnap.effective.forks).toContainEqual(RedesignCounter.fork('east').nodeAddress())
+		expect(policySnap.effective.forks).not.toContainEqual(
+			RedesignCounter.fork('staged').nodeAddress(),
+		)
+		// Once the staged fork is explicitly deployed, its pre-declared config becomes active
+		expect(await host.forks.ensure(RedesignCounter.fork('staged'))).toMatchObject({ ok: true })
+		expect(await host.config.get(RedesignCounter.fork('staged'))).toMatchObject({
+			ok: true,
+			config: { label: 'predeclared' },
+		})
+		// sdk.deployment.previewPending works too
+		await using scope = createScriptScope({ ctx: host.ctx })
+		expect(await scope.sdk.deployment.previewPending()).toBeNull()
 	})
 })

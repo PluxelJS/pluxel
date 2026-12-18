@@ -14,15 +14,6 @@ import type { PluginApplyReport } from './coordinator'
 import type { ScriptSdk } from './agent/sdk-types'
 import type { PluginHost } from './host'
 
-export type { PluginHost } from './host'
-export {
-	defineHostService,
-	HostServicePlanError,
-	type HostService,
-	type HostServiceDependencies,
-} from './services'
-export { HostApplicationStartupError, type HostApplicationStartup } from './application-start'
-
 export type WorkerCoreConfig = Omit<CoreFacilitiesConfig, 'zenfs' | 'logtape' | 'vault'> &
 	Readonly<{
 		zenfs?: never
@@ -105,7 +96,7 @@ function untilAbort<T>(task: Promise<T>, signal?: AbortSignal): Promise<T> {
 /**
  * Await at Worker module top level for an in-memory application with a fixed deployment.
  * All startup hooks run under the module loader's deadline, without I/O, timers or randomness.
- * Use createWorkerApp if the application needs an event to start.
+ * Use createWorkerHost if the application needs an event to start.
  */
 export async function startWorkerHost(
 	application: PortableApplicationFactory<WorkerCoreConfig>,
@@ -138,13 +129,13 @@ export async function startWorkerHost(
 }
 
 /** Create once in module scope. The first event starts the application inside a live I/O context. */
-export function createWorkerApp(
+export function createWorkerHost(
 	application: PortableApplicationFactory<WorkerCoreConfig>,
 	options: WorkerHostOptions = {},
 ): WorkerHost {
 	if (typeof application !== 'function') throw new TypeError('[host] Application must be a factory')
 	if (arguments.length > 2)
-		throw new TypeError('[host] createWorkerApp expects an application and optional options')
+		throw new TypeError('[host] createWorkerHost expects an application and optional options')
 
 	assertDataObject(options, 'WorkerHost options', ['documents'])
 	const documents = options.documents
@@ -459,112 +450,16 @@ function retainResponseBody(
 	return wrapped
 }
 
+export * from './shared-exports'
+
 export {
 	defineApplication,
 	plugin,
 	type ApplicationEnvironment,
 	type PortableApplication,
 	type PortableApplicationFactory,
-	type HostStartInputs,
-	type HostEnvironmentVariables,
-	type HostPluginDeclaration,
-	type HostExternalPluginDeclaration,
-	type HostPluginNodeOptions,
-	type PortablePluginNodeOptionsFor,
-	type HostConfigDeclaration,
-	type ConfigDeclarationInput,
-	type EnvInputFormat,
-	type EnvOptions,
-	type EnvValueRef,
-	type SecretValueRef,
-	fromEnv,
-	inlineSecret,
-	InputBindingError,
 } from './application'
-export {
-	HostPolicyPersistenceError,
-	PluginGraphRejectedError,
-	PluginRestartUnavailableError,
-	PluginStartUnavailableError,
-	type HostOperationOptions,
-	type PluginApplyReport,
-} from './coordinator'
-export {
-	PluginCatalogError,
-	type PluginCatalogErrorCode,
-	type PluginCatalogSnapshot,
-} from './catalog'
-export type {
-	HostPluginControlSnapshot,
-	HostPluginStatusOverview,
-	HostPluginStatusSnapshot,
-	HostPluginStatusIssue,
-	HostPluginReconciliationCode,
-} from './status'
-export type {
-	HostDeployment,
-	HostPluginConfig,
-	HostConfigState,
-	HostConfigReloadOptions,
-	HostConfigReloadApplication,
-	HostConfigReloadResult,
-	HostPendingDeployment,
-	HostConfigInputSnapshot,
-	HostConfigSecret,
-	HostPluginConfigResult,
-	HostPluginConfigResultOk,
-	HostPluginConfigResultErr,
-	ConfigAdoptionSource,
-} from './config'
-export type { HostConfigOptions } from './config-records'
-export type { HostConfigSource } from './config-store'
-export type {
-	HostGraphPolicySnapshot,
-	HostForkPolicy,
-	HostProviderDefault,
-	HostDependencyOverride,
-	HostPolicyOptions,
-	HostPolicyInput,
-	HostPolicyPatch,
-	HostPolicyResetTarget,
-	HostPolicyResetTargetInput,
-	HostGlobalPolicyField,
-	HostNodePolicyTarget,
-	HostNodePolicyTargetInput,
-	HostNodePolicyMode,
-	HostAutoStartChoice,
-	HostAutoStartChoiceInput,
-	HostForkChoice,
-	HostForkChoiceInput,
-	HostProviderDefaultInput,
-	HostDependencyOverrideChoice,
-	HostDependencyOverrideInput,
-	HostPolicyValues,
-	HostPolicyField,
-	HostPolicyModes,
-	HostExecutionPolicy,
-	HostExecutionPolicyField,
-} from './policy'
-export type { HostPolicySnapshot, HostNodePolicySelection } from './state-store'
-export type { HostPolicy, HostPolicyResult } from './policy-management'
-export type {
-	HostForkEnsureOptions,
-	HostForkEnsureResult,
-	HostForkRemoveOptions,
-	HostForkRemoveResult,
-} from './forks'
-export {
-	ConfigMutationRejectedError,
-	HostPolicyMutationRejectedError,
-	type HostPolicyMutationRejection,
-} from './mutation'
-export type { PluginReconciliationIssue } from './reconcile'
-export type { HostVaultInventory, HostVaultInventoryStatus } from './vault-inventory'
-export type { HostInputMode } from './input-mode'
-export type { HostPersistenceResult, HostPersistenceRetention } from './persistence'
-export type { HostDocumentProvider, HostDocumentStorage } from '@pluxel/core/host'
-export { DeploymentRevisionConflict, type HostDocumentOptions } from './document-storage'
-export { DeploymentDocumentError, type DeploymentObservation } from './deployment-document'
+
 export type {
 	DeploymentReloadFailure,
 	DeploymentReloadSnapshot,
@@ -573,15 +468,7 @@ export type {
 	PluginApplyLifecycleIssue,
 	PluginApplyLifecycleErrorInfo,
 } from './apply-report'
-export type {
-	PluginArtifactSnapshot,
-	PluginExecutionSnapshot,
-	PluginRecentUpdateSnapshot,
-	PluginUpdateBatchSnapshot,
-	PluginUpdateLifecycleIssue,
-	RuntimeUpdateError,
-	RuntimeUpdateSnapshot,
-} from './execution'
+
 export { ScriptError } from './agent/sdk-outcomes'
 export type {
 	PluginControlTarget,

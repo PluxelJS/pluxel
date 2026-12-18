@@ -1,4 +1,4 @@
-import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
+import { BasePlugin, Plugin } from '@pluxel/core'
 import { requirePluginService } from '@pluxel/core/internal'
 import { expect, it } from 'vitest'
 import { createHost, defineHostService, plugin, type PluginHost } from '../src/index'
@@ -85,7 +85,7 @@ const retired: string[] = []
 
 @Plugin()
 class Store extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 	override init() {
 		const address = this.ctx.pluginInfo.nodeAddress
 		return () => {
@@ -111,7 +111,8 @@ it('withdraws every node once and drains the consumer before its selected fork o
 	await using host = await createHost({
 		document: 'session',
 		plugins: [
-			plugin(Store, { autoStart: true, forks: { archive: {} } }),
+			plugin(Store, { autoStart: true }),
+			Store.fork('archive'),
 			plugin(Publisher, {
 				autoStart: true,
 				dependencyOverrides: [{ token: Store, provider: Store.fork('archive') }],

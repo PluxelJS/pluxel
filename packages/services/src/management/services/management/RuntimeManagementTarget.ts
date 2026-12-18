@@ -13,7 +13,7 @@ import { readManagementHostOptions } from '../../host-options'
 import {
 	observePluginConfig,
 	readHostConfigState,
-	previewPendingDeployment,
+	previewPending,
 	reloadSavedConfig,
 	describeDeploymentReloadFailure,
 	projectDeploymentReload,
@@ -27,7 +27,7 @@ import {
 	type ConfigRevisionNotice,
 } from '@pluxel/host/internal'
 import type {
-	HostConfigState,
+	HostDeploymentState,
 	HostPendingDeployment,
 	HostPolicy,
 	HostPolicyResetTarget,
@@ -321,16 +321,16 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 		)
 	}
 
-	deploymentStatusDto(owner?: unknown): HostConfigState {
+	deploymentStatusDto(owner?: unknown): HostDeploymentState {
 		this.signal?.throwIfAborted()
 		const address = owner === undefined ? undefined : parseRpcNode(owner)
 		if (owner !== undefined && !address) throw new TypeError('Invalid Plugin node address')
 		return checkedDto(readHostConfigState(this.ctx, address))
 	}
 
-	async previewPendingDeploymentDto(): Promise<HostPendingDeployment | null> {
+	async previewPendingDto(): Promise<HostPendingDeployment | null> {
 		this.signal?.throwIfAborted()
-		return checkedDto(await previewPendingDeployment(this.ctx, this.#admission))
+		return checkedDto(await previewPending(this.ctx, this.#admission))
 	}
 
 	async reloadDeploymentDto(expectedRevision: unknown): Promise<DeploymentReloadResult> {

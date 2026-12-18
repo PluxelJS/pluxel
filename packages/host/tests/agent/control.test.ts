@@ -1,10 +1,4 @@
-import {
-	BasePlugin,
-	PLUXEL_SPEC,
-	Plugin,
-	parsePluginNodeAddress,
-	type PluginNodeAddress,
-} from '@pluxel/core'
+import { BasePlugin, Plugin, parsePluginNodeAddress, type PluginNodeAddress } from '@pluxel/core'
 import { CorePluginGraphVerificationError, requirePluginService } from '@pluxel/core/internal'
 import { runInNewContext } from 'node:vm'
 import { expect, it, vi } from 'vitest'
@@ -37,7 +31,8 @@ let cleanups = 0
 let thenReads = 0
 @Plugin()
 class Counter extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true, config: schema } as const
+	static readonly forkable = true
+	declare static readonly $spec: typeof schema
 	readonly config = this.$use.config(schema)
 	count = 2
 	private secret = 7

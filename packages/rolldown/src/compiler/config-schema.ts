@@ -6,26 +6,13 @@ import { verifyStaticSecretPlacement } from './deploy-env/schema.ts'
  * one non-#private class field initialized by `this.$use.config(ObjectSchema)`. A PluginPart uses
  * the same authoring shape and lowers to Part-owned metadata. The runtime helper
  * performs the final Standard Schema/ObjectSchema validation while this pass owns declaration
- * shape, cardinality, `[PLUXEL_SPEC]` consistency and source capture.
+ * shape, cardinality, secret placement and source capture.
  */
 import { readFile } from 'node:fs/promises'
 import MagicString from 'magic-string'
 import { visitorKeys, type Program } from 'oxc-parser'
-import {
-	analyzeConfigDeclarations,
-	configUse,
-	mayUseConfigs,
-	partUse,
-} from './config-declarations.ts'
-import {
-	findPluxelSpecMembers,
-	importsOf,
-	inspectPluxelSpecInitializer,
-	isLiteralTrue,
-	matchPluxelSpecMemberAccess,
-	pluginClassBindings,
-	readPlainObjectProperty,
-} from './plugin-ast.ts'
+import { analyzeConfigDeclarations, mayUseConfigs, partUse } from './config-declarations.ts'
+import { pluginClassBindings } from './plugin-ast.ts'
 import type { TransformPluginContext } from 'rolldown'
 import { PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
 import { normalizeSchemaSource } from './config-handler.ts'
@@ -34,8 +21,6 @@ import { sourceMemberPath, unwrapStaticExpression } from './config-scope.ts'
 import {
 	type AstNode,
 	getNodeArrayField,
-	getNodeField,
-	getStaticPropertyName,
 	normalizePatterns,
 	parseStandaloneWithLang,
 	readIdentifier,
@@ -135,7 +120,6 @@ export type ConfigSchemaSourceResolver = {
 		module: ConfigSchemaModule,
 		name: string,
 	): Promise<ConfigSourceSymbol | undefined>
-	partHasConfig(module: ConfigSchemaModule, target: AstNode): Promise<boolean | undefined>
 	resolveArray(
 		module: ConfigSchemaModule,
 		expression: AstNode,
@@ -165,11 +149,11 @@ export function configSchemaPlugin(options: ConfigSchemaPluginOptions = {}): Vit
 		transform: {
 			filter: {
 				id: { include, exclude },
-				code: /\$use|PLUXEL_SPEC|\\/,
+				code: /\$use|\\/,
 			},
 			async handler(this: TransformPluginContext, code, rawId) {
 				if (code.includes('// [pluxel:config-schema] Injected definition')) return null
-				if (!mayUseConfigs(code) && !code.includes('PLUXEL_SPEC')) {
+				if (!mayUseConfigs(code)) {
 					return null
 				}
 				const id = stripQuery(rawId)
@@ -240,230 +224,11 @@ export async function assertConfigDeclarationContracts(
 	resolver: ConfigSchemaSourceResolver,
 ): Promise<void> {
 	const program = module.ast as unknown as EstreeNode
-	const imports = importsOf(program)
-	const source = (node: AstNode) => module.code.slice(Number(node.start), Number(node.end))
-	for (const [name, declaration] of module.classes) {
+	for (const declaration of module.classes.values()) {
 		const estreeClass = declaration as unknown as EstreeNode
 		const { marker, part } = pluginClassBindings(program, estreeClass, [])
-		const isAbstract = declaration.abstract === true
-		const isConcretePlugin = Boolean(marker && !isAbstract && !part)
-		const isConcretePart = Boolean(part && !isAbstract && !marker)
-		const specMembers = findPluxelSpecMembers(estreeClass, imports)
-		const label = `${module.id}: ${name} [PLUXEL_SPEC]`
-
-		if (specMembers.length > 0) {
-			if (isAbstract) {
-				throw new TypeError(`${label} abstract class must not declare [PLUXEL_SPEC].`)
-			}
-			if (!isConcretePlugin && !isConcretePart) {
-				throw new TypeError(
-					`${label} [PLUXEL_SPEC] is only valid on a concrete @Plugin or PluginPart class.`,
-				)
-			}
-			if (specMembers.length > 1) {
-				throw new TypeError(`${label} must declare [PLUXEL_SPEC] at most once.`)
-			}
-		}
-
-		if (!isConcretePlugin && !isConcretePart) continue
-
-		const config = facts.find((fact) => fact.className === name)
-		const parts = partTargets(module, declaration)
-
-		if (specMembers.length === 0) {
-			if (config) {
-				throw new TypeError(
-					`${label} declares this.$use.config() and must declare static readonly [PLUXEL_SPEC] = { config: ... }.`,
-				)
-			}
-			for (const [field, target] of parts) {
-				const configured = await resolver.partHasConfig(module, target)
-				if (configured === true) {
-					throw new TypeError(
-						`${label} mounts configured PluginPart ${JSON.stringify(field)} and must declare static readonly [PLUXEL_SPEC].`,
-					)
-				}
-			}
-			continue
-		}
-
-		const member = specMembers[0]!
-		const memberValue = getNodeField(member, 'value')
-		if (!member.static || !member.readonly || member.declare || member.optional || !memberValue) {
-			throw new TypeError(
-				`${label} must use static readonly [PLUXEL_SPEC] = { ... } (not declare, optional, or non-static).`,
-			)
-		}
-		const inspected = inspectPluxelSpecInitializer(memberValue)
-		if (inspected.hasNonConstAs) {
-			throw new TypeError(
-				`${label} must not cast [PLUXEL_SPEC] with non-const "as"; use a plain object literal or "as const".`,
-			)
-		}
-		if (inspected.expression.type !== 'ObjectExpression') {
-			throw new TypeError(`${label} must be initialized with a plain object literal.`)
-		}
-
-		const allowedKeys = isConcretePlugin
-			? new Set(['forkable', 'config', 'parts'])
-			: new Set(['config', 'parts'])
-		const seenKeys = new Set<string>()
-		let specForkable: EstreeNode | undefined
-		let specConfig: EstreeNode | undefined
-		let specParts: EstreeNode | undefined
-		for (const prop of getNodeArrayField(inspected.expression, 'properties')) {
-			if (
-				prop.type !== 'Property' ||
-				prop.computed === true ||
-				prop.kind !== 'init' ||
-				prop.method
-			) {
-				throw new TypeError(`${label} must use plain static data properties.`)
-			}
-			const key = getStaticPropertyName(prop.key, false)
-			if (!key) {
-				throw new TypeError(`${label} must use static property names.`)
-			}
-			if (seenKeys.has(key)) {
-				throw new TypeError(`${label} contains duplicate property ${JSON.stringify(key)}.`)
-			}
-			seenKeys.add(key)
-			if (!allowedKeys.has(key)) {
-				if (key === 'forkable' && isConcretePart) {
-					throw new TypeError(`${label} PluginPart must not declare forkable.`)
-				}
-				throw new TypeError(`${label} contains unsupported field ${JSON.stringify(key)}.`)
-			}
-			const value = getNodeField(prop, 'value')
-			if (!value) continue
-			if (key === 'forkable') specForkable = value
-			else if (key === 'config') specConfig = value
-			else if (key === 'parts') specParts = value
-		}
-
-		if (specForkable && !isLiteralTrue(specForkable)) {
-			throw new TypeError(`${label} forkable must be the boolean literal true.`)
-		}
-
-		if (specConfig) {
-			if (!config) {
-				throw new TypeError(`${label}.config is declared without this.$use.config().`)
-			}
-			const specConfigNode = unwrapStaticExpression(specConfig as AstNode)
-			const selfSpecAccess = matchPluxelSpecMemberAccess(config.schema.reference, imports)
-			let matchesSelfSpec = false
-			if (selfSpecAccess && selfSpecAccess.property === 'config') {
-				const accessedName = readIdentifier(selfSpecAccess.target as AstNode)
-				if (accessedName === name) {
-					matchesSelfSpec = true
-				} else {
-					const targetSymbol = await resolver.resolveSymbol(
-						module,
-						selfSpecAccess.target as AstNode,
-					)
-					matchesSelfSpec = targetSymbol?.moduleId === module.id && targetSymbol?.local === name
-				}
-			}
-			if (!matchesSelfSpec) {
-				const specConfigInline =
-					specConfigNode.type !== 'Identifier' && specConfigNode.type !== 'MemberExpression'
-				if (specConfigInline) {
-					throw new TypeError(
-						`${label}.config is inline; reference it via this.$use.config(${name}[PLUXEL_SPEC].config).`,
-					)
-				}
-				if (source(specConfigNode) !== source(config.schema.reference)) {
-					const [left, right] = await Promise.all([
-						resolver.resolveValue({ module, node: specConfigNode }),
-						resolver.resolveValue({ module, node: config.schema.reference }),
-					])
-					if (
-						left?.kind !== 'expression' ||
-						right?.kind !== 'expression' ||
-						left.module.id !== right.module.id ||
-						left.node.start !== right.node.start ||
-						left.node.end !== right.node.end
-					) {
-						throw new TypeError(
-							`${label}.config must reference the same schema passed to this.$use.config().`,
-						)
-					}
-				}
-			}
-		} else if (config) {
-			throw new TypeError(
-				`${label} declares this.$use.config() and must include config in static readonly [PLUXEL_SPEC].`,
-			)
-		}
-
-		if (specParts) {
-			const inspectedParts = inspectPluxelSpecInitializer(specParts)
-			if (inspectedParts.hasNonConstAs || inspectedParts.expression.type !== 'ObjectExpression') {
-				throw new TypeError(`${label}.parts must be a plain object literal mapping Part fields.`)
-			}
-			const partProps = getNodeArrayField(inspectedParts.expression, 'properties')
-			if (partProps.length === 0) {
-				throw new TypeError(
-					`${label}.parts must not be empty; omit parts when there are no configured PluginPart fields.`,
-				)
-			}
-			const seenParts = new Set<string>()
-			for (const prop of partProps) {
-				if (
-					prop.type !== 'Property' ||
-					prop.computed === true ||
-					prop.kind !== 'init' ||
-					prop.method
-				) {
-					throw new TypeError(`${label}.parts must use plain static data properties.`)
-				}
-				const field = getStaticPropertyName(prop.key, false)
-				const value = getNodeField(prop, 'value')
-				const target = field ? parts.get(field) : undefined
-				if (!field || !value || !target) {
-					throw new TypeError(
-						`${label}.parts field ${JSON.stringify(field || source(prop as AstNode))} must name a this.$use.part() field.`,
-					)
-				}
-				if (seenParts.has(field)) {
-					throw new TypeError(`${label}.parts contains duplicate field ${JSON.stringify(field)}.`)
-				}
-				seenParts.add(field)
-				const valueNode = unwrapStaticExpression(value as AstNode)
-				if (source(valueNode) !== source(target)) {
-					const [expected, actual] = await Promise.all([
-						resolver.resolveSymbol(module, target),
-						resolver.resolveSymbol(module, valueNode),
-					])
-					if (!expected || !actual || symbolKey(expected) !== symbolKey(actual)) {
-						throw new TypeError(
-							`${label}.parts.${field} must reference the PluginPart class passed to this.$use.part().`,
-						)
-					}
-				}
-				const configured = await resolver.partHasConfig(module, target)
-				if (configured === false) {
-					throw new TypeError(
-						`${label}.parts.${field} references an unconfigured PluginPart; omit unconfigured parts from [PLUXEL_SPEC].parts.`,
-					)
-				}
-				parts.delete(field)
-			}
-		}
-
-		for (const [field, target] of parts) {
-			const configured = await resolver.partHasConfig(module, target)
-			if (configured === undefined) {
-				throw new TypeError(
-					`${label} cannot determine the configuration of Part field ${JSON.stringify(field)}.`,
-				)
-			}
-			if (configured) {
-				throw new TypeError(
-					`${label} is missing configured PluginPart ${JSON.stringify(field)} in [PLUXEL_SPEC].parts.`,
-				)
-			}
-		}
+		if (declaration.abstract === true || (!marker && !part)) continue
+		partTargets(module, declaration)
 	}
 	for (const config of facts)
 		await verifyStaticSecretPlacement(resolver, { module, node: config.schema.reference })
@@ -845,34 +610,6 @@ export function createConfigSchemaSourceResolver(
 		return withObjectBinding(value, module, { name, keys: [] })
 	}
 
-	const resolvePluxelSpecMember = async (
-		module: ConfigSchemaModule,
-		node: AstNode,
-		seen: ReadonlySet<string>,
-	): Promise<ConfigSourceExpression | undefined> => {
-		const imports = importsOf(module.ast as unknown as EstreeNode)
-		const matched = matchPluxelSpecMemberAccess(node, imports)
-		if (!matched) return undefined
-		const targetSymbol = await resolveSymbol(module, matched.target as AstNode)
-		if (!targetSymbol) return undefined
-		const key = `${symbolKey(targetSymbol)}#pluxel-spec:${matched.property}`
-		if (seen.has(key)) return undefined
-		const ownerModule =
-			module.id === targetSymbol.moduleId ? module : await loadModule(targetSymbol.moduleId)
-		const ownerClass = ownerModule?.classes.get(targetSymbol.local)
-		if (!ownerModule || !ownerClass) return undefined
-		const ownerImports = importsOf(ownerModule.ast as unknown as EstreeNode)
-		const specMembers = findPluxelSpecMembers(ownerClass as unknown as EstreeNode, ownerImports)
-		if (specMembers.length !== 1) return undefined
-		const specValue = getNodeField(specMembers[0]!, 'value')
-		if (!specValue) return undefined
-		const inspected = inspectPluxelSpecInitializer(specValue)
-		if (inspected.hasNonConstAs) return undefined
-		const prop = readPlainObjectProperty(inspected.expression, matched.property)
-		if (!prop) return undefined
-		return { module: ownerModule, node: prop as AstNode }
-	}
-
 	const resolveValueExpression = async (
 		module: ConfigSchemaModule,
 		expression: AstNode,
@@ -885,14 +622,6 @@ export function createConfigSchemaSourceResolver(
 				return resolveLocalValue(module, name, seen)
 		}
 		if (node.type === 'MemberExpression' || node.type === 'TSQualifiedName') {
-			if (node.type === 'MemberExpression') {
-				const specMember = await resolvePluxelSpecMember(module, node, seen)
-				if (specMember) {
-					const key = `${specMember.module.id}#spec-expr:${String(specMember.node.start)}:${String(specMember.node.end)}`
-					if (seen.has(key)) return undefined
-					return resolveValueExpression(specMember.module, specMember.node, new Set(seen).add(key))
-				}
-			}
 			const qualified = node.type === 'TSQualifiedName'
 			const member = qualified ? node.right : node.property
 			const name = node.computed ? readLiteralString(member) : propertyName(member)
@@ -988,20 +717,6 @@ export function createConfigSchemaSourceResolver(
 
 	const renderExpression = async (module: ConfigSchemaModule, node: AstNode): Promise<string> => {
 		if (node.type === 'Identifier') return renderIdentifier(module, readIdentifier(node) ?? '')
-		if (node.type === 'MemberExpression') {
-			const specMember = await resolvePluxelSpecMember(module, node, pending)
-			if (specMember) {
-				const key = `${specMember.module.id}#render-spec:${String(specMember.node.start)}:${String(specMember.node.end)}`
-				if (!pending.has(key)) {
-					pending.add(key)
-					try {
-						return await renderExpression(specMember.module, specMember.node)
-					} finally {
-						pending.delete(key)
-					}
-				}
-			}
-		}
 		const start = typeof node.start === 'number' ? node.start : undefined
 		const end = typeof node.end === 'number' ? node.end : undefined
 		if (start === undefined || end === undefined) return ''
@@ -1101,22 +816,8 @@ export function createConfigSchemaSourceResolver(
 	async function resolveSymbol(
 		module: ConfigSchemaModule,
 		expression: AstNode,
-		seen = new Set<string>(),
 	): Promise<ConfigSourceSymbol | undefined> {
 		const unwrapped = unwrapStaticExpression(expression)
-		if (unwrapped.type === 'MemberExpression') {
-			const specMember = await resolvePluxelSpecMember(module, unwrapped, seen)
-			if (specMember) {
-				const key = `${specMember.module.id}#symbol-spec:${String(specMember.node.start)}:${String(specMember.node.end)}`
-				if (seen.has(key)) return undefined
-				seen.add(key)
-				try {
-					return await resolveSymbol(specMember.module, specMember.node, seen)
-				} finally {
-					seen.delete(key)
-				}
-			}
-		}
 		if (unwrapped.type === 'TSQualifiedName') {
 			const namespace = readIdentifier(unwrapped.left)
 			const name = readIdentifier(unwrapped.right)
@@ -1127,42 +828,6 @@ export function createConfigSchemaSourceResolver(
 		}
 		const name = readIdentifier(unwrapped)
 		return name ? symbols.local(module, name) : undefined
-	}
-
-	async function partHasConfig(
-		module: ConfigSchemaModule,
-		target: AstNode,
-		ancestors: ReadonlySet<string> = new Set(),
-	): Promise<boolean | undefined> {
-		const symbol = await resolveSymbol(module, target)
-		if (!symbol) return undefined
-		const key = symbolKey(symbol)
-		if (ancestors.has(key)) return undefined
-		const ownerModule = module.id === symbol.moduleId ? module : await loadModule(symbol.moduleId)
-		const owner = ownerModule?.classes.get(symbol.local)
-		if (!ownerModule || !owner) return undefined
-		if (
-			classMembers(owner).some(
-				(member) => member.type === 'PropertyDefinition' && configUse(member.value),
-			)
-		)
-			return true
-		const ownerImports = importsOf(ownerModule.ast as unknown as EstreeNode)
-		const specMember = findPluxelSpecMembers(owner as unknown as EstreeNode, ownerImports)[0]
-		const specValue = specMember ? getNodeField(specMember, 'value') : null
-		if (specValue) {
-			const inspected = inspectPluxelSpecInitializer(specValue)
-			if (!inspected.hasNonConstAs && inspected.expression.type === 'ObjectExpression') {
-				if (readPlainObjectProperty(inspected.expression, 'config')) return true
-			}
-		}
-		const next = new Set(ancestors).add(key)
-		const nested = await Promise.all(
-			[...partTargets(ownerModule, owner).values()].map((child) =>
-				partHasConfig(ownerModule, child, next),
-			),
-		)
-		return nested.includes(true) ? true : nested.includes(undefined) ? undefined : false
 	}
 
 	async function resolveTypeSymbol(
@@ -1179,7 +844,6 @@ export function createConfigSchemaSourceResolver(
 
 	return {
 		configDeclaration,
-		partHasConfig,
 		async resolveValue({ module, node }) {
 			return (await resolveValueExpression(module, node, new Set())) ?? undefined
 		},

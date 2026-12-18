@@ -1,13 +1,4 @@
-import {
-	dollarUseCall,
-	findPluxelSpecMembers,
-	indexModule,
-	inspectPluxelSpecInitializer,
-	matchPluxelSpecMemberAccess,
-	pluginClassBindings,
-	readPlainObjectProperty,
-	type Binding,
-} from './plugin-ast.ts'
+import { dollarUseCall, indexModule, pluginClassBindings, type Binding } from './plugin-ast.ts'
 import {
 	getNodeArrayField,
 	getNodeField,
@@ -63,7 +54,6 @@ function nonObjectSchema(
 	value: EstreeNode,
 	imports: ReadonlyMap<string, Binding>,
 	constants: ReadonlyMap<string, EstreeNode>,
-	classesByName: ReadonlyMap<string, EstreeNode>,
 ): boolean {
 	let schema = unwrapExpression(value)
 	const seen = new Set<string>()
@@ -74,28 +64,6 @@ function nonObjectSchema(
 			seen.add(key)
 			schema = unwrapExpression(constants.get(schema.name))
 			continue
-		}
-		const specAccess = matchPluxelSpecMemberAccess(schema, imports)
-		if (specAccess && specAccess.property === 'config') {
-			const targetName = getStaticPropertyName(specAccess.target)
-			if (targetName) {
-				const key = `spec:${targetName}`
-				if (seen.has(key)) break
-				seen.add(key)
-				const cls = classesByName.get(targetName)
-				const specMember = cls ? findPluxelSpecMembers(cls, imports)[0] : undefined
-				const specValue = specMember ? getNodeField(specMember, 'value') : null
-				if (specValue) {
-					const inspected = inspectPluxelSpecInitializer(specValue)
-					if (!inspected.hasNonConstAs) {
-						const prop = readPlainObjectProperty(inspected.expression, 'config')
-						if (prop) {
-							schema = unwrapExpression(prop)
-							continue
-						}
-					}
-				}
-			}
 		}
 		break
 	}
@@ -206,12 +174,7 @@ export function collectConfigDeclarations(program: EstreeNode):
 	const fields: ConfigField[] = []
 	const issues: ConfigIssue[] = []
 	const result = { fields, issues }
-	const { imports, constants, classes, classSet } = indexModule(program)
-	const classesByName = new Map<string, EstreeNode>()
-	for (const cls of classes) {
-		const name = getStaticPropertyName(cls.id)
-		if (name) classesByName.set(name, cls)
-	}
+	const { imports, constants, classSet } = indexModule(program)
 
 	function inspectClass(owner: EstreeNode, ancestors: readonly EstreeNode[]) {
 		const body = getNodeField(owner, 'body')
@@ -258,7 +221,7 @@ export function collectConfigDeclarations(program: EstreeNode):
 				})
 				continue
 			}
-			if (nonObjectSchema(schema, imports, constants, classesByName))
+			if (nonObjectSchema(schema, imports, constants))
 				issues.push({
 					node: schema,
 					id: 'nonObject',

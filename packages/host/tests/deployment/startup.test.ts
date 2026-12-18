@@ -1,7 +1,12 @@
 import { createResolvedHost } from '../../src/host'
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { describe, expect, it, vi } from 'vitest'
-import { plugin, createHost, defineApplication, HostApplicationStartupError } from '../../src/index'
+import {
+	plugin,
+	createHost,
+	defineHostApplication,
+	HostApplicationStartupError,
+} from '../../src/index'
 import { resolveHostApplication, startHostApplication } from '../../src/internal'
 
 @Plugin()
@@ -21,7 +26,7 @@ describe('production application startup', () => {
 		const close = vi.fn()
 		const launch = vi.fn()
 		const application = await resolveHostApplication(
-			defineApplication(() => ({
+			defineHostApplication(() => ({
 				plugins: [
 					plugin(Healthy, {
 						autoStart: true,
@@ -55,7 +60,7 @@ describe('production application startup', () => {
 	it('allows an explicit application decision to accept partial availability', async () => {
 		const order: string[] = []
 		const application = await resolveHostApplication(
-			defineApplication(() => ({
+			defineHostApplication(() => ({
 				plugins: [
 					plugin(Healthy, {
 						autoStart: true,
@@ -95,7 +100,7 @@ describe('production application startup', () => {
 	it('does not require inactive catalog entries to run', async () => {
 		const launch = vi.fn()
 		const application = await resolveHostApplication(
-			defineApplication(() => ({
+			defineHostApplication(() => ({
 				plugins: [
 					plugin(Healthy, {
 						autoStart: true,
@@ -116,12 +121,12 @@ describe('production application startup', () => {
 	it('rejects an intended node missing from the catalog', async () => {
 		const launch = vi.fn()
 		const application = await resolveHostApplication(
-			defineApplication(() => ({
+			defineHostApplication(() => ({
 				plugins: [plugin(Healthy)],
 				launch,
 				externalPlugins: [
 					{
-						definition: Failing.definitionAddress(),
+						target: Failing.nodeAddress(),
 						autoStart: true,
 					},
 				],
@@ -149,7 +154,7 @@ describe('production application startup', () => {
 		const cleanupFailure = new Error('cleanup failed')
 		let aggregate: AggregateError | undefined
 		const application = await resolveHostApplication(
-			defineApplication(() => ({
+			defineHostApplication(() => ({
 				plugins: [],
 				prepare({ host }) {
 					host.ctx.effects.defer(() => {
@@ -185,7 +190,7 @@ describe('production application startup', () => {
 				throw failure
 			}
 			const application = await resolveHostApplication(
-				defineApplication(() => ({
+				defineHostApplication(() => ({
 					plugins: [],
 					prepare({ host }) {
 						host.ctx.effects.defer(closed, { phase: 'final' })
@@ -213,7 +218,7 @@ describe('production application startup', () => {
 	it('rejects an invalid JavaScript decision rather than treating it as acceptance', async () => {
 		const launch = vi.fn()
 		const application = await resolveHostApplication(
-			defineApplication(() => ({
+			defineHostApplication(() => ({
 				plugins: [],
 				acceptStartup: ((): undefined => undefined) as never,
 				launch,

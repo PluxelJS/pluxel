@@ -14,11 +14,11 @@ vp add @pluxel/plugin-auth
 在应用入口中注册 `AuthPlugin` 并设置认证模式：
 
 ```ts no-twoslash
-import { defineApplication, plugin } from '@pluxel/host'
+import { defineHostApplication, plugin } from '@pluxel/host'
 import { servicesPreset } from '@pluxel/services/preset'
 import { AuthPlugin } from '@pluxel/plugin-auth'
 
-export default defineApplication(async (startup) => ({
+export default defineHostApplication(async (startup) => ({
 	name: 'my-app',
 	coreConfig: {
 		vault: { backend: 'encrypted', deployIdentity: startup.env.PLUXEL_VAULT_DEPLOY_IDENTITY },

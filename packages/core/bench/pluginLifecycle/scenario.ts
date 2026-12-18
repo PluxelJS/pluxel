@@ -1,6 +1,5 @@
 import {
 	BasePlugin,
-	PLUXEL_SPEC,
 	Plugin,
 	type PluginDefinitionAddress,
 	type PluginNodeAddress,
@@ -129,7 +128,7 @@ function createStar(leaves: number) {
 
 function createConfiguredPlugin() {
 	class P extends BasePlugin {
-		static readonly [PLUXEL_SPEC] = { config: passthroughSchema }
+		declare static readonly $spec: typeof passthroughSchema
 	}
 
 	Plugin({ displayName: 'BenchConfigured' })(P)

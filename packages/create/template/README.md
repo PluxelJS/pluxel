@@ -36,7 +36,7 @@ vp install
 
 ## Check and test
 
-`vp run test` runs every workspace member with a `test` script. For a new plugin, use the Todo plugin's package scripts and `vite.config.ts` (`pluginPackage()` + `pluxelMemberTasks()`). `vp run check` checks source and manifests without repairing them. When plugin dependencies or config change, use `vp run fix` to sync `[PLUXEL_SPEC]`, peer declarations and the required or optional roles in `pluxel.pluginPackages`. Review the diff and run `vp install` if dependencies changed.
+`vp run test` runs every workspace member with a `test` script. For a new plugin, use the Todo plugin's package scripts and `vite.config.ts` (`pluginPackage()` + `pluxelMemberTasks()`). `vp run check` checks source and manifests without repairing them. When plugin dependencies or config change, use `vp run fix` to sync `declare static readonly $spec`, peer declarations and the required or optional roles in `pluxel.pluginPackages`. Review the diff and run `vp install` if dependencies changed.
 
 To check and test Todo on its own, run both commands. [Source rules and settings](./docs/pluxel/reference/oxlint.md) · [Plugin package checks](./docs/pluxel/development/plugin-package.md#检查与修复)
 

@@ -279,8 +279,7 @@ function createSourcePipeline(options: PluxelViteOptions, host?: HostSourceOptio
 							pluxelLocalTransform:
 								!semanticHint(code) &&
 								!code.includes('__setPluginDefinition') &&
-								!mayUseConfigs(code) &&
-								!code.includes('PLUXEL_SPEC'),
+								!mayUseConfigs(code),
 						},
 					}
 				},

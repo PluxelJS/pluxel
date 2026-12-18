@@ -81,10 +81,10 @@ export { Dynamic }
 		await put(
 			'app.ts',
 			`
-import { defineApplication } from '@pluxel/host'
+import { defineHostApplication } from '@pluxel/host'
 import { workbenchService } from '@pluxel/workbench/service'
 import { WorkbenchHost } from '@pluxel/workbench/server'
-export default defineApplication(() => ({
+export default defineHostApplication(() => ({
  name: 'workbench-boundary',
  plugins: [],
  services: [workbenchService()],
@@ -94,7 +94,7 @@ export default defineApplication(() => ({
   globalThis.__hostRpcTarget = Object.getPrototypeOf(session.target.constructor)
   session.dispose()
  },
- externalPlugins: [{ definition: { entry: { kind: 'package-root', packageName: 'installed-target' }, exportName: 'Dynamic' }, autoStart: true }],
+ externalPlugins: [{ target: { definition: { entry: { kind: 'package-root', packageName: 'installed-target' }, exportName: 'Dynamic' }, variant: 'default' }, autoStart: true }],
 }))
 `,
 		)

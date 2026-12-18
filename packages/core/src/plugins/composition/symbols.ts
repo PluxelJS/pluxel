@@ -1,5 +1,3 @@
-/** Class-level static contract slot for Plugin and PluginPart (`forkable` / `config` / `parts`). */
-export const PLUXEL_SPEC: unique symbol = Symbol('@pluxel/core/PLUXEL_SPEC')
 /** @internal Phantom marker carrying schema type S on ConfigHandle<S>. */
 export declare const CONFIG_HANDLE_SCHEMA: unique symbol
 /** @internal Capability fields may expose a caller-bound facade through this hook. */

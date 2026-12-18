@@ -1,6 +1,6 @@
 import {
 	resolveSourceTestTarget,
-	type PluginSourceForkTarget,
+	type PluginFork,
 	type ResolvedSourceTestTarget,
 } from '../internal/plugin-target'
 import {
@@ -22,15 +22,11 @@ import type { PluginConstructor } from '../plugins/types'
 export type PluginTestRawConfig = Readonly<Record<string, unknown>>
 
 /** Concrete Plugin source constructor or its `.fork(id)` target; carries exact implementation evidence. */
-export type PluginTestTarget = PluginConstructor | PluginSourceForkTarget
+export type PluginTestTarget = PluginConstructor | PluginFork
 
-/** Extract the concrete Plugin constructor type `P` from either `P` or `PluginSourceForkTarget<P>`. */
+/** Extract the concrete Plugin constructor type `P` from either `P` or `PluginFork<P>`. */
 export type PluginConstructorOf<TTarget extends PluginTestTarget> =
-	TTarget extends PluginConstructor
-		? TTarget
-		: TTarget extends PluginSourceForkTarget<infer P>
-			? P
-			: never
+	TTarget extends PluginConstructor ? TTarget : TTarget extends PluginFork<infer P> ? P : never
 
 export type PluginInstanceFor<TTarget extends PluginTestTarget> = InstanceType<
 	PluginConstructorOf<TTarget>
@@ -42,7 +38,7 @@ export type PluginInstances<TTargets extends readonly PluginTestTarget[]> = {
 		: never
 }
 
-/** Strongly-typed raw config input derived from `[PLUXEL_SPEC]`, or `never` when unconfigured. */
+/** Strongly-typed raw config input derived from `$spec`, or `never` when unconfigured. */
 export type PluginTestConfigInput<TTarget extends PluginTestTarget> = [
 	PluginSpecConfigInput<PluginConstructorOf<TTarget>>,
 ] extends [never]

@@ -84,7 +84,7 @@ import {
 } from './control'
 
 export type HostViteOptions = Readonly<{
-	/** Application module default-exporting defineApplication(factory). Relative to Vite root. */
+	/** Application module default-exporting defineHostApplication(factory) or defineApplication(factory). Relative to Vite root. */
 	entry: string
 	/** Enable the local TypeScript console. @defaultValue false */
 	scripts?: boolean
@@ -532,7 +532,7 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 				const namespace = await importHostModule<Record<string, unknown>>(server, entry)
 				if (typeof namespace.default !== 'function')
 					throw new TypeError(
-						'[host-vite] Application must default-export defineApplication(factory)',
+						'[host-vite] Application must default-export defineHostApplication(factory) or defineApplication(factory)',
 					)
 				nextFactory = namespace.default as HostApplicationFactory
 				const assembly = readViteAssembly(nextFactory)

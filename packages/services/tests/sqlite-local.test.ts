@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
-import { BasePlugin, Plugin, PLUXEL_SPEC } from '@pluxel/core'
+import { BasePlugin, Plugin } from '@pluxel/core'
 import { sqlite, Sqlite, defineSqliteDatabase } from '@pluxel/services/sqlite'
 import { libsql } from '@pluxel/services/sqlite/libsql'
 import { createTestHost } from '@pluxel/test'
@@ -49,7 +49,7 @@ function definition(entries: string[][], lineage = 'main'): Sqlite.Definition<ty
 
 @Plugin()
 class Store extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 	open(database: Sqlite.Definition<typeof schema>) {
 		return this.ctx.service(Sqlite).use(database)
 	}

@@ -1,5 +1,5 @@
 import type {
-	HostConfigState,
+	HostDeploymentState,
 	HostInputMode,
 	HostPendingDeployment,
 	HostPluginConfigResultOk,
@@ -1347,13 +1347,13 @@ export function parseConfigRevisionNotice(
 	})
 }
 
-export function parseConfigState(input: unknown): HostConfigState {
+export function parseConfigState(input: unknown): HostDeploymentState {
 	const value = rootRecord(input, 'config state')
 	shape(value, ['readonly', 'managedRevision', 'document'], [], 'config state')
 	return ownConfigState(value)
 }
 
-function ownConfigState(value: Record<string, unknown>): HostConfigState {
+function ownConfigState(value: Record<string, unknown>): HostDeploymentState {
 	return Object.freeze({
 		readonly: boolean(value.readonly, 'config state.readonly'),
 		managedRevision: revisionToken(value.managedRevision, 'config state.managedRevision'),
@@ -1361,7 +1361,7 @@ function ownConfigState(value: Record<string, unknown>): HostConfigState {
 	})
 }
 
-function deploymentObservation(input: unknown): HostConfigState['document'] {
+function deploymentObservation(input: unknown): HostDeploymentState['document'] {
 	const document = object(input, 'deployment observation')
 	shape(document, ['state'], ['revision', 'error'], 'deployment observation')
 	return Object.freeze({

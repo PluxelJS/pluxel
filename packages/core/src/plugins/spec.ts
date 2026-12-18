@@ -11,20 +11,16 @@ import type {
 	SecretInput,
 } from '../services/config/secret'
 import type { ConfigValidationErrors } from '../services/config/types'
-import type { CONFIG_HANDLE_SCHEMA, PLUXEL_SPEC } from './composition/symbols'
+import type { CONFIG_HANDLE_SCHEMA } from './composition/symbols'
 import type { PluginPartClass } from './runtime/part-definition'
 
-export type PluginPartSpecDeclaration = Readonly<{
-	readonly forkable?: never
-	readonly config?: StandardSchemaV1
-	readonly parts?: Readonly<Record<string, PluginPartClass>>
-}>
-
-export type PluginSpecDeclaration = Readonly<{
-	readonly forkable?: true
-	readonly config?: StandardSchemaV1
-	readonly parts?: Readonly<Record<string, PluginPartClass>>
-}>
+/** Pure type-only configuration contract declared on Plugins and PluginParts via `declare static readonly $spec`. */
+export type PluginConfigSpec =
+	| StandardSchemaV1
+	| Readonly<{
+			readonly config?: StandardSchemaV1
+			readonly parts?: Readonly<Record<string, PluginPartClass>>
+	  }>
 
 type HasRequiredKey<T, K extends PropertyKey> = K extends keyof T
 	? {} extends Pick<T, K>
@@ -32,45 +28,40 @@ type HasRequiredKey<T, K extends PropertyKey> = K extends keyof T
 		: true
 	: false
 
-type HasOptionalKey<T, K extends PropertyKey> = K extends keyof T
-	? {} extends Pick<T, K>
-		? true
-		: false
-	: false
-
 type ConfigKeys<T> = T extends unknown ? Extract<keyof T, string | number> : never
 
-/** Whether a class constructor carries an erased optional `[PLUXEL_SPEC]?` (e.g. `PluginConstructor`). */
+/** Whether a class constructor carries an erased optional `$spec?` (e.g. `PluginConstructor`). */
 export type IsErasedPluginConstructor<P> =
 	IsAny<P> extends true
 		? true
-		: typeof PLUXEL_SPEC extends keyof P
-			? {} extends Pick<P, typeof PLUXEL_SPEC>
+		: '$spec' extends keyof P
+			? {} extends Pick<P, '$spec'>
 				? true
 				: false
 			: false
 
-/** Whether a concrete Plugin constructor statically declares `forkable: true` (or `boolean` when erased). */
+/** Whether a concrete Plugin constructor statically declares `static readonly forkable = true` (or `boolean` when erased). */
 export type IsForkablePlugin<P> =
 	IsErasedPluginConstructor<P> extends true
 		? boolean
-		: typeof PLUXEL_SPEC extends keyof P
-			? HasRequiredKey<P[typeof PLUXEL_SPEC], 'forkable'> extends true
-				? P[typeof PLUXEL_SPEC] extends { readonly forkable: true }
-					? true
-					: false
-				: false
+		: P extends { readonly forkable: true }
+			? true
 			: false
 
-type SpecOwnConfigSchema<Spec> =
-	HasRequiredKey<Spec, 'config'> extends true
+type IsErasedSpec<Spec> =
+	IsAny<Spec> extends true ? true : PluginConfigSpec extends Spec ? true : false
+
+type SpecOwnConfigSchema<Spec> = Spec extends StandardSchemaV1
+	? Spec
+	: HasRequiredKey<Spec, 'config'> extends true
 		? Spec extends { readonly config: infer S extends StandardSchemaV1 }
 			? S
 			: never
 		: never
 
-type SpecPartsMap<Spec> =
-	HasRequiredKey<Spec, 'parts'> extends true
+type SpecPartsMap<Spec> = Spec extends StandardSchemaV1
+	? never
+	: HasRequiredKey<Spec, 'parts'> extends true
 		? Spec extends { readonly parts: infer Parts extends Readonly<Record<string, PluginPartClass>> }
 			? Parts
 			: never
@@ -109,39 +100,39 @@ type PartsConfigOutput<
 type SpecConfigInput<C, Depth extends 0[] = []> =
 	IsErasedPluginConstructor<C> extends true
 		? Record<string, unknown>
-		: typeof PLUXEL_SPEC extends keyof C
-			? HasOptionalKey<C[typeof PLUXEL_SPEC], 'config'> extends true
+		: '$spec' extends keyof C
+			? IsErasedSpec<C['$spec']> extends true
 				? Record<string, unknown>
 				: CombineConfig<
-						[SpecOwnConfigSchema<C[typeof PLUXEL_SPEC]>] extends [never]
+						[SpecOwnConfigSchema<C['$spec']>] extends [never]
 							? never
-							: StandardSchemaV1.InferInput<SpecOwnConfigSchema<C[typeof PLUXEL_SPEC]>>,
-						[SpecPartsMap<C[typeof PLUXEL_SPEC]>] extends [never]
+							: StandardSchemaV1.InferInput<SpecOwnConfigSchema<C['$spec']>>,
+						[SpecPartsMap<C['$spec']>] extends [never]
 							? never
-							: PartsConfigInput<SpecPartsMap<C[typeof PLUXEL_SPEC]>, Depth>
+							: PartsConfigInput<SpecPartsMap<C['$spec']>, Depth>
 					>
 			: never
 
 type SpecConfigOutput<C, Depth extends 0[] = []> =
 	IsErasedPluginConstructor<C> extends true
 		? Record<string, unknown>
-		: typeof PLUXEL_SPEC extends keyof C
-			? HasOptionalKey<C[typeof PLUXEL_SPEC], 'config'> extends true
+		: '$spec' extends keyof C
+			? IsErasedSpec<C['$spec']> extends true
 				? Record<string, unknown>
 				: CombineConfig<
-						[SpecOwnConfigSchema<C[typeof PLUXEL_SPEC]>] extends [never]
+						[SpecOwnConfigSchema<C['$spec']>] extends [never]
 							? never
-							: StandardSchemaV1.InferOutput<SpecOwnConfigSchema<C[typeof PLUXEL_SPEC]>>,
-						[SpecPartsMap<C[typeof PLUXEL_SPEC]>] extends [never]
+							: StandardSchemaV1.InferOutput<SpecOwnConfigSchema<C['$spec']>>,
+						[SpecPartsMap<C['$spec']>] extends [never]
 							? never
-							: PartsConfigOutput<SpecPartsMap<C[typeof PLUXEL_SPEC]>, Depth>
+							: PartsConfigOutput<SpecPartsMap<C['$spec']>, Depth>
 					>
 			: never
 
-/** Raw config input type derived recursively from `P[PLUXEL_SPEC]`, or `never` when unconfigured. */
+/** Raw config input type derived recursively from `P['$spec']`, or `never` when unconfigured. */
 export type PluginSpecConfigInput<P> = SpecConfigInput<P>
 
-/** Validated config output type derived recursively from `P[PLUXEL_SPEC]`, or `never` when unconfigured. */
+/** Validated config output type derived recursively from `P['$spec']`, or `never` when unconfigured. */
 export type PluginSpecConfigOutput<P> = SpecConfigOutput<P>
 
 type CheckSpecOverlap<Spec> = [SpecOwnConfigSchema<Spec>] extends [never]
@@ -172,22 +163,20 @@ type CheckSpecParts<Spec, Depth extends 0[] = []> = Depth['length'] extends 6
 				>
 			}[keyof SpecPartsMap<Spec>]
 
-type PartSpecGuard<Part, Depth extends 0[] = []> = typeof PLUXEL_SPEC extends keyof Part
-	? {} extends Pick<Part, typeof PLUXEL_SPEC>
+type PartSpecGuard<Part, Depth extends 0[] = []> = '$spec' extends keyof Part
+	? {} extends Pick<Part, '$spec'>
 		? unknown
-		: CheckSpecConfig<Part[typeof PLUXEL_SPEC]> &
-				CheckSpecOverlap<Part[typeof PLUXEL_SPEC]> &
-				CheckSpecParts<Part[typeof PLUXEL_SPEC], Depth>
+		: CheckSpecConfig<Part['$spec']> &
+				CheckSpecOverlap<Part['$spec']> &
+				CheckSpecParts<Part['$spec'], Depth>
 	: unknown
 
-/** Compile-time guard verifying `[PLUXEL_SPEC]` schema validity and owner/Part key disjointness. */
+/** Compile-time guard verifying `$spec` schema validity and owner/Part key disjointness. */
 export type PluginSpecGuard<C> =
 	IsErasedPluginConstructor<C> extends true
 		? unknown
-		: typeof PLUXEL_SPEC extends keyof C
-			? CheckSpecConfig<C[typeof PLUXEL_SPEC]> &
-					CheckSpecOverlap<C[typeof PLUXEL_SPEC]> &
-					CheckSpecParts<C[typeof PLUXEL_SPEC]>
+		: '$spec' extends keyof C
+			? CheckSpecConfig<C['$spec']> & CheckSpecOverlap<C['$spec']> & CheckSpecParts<C['$spec']>
 			: unknown
 
 /** Recursive readonly projection matching the deep-frozen normalized config value. */

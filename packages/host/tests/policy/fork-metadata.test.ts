@@ -1,4 +1,4 @@
-import { BasePlugin, PLUXEL_SPEC, Plugin, formatPluginNodeReference } from '@pluxel/core'
+import { BasePlugin, Plugin, formatPluginNodeReference } from '@pluxel/core'
 import * as v from 'valibot'
 import { installRootService } from '@pluxel/core/host'
 import { expect, it } from 'vitest'
@@ -8,7 +8,7 @@ import { parseDeploymentDocument } from '../../src/deployment-document'
 
 @Plugin()
 class ForkOwner extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 }
 
 export abstract class Metadata {}
@@ -95,13 +95,7 @@ it('retains a stopped fork after service metadata cleanup fails and retries befo
 it('rejects declared fork policy writes before stopping or deleting metadata', async () => {
 	let metadataRemovals = 0
 	const host = await createHost({
-		plugins: [
-			plugin(ForkOwner, {
-				forks: {
-					tenant: {},
-				},
-			}),
-		],
+		plugins: [ForkOwner, ForkOwner.fork('tenant')],
 		document: 'session',
 		services: [
 			defineHostService({
@@ -136,7 +130,8 @@ const ConfiguredForkSchema = v.object({ counter: v.optional(v.number(), 0) })
 
 @Plugin()
 class ConfiguredFork extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true, config: ConfiguredForkSchema } as const
+	static readonly forkable = true
+	declare static readonly $spec: typeof ConfiguredForkSchema
 	config = this.$use.config(ConfiguredForkSchema)
 }
 

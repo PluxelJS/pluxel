@@ -1,6 +1,6 @@
 import { decodeConfigResult, encodeConfigMutation } from './config-wire'
 import type {
-	HostConfigState,
+	HostDeploymentState,
 	HostPendingDeployment,
 	HostPolicyPatch,
 	HostPolicyResetTarget,
@@ -145,8 +145,8 @@ export type RuntimeManagementClient = Readonly<{
 		): Promise<PluginControlBatchResult>
 	}>
 	deployment: Readonly<{
-		status(owner?: PluginNodeAddress): Promise<HostConfigState>
-		previewPendingDeployment(): Promise<HostPendingDeployment | null>
+		status(owner?: PluginNodeAddress): Promise<HostDeploymentState>
+		previewPending(): Promise<HostPendingDeployment | null>
 		reload(expectedRevision: string): Promise<DeploymentReloadResult>
 	}>
 	config: Readonly<{
@@ -304,8 +304,7 @@ export function createRuntimeManagementClient(
 						owner === undefined ? root.deploymentStatusDto() : root.deploymentStatusDto(owner),
 					parseConfigState,
 				),
-			previewPendingDeployment: () =>
-				call((root) => root.previewPendingDeploymentDto(), parsePendingDeployment),
+			previewPending: () => call((root) => root.previewPendingDto(), parsePendingDeployment),
 			reload: (revision: string) =>
 				call((root) => root.reloadDeploymentDto(revision), parseDeploymentReload),
 		}),

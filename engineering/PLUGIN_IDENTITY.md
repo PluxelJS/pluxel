@@ -13,10 +13,10 @@ Address 是可校验、可序列化的 immutable value；Slot 是一个 Core reg
 
 Target 与纯 Address 严格分界，遵守两条铁律：
 
-- **凡 `*Address()` 均返回 100% 纯可序列化 canonical Address**（无证据标记、已注册在 `canonical*` WeakSet 中，O(1) 零分配）：lowered class 与 `/control` 描述符提供 `.definitionAddress()` 与 0 参 `.nodeAddress()`（抽象类仅提供 `.definitionAddress()`，`.nodeAddress()` 通过 `this: Newable<BasePlugin>` 在编译期拒绝抽象类）；零加载 `PluginRef<T extends BasePlugin>` 共用冻结原型，提供 `.definitionAddress()`、惰性缓存的 `.nodeAddress()` 与 `.forkNodeAddress(forkId)`；
-- **凡 `.fork(forkId)` 均返回带执行证据且经编译期 `forkable: true` 校验的不可变 Target**：具体可分叉类（`static readonly [PLUXEL_SPEC] = { forkable: true } as const`）的 `.fork(id)` 返回协变保留构造器类型 `P` 的 `PluginSourceForkTarget<P>`，可分叉 `/control` 描述符的 `.fork(id)` 返回 `PluginControlForkTarget<I, O, S>`，两者均自带 `.definitionAddress()` 与 `.nodeAddress()`。
+- **凡 `*Address()` 均返回 100% 纯可序列化 canonical Address**（无证据标记、已注册在 `canonical*` WeakSet 中，O(1) 零分配）：lowered class 与 `/control` 描述符提供 `.definitionAddress()` 与 0 参 `.nodeAddress()`（抽象类仅提供 `.definitionAddress()`，`.nodeAddress()` 通过 `this: Newable<BasePlugin>` 在编译期拒绝抽象类）；零加载 `PluginRef<T extends BasePlugin>` 共用冻结原型，提供 `.definitionAddress()`、惰性缓存的 `.nodeAddress()`（返回 `PluginDefaultNodeAddress`）与 `.nodeAddress(forkId)`（返回 `PluginForkNodeAddress`）；
+- **凡 `.fork(forkId)` 均返回带执行证据且经编译期 `forkable: true` 校验的不可变 Target**：具体可分叉类（`static readonly forkable = true`）的 `.fork(id)` 返回协变保留构造器类型 `P` 的 `PluginFork<P>`（泛型构造器可用 `isForkablePlugin(ctor)` 做编译期与运行期收窄），可分叉 `/control` 描述符的 `.fork(id)` 返回 `PluginControlForkTarget<I, O, S>`，两者均自带 `.definitionAddress()` 与 `.nodeAddress()`。
 
-默认节点直接传插件类或 `/control` 描述符本体（如 `host.start(MyPlugin)`、`sdk.plugin(MyPlugin)`），分叉节点直接传 `.fork(id)`。消费侧在公开入口一次归一化为 canonical Address + 可选证据，内核保持纯 Slot / Address 单态路径。这些投影不创建实例，也不沿原型链继承 lowering facts 或 `[PLUXEL_SPEC]`。
+默认节点直接传插件类或 `/control` 描述符本体（如 `host.start(MyPlugin)`、`sdk.plugin(MyPlugin)`），分叉节点直接传 `.fork(id)`。消费侧在公开入口一次归一化为 canonical Address + 可选证据，内核保持纯 Slot / Address 单态路径。这些投影不创建实例，也不沿原型链继承 lowering facts 或 `forkable`。
 
 fork 共享 implementation、schema、metadata、编译输入和 HMR，独立持有运行状态、config、override、Context、effects 和 lease。class name、constructor object、displayName、npm version、安装路径、digest、catalog 顺序均不参与身份。
 
@@ -69,11 +69,11 @@ default 禁止 forkId，fork 必须有 forkId。外部 unknown 在边界使用 p
 
 Core browser-safe `internal/plugin-target.ts` 与 `internal/plugin-target-store.ts` 集中实现目标归一化（`resolveDefinitionTarget`、`resolveNodeTarget`、`resolveSourceTestTarget`）及公开纯地址解析函数 `resolvePluginDefinitionAddress` / `resolvePluginNodeAddress`：
 
-- **纯地址**：`P.definitionAddress()`、`P.nodeAddress()`、`east.nodeAddress()`、`Ref.definitionAddress()` / `.nodeAddress()` / `.forkNodeAddress(id)` 直接返回已注册于 `canonical*` WeakSet 的纯冻结对象，无 symbol 证据标记，天然支持 `JSON.stringify`、RPC、持久化与深度 `toEqual`，`parsePluginNodeAddress` 100% 命中快路径且零重复分配。
-- **带证据目标**：`PluginConstructor`（`addressByConstructor` WeakMap 预缓存 canonical `definition` / `defaultNode` / `forkable`）、`PluginSourceForkTarget<P>`、`PluginDescriptor<I, O, S, Forkable>` 与 `PluginControlForkTarget<I, O, S>` 携带跨 realm 标记 `Symbol.for('@pluxel/core/plugin-target')`，实际执行证据（constructor 或 control 摘要）存于本 realm 私有 WeakMap，共用冻结 prototype（零闭包分配）。
+- **纯地址**：`P.definitionAddress()`、`P.nodeAddress()`、`east.nodeAddress()`、`Ref.definitionAddress()` / `.nodeAddress()` / `.nodeAddress(id)` 直接返回已注册于 `canonical*` WeakSet 的纯冻结对象，无 symbol 证据标记，天然支持 `JSON.stringify`、RPC、持久化与深度 `toEqual`，`parsePluginNodeAddress` 100% 命中快路径且零重复分配。
+- **带证据目标**：`PluginConstructor`（`addressByConstructor` WeakMap 预缓存 canonical `definition` / `defaultNode` / `forkable`）、`PluginFork<P>`、`PluginDescriptor<I, O, S, Forkable>` 与 `PluginControlForkTarget<I, O, S>` 携带跨 realm 标记 `Symbol.for('@pluxel/core/plugin-target')`，实际执行证据（constructor 或 control 摘要）存于本 realm 私有 WeakMap，共用冻结 prototype（零闭包分配）；协变补丁类型留在 `@pluxel/core/internal`。
 - **Fail-Closed 防护**：展开复制（`{ ...target }` / `Object.assign`）或来自其他 Core 副本的对象命中跨 realm 标记但不在本 realm WeakMap 中，所有归一化入口一律抛出 `DetachedPluginTargetError`；`sdk.plugin(ref.address)` 因 `ref.address` 是纯 canonical 地址，诚实降级为无 `instance()` 的纯发现地址，HMR 后旧类及其 `.fork()` 均被 stale 校验拒绝。
 
-源码类及其 `.fork(id)` 在 `@pluxel/test` 与 `ScriptSdk` 中直接通过 `static readonly [PLUXEL_SPEC]` 获得与[生成控制入口](../docs/development/plugin-control.md)等价的强类型配置与实例签名；擦除态 `PluginConstructor` 或纯 `PluginNodeAddress` 退回动态配置（纯地址不挂载 `instance` stub）。规则与预算见 [Agent Workflow](AGENT_WORKFLOW.md)。
+源码类及其 `.fork(id)` 在 `@pluxel/test`、`PluginHost` 与 `ScriptSdk` 中直接通过纯类型 `declare static readonly $spec` 获得与[生成控制入口](../docs/development/plugin-control.md)等价的强类型配置与实例签名；擦除态 `PluginConstructor` 或纯 `PluginNodeAddress` 退回动态配置（纯地址不挂载 `instance` stub）。规则与预算见 [Agent Workflow](AGENT_WORKFLOW.md)。
 
 ## Entry canonicalization
 

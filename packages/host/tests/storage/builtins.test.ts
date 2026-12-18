@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createScriptScope } from '@pluxel/agent-sdk/host'
-import { BasePlugin, PLUXEL_SPEC, Plugin, parsePluginNodeAddress } from '@pluxel/core'
+import { BasePlugin, Plugin, parsePluginNodeAddress } from '@pluxel/core'
 import type { HostDocumentStorage } from '@pluxel/core/host'
 import { Passthrough } from '@pluxel/core/fs'
 import { requireFs, requireHostDocuments, requireStateHost } from '@pluxel/core/internal'
@@ -16,7 +16,7 @@ const configuredSchema = v.object({ value: v.optional(v.string(), 'startup') })
 
 @Plugin()
 class Configured extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: configuredSchema } as const
+	declare static readonly $spec: typeof configuredSchema
 	readonly config = this.$use.config(configuredSchema)
 }
 

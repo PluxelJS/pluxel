@@ -40,9 +40,9 @@ pause/apply/resume 直接调用 [HMR 调度器](HMR.md#开发批次调度)，独
 
 Node/Vite 都由 `executeHostScript` 创建、关闭和排空同一 `ScriptScope`。`sdk.ctx` 提供 run-scoped 根 Context 视图；`await sdk.plugin(target).context()` 捕获 running generation 的 Plugin Context 视图。内建能力直接使用固定属性，应用安装的服务通过 `service` 读取；借用值使用守卫 view 保持原生 API，缺失、访问和契约错误保留原义。直接业务调用与原生资源由脚本 await、传递取消和释放。
 
-源码 Plugin 类（默认节点）与其 `.fork(id)`（`PluginSourceForkTarget<P>`，在 `static readonly [PLUXEL_SPEC] = { forkable: true } as const` 时可用）直接携带精确 constructor 证据；`*Address()` 只返回纯规范地址。SDK 在规范化前校验目标证据（对目标做 spread/复制/跨 realm 传参抛出 `DetachedPluginTargetError`）；`status`/`instance` 在 committed read 中校验，生命周期在同一 exclusive session 内校验并提交，使用 coordinator 的 `pluginLifecycleUpdate`。校验与执行之间不能插入候选更替，缓存的旧 constructor（含 fork）在 replacement 后仍为 stale。
+源码 Plugin 类（默认节点）与其 `.fork(id)`（`PluginFork<P>`，在 `static readonly forkable = true` 时可用）直接携带精确 constructor 证据；`*Address()` 只返回纯规范地址。SDK 在规范化前校验目标证据（对目标做 spread/复制/跨 realm 传参抛出 `DetachedPluginTargetError`）；`status`/`instance` 在 committed read 中校验，生命周期在同一 exclusive session 内校验并提交，使用 coordinator 的 `pluginLifecycleUpdate`。校验与执行之间不能插入候选更替，缓存的旧 constructor（含 fork）在 replacement 后仍为 stale。
 
-源码类及其 `.fork(id)` 与生成控制描述符（及其 `.fork(id)`）都提供完整实例类型，并在声明配置 Schema（源码类经 `[PLUXEL_SPEC]`、控制描述符经生成声明）时提供强类型配置投影。两者复用相同 run/generation 准入和成员视图，见 [Plugin Control](PLUGIN_CONTROL.md#typed-配置与实例)。SDK 控制成功直接返回值，失败抛出保留领域报告的 `ScriptError`。
+源码类及其 `.fork(id)` 与生成控制描述符（及其 `.fork(id)`）都提供完整实例类型，并在声明配置 Schema（源码类经 `declare static readonly $spec`、控制描述符经生成声明）时提供强类型配置投影。两者复用相同 run/generation 准入和成员视图，见 [Plugin Control](PLUGIN_CONTROL.md#typed-配置与实例)。SDK 控制成功直接返回值，失败抛出保留领域报告的 `ScriptError`。
 
 结算后读取的 `revisions.after` 包含排空期间完成的变更。replacement 先 abort 原脚本并 drain 跟踪工作，再释放旧 root；同进程中无法强制终止不协作脚本。日志复用 Core Logging 的有界读取，或直接使用 `sdk.ctx.logger`；共享模块的 global console 属于应用进程。
 

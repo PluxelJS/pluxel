@@ -71,11 +71,11 @@ it('preserves raw saved config across application factory HMR and configuration 
 		await writeFile(
 			resolve(root, 'owner.ts'),
 			`
-import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
+import { BasePlugin, Plugin } from '@pluxel/core'
 const schema = { '~standard': { version: 1, vendor: 'config-hmr', validate(value) { return { value } } } }
 @Plugin()
 export class Owner extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: schema }
+	declare static readonly $spec: typeof schema
 	readonly config = this.$use.config(schema)
 }
 `,

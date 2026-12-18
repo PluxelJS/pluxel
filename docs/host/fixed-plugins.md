@@ -44,7 +44,7 @@ if (!result.ok) throw new Error(result.message)
 
 表单遇到校验错误或版本冲突时保留草稿。成功后按 `result.application` 显示处理结果。
 
-- `applied` 表示运行中的插件已采用有效配置。净链用 `init.onConfigUpdate()` 更新清理函数读取的参数。
+- `applied` 表示运行中的插件已采用有效配置。净链用 `setup.onConfigUpdate()` 更新清理函数读取的参数。
 - `deferred` 表示节点停用，插件下次启动时通过 `this.$use.config(schema)` 读取有效配置。
 - `saved-not-applied` 表示值已保存，当前实例尚未采用。显示 `applyFailure` 原因。需要重新初始化的插件可重启后采用新值。
 

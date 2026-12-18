@@ -1,4 +1,4 @@
-import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
+import { BasePlugin, Plugin } from '@pluxel/core'
 import { requireStateHost } from '@pluxel/core/internal'
 import { writeFileAtomic } from '@pluxel/core/fs'
 import { IndexedDB } from '@pluxel/core/fs/browser'
@@ -15,7 +15,7 @@ const ownerSchema = v.object({ label: v.optional(v.pipe(v.string(), v.trim()), '
 
 @Plugin()
 class Owner extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: ownerSchema } as const
+	declare static readonly $spec: typeof ownerSchema
 	readonly config = this.$use.config(ownerSchema)
 	protected override async init() {
 		running = await this.openStorage()

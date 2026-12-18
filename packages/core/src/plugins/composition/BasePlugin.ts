@@ -1,6 +1,6 @@
 import type { Context, PluginContext } from '../../context/Context'
 import { closeConsumerInvocations, closeOwnerInvocations } from '../../internal/owner-invocations'
-import type { PluginSourceForkTarget } from '../../internal/plugin-target-store'
+import type { PluginFork } from '../../internal/plugin-target-store'
 import {
 	EffectsDisposedError,
 	invokeDisposableLike,
@@ -156,11 +156,8 @@ export abstract class BasePlugin {
 		return pluginDefaultNodeAddressOf(this)
 	}
 
-	/** Return an immutable fork target carrying constructor evidence; requires `static readonly [PLUXEL_SPEC] = { forkable: true } as const`. */
-	static fork<P extends ForkablePluginConstructor>(
-		this: P,
-		forkId: string,
-	): PluginSourceForkTarget<P> {
+	/** Return an immutable fork target carrying constructor evidence; requires `static readonly forkable = true`. */
+	static fork<P extends ForkablePluginConstructor>(this: P, forkId: string): PluginFork<P> {
 		return pluginSourceForkOf(this, forkId)
 	}
 

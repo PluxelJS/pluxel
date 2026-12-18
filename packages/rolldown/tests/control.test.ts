@@ -69,12 +69,11 @@ async function writeMinimalCoreStub(directory: string): Promise<void> {
 	)
 	await writeFile(
 		resolve(coreDir, 'index.mjs'),
-		"export const PLUXEL_SPEC = Symbol.for('pluxel.spec')\nexport const SERVICE_ACCESS = Symbol.for('pluxel.serviceAccess')\nexport class BasePlugin {}\nexport class PluginPart {}\nexport function Plugin() { return () => {} }\nexport function definePluginRef() { return {} }\n",
+		"export const SERVICE_ACCESS = Symbol.for('pluxel.serviceAccess')\nexport class BasePlugin {}\nexport class PluginPart {}\nexport function Plugin() { return () => {} }\nexport function definePluginRef() { return {} }\n",
 	)
 	await writeFile(
 		resolve(coreDir, 'index.d.mts'),
-		`export declare const PLUXEL_SPEC: unique symbol
-export declare const SERVICE_ACCESS: unique symbol
+		`export declare const SERVICE_ACCESS: unique symbol
 export type ServiceAccess = 'all' | 'owner' | 'root'
 export interface StandardSchemaV1<Input = unknown, Output = Input> {
  readonly '~standard': {
@@ -199,19 +198,20 @@ async function valibotFixture() {
 	)
 	await writeFile(
 		resolve(directory, 'part.ts'),
-		`import { PLUXEL_SPEC, PluginPart } from '@pluxel/core'
+		`import { PluginPart } from '@pluxel/core'
 import * as v from 'valibot'
 import type { Counter } from './counter.ts'
+const CounterPartConfig = v.object({enabled:v.optional(v.boolean(),true)})
 export class CounterPart extends PluginPart<Counter> {
- static readonly [PLUXEL_SPEC] = { config: v.object({enabled:v.optional(v.boolean(),true)}) }
- private readonly config = this.$use.config(CounterPart[PLUXEL_SPEC].config)
+ declare static readonly $spec: typeof CounterPartConfig
+ private readonly config = this.$use.config(CounterPartConfig)
  owner(): Counter { return this.parent }
  enabled(): boolean { return this.config.enabled }
 }`,
 	)
 	await writeFile(
 		resolve(directory, 'counter.ts'),
-		`import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
+		`import { BasePlugin, Plugin } from '@pluxel/core'
 import * as v from 'valibot'
 import { CounterPart } from './part.ts'
 import type { Payload } from './payload.ts'
@@ -223,7 +223,7 @@ export abstract class BusinessBase extends BasePlugin { inherited<T>(value:T):T 
 export class NativeHandle { #brand=0; read():number {return this.#brand} }
 @Plugin({ provides: BusinessBase })
 export class Counter extends BusinessBase {
- static readonly [PLUXEL_SPEC] = { config: CounterConfig, parts: { part: CounterPart } }
+ declare static readonly $spec: { readonly config: typeof CounterConfig; readonly parts: { readonly part: typeof CounterPart } }
  private brand = 0
  private readonly config = this.$use.config(CounterConfig)
  readonly part = this.$use.part(CounterPart)
@@ -890,14 +890,14 @@ void enabled
 		await writeFile(defaults, '{"count":2}\n')
 		await writeFile(
 			counter,
-			`import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
+			`import { BasePlugin, Plugin } from '@pluxel/core'
 import * as v from 'valibot'
 import defaults from './defaults.json'
 const DEFAULT_COUNT = defaults.count
 const CounterConfig = v.object({ count: v.optional(v.pipe(v.number(), v.minValue(0)), DEFAULT_COUNT) })
 @Plugin()
 export class Counter extends BasePlugin {
- static readonly [PLUXEL_SPEC] = { config: CounterConfig }
+ declare static readonly $spec: typeof CounterConfig
  private readonly config = this.$use.config(CounterConfig)
 }
 `,
@@ -931,14 +931,14 @@ export class Counter extends BasePlugin {
 		)
 		await writeFile(
 			counter,
-			`import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
+			`import { BasePlugin, Plugin } from '@pluxel/core'
 import { record } from './metrics.ts'
 import type { Payload } from './payload.ts'
 ${STANDARD_SCHEMA_HELPER}
 const CounterConfig = schema<{ count?: number }, { count: number }>()
 @Plugin()
 export class Counter extends BasePlugin {
- static readonly [PLUXEL_SPEC] = { config: CounterConfig }
+ declare static readonly $spec: typeof CounterConfig
  private brand = 0
  private readonly config = this.$use.config(CounterConfig)
  same(other: Counter): Counter { record(this); this.brand++; return other }
@@ -946,13 +946,13 @@ export class Counter extends BasePlugin {
 }
 `,
 		)
-		const independent = `import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
+		const independent = `import { BasePlugin, Plugin } from '@pluxel/core'
 import { record } from './metrics.ts'
 ${STANDARD_SCHEMA_HELPER}
 const SiblingConfig = schema<{ enabled?: boolean }, { enabled: boolean }>()
 @Plugin()
 export class Sibling extends BasePlugin {
- static readonly [PLUXEL_SPEC] = { config: SiblingConfig }
+ declare static readonly $spec: typeof SiblingConfig
  private readonly config = this.$use.config(SiblingConfig)
  touch(): void { record(this) }
 }
@@ -1227,12 +1227,12 @@ void [same,self,inherited,exact,text,number,input,output,forged,missing]
 		const file = resolve(directory, 'counter.ts')
 		await writeFile(
 			file,
-			`import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
+			`import { BasePlugin, Plugin } from '@pluxel/core'
 ${STANDARD_SCHEMA_HELPER}
 const CounterConfig = schema<Record<string, never>, string>()
 @Plugin()
 export class Counter extends BasePlugin {
- static readonly [PLUXEL_SPEC] = { config: CounterConfig }
+ declare static readonly $spec: typeof CounterConfig
  private readonly config = this.$use.config(CounterConfig)
 }
 `,
@@ -1326,13 +1326,13 @@ export class Counter extends BasePlugin {
 		await writeFile(
 			resolve(directory, 'orders.ts'),
 			`
-			import { BasePlugin, PLUXEL_SPEC, Plugin, definePluginRef, type PluginInitContext } from '@pluxel/core'
+			import { BasePlugin, Plugin, definePluginRef, type PluginInitContext } from '@pluxel/core'
 			import { Part } from './parts.ts'
 			import type { Tools } from './tools.ts'
 			const OptionalTools = definePluginRef<Tools>()
 			export abstract class OrdersBackend extends BasePlugin {}
 			@Plugin({ provides: OrdersBackend }) export class Orders extends OrdersBackend {
-				static readonly [PLUXEL_SPEC] = { forkable: true } as const
+				static readonly forkable = true
 				readonly first = this.$use.part(Part)
 				readonly second = this.$use.part(Part)
 				override init(init: PluginInitContext) { init.optional(OptionalTools) }
@@ -1696,10 +1696,10 @@ export class PublicClock {
 		// Flipping forkable to true updates manifest, descriptor format, types, and contracts.instance hash.
 		await writeFile(
 			counter,
-			`import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
+			`import { BasePlugin, Plugin } from '@pluxel/core'
 @Plugin()
 export class Counter extends BasePlugin {
- static readonly [PLUXEL_SPEC] = { forkable: true } as const
+ static readonly forkable = true
  private brand = 0
  self(): this { this.brand++; return this }
 }

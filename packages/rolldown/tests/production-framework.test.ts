@@ -59,8 +59,8 @@ it('relocates an explicit native residual and its runtime-only data under the Pl
 		)
 		await writeFile(join(library, 'runtime.asset'), 'RESIDUAL_NATIVE_LAYOUT_OK')
 		const appSource = `import {createRequire} from 'node:module';
-import {BasePlugin,PLUXEL_SPEC,Plugin} from '@pluxel/core';
-import {plugin, defineApplication} from '@pluxel/host';
+import {BasePlugin,Plugin} from '@pluxel/core';
+import {plugin, defineHostApplication} from '@pluxel/host';
 const ProbeConfig = {
  '~standard': {
   version: 1 as const,
@@ -76,11 +76,11 @@ const ProbeConfig = {
 };
 @Plugin()
 class Probe extends BasePlugin {
- static readonly [PLUXEL_SPEC] = { config: ProbeConfig };
+ declare static readonly $spec: typeof ProbeConfig;
  private readonly config = this.$use.config(ProbeConfig);
  protected init(){if(this.config.answer!==42) throw new Error('Standalone config was lost'); console.log('STANDALONE_CONFIG_AND_AUTOSTART_OK')}
 }
-export default defineApplication(() => ({
+export default defineHostApplication(() => ({
  plugins:[plugin(Probe, {autoStart:true,config:{answer:42}})],
  sources:[],
  policy:{startTimeoutMs:12345},
@@ -199,15 +199,15 @@ Plugin()(Dynamic); __setPluginDefinition(Dynamic,{abiVersion:4,kind:'plugin',def
 import { elysia } from '@pluxel/services/elysia';
 import { nodeModules } from '@pluxel/services/node';
 import { resolve } from 'node:path';
-import { defineApplication } from '@pluxel/host';
+import { defineHostApplication } from '@pluxel/host';
 declare global { var __frameworkCommands: typeof Commands | undefined; }
-export default defineApplication(startup => {
+export default defineHostApplication(startup => {
  const directories = (startup.env.SOURCE_DIRECTORIES ?? '').split(',').filter(Boolean)
  return {
   name: 'production-bridge',
   plugins: [],
   sources: directories.map(directory => ({ directory: resolve(startup.root, directory), include: ['*.mjs'] })),
-  externalPlugins: [{ definition: ${JSON.stringify(address.definition)}, autoStart: true }],
+  externalPlugins: [{ target: { definition: ${JSON.stringify(address.definition)}, variant: 'default' }, autoStart: true }],
   prepare: () => { globalThis.__frameworkCommands = Commands },
   services: [elysia(), commands(), nodeModules()],
  }

@@ -1,4 +1,4 @@
-import { BasePlugin, PLUXEL_SPEC, Plugin, type PluginInit } from '@pluxel/core'
+import { BasePlugin, Plugin, type PluginInit } from '@pluxel/core'
 
 const schema = {
 	'~standard': {
@@ -16,7 +16,8 @@ const schema = {
 
 @Plugin()
 export class DeliveryCounter extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true, config: schema } as const
+	static readonly forkable = true
+	declare static readonly $spec: typeof schema
 	readonly config = this.$use.config(schema)
 	count = 2
 	init(init: PluginInit) {

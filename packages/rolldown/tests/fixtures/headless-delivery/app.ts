@@ -1,11 +1,11 @@
 import { join } from 'node:path'
-import { plugin, defineApplication } from '@pluxel/host'
+import { plugin, defineHostApplication } from '@pluxel/host'
 import { elysia } from '@pluxel/services/elysia'
 import { listenElysia } from '@pluxel/services/elysia/node'
 import { prepareDatabase } from './database.js'
 import { PdfHttpPlugin, QueryHttpPlugin } from './plugins.js'
 
-export default defineApplication((startup) => ({
+export default defineHostApplication((startup) => ({
 	name: 'headless-documents',
 	plugins: [
 		plugin(QueryHttpPlugin, { autoStart: true, config: { fail: startup.env.FAIL_QUERY === '1' } }),

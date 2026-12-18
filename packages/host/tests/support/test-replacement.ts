@@ -1,10 +1,4 @@
-import {
-	PLUXEL_SPEC,
-	Plugin,
-	type PluginConstructor,
-	type PluginOptions,
-	type PluginToken,
-} from '@pluxel/core'
+import { Plugin, type PluginConstructor, type PluginOptions, type PluginToken } from '@pluxel/core'
 import { __setPluginDefinition, PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
 
 export type LowerHostReplacementOptions = Readonly<{
@@ -21,13 +15,9 @@ export function lowerHostReplacement<T extends PluginConstructor>(
 	replacement: T,
 	options: LowerHostReplacementOptions = {},
 ): T {
-	if (options.forkable && !Object.hasOwn(replacement, PLUXEL_SPEC)) {
-		const inherited = (replacement as unknown as Record<PropertyKey, unknown>)[PLUXEL_SPEC]
-		Object.defineProperty(replacement, PLUXEL_SPEC, {
-			value: Object.freeze({
-				...(inherited && typeof inherited === 'object' ? inherited : {}),
-				forkable: true,
-			}),
+	if (options.forkable && !Object.hasOwn(replacement, 'forkable')) {
+		Object.defineProperty(replacement, 'forkable', {
+			value: true,
 			configurable: true,
 		})
 	}

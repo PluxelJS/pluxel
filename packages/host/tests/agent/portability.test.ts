@@ -1,13 +1,7 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import {
-	BasePlugin,
-	PLUXEL_SPEC,
-	Plugin,
-	type PluginInit,
-	type PluginNodeAddress,
-} from '@pluxel/core'
+import { BasePlugin, Plugin, type PluginInit, type PluginNodeAddress } from '@pluxel/core'
 import { compileScript } from '@pluxel/rolldown/scripts'
 import { Miniflare, Response as WorkerResponse } from 'miniflare'
 import { build } from 'vite-plus'
@@ -81,7 +75,7 @@ const schema = {
 
 @Plugin()
 class WorkerCounter extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: schema } as const
+	declare static readonly $spec: typeof schema
 	readonly config = this.$use.config(schema)
 	init(init: PluginInit) {
 		init.onConfigUpdate(this.config, () => {})

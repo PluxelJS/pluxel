@@ -84,6 +84,13 @@ export type HostPolicyPatch = Readonly<
 export type HostPolicyModes = Readonly<Partial<Record<HostPolicyField, HostInputMode>>>
 export type HostPolicyOptions = Readonly<
 	CoreExecutionConfig & {
+		/**
+		 * Default `autoStart` applied during declaration snapshotting to entries in `plugins`
+		 * that omit explicit `autoStart` and do not set `deploy: false`.
+		 * Does not affect dynamically discovered `sources` or `externalPlugins`, and is not a persisted policy field.
+		 * @defaultValue false
+		 */
+		defaultAutoStart?: boolean
 		mode?: HostInputMode
 		modes?: HostPolicyModes
 		providerDefaults?: readonly HostProviderDefaultInput[]

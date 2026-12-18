@@ -1,4 +1,4 @@
-import { BasePlugin, PLUXEL_SPEC, Plugin, type PluginConstructor } from '@pluxel/core'
+import { BasePlugin, Plugin, type PluginConstructor } from '@pluxel/core'
 import { __setPluginDefinition, PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
 import { expect, it, onTestFinished } from 'vitest'
 import { plugin as declarePlugin, createHost } from '../../src/index'
@@ -70,7 +70,7 @@ it('snapshots route execution facts only with accepted catalogs and releases the
 async function sourceImpactFixture() {
 	@Plugin()
 	class Provider extends BasePlugin {
-		static readonly [PLUXEL_SPEC] = { forkable: true } as const
+		static readonly forkable = true
 	}
 	@Plugin()
 	class Required extends BasePlugin {}
@@ -91,7 +91,8 @@ async function sourceImpactFixture() {
 		})
 	const host = await createHost({
 		plugins: [
-			declarePlugin(Provider, { forks: { east: {} } }),
+			Provider,
+			Provider.fork('east'),
 			declarePlugin(Required, { autoStart: true }),
 			declarePlugin(Optional, { autoStart: true }),
 		],

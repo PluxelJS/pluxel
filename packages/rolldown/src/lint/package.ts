@@ -119,7 +119,7 @@ async function inspectSources({
 		}
 
 		// Source lint already populated this Program's structural config facts.
-		if (mayUseConfigs(code) || code.includes('PLUXEL_SPEC')) {
+		if (mayUseConfigs(code)) {
 			configDeclarations.push(
 				extractConfigDeclarationFacts(program, code, file, (message) => {
 					throw new TypeError(message)

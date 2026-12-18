@@ -21,17 +21,14 @@ if (import.meta.hot) {
 			.then(async () => {
 				if (!next) throw new Error('Worker plugin module failed to evaluate. See the Vite log.')
 				const application = demoApplication({ Provider: next.Provider, Consumer: next.Consumer })
-				const { plugins: selected } = await application({ env })
+				await application({ env })
 				const nextConsumer = next.Consumer
 				const host = await ready
-				const report = await host.updateCatalog(
-					selected.map(({ plugin }) => plugin),
-					{
-						onGraphCommitted() {
-							consumer = nextConsumer
-						},
+				const report = await host.updateCatalog([next.Provider, next.Consumer], {
+					onGraphCommitted() {
+						consumer = nextConsumer
 					},
-				)
+				})
 				assertDemoUpdate(report)
 				return worker.postMessage({ host: 'browser' } satisfies DemoUpdate, [])
 			})

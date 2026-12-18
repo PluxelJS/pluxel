@@ -16,7 +16,7 @@ description: 使用 Context 的 effects 机制管理插件初始化、后台任�
 静态组成与配置注入（this.$use.config / this.$use.part）
        │
        ▼
-初始化钩子（protected override init(init: PluginInit)）
+初始化钩子（protected override init(setup: PluginInit)）
        │
        ▼
 稳定运行阶段（对外提供业务方法与监听，受 this.ctx.signal 守护）
@@ -27,27 +27,27 @@ description: 使用 Context 的 effects 机制管理插件初始化、后台任�
 
 - **构造阶段（Constructor）**：由框架注入必需依赖的实例。
 - **静态组成阶段（`this.$use`）**：绑定配置快照与子部件，构造结束即闭闸。
-- **初始化（`init(init: PluginInit)`）**：建立外部网络连接、启动定时器、订阅事件、注册 HTTP 路由、声明可选依赖/接入与配置监听。
+- **初始化（`init(setup: PluginInit)`）**：建立外部网络连接、启动定时器、订阅事件、注册 HTTP 路由、声明可选依赖/接入与配置监听。
 - **销毁阶段**：插件停止、热替换或启动中途失败时，`this.ctx.signal` 中止，框架严格逆序触发已登记的清理回调。
 
 ## 副作用管理（Effects）与寿命信号
 
-在 `init(init: PluginInit)` 中区分两个取消信号：
+在 `init(setup: PluginInit)` 中区分两个取消信号：
 
-- `init.signal`：启动阶段取消信号，受插件 `startTimeoutMs` 超时与整代撤回共同触发，适合传给初始化连接与预热操作；
+- `setup.signal`：启动阶段取消信号，受插件 `startTimeoutMs` 超时与整代撤回共同触发，适合传给初始化连接与预热操作；
 - `this.ctx.signal`：整代运行寿命信号，在该代停止或换代关闭 admission 时中止，适合作为后台循环和长期异步任务的取消依据。
 
 创建长期持有的外部资源时，应当就近注册对应的释放函数。
 
 ```ts no-twoslash
-protected override async init(init: PluginInit) {
+protected override async init(setup: PluginInit): Promise<void> {
 	const client = createDatabaseClient(this.config)
 
 	// 1. 建立资源后立即登记清理
 	this.ctx.effects.defer(() => client.close(), { tag: 'database-client' })
 
-	// 2. 执行异步连接（支持 init.signal 取消与启动超时）
-	await client.connect({ signal: init.signal })
+	// 2. 执行异步连接（支持 setup.signal 取消与启动超时）
+	await client.connect({ signal: setup.signal })
 }
 ```
 

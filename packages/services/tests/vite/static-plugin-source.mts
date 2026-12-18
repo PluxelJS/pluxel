@@ -3,7 +3,7 @@ export function staticPluginSource(
 	{ includeViteStatic = true, providerFails = false } = {},
 ): string {
 	const revision = JSON.stringify(version)
-	return `import { BasePlugin, Plugin, PluginPart, PLUXEL_SPEC } from '@pluxel/core'
+	return `import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
 import * as v from 'valibot'
 import { ElysiaApp } from '@pluxel/services/elysia'
 import { websocket } from 'elysia/websocket'
@@ -14,7 +14,8 @@ export const ViteStaticConfig = v.object({ label: v.optional(v.string(), 'defaul
 
 @Plugin({ displayName: 'Vite static' })
 export class ViteStatic extends BasePlugin {
-  static readonly [PLUXEL_SPEC] = { forkable: true, config: ViteStaticConfig } as const
+  static readonly forkable = true
+  declare static readonly $spec: typeof ViteStaticConfig
   private readonly settings = this.$use.config(ViteStaticConfig)
   readonly version = ${revision}
   configuredLabel = ''
@@ -46,7 +47,7 @@ export const ConfiguredPluginConfig = v.object({ label: v.optional(v.string(), '
 
 @Plugin()
 export class ConfiguredPlugin extends BasePlugin {
-  static readonly [PLUXEL_SPEC] = { config: ConfiguredPluginConfig } as const
+  declare static readonly $spec: typeof ConfiguredPluginConfig
   private readonly settings = this.$use.config(ConfiguredPluginConfig)
   configuredLabel = ''
 

@@ -1,6 +1,6 @@
 import { expectTypeOf } from 'vitest'
 import * as v from 'valibot'
-import { definePluginRef, PLUXEL_SPEC, type BasePlugin, type PluginConstructor } from '@pluxel/core'
+import { definePluginRef, type BasePlugin, type PluginConstructor } from '@pluxel/core'
 import type { CoreTestHost } from '@pluxel/core/internal/test'
 
 const SearchConfig = v.object({ shardName: v.string(), limit: v.optional(v.number(), 10) })
@@ -10,10 +10,8 @@ declare abstract class SearchCapability extends BasePlugin {
 }
 
 declare class SearchIndex extends SearchCapability {
-	static readonly [PLUXEL_SPEC]: {
-		readonly forkable: true
-		readonly config: typeof SearchConfig
-	}
+	static readonly forkable: true
+	static readonly $spec: typeof SearchConfig
 	find(): string
 }
 
@@ -47,16 +45,16 @@ export async function coreTestHostTypes(host: CoreTestHost): Promise<void> {
 	// @ts-expect-error Pure fork node addresses do not carry implementation evidence.
 	await host.add(shard.nodeAddress())
 	// @ts-expect-error Zero-load PluginRef addresses cannot be started directly.
-	await host.add(externalRef.forkNodeAddress('east'))
+	await host.add(externalRef.nodeAddress('east'))
 	// @ts-expect-error Zero-load PluginRef cannot be passed as a test target.
 	await host.add(externalRef)
 	// @ts-expect-error Unconfigured Plugins reject initialConfig.
 	await host.add(SnapshotReader, { initialConfig: { any: 1 } })
-	// @ts-expect-error Configured Plugins enforce [PLUXEL_SPEC] input types on default nodes.
+	// @ts-expect-error Configured Plugins enforce $spec input types on default nodes.
 	await host.add(SearchIndex, { initialConfig: { shardName: 42 } })
-	// @ts-expect-error Configured forkable Plugins enforce [PLUXEL_SPEC] input types on forks.
+	// @ts-expect-error Configured forkable Plugins enforce $spec input types on forks.
 	await host.add(shard, { initialConfig: { shardName: 42 } })
-	// @ts-expect-error Configured Plugins enforce [PLUXEL_SPEC] input types in change.config.patch.
+	// @ts-expect-error Configured Plugins enforce $spec input types in change.config.patch.
 	await host.commit((change) => change.config.patch(shard, { shardName: 42 }))
 	// @ts-expect-error Unconfigured Plugins reject change.config.patch.
 	await host.commit((change) => change.config.patch(SnapshotReader, {}))

@@ -25,11 +25,12 @@ import {
 	accessOwnPluginConfig,
 	pluginConfigReset,
 	readHostConfigState,
-	previewPendingDeployment,
+	previewPending,
 	reloadSavedConfig,
 	refreshUnlockedConfig,
 	type HostDeployment,
 	type HostPluginConfig,
+	type HostPluginConfigResult,
 } from './config'
 import {
 	formatPluginNodeReference,
@@ -108,9 +109,9 @@ export interface PluginHost extends AsyncDisposable {
 	/** A snapshot of availability, running intent and lifecycle outcomes from one committed graph. */
 	status(options?: Pick<HostOperationOptions, 'signal'>): Promise<HostPluginStatusOverview>
 	readonly forks: {
-		ensure(
-			fork: PluginForkNodeTarget,
-			options?: HostForkEnsureOptions,
+		ensure<TTarget extends PluginForkNodeTarget = PluginForkNodeTarget>(
+			fork: TTarget,
+			options?: NoInfer<HostForkEnsureOptions<TTarget>>,
 		): Promise<HostForkEnsureResult>
 		remove(
 			fork: PluginForkNodeTarget,
@@ -408,7 +409,10 @@ async function createPreparedHost(
 			return readHostPluginStatusOverview(ctx, undefined, readOptions, catalogSnapshot)
 		},
 		forks: Object.freeze({
-			async ensure(fork: PluginForkNodeTarget, forkOptions?: HostForkEnsureOptions) {
+			async ensure<TTarget extends PluginForkNodeTarget = PluginForkNodeTarget>(
+				fork: TTarget,
+				forkOptions?: NoInfer<HostForkEnsureOptions<TTarget>>,
+			) {
 				assertStarted('ensure a plugin fork')
 				forkOptions?.signal?.throwIfAborted()
 				return ensureFork(ctx, fork, forkOptions)
@@ -461,10 +465,10 @@ async function createPreparedHost(
 				assertOpen()
 				return readHostConfigState(ctx, owner)
 			},
-			async previewPendingDeployment(readOptions) {
+			async previewPending(readOptions) {
 				assertOpen()
 				readOptions?.signal?.throwIfAborted()
-				return previewPendingDeployment(ctx, readOptions)
+				return previewPending(ctx, readOptions)
 			},
 			async reload(reloadOptions) {
 				assertStarted('reload deployment')
@@ -476,46 +480,56 @@ async function createPreparedHost(
 			async apply(owner, desiredRevision, applyOptions) {
 				assertStarted('apply plugin config')
 				applyOptions?.signal?.throwIfAborted()
-				return pluginConfigApply(
+				return (await pluginConfigApply(
 					ctx,
 					resolveNodeTarget(owner).address,
 					desiredRevision,
 					applyOptions,
-				)
+				)) as HostPluginConfigResult<PluginApplyReport, any>
 			},
 			async get(owner, readOptions) {
 				assertOpen()
 				readOptions?.signal?.throwIfAborted()
-				return pluginConfigGet(
+				return (await pluginConfigGet(
 					ctx,
 					resolveNodeTarget(owner).address,
 					readOptions,
 					undefined,
 					false,
 					catalogSnapshot,
-				)
+				)) as HostPluginConfigResult<PluginApplyReport, any>
 			},
 			async validate(owner, patch, readOptions) {
 				assertOpen()
 				readOptions?.signal?.throwIfAborted()
-				return pluginConfigValidate(
+				return (await pluginConfigValidate(
 					ctx,
 					resolveNodeTarget(owner).address,
 					patch,
 					readOptions,
 					undefined,
 					catalogSnapshot,
-				)
+				)) as HostPluginConfigResult<PluginApplyReport, any>
 			},
 			async patch(owner, patch, mutation) {
 				assertStarted('patch plugin config')
 				mutation?.signal?.throwIfAborted()
-				return pluginConfigPatch(ctx, resolveNodeTarget(owner).address, patch, mutation)
+				return (await pluginConfigPatch(
+					ctx,
+					resolveNodeTarget(owner).address,
+					patch,
+					mutation,
+				)) as HostPluginConfigResult<PluginApplyReport, any>
 			},
 			async reset(owner, keys, mutation) {
 				assertStarted('reset plugin config')
 				mutation?.signal?.throwIfAborted()
-				return pluginConfigReset(ctx, resolveNodeTarget(owner).address, keys, mutation)
+				return (await pluginConfigReset(
+					ctx,
+					resolveNodeTarget(owner).address,
+					keys,
+					mutation,
+				)) as HostPluginConfigResult<PluginApplyReport, any>
 			},
 		} satisfies HostPluginConfig),
 		catalog() {

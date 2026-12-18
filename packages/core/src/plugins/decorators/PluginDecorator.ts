@@ -1,7 +1,6 @@
 import { assertStartTimeoutMs } from '../../context/plugin-execution'
 import { BasePlugin } from '../composition/BasePlugin'
-import type { PLUXEL_SPEC } from '../composition/symbols'
-import type { PluginSpecDeclaration, PluginSpecGuard } from '../spec'
+import type { PluginConfigSpec, PluginSpecGuard } from '../spec'
 import type { Newable, PluginToken } from '../types'
 import { registerPluginMarker } from './marker'
 
@@ -63,7 +62,8 @@ export function Plugin<B extends PluginToken = typeof BasePlugin>(
 	options?: PluginOptions<B>,
 ): <
 	C extends Newable<InstanceType<B>> & {
-		readonly [PLUXEL_SPEC]?: PluginSpecDeclaration
+		readonly forkable?: true
+		readonly $spec?: PluginConfigSpec
 	},
 >(
 	ctor: C & PluginSpecGuard<NoInfer<C>>,

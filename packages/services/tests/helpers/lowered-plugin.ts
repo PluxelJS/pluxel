@@ -1,4 +1,9 @@
-import { PLUXEL_SPEC, type BasePlugin, type PluginConstructor, type PluginRef } from '@pluxel/core'
+import {
+	isForkablePlugin,
+	type BasePlugin,
+	type PluginConstructor,
+	type PluginRef,
+} from '@pluxel/core'
 import {
 	__definePluginRef,
 	__setPluginDefinition,
@@ -28,7 +33,7 @@ export function lowerTestPlugin(
 		}
 	}
 	const id = options.id ?? Plugin.name
-	const forkable = Plugin[PLUXEL_SPEC]?.forkable === true ? true : undefined
+	const forkable = isForkablePlugin(Plugin) ? true : undefined
 	__setPluginDefinition(Plugin, {
 		abiVersion: PLUGIN_LOWERING_ABI_VERSION,
 		kind: 'plugin',

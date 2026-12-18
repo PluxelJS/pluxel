@@ -1,9 +1,9 @@
 import { env } from 'cloudflare:workers'
-import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
+import { BasePlugin, Plugin } from '@pluxel/core'
 import type { Store } from '@pluxel/core/store'
 import {
 	defineApplication,
-	createWorkerApp,
+	createWorkerHost,
 	plugin,
 	type WorkerHostOptions,
 } from '@pluxel/host/cloudflare'
@@ -67,7 +67,7 @@ async function gate(backend: string, body: string) {
 
 @Plugin()
 class Counter extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 	private store!: Store<{ count: number }>
 	private readonly generation = crypto.randomUUID()
 
@@ -85,13 +85,16 @@ class Counter extends BasePlugin {
 }
 
 const app = defineApplication(() => ({
-	plugins: [plugin(Counter, { autoStart: true, forks: { sibling: { autoStart: true } } })],
+	plugins: [
+		plugin(Counter, { autoStart: true }),
+		plugin(Counter.fork('sibling'), { autoStart: true }),
+	],
 	document: 'session',
 	coreConfig: { state: { maxSnapshotBytes: 64 * 1024 } },
 }))
 const workers = {
-	kv: createWorkerApp(app, { documents: kv() }),
-	d1: createWorkerApp(app, { documents: d1() }),
+	kv: createWorkerHost(app, { documents: kv() }),
+	d1: createWorkerHost(app, { documents: d1() }),
 }
 
 export default {

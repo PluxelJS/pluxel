@@ -19,9 +19,9 @@
 
 ## Unified author test host
 
-`@pluxel/test.createTestHost()` 异步组合生产 `createHost`，services 默认 `[]`，按需显式组合单项安装器。Vault 默认显式选择隔离的可写加密后端，应用配置沿用生产 Host 的 `coreConfig`、`plugin()` 与凭据输入契约（含 `inlineSecret`）。Core 内建 FS、托管状态与 Vault；FS 默认 InMemory，`coreConfig.zenfs` 选择持久 backend，顶层 `document` 控制文档读写。`options.plugins` 仅提供绑定与配置/策略输入，若对默认节点或 fork 指定 `autoStart: true` 会直接抛出 `TypeError`。
+`@pluxel/test.createTestHost()` 异步组合生产 `createHost`，services 默认 `[]`，按需显式组合单项安装器。Vault 默认显式选择隔离的可写加密后端，应用配置沿用生产 Host 的 `coreConfig`、平铺 `plugins`（裸类 / 裸 fork / `plugin(...)`）与凭据输入契约（含 `inlineSecret`）。Core 内建 FS、托管状态与 Vault；FS 默认 InMemory，`coreConfig.zenfs` 选择持久 backend，顶层 `document` 控制文档读写。`options.plugins` 仅提供绑定与配置/策略输入，若对节点指定 `autoStart: true` 或设置 `options.policy?.defaultAutoStart === true` 会直接抛出 `TypeError`。
 
-作者 Host 与 Core `createCoreTestHost` 均直接接收 `PluginTestTarget = PluginConstructor | PluginSourceForkTarget`（例如 `host.start(CounterPlugin)`、`host.start(RegionPlugin.fork('east'))`），并在 `[PLUXEL_SPEC]` 提供配置 Schema 时为 `initialConfig`/`seed`/`patch` 推导强类型输入。Core testing/test-primitives 在规范化前从私有 WeakMap 取 constructor，验证 identity/当前实现后交原候选装配；对目标做 spread、`Object.assign` 或跨 realm 复制直接抛 `DetachedPluginTargetError`，JSON/parse 或控制描述符不能提供源码实现，replacement 后旧目标仍 stale。字面量 batch 保留准确实例元组；`CoreTestHost.dispose()` 与 `close()` 对齐关闭语义。`@pluxel/test/unsafe` 的 `lowerTestReplacement(..., { forkable: true })` 支持为测试替身声明可 fork。
+作者 Host 与 Core `createCoreTestHost` 均直接接收 `PluginTestTarget = PluginConstructor | PluginFork`（例如 `host.start(CounterPlugin)`、`host.start(RegionPlugin.fork('east'))`），并在 `declare static readonly $spec` 提供配置 Schema 时为 `initialConfig`/`seed`/`patch` 推导强类型输入。Core testing/test-primitives 在规范化前从私有 WeakMap 取 constructor，验证 identity/当前实现后交原候选装配；对目标做 spread、`Object.assign` 或跨 realm 复制直接抛 `DetachedPluginTargetError`，JSON/parse 或控制描述符不能提供源码实现，replacement 后旧目标仍 stale。字面量 batch 保留准确实例元组；`CoreTestHost.dispose()` 与 `close()` 对齐关闭语义。`@pluxel/test/unsafe` 的 `lowerTestReplacement(..., { forkable: true })` 支持为测试替身声明可 fork。
 
 constructor 仅用于 catalog.add/remove、replaceDefinition、全局 provider default 等实现声明；dependency override 的 `token`（取代旧字段名）与 `consumer`/`provider` 使用源码目标或构造器，重复按 identity+精确实现判断。raw graph harness 的白盒 constructor 装配属于内部测试。
 

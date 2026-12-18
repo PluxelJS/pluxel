@@ -4,15 +4,15 @@ import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { inspectOwnerConfigs } from '../src/inspect/config.ts'
 
-const imported = `import { Plugin, PluginPart, PLUXEL_SPEC } from '@pluxel/core';`
+const imported = `import { Plugin, PluginPart } from '@pluxel/core';`
 const noResolve = async (): Promise<string | undefined> => undefined
 
 describe('offline config locations', () => {
 	it('finds repeated owner config declarations without evaluating schema factories', async () => {
 		const code = `${imported}
 const schema = (() => { throw new Error('must not execute') })();
-@Plugin() export class Example { static readonly [PLUXEL_SPEC] = { config: schema }; config = this.$use.config(schema); }
-export class Retry extends PluginPart { static readonly [PLUXEL_SPEC] = { config: customFactory() }; settings = this.$use.config(Retry[PLUXEL_SPEC].config); }
+@Plugin() export class Example { declare static readonly $spec: typeof schema; config = this.$use.config(schema); }
+export class Retry extends PluginPart { settings = this.$use.config(customFactory()); }
 `
 		const report = await inspectOwnerConfigs([{ id: '/project/plugin.ts', code }], noResolve)
 		expect(report.diagnostics).toEqual([])
@@ -26,10 +26,9 @@ export class Retry extends PluginPart { static readonly [PLUXEL_SPEC] = { config
 		expect(config.schema.inline).toBe(false)
 		expect(config.schema.declaration?.symbol).toBe('schema')
 		const retry = report.declarations[1]!
-		expect(retry.schema.expression).toBe('Retry[PLUXEL_SPEC].config')
-		expect(code.slice(retry.schema.declaration!.start, retry.schema.declaration!.end)).toBe(
-			'customFactory()',
-		)
+		expect(retry.schema.expression).toBe('customFactory()')
+		expect(retry.schema.inline).toBe(true)
+		expect(code.slice(retry.schema.start, retry.schema.end)).toBe('customFactory()')
 	})
 
 	it('follows imported reexports and returns all observed source files', async () => {
@@ -38,7 +37,7 @@ export class Retry extends PluginPart { static readonly [PLUXEL_SPEC] = { config
 			const id = join(root, 'plugin.ts')
 			const code = `${imported}
 import { Shared as schema } from './barrel.ts';
-@Plugin() export class Example { static readonly [PLUXEL_SPEC] = { config: schema }; config = this.$use.config(schema); }`
+@Plugin() export class Example { declare static readonly $spec: typeof schema; config = this.$use.config(schema); }`
 			await writeFile(join(root, 'barrel.ts'), `export { Shared } from './schema.ts';`)
 			await writeFile(
 				join(root, 'schema.ts'),

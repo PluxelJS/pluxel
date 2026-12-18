@@ -28,11 +28,11 @@ plugin(OtelPlugin, {
 默认配置启用三种 OTLP 信号。节点的 `config` 可以选择信号并打开 Prometheus。
 
 ```ts no-twoslash
-import { defineApplication, plugin } from '@pluxel/host'
+import { defineHostApplication, plugin } from '@pluxel/host'
 import { OtelPlugin } from '@pluxel/plugin-otel'
 import { elysia } from '@pluxel/services/elysia'
 
-export default defineApplication(() => ({
+export default defineHostApplication(() => ({
 	services: [elysia()],
 	plugins: [
 		plugin(OtelPlugin, {

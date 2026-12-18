@@ -32,7 +32,7 @@ it('admits one native snapshot and leaves later publications for a fresh process
 	await writeFile(join(root, 'reexport.mjs'), "export {Dynamic} from './initial.mjs'")
 	await writeFile(
 		join(root, 'app.mjs'),
-		`export default () => ({name:'production-source',sources:[{directory:'.',include:['initial.mjs','reexport.mjs','added.mjs','after-close.mjs']}],externalPlugins:${JSON.stringify(['initial', 'added'].map((name) => ({ definition: address(name).definition, autoStart: true })))},acceptStartup:({status})=>status.statuses.some(node=>node.address.definition.entry.packageName==='@fixture/initial'&&node.lifecycleState==='running')})`,
+		`export default () => ({name:'production-source',sources:[{directory:'.',include:['initial.mjs','reexport.mjs','added.mjs','after-close.mjs']}],externalPlugins:${JSON.stringify(['initial', 'added'].map((name) => ({ target: address(name), autoStart: true })))},acceptStartup:({status})=>status.statuses.some(node=>node.address.definition.entry.packageName==='@fixture/initial'&&node.lifecycleState==='running')})`,
 	)
 	const result = await runNodeModule(`
 import assert from 'node:assert/strict';

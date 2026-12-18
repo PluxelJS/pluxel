@@ -40,10 +40,10 @@ export class Dependent extends BasePlugin {
 }
 `
 
-const applicationSource = `import { plugin, defineApplication } from '@pluxel/host'
+const applicationSource = `import { plugin, defineHostApplication } from '@pluxel/host'
 import { Owner, Dependent } from './src/index'
 
-export default defineApplication((startup) => ({
+export default defineHostApplication((startup) => ({
 	name: 'watcher-recovery',
 	plugins: [plugin(Owner, { autoStart: true }), plugin(Dependent, { autoStart: true })],
 	services: [],

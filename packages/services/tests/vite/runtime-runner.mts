@@ -384,8 +384,8 @@ try {
 				publishSource(
 					entryPath,
 					originalEntry.replace(
-						'export default defineApplication(() => {',
-						"export default defineApplication(() => { throw new Error('factory rejected')",
+						'export default defineHostApplication(() => {',
+						"export default defineHostApplication(() => { throw new Error('factory rejected')",
 					),
 				),
 			),
@@ -503,10 +503,10 @@ try {
 
 	// A direct selector keeps the Elysia service alive while the plugin's routes change.
 	const direct = `
-import { defineApplication, plugin } from '@pluxel/host'
+import { defineHostApplication, plugin } from '@pluxel/host'
 import { elysia } from '@pluxel/services/elysia'
 import { ConfiguredPlugin } from '@fixture/vite-static'
-export default defineApplication((startup) => ({
+export default defineHostApplication((startup) => ({
   plugins: [plugin(ConfiguredPlugin, { autoStart: true })],
   services: [elysia()],
   prepare({ host }) { startup.bindings.capture(host) },

@@ -22,7 +22,7 @@ manifest 声明 `artifactRoot`、Node/Workbench 能力和 modules 版本；`plux
 
 standalone 由 pluxelApplication() 在普通 tsdown entry/output 上生成 platform bootstrap。bootstrap 加载应用、装配 Host、绑定 provenance 后调用共享 `startHostApplication`，导出 host/ctx/start/stop 和应用显式 named exports。保留名冲突（含 alias/export *）在启动时检查 namespace，并在读取 deployment/求值工厂前拒绝。HTTP fetch/address/publicDir 由应用选择；prepare/start/close 逻辑仍归 Host。
 
-freezer 从 `@pluxel/host`、`@pluxel/host/application`、`@pluxel/host/embedded` 或 `@pluxel/host/cloudflare` 识别同一声明，接受直接默认导出的 `defineApplication(factory)`。工厂为同步或异步函数表达式，以对象字面量或块中唯一无条件顶层 return 返回对象，返回对象无 spread。构建从 `plugins` 的 `plugin(Constructor, options?)` 条目读取固定闭包，支持直接数组和模块级导入数组。构造器是可解析的直接类标识符，节点的业务配置和 Core 设施选项由工厂在运行期决定。省略 `plugins` 表示空闭包。standalone 接受省略的 `sources` 或直接的空数组。需要动态来源的应用选择 modules。
+freezer 从 `@pluxel/host` 识别 `defineHostApplication(factory)`、从 `@pluxel/host/{application,embedded,cloudflare}` 识别 `defineApplication(factory)`，支持直接默认导出以及兼容 `isolatedDeclarations: true` 的 `const app: HostApplicationFactory = defineHostApplication(...); export default app` 形态。工厂为同步或异步函数表达式，以对象字面量或块中唯一无条件顶层 return 返回对象，返回对象无 spread。构建从平铺的 `plugins` 条目（裸 `Constructor`、裸 `Constructor.fork(id)`、`plugin(Constructor, options?)`、`plugin(Constructor.fork(id), options?)` 及工厂顶层 `const` fork 别名）读取固定闭包，支持直接数组和模块级导入数组。构造器是可解析的直接类标识符，节点的业务配置和 Core 设施选项由工厂在运行期决定。省略 `plugins` 表示空闭包。standalone 接受省略的 `sources` 或直接的空数组。需要动态来源的应用选择 modules。
 
 跨平台应用从 `@pluxel/host/application` 导入 `installRootService`、`installScopeService` 和 `installOwnerViewService`。三者直接导出同一份服务安装实现。语义编译器在安装调用处为服务声明绑定身份，应用工厂只负责选择安装项。编译器按词法作用域核对安装器、声明和已编译的绑定调用。压缩后内层变量复用导入名时，内层调用保留原义。 [服务语义编译](../packages/rolldown/src/service-semantics.ts)
 
@@ -36,7 +36,7 @@ HTTP 真正进入闭包才配置 Elysia：从 Services HTTP 的 manifest 读取 
 
 ### 环境绑定与无求值投影
 
-模板解析器沿 `plugin(...)` 和 `externalPlugins` 读取节点及 fork 中 `config`、`vault` 的显式来源。config 的形状来自插件和 Part 的 `this.$use.config()`（及 `[PLUXEL_SPEC]`），按动态 record 键定位 `fromEnv()` 或 `fromFile()` 的目标，凭据以整个节点为单位。私有 Vault 的变量和文件默认为文本，JSON 由调用点选择。
+模板解析器沿平铺 `plugins`（裸节点与 `plugin(...)`）及 `externalPlugins`（`{ target, ... }`）读取节点及 fork 中 `config`、`vault` 的显式来源。config 的形状直接来自插件和 Part 的 `this.$use.config()`，按动态 record 键定位 `fromEnv()` 或 `fromFile()` 的目标，凭据以整个节点为单位。私有 Vault 的变量和文件默认为文本，JSON 由调用点选择。
 
 两个应用构建格式生成 `.env.example`。插件项包含变量名、输入类型和 schema 描述，值留空。静态投影读取源表达式及惯用的 Valibot 结构，默认值、转换与业务校验由实际 Host 执行。 [配置与保存](CONFIG.md)
 

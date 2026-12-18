@@ -1,6 +1,5 @@
 import {
 	BasePlugin,
-	PLUXEL_SPEC,
 	Plugin,
 	PluginPart,
 	secret,
@@ -32,14 +31,14 @@ const SettingsSchema: StandardSchemaV1<unknown, Settings> = {
 
 @Plugin()
 class Configured extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: SettingsSchema }
+	declare static readonly $spec: typeof SettingsSchema
 	readonly config = this.$use.config(SettingsSchema)
 	private control?: ConfigControl<typeof SettingsSchema>
 
-	protected override init(init: PluginInit) {
-		this.control = init.configControl(this.config)
+	protected override init(setup: PluginInit) {
+		this.control = setup.configControl(this.config)
 		void this.control
-		init.onConfigUpdate(this.config, ({ applied, desired, signal }) => {
+		setup.onConfigUpdate(this.config, ({ applied, desired, signal }) => {
 			expectTypeOf(applied).toEqualTypeOf<ConfigSnapshot<Settings>>()
 			expectTypeOf(desired).toEqualTypeOf<ConfigSnapshot<Settings>>()
 			expectTypeOf(signal).toEqualTypeOf<AbortSignal>()
@@ -79,23 +78,23 @@ const InlineConfig = v.object({ count: v.pipe(v.string(), v.transform(Number)), 
 
 @Plugin()
 class Inline extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: InlineConfig }
+	declare static readonly $spec: typeof InlineConfig
 	readonly config = this.$use.config(InlineConfig)
 	private control?: ConfigControl<typeof InlineConfig>
 
-	protected override init(init: PluginInit) {
-		init.onConfigUpdate(this.config, ({ applied, desired }) => {
+	protected override init(setup: PluginInit) {
+		setup.onConfigUpdate(this.config, ({ applied, desired }) => {
 			expectTypeOf(applied.count).toEqualTypeOf<number>()
 			expectTypeOf(desired).toEqualTypeOf<
 				Readonly<{ count: number; nested: ConfigSnapshot<v.InferOutput<typeof schema>> }>
 			>()
 		})
-		this.control = init.configControl(this.config)
+		this.control = setup.configControl(this.config)
 
-		// @ts-expect-error Plain unmarked objects are rejected by init.onConfigUpdate().
-		init.onConfigUpdate({ count: 1 }, () => {})
-		// @ts-expect-error Plain unmarked objects are rejected by init.configControl().
-		init.configControl({ count: 1 })
+		// @ts-expect-error Plain unmarked objects are rejected by setup.onConfigUpdate().
+		setup.onConfigUpdate({ count: 1 }, () => {})
+		// @ts-expect-error Plain unmarked objects are rejected by setup.configControl().
+		setup.configControl({ count: 1 })
 	}
 
 	write() {
@@ -215,20 +214,30 @@ secret(nullDefault)
 // @ts-expect-error A pipe preserves the default on the wrapped schema.
 secret(v.pipe(v.optional(v.string(), 'fixture'), v.description('Token')))
 
-// [PLUXEL_SPEC] static contract validation on @Plugin() and composite inference.
+// Pure type-only `declare static readonly $spec` validation on @Plugin() and shorthand/composite inference.
 const ChildConfig = v.object({ enabled: v.boolean() })
+const CompositeRootConfig = v.object({ title: v.string() })
+class PlainPart extends PluginPart {}
 class Child extends PluginPart {
-	static readonly [PLUXEL_SPEC] = { config: ChildConfig }
+	declare static readonly $spec: typeof ChildConfig
 }
 class Container extends PluginPart {
-	static readonly [PLUXEL_SPEC] = { parts: { inner: Child } }
+	declare static readonly $spec: { readonly parts: { readonly inner: typeof Child } }
 }
 
 @Plugin()
+class ShorthandOwner extends BasePlugin {
+	declare static readonly $spec: typeof CompositeRootConfig
+}
+expectTypeOf<PluginSpecConfigInput<typeof ShorthandOwner>>().toEqualTypeOf<{ title: string }>()
+expectTypeOf<PluginSpecConfigOutput<typeof ShorthandOwner>>().toEqualTypeOf<{ title: string }>()
+expectTypeOf<IsForkablePlugin<typeof ShorthandOwner>>().toEqualTypeOf<false>()
+
+@Plugin()
 class CompositeOwner extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = {
-		config: v.object({ title: v.string() }),
-		parts: { part: Container },
+	declare static readonly $spec: {
+		readonly config: typeof CompositeRootConfig
+		readonly parts: { readonly part: typeof Container; readonly plain: typeof PlainPart }
 	}
 }
 expectTypeOf<PluginSpecConfigInput<typeof CompositeOwner>>().toEqualTypeOf<
@@ -238,6 +247,17 @@ expectTypeOf<PluginSpecConfigOutput<typeof CompositeOwner>>().toEqualTypeOf<
 	{ title: string } & { readonly part: { readonly inner: { enabled: boolean } } }
 >()
 expectTypeOf<IsForkablePlugin<typeof CompositeOwner>>().toEqualTypeOf<false>()
+
+@Plugin()
+class PartsOnlyOwner extends BasePlugin {
+	declare static readonly $spec: { readonly parts: { readonly part: typeof Container } }
+}
+expectTypeOf<PluginSpecConfigInput<typeof PartsOnlyOwner>>().toEqualTypeOf<{
+	readonly part?: { readonly inner?: { enabled: boolean } }
+}>()
+expectTypeOf<PluginSpecConfigOutput<typeof PartsOnlyOwner>>().toEqualTypeOf<{
+	readonly part: { readonly inner: { enabled: boolean } }
+}>()
 
 @Plugin()
 class EmptyPlugin extends BasePlugin {}
@@ -250,32 +270,54 @@ expectTypeOf<PluginSpecConfigInput<typeof Unannotated>>().toEqualTypeOf<Record<s
 expectTypeOf<PluginSpecConfigOutput<typeof Unannotated>>().toEqualTypeOf<Record<string, unknown>>()
 expectTypeOf<IsForkablePlugin<typeof Unannotated>>().toEqualTypeOf<boolean>()
 
-// @ts-expect-error An owner config key cannot collide with a Part field name in [PLUXEL_SPEC].
+// @ts-expect-error An owner config key cannot collide with a Part field name in $spec.
 @Plugin()
 class ConflictingOwner extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = {
-		config: schema,
-		parts: { count: Child },
+	declare static readonly $spec: {
+		readonly config: typeof schema
+		readonly parts: { readonly count: typeof Child }
 	}
 }
 
 const scalar = v.string()
-// @ts-expect-error A primitive schema in [PLUXEL_SPEC].config is rejected by @Plugin().
+// @ts-expect-error A primitive schema shorthand in $spec is rejected by @Plugin().
+@Plugin()
+class PrimitiveSpecShorthandOwner extends BasePlugin {
+	declare static readonly $spec: typeof scalar
+}
+
+// @ts-expect-error A primitive schema in $spec.config is rejected by @Plugin().
 @Plugin()
 class PrimitiveSpecOwner extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: scalar }
+	declare static readonly $spec: { readonly config: typeof scalar }
 }
 
-// @ts-expect-error Positional secret() inside [PLUXEL_SPEC].config is rejected by @Plugin().
+const positionalSecretSchema = v.object({ items: v.array(token) })
+// @ts-expect-error Positional secret() inside $spec shorthand is rejected by @Plugin().
+@Plugin()
+class PositionalSecretSpecShorthandOwner extends BasePlugin {
+	declare static readonly $spec: typeof positionalSecretSchema
+}
+
+// @ts-expect-error Positional secret() inside $spec.config is rejected by @Plugin().
 @Plugin()
 class PositionalSecretSpecOwner extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: v.object({ items: v.array(token) }) }
+	declare static readonly $spec: { readonly config: typeof positionalSecretSchema }
 }
 
-// @ts-expect-error forkable: true without `as const` widens to boolean and is rejected by @Plugin().
+// @ts-expect-error Mutable `static forkable = true` widens to boolean and is rejected by @Plugin().
 @Plugin()
-class WidenedForkableOwner extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true }
+class MutableForkableOwner extends BasePlugin {
+	static forkable = true
 }
 
-void [ConflictingOwner, PrimitiveSpecOwner, PositionalSecretSpecOwner, WidenedForkableOwner]
+void [
+	ShorthandOwner,
+	PartsOnlyOwner,
+	ConflictingOwner,
+	PrimitiveSpecShorthandOwner,
+	PrimitiveSpecOwner,
+	PositionalSecretSpecShorthandOwner,
+	PositionalSecretSpecOwner,
+	MutableForkableOwner,
+]

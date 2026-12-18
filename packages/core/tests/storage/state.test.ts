@@ -2,7 +2,7 @@ import * as nativeFs from 'node:fs'
 import { readFile, writeFile, mkdir, stat } from 'node:fs/promises'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { join } from 'node:path'
-import { BasePlugin, PLUXEL_SPEC, Plugin, PluginPart } from '@pluxel/core'
+import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
 import { createCoreTestHost, getCoreTestHostContext } from '../../src/internal-test'
 import { batch, createStore, Store } from '@pluxel/core/store'
 import * as v from 'valibot'
@@ -35,10 +35,8 @@ const StateConfig = v.object({
 })
 @Plugin()
 class StateOwner extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = {
-		forkable: true,
-		config: StateConfig,
-	} as const
+	static readonly forkable = true
+	declare static readonly $spec: typeof StateConfig
 	private readonly config = this.$use.config(StateConfig)
 	readonly state = this.ctx.state
 	readonly part = this.$use.part(StatePart)

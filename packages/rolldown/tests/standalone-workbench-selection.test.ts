@@ -136,10 +136,10 @@ it('selects official Services artifacts for explicit Vault administration', asyn
 			root,
 			'app.ts',
 			`
-import { defineApplication, plugin } from '@pluxel/host'
+import { defineHostApplication, plugin } from '@pluxel/host'
 import { servicesPreset } from '@pluxel/services/preset'
 import { VaultAdminPlugin } from '@pluxel/services/plugins'
-export default defineApplication(async startup => {
+export default defineHostApplication(async startup => {
  if (process.env.PLUXEL_SELECTION_BUILD_GUARD === '1') throw new Error('SELECTION_FACTORY_EVALUATED')
  process.stdout.write('SELECTION_FACTORY_EVALUATED\\n')
  return {
@@ -239,10 +239,10 @@ export class UnselectedPlugin extends BasePlugin {
 			root,
 			'app.ts',
 			`
-import { plugin, defineApplication } from '@pluxel/host'
+import { plugin, defineHostApplication } from '@pluxel/host'
 import { servicesPreset } from '@pluxel/services/preset'
 import { SelectedPlugin } from './owners.ts'
-export default defineApplication(async startup => {
+export default defineHostApplication(async startup => {
  if (process.env.PLUXEL_SELECTION_BUILD_GUARD === '1') throw new Error('SELECTION_FACTORY_EVALUATED')
  process.stdout.write('SELECTION_FACTORY_EVALUATED\\n')
  return {

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
+import { BasePlugin, Plugin } from '@pluxel/core'
 import { withCoreInternalTestHost } from '@pluxel/core/internal/test'
 import { requireConfigService, requirePluginService } from '@pluxel/core/internal'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
@@ -23,7 +23,7 @@ const ObjectSchema: StandardSchemaV1<unknown, { answer?: number }> = {
 
 @Plugin()
 class P extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: ObjectSchema } as const
+	declare static readonly $spec: typeof ObjectSchema
 	readonly config = this.$use.config(ObjectSchema)
 }
 

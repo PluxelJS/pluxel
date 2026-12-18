@@ -1,5 +1,5 @@
 import * as nativeFs from 'node:fs'
-import { defineApplication, plugin } from '@pluxel/host'
+import { defineHostApplication, plugin } from '@pluxel/host'
 import { resolveHostEnv } from '@pluxel/host/environment'
 import { servicesPreset } from '@pluxel/services/preset'
 import { listenElysia } from '@pluxel/services/elysia/node'
@@ -13,7 +13,7 @@ import { product } from './product'
 
 export { product }
 
-export default defineApplication(async (startup) => {
+export default defineHostApplication(async (startup) => {
 	const environment = resolveHostEnv(startup.env)
 	const dataRoot = resolve(startup.deployment?.root ?? startup.root, environment.dataRoot)
 	const { env } = startup
@@ -22,9 +22,9 @@ export default defineApplication(async (startup) => {
 	return {
 		name: 'pluxel-example',
 		config: { mode: 'saved-first' },
-		policy: { mode: 'saved-first' },
+		policy: { defaultAutoStart: true, mode: 'saved-first' },
 		plugins: [
-			plugin(AuditPlugin, { autoStart: true }),
+			AuditPlugin,
 			plugin(TodoPlugin, {
 				config: {
 					maxItems:
@@ -32,8 +32,8 @@ export default defineApplication(async (startup) => {
 					seedTitle: 'Trace a Todo from React to a Plugin',
 				},
 			}),
-			plugin(HttpPlugin, { autoStart: true }),
-			plugin(VaultAdminPlugin, { autoStart: true }),
+			HttpPlugin,
+			VaultAdminPlugin,
 		],
 		sources: [
 			{

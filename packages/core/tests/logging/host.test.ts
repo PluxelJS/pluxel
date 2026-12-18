@@ -2,7 +2,7 @@ import { requireHostDocuments, requireFs } from '@pluxel/core/internal'
 import * as nativeFs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { BasePlugin, PLUXEL_SPEC, Plugin, parsePluginNodeAddress } from '@pluxel/core'
+import { BasePlugin, Plugin, parsePluginNodeAddress } from '@pluxel/core'
 import { getContextLoggerRootId } from '@pluxel/core/host'
 import { plugin, createHost } from '@pluxel/host'
 import { Passthrough } from '@pluxel/core/fs'
@@ -21,7 +21,7 @@ import {
 
 @Plugin()
 class LoggedOwner extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 	init() {
 		this.ctx.logger.info('owner started')
 	}

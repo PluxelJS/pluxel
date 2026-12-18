@@ -9,7 +9,6 @@ import {
 	Plugin,
 	pluginDefinitionAddressEqual,
 	PluginPart,
-	PLUXEL_SPEC,
 	type PluginInit,
 } from '@pluxel/core'
 import { assertPluginLifecycleIssue } from '@pluxel/core/internal/test'
@@ -43,7 +42,7 @@ const ReportFixtureRef = definePluginRef<ReportFixture>()
 
 @Plugin()
 class ReportFixture extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 	static readonly perms = definePluginPermissions(ReportFixtureRef, {
 		scopes: {
 			'reports.project': { type: String },
@@ -882,7 +881,7 @@ const ContestedClaimRef = definePluginRef<ContestedClaim>()
 
 @Plugin()
 class ContestedClaim extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 	static readonly text = definePluginPermissions(ContestedClaimRef, {
 		scopes: { [contestedName]: { type: String } },
 		actions: contestedActions,
@@ -910,7 +909,7 @@ const ForkPolicyRef = definePluginRef<ForkPolicy>()
 
 @Plugin()
 class ForkPolicy extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 	protected override init() {
 		const node = this.ctx.pluginInfo.nodeAddress
 		this.ctx.service(Perm).register(
@@ -1134,7 +1133,7 @@ const OptionalClaimRef = definePluginRef<OptionalClaim>()
 
 @Plugin()
 class OptionalClaim extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 	static readonly text = definePluginPermissions(OptionalClaimRef, {
 		scopes: { [contestedName]: { type: String } },
 		actions: { 'report.read': reportRead },
@@ -1143,14 +1142,14 @@ class OptionalClaim extends BasePlugin {
 		scopes: { [contestedName]: { type: Number } },
 		actions: { 'report.read': reportRead },
 	})
-	protected override init(init: PluginInit) {
+	protected override init(setup: PluginInit) {
 		const node = this.ctx.pluginInfo.nodeAddress
 		const perm = this.ctx.service(Perm)
 		if (node.variant === 'fork' && node.forkId === 'anchor') {
 			perm.register(OptionalClaim.text)
 			return
 		}
-		const provider = init.optional(HookRejectedRef)
+		const provider = setup.optional(HookRejectedRef)
 		observedOptionalProvider.push(provider !== undefined)
 		if (provider) perm.register(OptionalClaim.text)
 		else perm.register(OptionalClaim.integer)
@@ -1191,7 +1190,7 @@ const PendingClaimRef = definePluginRef<PendingClaim>()
 
 @Plugin()
 class PendingClaim extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 	static readonly number = definePluginPermissions(PendingClaimRef, {
 		scopes: { 'permission.fixture.pending': { type: Number } },
 		actions: { 'report.read': reportRead },

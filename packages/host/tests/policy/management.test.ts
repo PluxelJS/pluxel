@@ -1,4 +1,4 @@
-import { formatPluginNodeReference, BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
+import { formatPluginNodeReference, BasePlugin, Plugin } from '@pluxel/core'
 import { requirePluginService } from '@pluxel/core/internal'
 import {
 	hostGraphPolicyPatch,
@@ -12,7 +12,7 @@ import { createDocumentStorage } from '../support/document-storage'
 
 @Plugin()
 class Managed extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 }
 
 @Plugin()
@@ -25,7 +25,10 @@ class Delayed extends BasePlugin {
 describe('Host public policy management', () => {
 	it('reads policy and config availability without projecting unrelated runtime nodes', async () => {
 		await using host = await createHost({
-			plugins: [plugin(Managed, { autoStart: true, forks: { east: { autoStart: true } } })],
+			plugins: [
+				plugin(Managed, { autoStart: true }),
+				plugin(Managed.fork('east'), { autoStart: true }),
+			],
 			document: 'session',
 		})
 		await host.start()
@@ -333,7 +336,7 @@ it('persists independent choices and restores missing records in one revision', 
 
 @Plugin({ startTimeoutMs: 10 })
 class TimedFork extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 	async init() {
 		await new Promise((resolve) => setTimeout(resolve, 60))
 	}
@@ -345,24 +348,16 @@ it('selects a concrete generation timeout per node and per Host before resource 
 	const overridden = TimedFork.fork('overridden').nodeAddress()
 	const delayedNode = Delayed.nodeAddress()
 	const plugins = [
-		plugin(TimedFork, {
-			autoStart: true,
-			startTimeoutMs: 500,
-			forks: {
-				inherited: { autoStart: true },
-				overridden: { autoStart: true, startTimeoutMs: 500 },
-			},
-		}),
+		plugin(TimedFork, { autoStart: true, startTimeoutMs: 500 }),
+		plugin(TimedFork.fork('inherited'), { autoStart: true }),
+		plugin(TimedFork.fork('overridden'), { autoStart: true, startTimeoutMs: 500 }),
 		plugin(Delayed, { autoStart: true }),
 	] as const
 	await using first = await createHost({ plugins, policy: { startTimeoutMs: 15 } })
 	await using second = await createHost({
 		plugins: [
-			plugin(TimedFork, {
-				autoStart: true,
-				startTimeoutMs: 20,
-				forks: { overridden: { autoStart: true, startTimeoutMs: 500 } },
-			}),
+			plugin(TimedFork, { autoStart: true, startTimeoutMs: 20 }),
+			plugin(TimedFork.fork('overridden'), { autoStart: true, startTimeoutMs: 500 }),
 			plugin(Delayed, { autoStart: true }),
 		],
 	})
@@ -468,7 +463,8 @@ it('applies only the choices after the last consumer reset when preparing a batc
 	const fork = Managed.fork('east').nodeAddress()
 	await using host = await createHost({
 		plugins: [
-			plugin(Managed, { forks: { east: {} } }),
+			Managed,
+			Managed.fork('east'),
 			plugin(ManagedConsumer, {
 				autoStart: true,
 				policyMode: 'saved-first',
@@ -504,7 +500,8 @@ it('persists a cleared consumer override and restores the declared provider on r
 	const original = Managed.nodeAddress()
 	const options = {
 		plugins: [
-			plugin(Managed, { forks: { east: {} } }),
+			Managed,
+			Managed.fork('east'),
 			plugin(ManagedConsumer, {
 				autoStart: true,
 				policyMode: 'saved-first',

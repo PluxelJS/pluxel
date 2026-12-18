@@ -4,7 +4,6 @@ import {
 	parsePluginNodeAddress,
 	pluginNodeAddressEqual,
 	Plugin,
-	PLUXEL_SPEC,
 	type PluginInit,
 } from '@pluxel/core'
 import { plugin, createHost } from '@pluxel/host'
@@ -37,7 +36,7 @@ class ReceiptWriter extends BasePlugin {}
 
 @Plugin()
 class AuditTrail extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 }
 
 const Audit = definePluginRef<AuditTrail>()
@@ -48,14 +47,14 @@ class AuditReader extends BasePlugin {
 		super()
 	}
 
-	override init(init: PluginInit) {
-		init.optional(Audit)
+	override init(setup: PluginInit) {
+		setup.optional(Audit)
 	}
 }
 
 @Plugin()
 class Checkout extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 	constructor(
 		readonly journal: Journal,
 		readonly receipts: ReceiptWriter,
@@ -63,8 +62,8 @@ class Checkout extends BasePlugin {
 		super()
 	}
 
-	override init(init: PluginInit) {
-		init.optional(Audit)
+	override init(setup: PluginInit) {
+		setup.optional(Audit)
 	}
 }
 
@@ -182,7 +181,8 @@ it('shows declared edges before startup and effective edges only for the active 
 it('keeps the optional default when the same required dependency is bound to a fork', async () => {
 	await using host = await createHost({
 		plugins: [
-			plugin(AuditTrail, { autoStart: true, forks: { east: {} } }),
+			plugin(AuditTrail, { autoStart: true }),
+			AuditTrail.fork('east'),
 			plugin(AuditReader, { autoStart: true }),
 		],
 		document: 'session',

@@ -14,10 +14,10 @@ Core 的 Context 直接提供 `ctx.logger`、`ctx.effects` 和 `ctx.events`（`c
 官方提供的 `servicesPreset()` 会根据当前应用配置，返回完整的运行时服务列表：
 
 ```ts
-import { defineApplication } from '@pluxel/host'
+import { defineHostApplication } from '@pluxel/host'
 import { servicesPreset } from '@pluxel/services/preset'
 
-export default defineApplication(async (startup) => ({
+export default defineHostApplication(async (startup) => ({
 	services: await servicesPreset(startup, {
 		workers: { maxThreads: 4 },
 	}),
@@ -78,11 +78,11 @@ services: await servicesPreset(startup, {
 需要在 Workbench 管理凭据的应用，可在 `plugins` 中显式装配 `VaultAdminPlugin`。该插件启动后在应用目录发布 `overview`。部署方可用 `initialShortcuts` 在首次打开 Workbench 时将 Vault 固定到侧栏。已有布局沿用用户保存的固定项。
 
 ```ts
-import { defineApplication, plugin } from '@pluxel/host'
+import { defineHostApplication, plugin } from '@pluxel/host'
 import { VaultAdminPlugin } from '@pluxel/services/plugins'
 import { servicesPreset } from '@pluxel/services/preset'
 
-export default defineApplication(async (startup) => ({
+export default defineHostApplication(async (startup) => ({
 	plugins: [plugin(VaultAdminPlugin, { autoStart: true })],
 	services: await servicesPreset(startup, {
 		workbench: {
@@ -101,10 +101,10 @@ export default defineApplication(async (startup) => ({
 纯后台应用设置 `workbench: false`，保留 HTTP、Commands、Node、Worker 和管理能力。交付为 headless 时启用 Workbench 会报告缺少制品。
 
 ```ts
-import { defineApplication } from '@pluxel/host'
+import { defineHostApplication } from '@pluxel/host'
 import { servicesPreset } from '@pluxel/services/preset'
 
-export default defineApplication(async (startup) => ({
+export default defineHostApplication(async (startup) => ({
 	services: await servicesPreset(startup, { workbench: false }),
 }))
 ```
@@ -204,7 +204,7 @@ export class OptionalWorkbenchPlugin extends BasePlugin {
 | 生命周期     | 绑定整个 Host 根；在插件启动前 `prepare()`，在所有插件停完后关闭，不支持独立启停或 HMR    | 位于 Core 依赖图内；支持独立启停、重启、动态加载与开发期 HMR                            |
 | 故障影响     | 准备失败导致整个 Host 启动失败                                                            | 启动失败仅阻塞依赖它的下游插件，不影响无关节点                                          |
 | 生态能力     | 通过安装器代码参数配置；无独立 Valibot 配置表单、托管数据库 owner 视图或 Workbench 发布页 | 直接使用 `this.$use.config()`、`fromEnv()`、托管 `Sqlite`/`Pg` 与 `WorkbenchRef` 管理页 |
-| 多实例与替换 | 同一个服务声明在单个 Host 内全局唯一                                                      | 支持 `[PLUXEL_SPEC]: { forkable: true }` 多实例隔离、抽象插件令牌与按消费者覆盖实现     |
+| 多实例与替换 | 同一个服务声明在单个 Host 内全局唯一                                                      | 支持 `static readonly forkable = true` 多实例隔离、抽象插件令牌与按消费者覆盖实现       |
 
 **优先写成自定义服务**的场景：
 

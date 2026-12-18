@@ -19,7 +19,12 @@ export {
 
 export {
 	plugin,
+	type HostExternalPluginEntry,
 	type HostPluginDeclaration,
+	type HostPluginEntry,
+	type HostPluginForkOptions,
+	type HostPluginNodeOptions,
 	type HostPluginNodeOptionsFor,
+	type HostPluginTarget,
 	type PortablePluginNodeOptionsFor,
 } from './node-declarations'

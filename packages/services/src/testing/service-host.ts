@@ -5,7 +5,7 @@ import {
 	type CommitSummary,
 	type PluginDefinitionAddress,
 	type PluginNodeAddress,
-	type PluginSourceForkTarget,
+	type PluginFork,
 	type RootContext,
 } from '@pluxel/core'
 import {
@@ -90,11 +90,11 @@ export interface ServicePluginTestChange {
 		remove(plugins: PluginConstructor | readonly PluginConstructor[]): undefined
 	}
 	readonly forks: {
-		ensure<TTarget extends PluginSourceForkTarget>(
+		ensure<TTarget extends PluginFork>(
 			target: TTarget,
 			options?: PluginInitialConfigOptions<TTarget>,
 		): undefined
-		remove(target: PluginSourceForkTarget): undefined
+		remove(target: PluginFork): undefined
 	}
 	readonly config: {
 		seed<TTarget extends PluginTestTarget>(
@@ -393,7 +393,7 @@ function createChange(
 		return undefined
 	}
 
-	const forkEnsure = <TTarget extends PluginSourceForkTarget>(
+	const forkEnsure = <TTarget extends PluginFork>(
 		target: TTarget,
 		options?: PluginInitialConfigOptions<TTarget>,
 	): undefined => {
@@ -413,7 +413,7 @@ function createChange(
 		return undefined
 	}
 
-	const forkRemove = (target: PluginSourceForkTarget): undefined => {
+	const forkRemove = (target: PluginFork): undefined => {
 		authority.recordCommand('change.forks.remove()')
 		const command = recordTarget(target)
 		if (command.address.variant !== 'fork') {

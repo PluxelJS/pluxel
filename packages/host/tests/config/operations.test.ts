@@ -1,11 +1,5 @@
 import { parseDeploymentDocument } from '../../src/deployment-document'
-import {
-	formatPluginNodeReference,
-	BasePlugin,
-	PLUXEL_SPEC,
-	Plugin,
-	type PluginInit,
-} from '@pluxel/core'
+import { formatPluginNodeReference, BasePlugin, Plugin, type PluginInit } from '@pluxel/core'
 import * as v from 'valibot'
 import { extractFormFields, formMeta } from 'valibot-form'
 import { buildEditableConfigPatch, editableConfigPaths } from 'valibot-form/web'
@@ -39,7 +33,8 @@ const adopted = new Map<string, string>()
 
 @Plugin()
 class Board extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true, config: schema } as const
+	static readonly forkable = true
+	declare static readonly $spec: typeof schema
 	readonly config = this.$use.config(schema)
 
 	init(init: PluginInit) {
@@ -66,13 +61,9 @@ it('validates before saving, then applies only the winning edit to its addressed
 	const shared = { title: 'Shared' }
 	const options = {
 		plugins: [
-			plugin(Board, {
-				config: shared,
-				forks: {
-					east: { autoStart: true, config: shared },
-					west: { autoStart: true, config: shared },
-				},
-			}),
+			plugin(Board, { config: shared }),
+			plugin(Board.fork('east'), { autoStart: true, config: shared }),
+			plugin(Board.fork('west'), { autoStart: true, config: shared }),
 		],
 		document: { storage: () => disk },
 		config: { mode: 'saved-first' as const },
@@ -325,7 +316,7 @@ const sparseSchema = v.object({
 
 @Plugin()
 class SparseBoard extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: sparseSchema } as const
+	declare static readonly $spec: typeof sparseSchema
 	readonly config = this.$use.config(sparseSchema)
 }
 
@@ -578,7 +569,7 @@ it('preserves separate node baselines and refreshes the losing node from a compe
 	const node = Board.nodeAddress()
 	const peer = Board.fork('peer').nodeAddress()
 	await using host = await createHost({
-		plugins: [plugin(Board, { forks: { peer: {} } })],
+		plugins: [Board, Board.fork('peer')],
 		document: { storage: () => disk },
 		config: { mode: 'saved-first' },
 	})
@@ -660,7 +651,8 @@ it('isolates an invalid saved config and allows management repair before startin
 	await disk.put('pluxel.yaml', `version: 1\npluginNodes:\n  '${ref}': { config: { title: 23 } }\n`)
 	await using host = await createHost({
 		plugins: [
-			plugin(Board, { autoStart: true, forks: { healthy: { autoStart: true } } }),
+			plugin(Board, { autoStart: true }),
+			plugin(Board.fork('healthy'), { autoStart: true }),
 			plugin(BoardView, { autoStart: true }),
 		],
 		config: { startupValidation: 'isolate' },

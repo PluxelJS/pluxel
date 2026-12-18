@@ -1,7 +1,6 @@
 // plugins/index.ts
 // Barrel exports for the core plugin system.
 
-export { PLUXEL_SPEC } from './composition/symbols'
 export type {
 	ConfigApplyFailure,
 	ConfigControl,
@@ -16,11 +15,10 @@ export type {
 	IsErasedPluginConstructor,
 	IsForkablePlugin,
 	PluginConfigChange,
+	PluginConfigSpec,
 	PluginOwnConfigResult,
-	PluginPartSpecDeclaration,
 	PluginSpecConfigInput,
 	PluginSpecConfigOutput,
-	PluginSpecDeclaration,
 	PluginSpecGuard,
 } from './spec'
 export type { PluginAttachmentContext, PluginInit } from './composition/PluginInit'

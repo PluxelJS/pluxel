@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as v from 'valibot'
-import { BasePlugin, PLUXEL_SPEC, Plugin, type PluginDefinitionAddress } from '@pluxel/core'
+import { BasePlugin, Plugin, type PluginDefinitionAddress } from '@pluxel/core'
 import { requireVaultHost } from '@pluxel/core/internal'
 import { createCoreInternalTestHost } from '@pluxel/core/internal/test'
 import { __setPluginDefinition, PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
@@ -20,7 +20,7 @@ function defAddr(exportName: string): PluginDefinitionAddress {
 
 function createVaultOwner() {
 	class VaultOwner extends BasePlugin {
-		static readonly [PLUXEL_SPEC] = { forkable: true } as const
+		static readonly forkable = true
 	}
 	Plugin()(VaultOwner)
 	__setPluginDefinition(VaultOwner, {

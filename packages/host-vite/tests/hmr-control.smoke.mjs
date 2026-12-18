@@ -97,10 +97,10 @@ export class Probe extends BasePlugin {
 
 function application(name) {
 	return `
-import { defineApplication, defineHostService } from '@pluxel/host'
+import { defineHostApplication, defineHostService } from '@pluxel/host'
 import { installRootService } from '@pluxel/core/host'
 import { Clock } from './clock.ts'
-export default defineApplication(() => ({
+export default defineHostApplication(() => ({
   name: '${name}',
   services: [defineHostService({
     name: 'clock', provides: [installRootService(Clock, { create: () => new Clock() })],
@@ -108,7 +108,7 @@ export default defineApplication(() => ({
   sources: [{ directory: './entries', include: ['*.entry.ts'] }],
   externalPlugins: ${JSON.stringify(
 		entries.map((label) => ({
-			definition: { entry: entry(label), exportName: 'Probe' },
+			target: { definition: { entry: entry(label), exportName: 'Probe' }, variant: 'default' },
 			autoStart: true,
 		})),
 	)},
@@ -489,16 +489,16 @@ export default (async (sdk) => {
 	await writeFile(fixed, fixedSource(1))
 	await writeFile(setting, "export const name = 'one'")
 	const assembled = `
-import { plugin, defineApplication } from '@pluxel/host'
+import { plugin, defineHostApplication } from '@pluxel/host'
 import { Probe as Fixed } from './entries/fixed.ts'
 import { name } from './setting.ts'
 import { metrics } from './metrics.ts'
 metrics.assemblyLoads = (metrics.assemblyLoads ?? 0) + 1
-export default defineApplication((startup) => ({
+export default defineHostApplication((startup) => ({
   name,
   plugins: [plugin(Fixed, { autoStart: true })],
   sources: [{ directory: './entries', include: ['*.entry.ts'] }],
-  externalPlugins: ${JSON.stringify([{ definition: { entry: entry('neighbor'), exportName: 'Probe' }, autoStart: true }])},
+  externalPlugins: ${JSON.stringify([{ target: { definition: { entry: entry('neighbor'), exportName: 'Probe' }, variant: 'default' }, autoStart: true }])},
   prepare(){ metrics.setting = name; metrics.startup = startup }
 }))
 `
@@ -592,17 +592,12 @@ export default defineApplication((startup) => ({
 	)
 	const configured = (type) =>
 		`import * as v from 'valibot'\nconst Config = v.object({ limit: v.optional(v.${type}()) })\n` +
-		fixedSource(6)
-			.replace(
-				"import { BasePlugin, Plugin } from '@pluxel/core'",
-				"import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'",
-			)
-			.replace(
-				'async init() {',
-				`static readonly [PLUXEL_SPEC] = { config: Config }
+		fixedSource(6).replace(
+			'async init() {',
+			`declare static readonly $spec: typeof Config
 		private readonly config = this.$use.config(Config)
 		async init() { metrics.limit = this.config.limit`,
-			)
+		)
 	const bound = assembled
 		.replace('import { plugin,', 'import { fromEnv, plugin,')
 		.replace(
@@ -633,12 +628,12 @@ export default defineApplication((startup) => ({
 		writeFile(
 			appFile,
 			`
-import { plugin, defineApplication } from '@pluxel/host'
+import { plugin, defineHostApplication } from '@pluxel/host'
 import { Probe as Saved } from './entries/saved.ts'
 import { Probe as Pure } from './entries/pure.ts'
 import { Probe as Fixed } from './entries/fixed.ts'
 import { metrics } from './metrics.ts'
-export default defineApplication(() => {
+export default defineHostApplication(() => {
   const address = Saved.nodeAddress()
   return {
     plugins: [plugin(Saved), plugin(Pure, { autoStart: true }), plugin(Fixed)],

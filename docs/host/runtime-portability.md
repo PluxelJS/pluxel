@@ -7,13 +7,13 @@ description: 为已有应用选择 Host 入口，接入目标平台的存储、�
 
 ## 选择宿主入口
 
-| 应用运行在哪里                                    | 从哪里启动                                                               | 谁持有 Host                                                                                                   |
-| ------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
-| Node、Electron 主进程                             | `startHost`，从 `@pluxel/host` 导入                                      | 进程持有 Host。Electron 在 `app.whenReady()` 后创建，窗口使用期间一直保留                                     |
-| 浏览器页面或 Dedicated Worker、LLRT、React Native | `startEmbeddedHost`，从 `@pluxel/host/embedded` 导入                     | 页面、Worker 或嵌入引擎持有 Host。停止接收调用后等待 `host.close()`，再释放 Worker 或引擎                     |
-| Cloudflare Workers                                | 从 `@pluxel/host/cloudflare` 导入 `startWorkerHost` 或 `createWorkerApp` | 固定内存应用可在模块顶层启动。启动需要 I/O 或动态部署变量时，驱动在事件中建根。每次事件通过 `worker.run` 借用 |
+| 应用运行在哪里                                    | 从哪里启动                                                                | 谁持有 Host                                                                                                   |
+| ------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Node、Electron 主进程                             | `startHost`，从 `@pluxel/host` 导入                                       | 进程持有 Host。Electron 在 `app.whenReady()` 后创建，窗口使用期间一直保留                                     |
+| 浏览器页面或 Dedicated Worker、LLRT、React Native | `startEmbeddedHost`，从 `@pluxel/host/embedded` 导入                      | 页面、Worker 或嵌入引擎持有 Host。停止接收调用后等待 `host.close()`，再释放 Worker 或引擎                     |
+| Cloudflare Workers                                | 从 `@pluxel/host/cloudflare` 导入 `startWorkerHost` 或 `createWorkerHost` | 固定内存应用可在模块顶层启动。启动需要 I/O 或动态部署变量时，驱动在事件中建根。每次事件通过 `worker.run` 借用 |
 
-`startHost(application, { env })` 和 `startEmbeddedHost(application, { env })` 在启动验收通过后返回 Host。Node 可配置代理，嵌入式使用宿主 Fetch。一次业务调用需要取消时，把 signal 传给该调用的 SDK 作用域。Cloudflare 的出站 I/O 须在事件内执行。响应流还要调用插件时传入 `responseBody: 'scope'`，使作用域保留到流结束。[独立轻量 Host](./configuration.md#独立轻量-host) · [Cloudflare 请求与流](./configuration.md#cloudflare-worker-host)
+`startHost(application, { env })`（直接兼容 Node `defineHostApplication` 与跨平台 `defineApplication`）和 `startEmbeddedHost(application, { env })` 在启动验收通过后返回 Host。Node 可配置代理，嵌入式使用宿主 Fetch。一次业务调用需要取消时，把 signal 传给该调用的 SDK 作用域。Cloudflare 的出站 I/O 须在事件内执行。响应流还要调用插件时传入 `responseBody: 'scope'`，使作用域保留到流结束。[独立轻量 Host](./configuration.md#独立轻量-host) · [Cloudflare 请求与流](./configuration.md#cloudflare-worker-host)
 
 ### 重开后还要保留什么
 
@@ -27,15 +27,15 @@ Node 和嵌入式 Host 直接启动时默认使用内存文件系统。要恢复
 
 ## Cloudflare 持久文档
 
-通过 `createWorkerApp(application, { documents })` 接入 `HostDocumentProvider`。适配器用 `open(namespace, maxBytes?)` 打开命名空间，提供 `getText(key)`、`put(key, body)`、`stat(key)`。只有文档缺失时返回 `undefined`，写入结束时确认整份文本。跨重开保留的命名空间由 `retention(namespace)` 返回 `'declared-durable'`。`WorkerHost.run()` 的 `env` 仍是部署字符串，原生绑定在适配器实际执行 I/O 时读取。以下示例沿用已声明的 `application` 和 Worker 类型中声明的绑定。[Cloudflare 全局绑定](https://developers.cloudflare.com/workers/runtime-apis/bindings/#importing-env-as-a-global)
+通过 `createWorkerHost(application, { documents })` 接入 `HostDocumentProvider`。适配器用 `open(namespace, maxBytes?)` 打开命名空间，提供 `getText(key)`、`put(key, body)`、`stat(key)`。只有文档缺失时返回 `undefined`，写入结束时确认整份文本。跨重开保留的命名空间由 `retention(namespace)` 返回 `'declared-durable'`。`WorkerHost.run()` 的 `env` 仍是部署字符串，原生绑定在适配器实际执行 I/O 时读取。以下示例沿用已声明的 `application` 和 Worker 类型中声明的绑定。[Cloudflare 全局绑定](https://developers.cloudflare.com/workers/runtime-apis/bindings/#importing-env-as-a-global)
 
 ### Workers KV
 
 ```ts
 import { env } from 'cloudflare:workers'
-import { createWorkerApp } from '@pluxel/host/cloudflare'
+import { createWorkerHost } from '@pluxel/host/cloudflare'
 
-const worker = createWorkerApp(application, {
+const worker = createWorkerHost(application, {
 	documents: {
 		retention: () => 'declared-durable',
 		open(namespace) {
@@ -70,9 +70,9 @@ CREATE TABLE pluxel_documents (
 
 ```ts
 import { env } from 'cloudflare:workers'
-import { createWorkerApp } from '@pluxel/host/cloudflare'
+import { createWorkerHost } from '@pluxel/host/cloudflare'
 
-const worker = createWorkerApp(application, {
+const worker = createWorkerHost(application, {
 	documents: {
 		retention: () => 'declared-durable',
 		open(directory) {
@@ -118,7 +118,7 @@ Node 的 `standalone` 和 `modules` 应用构建会检查可达包的 `pluxel.ta
 | 数据                             | 随应用发布                                                                                                     | 部署或运行时                                                                                             |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | 公开规则、模板、字典             | 直接导入 TS、JSON 或静态资源                                                                                   | 随版本更新，查询无需打开文件或 Store                                                                     |
-| 普通部署配置                     | 插件用 `static readonly [PLUXEL_SPEC]` 与 `this.$use.config()` 声明 schema，应用在节点或 fork 上映射环境变量名 | Host 在创建根时解码，再按节点的配置优先级采用                                                            |
+| 普通部署配置                     | 插件用 `declare static readonly $spec` 与 `this.$use.config()` 声明 schema，应用在节点或 fork 上映射环境变量名 | Host 在创建根时解码，再按节点的配置优先级采用                                                            |
 | 部署凭据                         | 应用用 `fromEnv()` 声明配置路径、私有 Vault 键和变量名                                                         | 部署方提供实际值，Host 校验后注入只读记录                                                                |
 | 可修改的初值，如默认主题         | 插件将默认 JSON 值传给 `ctx.state.open(initial)`                                                               | 首次无快照时采用初值。已有快照时恢复完整内容，包括用户保存的空 Store                                     |
 | 运行中产生的偏好、游标、业务记录 | 确定数据需要保留多久                                                                                           | 可重建的数据可放在会话存储中。需跨重启恢复时使用持久后端，多个实例协调写入时使用具有相应一致性保证的服务 |

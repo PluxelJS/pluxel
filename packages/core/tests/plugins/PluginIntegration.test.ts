@@ -1,20 +1,13 @@
 import { expect, it } from 'vitest'
 import * as v from 'valibot'
-import {
-	BasePlugin,
-	PLUXEL_SPEC,
-	Plugin,
-	PluginPart,
-	definePluginRef,
-	type PluginInit,
-} from '@pluxel/core'
+import { BasePlugin, Plugin, PluginPart, definePluginRef, type PluginInit } from '@pluxel/core'
 import { createCoreTestHost } from '@pluxel/core/internal/test'
 
 const Connection = v.object({ available: v.boolean() })
 
 @Plugin()
 export class AuditDatabase extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: Connection }
+	declare static readonly $spec: typeof Connection
 	private readonly config = this.$use.config(Connection)
 	readonly entries: string[] = []
 
@@ -64,10 +57,10 @@ class LedgerIntegration extends PluginPart<Ledger> {
 	private audit?: AuditTrail
 	private timeline?: InvoiceTimeline
 
-	protected override init(init: PluginInit) {
+	protected override init(setup: PluginInit) {
 		integrationStarts++
-		const audit = init.optional(Audit)
-		const timeline = init.optional(Timeline)
+		const audit = setup.optional(Audit)
+		const timeline = setup.optional(Timeline)
 		this.audit = audit
 		this.timeline = timeline
 		if (audit) this.ctx.effects.defer(audit.openSession('ledger'))

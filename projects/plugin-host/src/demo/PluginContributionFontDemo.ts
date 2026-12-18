@@ -1,6 +1,6 @@
 import { type Workbench, validateWorkbenchPortableValue } from '@pluxel/workbench'
 
-import { BasePlugin, Plugin, PLUXEL_SPEC, defineServiceRef } from '@pluxel/core'
+import { BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'
 import { RpcTarget } from 'capnweb'
 import {
 	FontConsumerWorkbench,
@@ -29,10 +29,8 @@ export class PluginContributionFontManager extends BasePlugin {
 
 @Plugin()
 export class PluginContributionFontConsumer extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = {
-		forkable: true,
-		config: ConsumerAppearanceConfig,
-	} as const
+	static readonly forkable = true
+	declare static readonly $spec: typeof ConsumerAppearanceConfig
 	readonly config = this.$use.config(ConsumerAppearanceConfig)
 	private fontSetRef: FontRef | null = null
 

@@ -14,13 +14,7 @@ import { Result } from '@pluxel/core/better-result'
 import { EChartsPlugin } from '@pluxel/plugin-echarts'
 import { Otel } from '@pluxel/plugin-otel'
 import { Rates, type RateDecision, type RateLimiter } from '@pluxel/plugin-rates'
-import {
-	BasePlugin,
-	defineServiceRef,
-	formatPluginNodeReference,
-	Plugin,
-	PLUXEL_SPEC,
-} from '@pluxel/core'
+import { BasePlugin, defineServiceRef, formatPluginNodeReference, Plugin } from '@pluxel/core'
 import * as f from 'valibot-form'
 import * as v from 'valibot'
 import { RpcTarget } from 'capnweb'
@@ -95,7 +89,7 @@ const StudioConfig = v.object({
 /** Render and publish report previews, inspect recent artifacts, and monitor the preview cache. */
 @Plugin({ displayName: 'Report Studio · Architecture Lab' })
 export class ReportStudioPlugin extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: StudioConfig }
+	declare static readonly $spec: typeof StudioConfig
 	private readonly config = this.$use.config(StudioConfig)
 	/** Emits the artifact after the draft and release writes succeed. */
 	readonly generated = this.ctx.events.channel<readonly [artifact: ShowcaseArtifact]>()

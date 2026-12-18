@@ -2,7 +2,6 @@ import { expect, it } from 'vitest'
 import * as v from 'valibot'
 import {
 	BasePlugin,
-	PLUXEL_SPEC,
 	Plugin,
 	PluginPart,
 	definePluginRef,
@@ -23,10 +22,8 @@ const CounterConfig = v.object({ source: v.string() })
 
 @Plugin({ provides: Counter })
 export class CounterStore extends Counter {
-	static readonly [PLUXEL_SPEC] = {
-		forkable: true,
-		config: CounterConfig,
-	} as const
+	static readonly forkable = true
+	declare static readonly $spec: typeof CounterConfig
 	private readonly config = this.$use.config(CounterConfig)
 	private readonly counters = new Map<Context, number>()
 	private ready = false
@@ -66,7 +63,7 @@ const DashboardConfig = v.object({ region: v.string() })
 const TileConfig = v.object({ metric: v.string() })
 
 class CounterTile extends PluginPart<CounterPanel> {
-	static readonly [PLUXEL_SPEC] = { config: TileConfig }
+	declare static readonly $spec: typeof TileConfig
 	private readonly config = this.$use.config(TileConfig)
 
 	constructor(private readonly counter: Counter) {
@@ -84,8 +81,8 @@ class CounterTile extends PluginPart<CounterPanel> {
 }
 
 class CounterPanel extends PluginPart<Dashboard> {
-	static readonly [PLUXEL_SPEC] = {
-		parts: { orders: CounterTile, refunds: CounterTile },
+	declare static readonly $spec: {
+		readonly parts: { readonly orders: typeof CounterTile; readonly refunds: typeof CounterTile }
 	}
 	private readonly orders = this.$use.part(CounterTile)
 	private readonly refunds = this.$use.part(CounterTile)
@@ -101,11 +98,11 @@ class CounterPanel extends PluginPart<Dashboard> {
 
 @Plugin()
 export class Dashboard extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = {
-		forkable: true,
-		config: DashboardConfig,
-		parts: { panel: CounterPanel },
-	} as const
+	static readonly forkable = true
+	declare static readonly $spec: {
+		readonly config: typeof DashboardConfig
+		readonly parts: { readonly panel: typeof CounterPanel }
+	}
 	private readonly config = this.$use.config(DashboardConfig)
 	private readonly panel = this.$use.part(CounterPanel)
 
@@ -193,8 +190,8 @@ const DefaultCounter = definePluginRef<Counter>()
 export class OptionalCounterClient extends BasePlugin {
 	connected = false
 
-	protected override init(init: PluginInit) {
-		const counter = init.optional(DefaultCounter)
+	protected override init(setup: PluginInit) {
+		const counter = setup.optional(DefaultCounter)
 		this.connected = counter !== undefined
 	}
 }

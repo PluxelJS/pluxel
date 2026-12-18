@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
 	BasePlugin,
-	PLUXEL_SPEC,
 	Plugin,
 	PluginPart,
 	pluginMethodDecorator,
@@ -68,7 +67,7 @@ function createCacheFixtures() {
 	lowerAbstract(CacheToken, 'CacheToken')
 
 	class MemoryCache extends CacheToken {
-		static readonly [PLUXEL_SPEC] = { forkable: true } as const
+		static readonly forkable = true
 		readonly callers: PluginContext[] = []
 		private readonly store = new Map<string, unknown>()
 		get label(): string {
@@ -113,7 +112,7 @@ describe('pluginMethodDecorator', () => {
 			})
 
 		class Worker extends BasePlugin {
-			static readonly [PLUXEL_SPEC] = { forkable: true } as const
+			static readonly forkable = true
 			computations = 0
 			constructor(private readonly _cache: CacheToken) {
 				super()
@@ -224,7 +223,7 @@ describe('pluginMethodDecorator', () => {
 			})
 
 		class StatefulPlugin extends BasePlugin {
-			static readonly [PLUXEL_SPEC] = { forkable: true } as const
+			static readonly forkable = true
 			constructor(private readonly _cache: CacheToken) {
 				super()
 				void this._cache
@@ -383,6 +382,63 @@ describe('pluginMethodDecorator', () => {
 		expect(() => owner.undeclared.run('fail')).toThrow(
 			/constructor dependency on the owning Plugin or PluginPart/i,
 		)
+	})
+
+	it('rejects handler.setup without invoking it when ownerCtx.signal is already aborted during drain', async () => {
+		let setupCalls = 0
+		let drainError: unknown
+		const GuardedDecorator = () =>
+			pluginMethodDecorator(CacheToken, {
+				setup(provider, ownerCtx, method) {
+					setupCalls++
+					return { label: provider.label, ownerCtx, method }
+				},
+				invoke(original, state, _provider, _method, ...args) {
+					return `${state.label}:${String(original.apply(this, args))}`
+				},
+			})
+
+		class DrainingTarget extends BasePlugin {
+			constructor(private readonly _cache: CacheToken) {
+				super()
+				void this._cache
+			}
+
+			protected override init() {
+				return () => {
+					expect(this.ctx.signal.aborted).toBe(true)
+					try {
+						this.neverInitialized('during-drain')
+					} catch (error) {
+						drainError = error
+					}
+				}
+			}
+
+			@GuardedDecorator()
+			neverInitialized(value: string): string {
+				return value
+			}
+		}
+		lowerConcrete(DrainingTarget, 'DrainingTarget', { requires: [CacheToken] })
+
+		await using host = createCoreTestHost()
+		await host.commit((change) => {
+			change.add([MemoryCache, DrainingTarget])
+			change.dependencies.setDefault({ token: CacheToken, provider: MemoryCache })
+			return undefined
+		})
+
+		const raw = host.require(DrainingTarget)
+		expect(raw.ctx.signal.aborted).toBe(false)
+		await host.remove(DrainingTarget)
+		expect(raw.ctx.signal.aborted).toBe(true)
+
+		expect(drainError).toBeInstanceOf(Error)
+		expect((drainError as Error).message).toMatch(
+			/Generation .* is closed; cannot initialize decorated method neverInitialized/,
+		)
+		expect(setupCalls).toBe(0)
 	})
 
 	it('validates decorator spec and receiver boundaries', () => {

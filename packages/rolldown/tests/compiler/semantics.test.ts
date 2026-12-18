@@ -980,12 +980,12 @@ ${declaration}`
 		},
 	)
 
-	it('accepts literal concrete forkability in [PLUXEL_SPEC] and uses only the versioned toolchain entry (ABI v4)', async () => {
+	it('accepts static readonly forkable = true and uses only the versioned toolchain entry (ABI v4)', async () => {
 		const { collector, result } = await transformWithCollector(`
-			import { BasePlugin, Plugin, PLUXEL_SPEC } from '@pluxel/core'
+			import { BasePlugin, Plugin } from '@pluxel/core'
 			@Plugin()
 			export class CachePlugin extends BasePlugin {
-				static readonly [PLUXEL_SPEC] = { forkable: true } as const
+				static readonly forkable = true
 			}
 		`)
 
@@ -996,6 +996,36 @@ ${declaration}`
 		expect(result?.code.split('// [pluxel-plugin-semantics] Injected facts')[1]).not.toMatch(
 			/from ["']@pluxel\/runtime["']/,
 		)
+	})
+
+	it('allows type-only $spec, inline configured classes without $spec, type-level $spec queries, and domain forkable classes', async () => {
+		const { collector } = await transformWithCollector(`
+			import * as v from 'valibot'
+			import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
+			const Config = v.object({ port: v.number() })
+			class RepoInfo { readonly forkable = false }
+			class InlinePart extends PluginPart {
+				readonly config = this.$use.config(v.object({ ttl: v.number() }))
+			}
+			@Plugin()
+			class InlineTestPlugin extends BasePlugin {
+				readonly config = this.$use.config(Config)
+				readonly part = this.$use.part(InlinePart)
+			}
+			@Plugin()
+			export class TypedPlugin extends BasePlugin {
+				static readonly forkable = true
+				declare static readonly $spec: typeof Config
+				private readonly config = this.$use.config(Config)
+			}
+			export type SpecAlias = typeof TypedPlugin.$spec
+			export type IndexedSpec = (typeof TypedPlugin)['$spec']
+			void RepoInfo
+		`)
+
+		const byName = new Map(collector.definitions().map((d) => [d.className, d]))
+		expect(byName.get('InlineTestPlugin')?.forkable).toBeUndefined()
+		expect(byName.get('TypedPlugin')?.forkable).toBe(true)
 	})
 
 	it('tracks init(param) lexically with arbitrary names, shadowing, super.init(), and runtime members', async () => {
@@ -1075,22 +1105,87 @@ ${declaration}`
 		[
 			'forkable inside @Plugin() is rejected',
 			'@Plugin({ forkable: true }) class Impl extends BasePlugin {}',
-			'forkable moved from @Plugin() to static readonly [PLUXEL_SPEC]',
+			'forkable moved from @Plugin() to static readonly forkable = true',
 		],
 		[
-			'abstract class cannot declare [PLUXEL_SPEC]',
-			'abstract class Token extends BasePlugin { static readonly [PLUXEL_SPEC] = { forkable: true } as const }',
-			'abstract class Token must not declare static readonly [PLUXEL_SPEC]',
+			'abstract class cannot declare forkable',
+			'abstract class Token extends BasePlugin { static readonly forkable = true }',
+			'abstract class Token must not declare static readonly forkable',
 		],
 		[
-			'PluginPart cannot declare forkable in [PLUXEL_SPEC]',
-			'class Part extends PluginPart { static readonly [PLUXEL_SPEC] = { forkable: true } as const }',
+			'PluginPart cannot declare forkable',
+			'class Part extends PluginPart { static readonly forkable = true }',
 			'PluginPart must not declare forkable',
 		],
 		[
-			'unknown key in [PLUXEL_SPEC] is rejected',
-			'@Plugin() class Impl extends BasePlugin { static readonly [PLUXEL_SPEC] = { unknown: 1 } }',
-			'unsupported [PLUXEL_SPEC] field "unknown"',
+			'non-static forkable is rejected',
+			'@Plugin() class Impl extends BasePlugin { readonly forkable = true }',
+			'must declare static readonly forkable = true',
+		],
+		[
+			'non-readonly forkable is rejected',
+			'@Plugin() class Impl extends BasePlugin { static forkable = true }',
+			'must declare static readonly forkable = true',
+		],
+		[
+			'declare forkable is rejected',
+			'@Plugin() class Impl extends BasePlugin { declare static readonly forkable: true }',
+			'must declare static readonly forkable = true',
+		],
+		[
+			'optional forkable is rejected',
+			'@Plugin() class Impl extends BasePlugin { static readonly forkable?: true = true }',
+			'must declare static readonly forkable = true',
+		],
+		[
+			'duplicate forkable is rejected',
+			'@Plugin() class Impl extends BasePlugin { static readonly forkable = true; static readonly forkable = true }',
+			'must declare static readonly forkable at most once',
+		],
+		[
+			'forkability is a static literal true (boolean false rejected)',
+			'@Plugin() class Consumer extends BasePlugin { static readonly forkable = false }',
+			'Consumer.forkable must be the boolean literal true',
+		],
+		[
+			'forkability is a static literal true (variable rejected)',
+			'const enabled = true; @Plugin() class Consumer extends BasePlugin { static readonly forkable = enabled }',
+			'Consumer.forkable must be the boolean literal true',
+		],
+		[
+			'abstract class cannot declare $spec',
+			'abstract class Token extends BasePlugin { declare static readonly $spec: unknown }',
+			'abstract class Token must not declare $spec',
+		],
+		[
+			'runtime static readonly $spec = ... is rejected',
+			'@Plugin() class Impl extends BasePlugin { static readonly $spec = {} }',
+			'Impl.$spec must be type-only',
+		],
+		[
+			'non-static $spec is rejected',
+			'@Plugin() class Impl extends BasePlugin { declare readonly $spec: unknown }',
+			'must declare $spec as declare static readonly $spec',
+		],
+		[
+			'non-readonly $spec is rejected',
+			'@Plugin() class Impl extends BasePlugin { declare static $spec: unknown }',
+			'must declare $spec as declare static readonly $spec',
+		],
+		[
+			'duplicate $spec is rejected',
+			'@Plugin() class Impl extends BasePlugin { declare static readonly $spec: unknown; declare static readonly $spec: unknown }',
+			'must declare $spec at most once',
+		],
+		[
+			'runtime value read Class.$spec is rejected',
+			'@Plugin() class Impl extends BasePlugin { declare static readonly $spec: unknown }; const x = Impl.$spec; void x',
+			'$spec is type-only',
+		],
+		[
+			'runtime bracket read Class["$spec"] is rejected',
+			'@Plugin() class Impl extends BasePlugin {}; const x = Impl["$spec"]; void x',
+			'$spec is type-only',
 		],
 		[
 			'Part containment is acyclic',
@@ -1113,11 +1208,6 @@ ${declaration}`
 			'plugin_dependency_requirement_duplicate',
 		],
 		[
-			'forkability is a static literal true',
-			'const enabled = true; @Plugin() class Consumer extends BasePlugin { static readonly [PLUXEL_SPEC] = { forkable: enabled } }',
-			'[PLUXEL_SPEC].forkable must be the boolean literal true',
-		],
-		[
 			'inherited native private brand cannot cross caller view',
 			'abstract class Parent extends BasePlugin { #read() {} } @Plugin() class Consumer extends Parent {}',
 			'plugin_caller_view_private_brand_unsupported',
@@ -1134,9 +1224,7 @@ ${declaration}`
 		],
 	])('%s', async (_contract, source, message) => {
 		await expect(
-			transform(
-				`import { BasePlugin, Plugin, PluginPart, PLUXEL_SPEC } from '@pluxel/core'; ${source}`,
-			),
+			transform(`import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'; ${source}`),
 		).rejects.toThrow(message)
 	})
 

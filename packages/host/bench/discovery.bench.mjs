@@ -1,14 +1,14 @@
 // Run after building Core and Host: vp exec node packages/host/bench/discovery.bench.mjs
 import { equal } from 'node:assert/strict'
 import { performance } from 'node:perf_hooks'
-import { BasePlugin, PLUXEL_SPEC, Plugin } from '../../core/dist/index.mjs'
+import { BasePlugin, Plugin } from '../../core/dist/index.mjs'
 import { __setPluginDefinition, PLUGIN_LOWERING_ABI_VERSION } from '../../core/dist/toolchain.mjs'
-import { createHost, plugin } from '../dist/index.mjs'
+import { createHost } from '../dist/index.mjs'
 import { createScriptScope } from '@pluxel/agent-sdk/host'
 
 // Register the decorator and definition explicitly for native Node.
 class DiscoveryProvider extends BasePlugin {
-	static [PLUXEL_SPEC] = { forkable: true }
+	static forkable = true
 }
 Plugin()(DiscoveryProvider)
 __setPluginDefinition(DiscoveryProvider, {
@@ -24,11 +24,8 @@ __setPluginDefinition(DiscoveryProvider, {
 for (const forkCount of [1_000, 10_000]) {
 	await using host = await createHost({
 		plugins: [
-			plugin(DiscoveryProvider, {
-				forks: Object.fromEntries(
-					Array.from({ length: forkCount }, (_, index) => [`fork-${index}`, {}]),
-				),
-			}),
+			DiscoveryProvider,
+			...Array.from({ length: forkCount }, (_, index) => DiscoveryProvider.fork(`fork-${index}`)),
 		],
 		document: 'session',
 	})

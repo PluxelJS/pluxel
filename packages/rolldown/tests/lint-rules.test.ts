@@ -1,6 +1,3 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { RuleTester } from 'vite-plus/lint/plugins-dev'
 import { describe, expect, it } from 'vitest'
 import { parseSync, visitorKeys } from 'oxc-parser'
@@ -807,12 +804,13 @@ runRule('configs-use-single-object-schema', pluxelRules['configs-use-single-obje
 		},
 		{
 			code: `
-				import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
+				import { BasePlugin, Plugin } from '@pluxel/core'
 				import * as v from 'valibot'
+				const Config = v.object({ enabled: v.boolean() })
 				@Plugin()
 				class PluginA extends BasePlugin {
-					static readonly [PLUXEL_SPEC] = { config: v.object({ enabled: v.boolean() }) }
-					config = this.$use.config(PluginA[PLUXEL_SPEC].config)
+					declare static readonly $spec: typeof Config
+					config = this.$use.config(Config)
 				}
 			`,
 		},
@@ -842,12 +840,13 @@ runRule('configs-use-single-object-schema', pluxelRules['configs-use-single-obje
 		},
 		{
 			code: `
-				import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
-				import * as v from 'valibot'
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				import { string as scalar } from 'valibot'
+				const S = scalar()
+				const Alias = S
 				@Plugin()
 				class PluginA extends BasePlugin {
-					static readonly [PLUXEL_SPEC] = { config: v.string() }
-					config = this.$use.config(PluginA[PLUXEL_SPEC].config)
+					config = this.$use.config(Alias)
 				}
 			`,
 			errors: [{ messageId: 'nonObject' }],
@@ -866,36 +865,53 @@ runRule('plugin-spec-sync', pluxelRules['plugin-spec-sync'], {
 		},
 		{
 			code: `
-				import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
+				import { BasePlugin, Plugin } from '@pluxel/core'
 				@Plugin({ displayName: 'Auth' })
 				export class AuthPlugin extends BasePlugin {
-					static readonly [PLUXEL_SPEC] = { config: AuthConfig }
+					declare static readonly $spec: typeof AuthConfig
 					private readonly config = this.$use.config(AuthConfig)
 				}
 			`,
 		},
 		{
 			code: `
-				import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
+				import type { StandardSchemaV1 } from '@standard-schema/spec'
+				import { BasePlugin, Plugin } from '@pluxel/core'
 				import * as v from 'valibot'
-				@Plugin({ displayName: 'Worker' })
-				export class WorkerPlugin extends BasePlugin {
-					static readonly [PLUXEL_SPEC] = { config: v.object({ concurrency: v.number() }) }
-					private readonly config = this.$use.config(WorkerPlugin[PLUXEL_SPEC].config)
+				@Plugin({ displayName: 'Explicit' })
+				export class ExplicitPlugin extends BasePlugin {
+					declare static readonly $spec: StandardSchemaV1<{ concurrency: number }>
+					private readonly config = this.$use.config(v.object({ concurrency: v.number() }))
 				}
 			`,
 		},
 		{
 			code: `
-				import { BasePlugin, PLUXEL_SPEC, Plugin, PluginPart } from '@pluxel/core'
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				import * as v from 'valibot'
+				const WorkerConfig = v.object({ concurrency: v.number() })
+				@Plugin({ displayName: 'Generic' })
+				export class GenericPlugin extends BasePlugin {
+					declare static readonly $spec: v.GenericSchema<{ concurrency: number }>
+					private readonly config = this.$use.config(WorkerConfig)
+				}
+			`,
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
 				class PlainPart extends PluginPart {}
 				class CachePart extends PluginPart {
-					static readonly [PLUXEL_SPEC] = { config: CacheConfig }
+					declare static readonly $spec: typeof CacheConfig
 					private readonly config = this.$use.config(CacheConfig)
 				}
 				@Plugin({ displayName: 'Search' })
 				export class SearchPlugin extends BasePlugin {
-					static readonly [PLUXEL_SPEC] = { forkable: true, config: SearchConfig, parts: { cache: CachePart } } as const
+					static readonly forkable = true
+					declare static readonly $spec: {
+						readonly config: typeof SearchConfig
+						readonly parts: { readonly cache: typeof CachePart }
+					}
 					private readonly config = this.$use.config(SearchConfig)
 					private readonly cache = this.$use.part(CachePart)
 					private readonly plain = this.$use.part(PlainPart)
@@ -904,10 +920,10 @@ runRule('plugin-spec-sync', pluxelRules['plugin-spec-sync'], {
 		},
 		{
 			code: `
-				import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
+				import { BasePlugin, Plugin } from '@pluxel/core'
 				@Plugin()
 				export class ForkOnly extends BasePlugin {
-					static readonly [PLUXEL_SPEC] = { forkable: true } as const
+					static readonly forkable = true
 				}
 			`,
 		},
@@ -923,13 +939,60 @@ runRule('plugin-spec-sync', pluxelRules['plugin-spec-sync'], {
 		},
 		{
 			code: `
+				import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
+				import * as v from 'valibot'
+				class LocalTestPart extends PluginPart {
+					readonly config = this.$use.config(v.object({ ttl: v.number() }))
+				}
+				@Plugin()
+				class LocalTestPlugin extends BasePlugin {
+					readonly config = this.$use.config(v.object({ port: v.number() }))
+					readonly part = this.$use.part(LocalTestPart)
+				}
+			`,
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				import { ExternalPart } from '@acme/parts'
+				@Plugin()
+				export class Owner extends BasePlugin {
+					readonly ext = this.$use.part(ExternalPart)
+				}
+			`,
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				import { ExternalPart } from '@acme/parts'
+				@Plugin()
+				export class OwnerWithExternalSpec extends BasePlugin {
+					declare static readonly $spec: { readonly parts: { readonly ext: typeof ExternalPart } }
+					readonly ext = this.$use.part(ExternalPart)
+				}
+			`,
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				export class AuthPlugin extends BasePlugin {
+					declare static readonly $spec: typeof AuthConfig
+					private readonly config = this.$use.config(AuthConfig)
+				}
+				export type AuthSpec = typeof AuthPlugin.$spec
+				export type AuthSpecIndexed = (typeof AuthPlugin)['$spec']
+			`,
+		},
+		{
+			code: `
 				import { BasePlugin } from '@pluxel/core'
 				export abstract class Capability extends BasePlugin {}
 			`,
 		},
 	],
 	invalid: [
-		// Case 1a: missing [PLUXEL_SPEC] with named config schema -> inserts PLUXEL_SPEC import + static readonly [PLUXEL_SPEC]
+		// Case 1a: missing $spec on exported plugin -> shorthand typeof Schema
 		{
 			code: [
 				"import { BasePlugin, Plugin } from '@pluxel/core'",
@@ -939,43 +1002,42 @@ runRule('plugin-spec-sync', pluxelRules['plugin-spec-sync'], {
 				'}',
 			].join('\n'),
 			output: [
-				"import { BasePlugin, Plugin, PLUXEL_SPEC } from '@pluxel/core'",
+				"import { BasePlugin, Plugin } from '@pluxel/core'",
 				'@Plugin()',
 				'export class AuthPlugin extends BasePlugin {',
-				'\tstatic readonly [PLUXEL_SPEC] = { config: AuthConfig }',
+				'\tdeclare static readonly $spec: typeof AuthConfig',
 				'\tprivate readonly config = this.$use.config(AuthConfig)',
 				'}',
 			].join('\n'),
 			errors: [{ messageId: 'missingSpec' }],
 		},
-		// Case 1b: missing [PLUXEL_SPEC] with namespace import + configured part
+		// Case 1b: missing $spec on exported plugin + same-file configured part
 		{
 			code: [
 				"import * as core from '@pluxel/core'",
 				'class CachePart extends core.PluginPart {',
-				'\tstatic readonly [core.PLUXEL_SPEC] = { config: CacheConfig }',
 				'\tconfig = this.$use.config(CacheConfig)',
 				'}',
 				'@core.Plugin()',
-				'class Owner extends core.BasePlugin {',
+				'export class Owner extends core.BasePlugin {',
 				'\tcache = this.$use.part(CachePart)',
 				'}',
 			].join('\n'),
 			output: [
 				"import * as core from '@pluxel/core'",
 				'class CachePart extends core.PluginPart {',
-				'\tstatic readonly [core.PLUXEL_SPEC] = { config: CacheConfig }',
+				'\tdeclare static readonly $spec: typeof CacheConfig',
 				'\tconfig = this.$use.config(CacheConfig)',
 				'}',
 				'@core.Plugin()',
-				'class Owner extends core.BasePlugin {',
-				'\tstatic readonly [core.PLUXEL_SPEC] = { parts: { cache: CachePart } }',
+				'export class Owner extends core.BasePlugin {',
+				'\tdeclare static readonly $spec: { readonly parts: { readonly cache: typeof CachePart } }',
 				'\tcache = this.$use.part(CachePart)',
 				'}',
 			].join('\n'),
-			errors: [{ messageId: 'missingSpec' }],
+			errors: [{ messageId: 'missingSpec' }, { messageId: 'missingSpec' }],
 		},
-		// Case 2a: inline schema hoisting when [PLUXEL_SPEC] is missing
+		// Case 1c: inline schema on exported plugin without $spec -> diagnostic only (no invalid typeof autofix)
 		{
 			code: [
 				"import { BasePlugin, Plugin } from '@pluxel/core'",
@@ -985,66 +1047,36 @@ runRule('plugin-spec-sync', pluxelRules['plugin-spec-sync'], {
 				'\tprivate readonly config = this.$use.config(v.object({ concurrency: v.number() }))',
 				'}',
 			].join('\n'),
-			output: [
-				"import { BasePlugin, Plugin, PLUXEL_SPEC } from '@pluxel/core'",
-				"import * as v from 'valibot'",
-				'@Plugin()',
-				'export class WorkerPlugin extends BasePlugin {',
-				'\tstatic readonly [PLUXEL_SPEC] = { config: v.object({ concurrency: v.number() }) }',
-				'\tprivate readonly config = this.$use.config(WorkerPlugin[PLUXEL_SPEC].config)',
-				'}',
-			].join('\n'),
-			errors: [{ messageId: 'inlineHoist' }],
+			output: null,
+			errors: [{ messageId: 'missingSpec' }],
 		},
-		// Case 2b: inline schema hoisting when [PLUXEL_SPEC] already has forkable: true
+		// Case 2: out-of-sync config & parts (adds configured part, drops stale unmounted part, syncs config)
 		{
 			code: [
-				"import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'",
-				"import * as v from 'valibot'",
-				'@Plugin()',
-				'export class WorkerPlugin extends BasePlugin {',
-				'\tstatic readonly [PLUXEL_SPEC] = { forkable: true } as const',
-				'\tprivate readonly config = this.$use.config(v.object({ port: v.number() }))',
-				'}',
-			].join('\n'),
-			output: [
-				"import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'",
-				"import * as v from 'valibot'",
-				'@Plugin()',
-				'export class WorkerPlugin extends BasePlugin {',
-				'\tstatic readonly [PLUXEL_SPEC] = { forkable: true, config: v.object({ port: v.number() }) } as const',
-				'\tprivate readonly config = this.$use.config(WorkerPlugin[PLUXEL_SPEC].config)',
-				'}',
-			].join('\n'),
-			errors: [{ messageId: 'inlineHoist' }],
-		},
-		// Case 3: part sync (adds newly configured Part, drops removed & unconfigured Parts, syncs config)
-		{
-			code: [
-				"import { BasePlugin, PLUXEL_SPEC, Plugin, PluginPart } from '@pluxel/core'",
+				"import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'",
 				'class PlainPart extends PluginPart {}',
 				'class CachePart extends PluginPart {',
-				'\tstatic readonly [PLUXEL_SPEC] = { config: CacheConfig }',
+				'\tdeclare static readonly $spec: typeof CacheConfig',
 				'\tconfig = this.$use.config(CacheConfig)',
 				'}',
 				'@Plugin()',
 				'export class SearchPlugin extends BasePlugin {',
-				'\tstatic readonly [PLUXEL_SPEC] = { config: OldConfig, parts: { stale: OldPart, plain: PlainPart } }',
+				'\tdeclare static readonly $spec: { readonly config: typeof OldConfig; readonly parts: { readonly stale: typeof OldPart } }',
 				'\tconfig = this.$use.config(NewConfig)',
 				'\tcache = this.$use.part(CachePart)',
 				'\tplain = this.$use.part(PlainPart)',
 				'}',
 			].join('\n'),
 			output: [
-				"import { BasePlugin, PLUXEL_SPEC, Plugin, PluginPart } from '@pluxel/core'",
+				"import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'",
 				'class PlainPart extends PluginPart {}',
 				'class CachePart extends PluginPart {',
-				'\tstatic readonly [PLUXEL_SPEC] = { config: CacheConfig }',
+				'\tdeclare static readonly $spec: typeof CacheConfig',
 				'\tconfig = this.$use.config(CacheConfig)',
 				'}',
 				'@Plugin()',
 				'export class SearchPlugin extends BasePlugin {',
-				'\tstatic readonly [PLUXEL_SPEC] = { config: NewConfig, parts: { cache: CachePart } }',
+				'\tdeclare static readonly $spec: { readonly config: typeof NewConfig; readonly parts: { readonly cache: typeof CachePart } }',
 				'\tconfig = this.$use.config(NewConfig)',
 				'\tcache = this.$use.part(CachePart)',
 				'\tplain = this.$use.part(PlainPart)',
@@ -1052,51 +1084,45 @@ runRule('plugin-spec-sync', pluxelRules['plugin-spec-sync'], {
 			].join('\n'),
 			errors: [{ messageId: 'outOfSync' }],
 		},
-		// Case 4a: missing readonly / static modifier
+		// Case 3: preserves explicit schema annotation when adding missing configured part
 		{
 			code: [
-				"import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'",
+				"import type { StandardSchemaV1 } from '@standard-schema/spec'",
+				"import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'",
+				'class CachePart extends PluginPart {',
+				'\tdeclare static readonly $spec: typeof CacheConfig',
+				'\tconfig = this.$use.config(CacheConfig)',
+				'}',
 				'@Plugin()',
-				'export class AuthPlugin extends BasePlugin {',
-				'\t[PLUXEL_SPEC] = { config: AuthConfig }',
-				'\tconfig = this.$use.config(AuthConfig)',
+				'export class SearchPlugin extends BasePlugin {',
+				'\tdeclare static readonly $spec: StandardSchemaV1<{ limit: number }>',
+				'\tconfig = this.$use.config(SearchConfig)',
+				'\tcache = this.$use.part(CachePart)',
 				'}',
 			].join('\n'),
 			output: [
-				"import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'",
+				"import type { StandardSchemaV1 } from '@standard-schema/spec'",
+				"import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'",
+				'class CachePart extends PluginPart {',
+				'\tdeclare static readonly $spec: typeof CacheConfig',
+				'\tconfig = this.$use.config(CacheConfig)',
+				'}',
 				'@Plugin()',
-				'export class AuthPlugin extends BasePlugin {',
-				'\tstatic readonly [PLUXEL_SPEC] = { config: AuthConfig }',
-				'\tconfig = this.$use.config(AuthConfig)',
+				'export class SearchPlugin extends BasePlugin {',
+				'\tdeclare static readonly $spec: { readonly config: StandardSchemaV1<{ limit: number }>; readonly parts: { readonly cache: typeof CachePart } }',
+				'\tconfig = this.$use.config(SearchConfig)',
+				'\tcache = this.$use.part(CachePart)',
 				'}',
 			].join('\n'),
-			errors: [{ messageId: 'missingModifier' }],
+			errors: [{ messageId: 'outOfSync' }],
 		},
-		// Case 4b: forkable: true missing `as const`
+		// Case 4: empty $spec cleanup
 		{
 			code: [
-				"import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'",
-				'@Plugin()',
-				'export class ForkablePlugin extends BasePlugin {',
-				'\tstatic readonly [PLUXEL_SPEC] = { forkable: true }',
-				'}',
-			].join('\n'),
-			output: [
-				"import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'",
-				'@Plugin()',
-				'export class ForkablePlugin extends BasePlugin {',
-				'\tstatic readonly [PLUXEL_SPEC] = { forkable: true } as const',
-				'}',
-			].join('\n'),
-			errors: [{ messageId: 'missingAsConst' }],
-		},
-		// Case 5a: empty [PLUXEL_SPEC] cleanup + removes unused PLUXEL_SPEC import
-		{
-			code: [
-				"import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'",
+				"import { BasePlugin, Plugin } from '@pluxel/core'",
 				'@Plugin()',
 				'export class CounterPlugin extends BasePlugin {',
-				'\tstatic readonly [PLUXEL_SPEC] = {}',
+				'\tdeclare static readonly $spec: {}',
 				'}',
 			].join('\n'),
 			output: [
@@ -1107,98 +1133,75 @@ runRule('plugin-spec-sync', pluxelRules['plugin-spec-sync'], {
 			].join('\n'),
 			errors: [{ messageId: 'emptySpec' }],
 		},
-		// Case 5b: empty [PLUXEL_SPEC] cleanup keeps PLUXEL_SPEC import when used by another class
+		// Case 5: runtime static readonly $spec = ... -> rejected
 		{
 			code: [
-				"import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'",
+				"import { BasePlugin, Plugin } from '@pluxel/core'",
 				'@Plugin()',
-				'export class FirstPlugin extends BasePlugin {',
-				'\tstatic readonly [PLUXEL_SPEC] = {}',
-				'}',
-				'@Plugin()',
-				'export class SecondPlugin extends BasePlugin {',
-				'\tstatic readonly [PLUXEL_SPEC] = { forkable: true } as const',
-				'}',
-			].join('\n'),
-			output: [
-				"import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'",
-				'@Plugin()',
-				'export class FirstPlugin extends BasePlugin {',
-				'}',
-				'@Plugin()',
-				'export class SecondPlugin extends BasePlugin {',
-				'\tstatic readonly [PLUXEL_SPEC] = { forkable: true } as const',
-				'}',
-			].join('\n'),
-			errors: [{ messageId: 'emptySpec' }],
-		},
-		// Conservative fallback: non-plain-object [PLUXEL_SPEC] -> diagnostic only, no autofix
-		{
-			code: [
-				"import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'",
-				'@Plugin()',
-				'export class DynamicSpec extends BasePlugin {',
-				'\tstatic readonly [PLUXEL_SPEC] = sharedSpec',
+				'export class RuntimeSpec extends BasePlugin {',
+				'\tstatic readonly $spec = { config: AuthConfig }',
 				'\tconfig = this.$use.config(AuthConfig)',
+				'}',
+			].join('\n'),
+			output: null,
+			errors: [{ messageId: 'runtimeSpec' }],
+		},
+		// Case 6: missing static / readonly modifier -> rejected
+		{
+			code: [
+				"import { BasePlugin, Plugin } from '@pluxel/core'",
+				'@Plugin()',
+				'export class BadModifier extends BasePlugin {',
+				'\tdeclare static $spec: typeof AuthConfig',
+				'\tconfig = this.$use.config(AuthConfig)',
+				'}',
+			].join('\n'),
+			output: null,
+			errors: [{ messageId: 'invalidModifier' }],
+		},
+		// Case 7: runtime value reads Class.$spec / Class['$spec'] -> rejected
+		{
+			code: [
+				"import { BasePlugin, Plugin } from '@pluxel/core'",
+				'@Plugin()',
+				'export class Reader extends BasePlugin {',
+				'\tdeclare static readonly $spec: typeof AuthConfig',
+				'\tconfig = this.$use.config(AuthConfig)',
+				'}',
+				'const leak = Reader.$spec',
+				'const leak2 = Reader["$spec"]',
+			].join('\n'),
+			output: null,
+			errors: [{ messageId: 'runtimeRead' }, { messageId: 'runtimeRead' }],
+		},
+		// Case 8: invalid object shape (e.g. forkable inside $spec) -> rejected
+		{
+			code: [
+				"import { BasePlugin, Plugin } from '@pluxel/core'",
+				'@Plugin()',
+				'export class BadShape extends BasePlugin {',
+				'\tdeclare static readonly $spec: { readonly forkable: true }',
 				'}',
 			].join('\n'),
 			output: null,
 			errors: [{ messageId: 'invalidShape' }],
 		},
-		// Conservative fallback: unknown key or forkable on PluginPart -> diagnostic only
+		// Case 9: abstract class with $spec -> diagnostic only
 		{
 			code: [
-				"import { PLUXEL_SPEC, PluginPart } from '@pluxel/core'",
-				'export class BadPart extends PluginPart {',
-				'\tstatic readonly [PLUXEL_SPEC] = { forkable: true } as const',
-				'}',
-			].join('\n'),
-			output: null,
-			errors: [{ messageId: 'invalidShape' }],
-		},
-		// Conservative fallback: cross-package Part whose config cannot be statically proven -> diagnostic only
-		{
-			code: [
-				"import { BasePlugin, Plugin } from '@pluxel/core'",
-				"import { ExternalPart } from '@acme/parts'",
-				'@Plugin()',
-				'export class Owner extends BasePlugin {',
-				'\text = this.$use.part(ExternalPart)',
-				'}',
-			].join('\n'),
-			output: null,
-			errors: [{ messageId: 'uncertainPart' }],
-		},
-		// Conservative fallback: PLUXEL_SPEC name conflict in module scope -> diagnostic only
-		{
-			code: [
-				"import { BasePlugin, Plugin } from '@pluxel/core'",
-				'const PLUXEL_SPEC = Symbol()',
-				'@Plugin()',
-				'export class ConflictPlugin extends BasePlugin {',
-				'\tconfig = this.$use.config(AuthConfig)',
-				'}',
-			].join('\n'),
-			output: null,
-			errors: [{ messageId: 'missingSpec' }],
-		},
-		// Abstract class with [PLUXEL_SPEC] -> diagnostic only
-		{
-			code: [
-				"import { BasePlugin, PLUXEL_SPEC } from '@pluxel/core'",
+				"import { BasePlugin } from '@pluxel/core'",
 				'export abstract class Cap extends BasePlugin {',
-				'\tstatic readonly [PLUXEL_SPEC] = { forkable: true } as const',
+				'\tdeclare static readonly $spec: typeof AuthConfig',
 				'}',
 			].join('\n'),
 			output: null,
 			errors: [{ messageId: 'abstractSpec' }],
 		},
-		// Non-plugin/non-part class with [PLUXEL_SPEC] -> diagnostic only
+		// Case 10: non-plugin/non-part class with $spec -> diagnostic only
 		{
 			code: [
-				"import { PLUXEL_SPEC } from '@pluxel/core'",
 				'export class Plain {',
-				'\tstatic readonly [PLUXEL_SPEC] = { forkable: true } as const',
+				'\tdeclare static readonly $spec: typeof AuthConfig',
 				'}',
 			].join('\n'),
 			output: null,
@@ -1215,52 +1218,63 @@ runRule(
 			{
 				code: `
 					import { definePluginRef } from '@pluxel/core'
-					import { defineApplication, plugin } from '@pluxel/host'
+					import { defineHostApplication } from '@pluxel/host'
 					import type { ExternalPlugin } from '@acme/external'
 					const ExternalRef = definePluginRef<ExternalPlugin>()
-					export default defineApplication(() => ({
+					export default defineHostApplication(() => ({
 						plugins: [],
-						externalPlugins: [{ definition: ExternalRef }],
+						externalPlugins: [
+							{ target: ExternalRef.nodeAddress() },
+							{ target: ExternalRef.nodeAddress('east') },
+						],
 					}))
 				`,
 			},
 			{
 				code: `
-					import { defineApplication } from '@pluxel/host'
+					import { defineHostApplication } from '@pluxel/host'
 					import { ExternalPluginDescriptor } from '@acme/external/control'
-					export default defineApplication(() => ({
+					export default defineHostApplication(() => ({
 						plugins: [],
-						externalPlugins: [{ definition: ExternalPluginDescriptor }],
+						externalPlugins: [
+							{ target: ExternalPluginDescriptor },
+							{ target: ExternalPluginDescriptor.fork('east') },
+						],
 					}))
 				`,
 			},
 			{
 				code: `
-					import { defineApplication, plugin } from '@pluxel/host'
+					import { defineHostApplication } from '@pluxel/host'
 					import { LocalPlugin } from './local-plugin'
-					export default defineApplication(() => ({
-						plugins: [plugin(LocalPlugin)],
-						externalPlugins: [{ definition: LocalPlugin }],
+					const app = defineHostApplication(() => ({
+						plugins: [LocalPlugin],
+						externalPlugins: [{ target: LocalPlugin.fork('east') }],
 					}))
+					export default app
 				`,
 			},
 			{
 				code: `
-					import { defineApplication } from '@pluxel/host'
-					export default defineApplication(() => ({
-						plugins: [],
-						externalPlugins: [{ definition: 'package:@acme/external#ExternalPlugin' }],
-					}))
+					import { defineApplication, plugin } from '@pluxel/host/application'
+					import { LocalPlugin } from './local-plugin'
+					export default defineApplication(() => {
+						const east = LocalPlugin.fork('east')
+						return {
+							plugins: [LocalPlugin, plugin(east)],
+							externalPlugins: [{ target: east }],
+						}
+					})
 				`,
 			},
 			{
 				code: `
 					import { BasePlugin, Plugin } from '@pluxel/core'
-					import { defineApplication } from '@pluxel/host'
+					import { defineHostApplication } from '@pluxel/host'
 					@Plugin() class InlinePlugin extends BasePlugin {}
-					export default defineApplication(() => ({
+					export default defineHostApplication(() => ({
 						plugins: [],
-						externalPlugins: [{ definition: InlinePlugin }],
+						externalPlugins: [{ target: InlinePlugin }],
 					}))
 				`,
 			},
@@ -1268,12 +1282,24 @@ runRule(
 		invalid: [
 			{
 				code: `
-					import { defineApplication } from '@pluxel/host'
+					import { defineHostApplication } from '@pluxel/host'
 					import { ExternalPlugin } from '@acme/external'
-					export default defineApplication(() => ({
+					export default defineHostApplication(() => ({
 						plugins: [],
-						externalPlugins: [{ definition: ExternalPlugin }],
+						externalPlugins: [{ target: ExternalPlugin }],
 					}))
+				`,
+				errors: [{ messageId: 'unregisteredValueImport' }],
+			},
+			{
+				code: `
+					import { defineHostApplication } from '@pluxel/host'
+					import { ExternalPlugin } from '@acme/external'
+					const app = defineHostApplication(() => ({
+						plugins: [],
+						externalPlugins: [{ target: ExternalPlugin.fork('east') }],
+					}))
+					export default app
 				`,
 				errors: [{ messageId: 'unregisteredValueImport' }],
 			},
@@ -1283,19 +1309,19 @@ runRule(
 					import { ExternalPlugin } from '@acme/external'
 					export default defineApplication(() => ({
 						plugins: [],
-						externalPlugins: [{ definition: ExternalPlugin.definitionAddress() }],
+						externalPlugins: [{ target: ExternalPlugin.nodeAddress() }],
 					}))
 				`,
 				errors: [{ messageId: 'unregisteredValueImport' }],
 			},
 			{
 				code: `
-					import { resolvePluginDefinitionAddress } from '@pluxel/core'
+					import { resolvePluginNodeAddress } from '@pluxel/core'
 					import { defineApplication } from '@pluxel/host/cloudflare'
 					import { ExternalPlugin } from '@acme/external'
 					export default defineApplication(() => ({
 						plugins: [],
-						externalPlugins: [{ definition: resolvePluginDefinitionAddress(ExternalPlugin) }],
+						externalPlugins: [{ target: resolvePluginNodeAddress(ExternalPlugin) }],
 					}))
 				`,
 				errors: [{ messageId: 'unregisteredValueImport' }],
@@ -1306,7 +1332,7 @@ runRule(
 					import * as ext from '@acme/external'
 					export default host.defineApplication(() => ({
 						plugins: [],
-						externalPlugins: [{ definition: ext.ExternalPlugin }],
+						externalPlugins: [{ target: ext.ExternalPlugin }],
 					}))
 				`,
 				errors: [{ messageId: 'unregisteredValueImport' }],
@@ -1315,71 +1341,12 @@ runRule(
 	},
 )
 
-it('resolves cross-file local PluginPart configuration in plugin-spec-sync', () => {
-	const dir = mkdtempSync(join(tmpdir(), 'pluxel-spec-sync-'))
-	try {
-		writeFileSync(
-			join(dir, 'cache-part.ts'),
-			`import { PLUXEL_SPEC, PluginPart } from '@pluxel/core'
-export class CachePart extends PluginPart {
-	static readonly [PLUXEL_SPEC] = { config: CacheConfig }
-	config = this.$use.config(CacheConfig)
-}
-`,
-		)
-		writeFileSync(
-			join(dir, 'plain-part.ts'),
-			`import { PluginPart } from '@pluxel/core'
-export class PlainPart extends PluginPart {}
-`,
-		)
-		const ownerPath = join(dir, 'owner.ts')
-		const missingCode = `import { BasePlugin, Plugin } from '@pluxel/core'
-import { CachePart } from './cache-part'
-import { PlainPart } from './plain-part'
-@Plugin()
-export class Owner extends BasePlugin {
-	cache = this.$use.part(CachePart)
-	plain = this.$use.part(PlainPart)
-}
-`
-		const parsedMissing = parseSync(ownerPath, missingCode, { lang: 'ts', sourceType: 'module' })
-		expect(parsedMissing.errors).toEqual([])
-		expect(
-			lintSource(parsedMissing.program, missingCode, ownerPath).filter(
-				({ rule }) => rule === 'plugin-spec-sync',
-			),
-		).toHaveLength(1)
-
-		const syncedCode = `import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
-import { CachePart } from './cache-part'
-import { PlainPart } from './plain-part'
-@Plugin()
-export class Owner extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { parts: { cache: CachePart } }
-	cache = this.$use.part(CachePart)
-	plain = this.$use.part(PlainPart)
-}
-`
-		const parsedSynced = parseSync(ownerPath, syncedCode, { lang: 'ts', sourceType: 'module' })
-		expect(parsedSynced.errors).toEqual([])
-		expect(
-			lintSource(parsedSynced.program, syncedCode, ownerPath).filter(
-				({ rule }) => rule === 'plugin-spec-sync',
-			),
-		).toEqual([])
-	} finally {
-		rmSync(dir, { recursive: true, force: true })
-	}
-})
-
 it('dispatches rules and collects config facts in one traversal', () => {
 	const code = String.raw`
-		import { Plugin, PLUXEL_SPEC } from '@pluxel/core'
+		import { Plugin } from '@pluxel/core'
 		import { getLogger } from '@logtape/logtape'
 		@Plugin()
 		class A {
-			static readonly [PLUXEL_SPEC] = { config: schema }
 			cfg = this.$us\u0065.config(schema)
 			value = this.cfg
 		}

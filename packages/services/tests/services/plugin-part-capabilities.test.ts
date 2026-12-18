@@ -2,7 +2,7 @@ import { ElysiaApp } from '@pluxel/services/elysia'
 import { Commands, defineCommandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
 import { Result } from '@pluxel/core/better-result'
 import { Type } from '@pluxel/commands/typebox'
-import { definePluginRef, PLUXEL_SPEC, pluginDefinitionIndexKey } from '@pluxel/core'
+import { definePluginRef, pluginDefinitionIndexKey } from '@pluxel/core'
 import { createServiceInternalTestHost } from '@pluxel/services/internal/test'
 import { BasePlugin, Plugin, PluginPart } from '@pluxel/core/internal/test'
 import * as v from 'valibot'
@@ -75,16 +75,16 @@ const PartConfig = v.object({ size: v.optional(v.number(), 10) })
 const OwnerConfig = v.object({ enabled: v.optional(v.boolean(), true) })
 
 class ConfiguredPart extends PluginPart<ConfiguredOwner> {
-	static readonly [PLUXEL_SPEC] = { config: PartConfig } as const
+	declare static readonly $spec: typeof PartConfig
 	readonly config = this.$use.config(PartConfig)
 }
 
 @Plugin({ displayName: 'Configured PluginPart owner' })
 class ConfiguredOwner extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = {
-		config: OwnerConfig,
-		parts: { configured: ConfiguredPart },
-	} as const
+	declare static readonly $spec: {
+		readonly config: typeof OwnerConfig
+		readonly parts: { readonly configured: typeof ConfiguredPart }
+	}
 	readonly configured = this.$use.part(ConfiguredPart)
 	readonly config = this.$use.config(OwnerConfig)
 }

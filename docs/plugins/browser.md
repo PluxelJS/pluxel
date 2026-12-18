@@ -16,10 +16,10 @@ vp add @pluxel/plugin-playwright
 通过 `PlaywrightConfig` 指定远程浏览器端点：
 
 ```ts no-twoslash
-import { defineApplication, fromEnv, plugin } from '@pluxel/host'
+import { defineHostApplication, fromEnv, plugin } from '@pluxel/host'
 import { PlaywrightPlugin } from '@pluxel/plugin-playwright'
 
-export default defineApplication(() => ({
+export default defineHostApplication(() => ({
 	plugins: [
 		plugin(PlaywrightPlugin, {
 			autoStart: true,

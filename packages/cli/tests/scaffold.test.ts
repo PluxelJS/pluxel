@@ -467,8 +467,9 @@ describe('scaffold template rendering', () => {
 		const pluginSource = String(
 			fixture.fs.readFileSync(resolve(targetDir, 'src/hello-world.ts'), 'utf8'),
 		)
-		expect(pluginSource).toContain('static readonly [PLUXEL_SPEC] = { config: MessageConfig }')
+		expect(pluginSource).toContain('declare static readonly $spec: typeof MessageConfig')
 		expect(pluginSource).toContain('this.$use.config(MessageConfig)')
+		expect(pluginSource).not.toContain('PLUXEL_SPEC')
 		expect(pluginSource).not.toContain('CONFIG_SCHEMA')
 		const pluginTest = String(
 			fixture.fs.readFileSync(resolve(targetDir, 'tests/hello-world.test.ts'), 'utf8'),
@@ -476,8 +477,8 @@ describe('scaffold template rendering', () => {
 		expect(pluginTest).toContain('await host.start(HelloWorldPlugin,')
 		expect(pluginTest).not.toContain('.nodeAddress()')
 		const readme = String(fixture.fs.readFileSync(resolve(targetDir, 'README.md'), 'utf8'))
-		expect(readme).toContain('defineApplication')
-		expect(readme).not.toContain('defineHostApplication')
+		expect(readme).toContain('defineHostApplication')
+		expect(readme).not.toContain('defineApplication')
 		expect(manifest.peerDependencies).toEqual({
 			'@pluxel/core': 'catalog:',
 		})

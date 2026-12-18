@@ -1,4 +1,4 @@
-import { BasePlugin, Plugin, PLUXEL_SPEC } from '@pluxel/core'
+import { BasePlugin, Plugin } from '@pluxel/core'
 import * as v from 'valibot'
 
 const MessageConfig = v.object({
@@ -7,7 +7,7 @@ const MessageConfig = v.object({
 
 @Plugin()
 export class {{className}}Plugin extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: MessageConfig }
+	declare static readonly $spec: typeof MessageConfig
 	private readonly config = this.$use.config(MessageConfig)
 
 	message(): string {

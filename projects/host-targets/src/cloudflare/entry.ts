@@ -1,6 +1,6 @@
 import { WorkerEntrypoint, exports as workerExports } from 'cloudflare:workers'
 import type { OutboundFetch } from '@pluxel/core'
-import { createWorkerApp } from '@pluxel/host/cloudflare'
+import { createWorkerHost } from '@pluxel/host/cloudflare'
 import { closeOnHotReload } from '@pluxel/host-vite/hmr'
 import { demoApplication, assertDemoUpdate, readDemo } from '../demo'
 import * as plugins from '@pluxel-example/host-targets-plugins'
@@ -27,7 +27,7 @@ let current = {
 	application: demoApplication(plugins, fetchGreeting),
 	consumer: plugins.Consumer,
 }
-const worker = createWorkerApp((startup) => current.application(startup))
+const worker = createWorkerHost((startup) => current.application(startup))
 
 if (import.meta.hot) {
 	const hot = import.meta.hot
@@ -44,8 +44,8 @@ if (import.meta.hot) {
 			}
 			const report = await worker.updateCatalog(
 				async (startup) => {
-					const declaration = await candidate.application(startup)
-					return declaration.plugins.map(({ plugin }) => plugin)
+					await candidate.application(startup)
+					return [next.Provider, next.Consumer]
 				},
 				{
 					onGraphCommitted() {

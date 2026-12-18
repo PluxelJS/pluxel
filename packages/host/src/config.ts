@@ -30,6 +30,8 @@ import {
 	resolveNodeTarget,
 	type PluginConfigAccess,
 	type PluginConfigOperation,
+	type PluginTargetConfigInput,
+	type PluginTargetConfigOutput,
 	hasConfigSecrets,
 } from '@pluxel/core/internal'
 import type { PluginControlDescriptorData } from '@pluxel/core/internal/control-manifest'
@@ -161,53 +163,58 @@ export type HostPluginConfigResult<
 	O extends object = Readonly<Record<string, unknown>>,
 > = HostPluginConfigResultOk<TReport, O> | HostPluginConfigResultErr
 
+type HostPluginTargetOutput<TTarget extends PluginNodeTarget> =
+	PluginTargetConfigOutput<TTarget> extends object
+		? PluginTargetConfigOutput<TTarget>
+		: Readonly<Record<string, unknown>>
+
 /** Whole-document deployment inspection and adoption (`pluxel.yaml`). */
 export interface HostDeployment {
 	/** An owner selects that node's editing revision, including before a fork is deployed. */
-	status(owner?: PluginNodeTarget): HostConfigState
-	previewPendingDeployment(
+	status(owner?: PluginNodeTarget): HostDeploymentState
+	previewPending(
 		options?: Pick<HostOperationOptions, 'signal'>,
 	): Promise<HostPendingDeployment | null>
-	reload(options?: HostConfigReloadOptions): Promise<HostConfigReloadResult>
+	reload(options?: HostDeploymentReloadOptions): Promise<HostDeploymentReloadResult>
 }
 
 /** Raw input edits, validation and reads share the catalog/lifecycle queue. */
 export interface HostPluginConfig {
-	get(
-		owner: PluginNodeTarget,
+	get<TTarget extends PluginNodeTarget = PluginNodeTarget>(
+		owner: TTarget,
 		options?: Pick<HostOperationOptions, 'signal'>,
-	): Promise<HostPluginConfigResult>
-	validate(
-		owner: PluginNodeTarget,
-		change: PluginConfigChange,
+	): Promise<HostPluginConfigResult<PluginApplyReport, HostPluginTargetOutput<TTarget>>>
+	validate<TTarget extends PluginNodeTarget = PluginNodeTarget>(
+		owner: TTarget,
+		change: NoInfer<PluginConfigChange<PluginTargetConfigInput<TTarget>>>,
 		options?: HostOperationOptions,
-	): Promise<HostPluginConfigResult>
-	patch(
-		owner: PluginNodeTarget,
-		change: PluginConfigChange,
+	): Promise<HostPluginConfigResult<PluginApplyReport, HostPluginTargetOutput<TTarget>>>
+	patch<TTarget extends PluginNodeTarget = PluginNodeTarget>(
+		owner: TTarget,
+		change: NoInfer<PluginConfigChange<PluginTargetConfigInput<TTarget>>>,
 		options?: HostOperationOptions,
-	): Promise<HostPluginConfigResult>
-	apply(
-		owner: PluginNodeTarget,
+	): Promise<HostPluginConfigResult<PluginApplyReport, HostPluginTargetOutput<TTarget>>>
+	apply<TTarget extends PluginNodeTarget = PluginNodeTarget>(
+		owner: TTarget,
 		expectedDesiredRevision: number,
 		options?: Pick<HostOperationOptions, 'signal'>,
-	): Promise<HostPluginConfigResult>
-	reset(
-		owner: PluginNodeTarget,
+	): Promise<HostPluginConfigResult<PluginApplyReport, HostPluginTargetOutput<TTarget>>>
+	reset<TTarget extends PluginNodeTarget = PluginNodeTarget>(
+		owner: TTarget,
 		paths?: readonly (readonly string[])[],
 		options?: HostOperationOptions,
-	): Promise<HostPluginConfigResult>
+	): Promise<HostPluginConfigResult<PluginApplyReport, HostPluginTargetOutput<TTarget>>>
 }
 
-export type HostConfigState = Readonly<{
+export type HostDeploymentState = Readonly<{
 	readonly: boolean
 	managedRevision: string
 	document: DeploymentObservation
 }>
 
-export type HostConfigReloadOptions = Readonly<{
+export type HostDeploymentReloadOptions = Readonly<{
 	signal?: AbortSignal
-	/** If set, adopt only the document observed by previewPendingDeployment(). */
+	/** If set, adopt only the document observed by previewPending(). */
 	expectedRevision?: string
 }>
 export type HostPendingDeployment = Readonly<{
@@ -224,7 +231,7 @@ export type HostPendingDeployment = Readonly<{
 		paths: readonly (readonly string[])[]
 	}>[]
 }>
-export type HostConfigReloadApplication =
+export type HostDeploymentReloadApplication =
 	| Readonly<{
 			owner: PluginNodeAddress
 			application: 'applied' | 'deferred'
@@ -236,14 +243,14 @@ export type HostConfigReloadApplication =
 			applyFailure: ConfigApplyFailure
 	  }>
 
-export type HostConfigReloadResult = HostConfigState &
+export type HostDeploymentReloadResult = HostDeploymentState &
 	Readonly<{
 		changedNodes: readonly PluginNodeAddress[]
 		policyChanged: boolean
-		applications: readonly HostConfigReloadApplication[]
+		applications: readonly HostDeploymentReloadApplication[]
 		report: PluginApplyReport
 	}>
-export async function previewPendingDeployment(
+export async function previewPending(
 	ctx: Context,
 	options?: Pick<HostOperationOptions, 'signal'>,
 ): Promise<HostPendingDeployment | null> {
@@ -357,7 +364,7 @@ function changedConfigPaths(
 	return paths
 }
 
-export function readHostConfigState(ctx: Context, owner?: PluginNodeTarget): HostConfigState {
+export function readHostConfigState(ctx: Context, owner?: PluginNodeTarget): HostDeploymentState {
 	const service = requireConfigService(ctx) as HostConfigStore
 	return Object.freeze({
 		readonly: service.isReadonly,
@@ -871,8 +878,8 @@ export function reloadSavedConfig(
 	ctx: Context,
 	catalogSnapshot: () => PluginCatalogSnapshot,
 	mode: 'adopt',
-	options?: HostConfigReloadOptions,
-): Promise<HostConfigReloadResult>
+	options?: HostDeploymentReloadOptions,
+): Promise<HostDeploymentReloadResult>
 export function reloadSavedConfig(
 	ctx: Context,
 	catalogSnapshot: () => PluginCatalogSnapshot,
@@ -882,8 +889,8 @@ export function reloadSavedConfig(
 	ctx: Context,
 	catalogSnapshot: () => PluginCatalogSnapshot,
 	mode: 'observe' | 'adopt' | 'initial' = 'observe',
-	options?: HostConfigReloadOptions,
-): Promise<HostConfigReloadResult | void> {
+	options?: HostDeploymentReloadOptions,
+): Promise<HostDeploymentReloadResult | void> {
 	const coordinator = requirePluginHostCoordinator(ctx)
 	return coordinator.runExclusive(
 		'config-file-reload',
@@ -897,15 +904,15 @@ async function reloadSavedConfigExclusive(
 	session: HostPluginGraphExclusiveSession<CommitSummary>,
 	catalog: PluginCatalogSnapshot,
 	mode: 'observe' | 'adopt' | 'initial',
-	options?: HostConfigReloadOptions,
-): Promise<HostConfigReloadResult | void> {
+	options?: HostDeploymentReloadOptions,
+): Promise<HostDeploymentReloadResult | void> {
 	const store = requireConfigService(ctx) as HostConfigStore
 	const summary = (
 		changes?: Pick<
-			HostConfigReloadResult,
+			HostDeploymentReloadResult,
 			'changedNodes' | 'policyChanged' | 'applications' | 'report'
 		>,
-	): HostConfigReloadResult | void => {
+	): HostDeploymentReloadResult | void => {
 		// Startup and file observers have no control-plane reader for a revision token.
 		if (mode !== 'adopt') return
 		return {
@@ -1038,7 +1045,7 @@ async function reloadSavedConfigExclusive(
 		}
 		for (const cleanup of collect) await cleanup()
 
-		const applications: HostConfigReloadResult['applications'][number][] = []
+		const applications: HostDeploymentReloadResult['applications'][number][] = []
 		for (const update of updates) {
 			const applied = await applyDesiredConfig(
 				ctx,

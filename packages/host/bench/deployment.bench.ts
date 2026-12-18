@@ -1,13 +1,7 @@
 import * as nativeFs from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import {
-	BasePlugin,
-	PLUXEL_SPEC,
-	Plugin,
-	formatPluginNodeReference,
-	type PluginInit,
-} from '@pluxel/core'
+import { BasePlugin, Plugin, formatPluginNodeReference, type PluginInit } from '@pluxel/core'
 import { Passthrough } from '@pluxel/core/fs'
 import { MAX_DOCUMENT_BYTES } from '@pluxel/core/internal'
 import * as v from 'valibot'
@@ -19,7 +13,8 @@ const BotConfig = v.object({ reply: v.optional(v.string()), cursor: v.optional(v
 
 @Plugin()
 class Bot extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true, config: BotConfig } as const
+	static readonly forkable = true
+	declare static readonly $spec: typeof BotConfig
 	readonly config = this.$use.config(BotConfig)
 	init(init: PluginInit) {
 		init.onConfigUpdate(this.config, () => {})

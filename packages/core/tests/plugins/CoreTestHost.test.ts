@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { BasePlugin, DetachedPluginTargetError, PLUXEL_SPEC, Plugin } from '@pluxel/core'
+import { BasePlugin, DetachedPluginTargetError, Plugin } from '@pluxel/core'
 import { requirePluginService } from '@pluxel/core/internal'
 import {
 	createCoreTestHost,
@@ -11,7 +11,7 @@ import { lowerTestReplacement } from './lowering-helper'
 
 @Plugin()
 export class SearchIndex extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 }
 
 const shard = SearchIndex.fork('shard')
@@ -34,7 +34,7 @@ it('requires exact source evidence to install a node and withdraws old targets o
 	expect(host.isRunning(shard)).toBe(false)
 
 	class RevisedIndex extends BasePlugin {
-		static readonly [PLUXEL_SPEC] = { forkable: true } as const
+		static readonly forkable = true
 	}
 	lowerTestReplacement(SearchIndex, RevisedIndex)
 	await expect(

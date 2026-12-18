@@ -13,11 +13,11 @@ description: 使用模块化服务，在自定义宿主中手动装配 Workbench
 
 ```ts
 // app.ts
-import { defineApplication, plugin } from '@pluxel/host'
+import { defineHostApplication, plugin } from '@pluxel/host'
 import { workbenchService } from '@pluxel/workbench/service'
 import { ViewerPlugin } from './viewer'
 
-export default defineApplication(() => ({
+export default defineHostApplication(() => ({
 	plugins: [plugin(ViewerPlugin, { autoStart: true })],
 	services: [workbenchService()],
 }))

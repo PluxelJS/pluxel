@@ -52,21 +52,24 @@ const fixture = {
 		},
 	}),
 	'app/app.ts': `
-import { defineApplication } from '@pluxel/host'
+import { defineHostApplication } from '@pluxel/host'
 import { nodeModules } from '@pluxel/services/node'
-export default defineApplication(() => ({
+export default defineHostApplication(() => ({
 	name: 'worker-hmr',
 	services: [nodeModules()],
 	sources: [{ directory: './entries', include: ['*.entry.ts'] }],
 	externalPlugins: ${JSON.stringify(
 		['Probe', 'Neighbor'].map((name) => ({
-			definition: {
-				entry: {
-					kind: 'source-entry',
-					sourceSpace: 'app',
-					path: `entries/${name.toLowerCase()}.entry.ts`,
+			target: {
+				definition: {
+					entry: {
+						kind: 'source-entry',
+						sourceSpace: 'app',
+						path: `entries/${name.toLowerCase()}.entry.ts`,
+					},
+					exportName: name,
 				},
-				exportName: name,
+				variant: 'default',
 			},
 			autoStart: true,
 		})),

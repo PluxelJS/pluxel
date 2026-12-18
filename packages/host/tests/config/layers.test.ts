@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import {
 	formatPluginNodeReference,
 	BasePlugin,
-	PLUXEL_SPEC,
 	Plugin,
 	PluginPart,
 	secret,
@@ -37,7 +36,8 @@ const DeploymentConfig = v.object({
 
 @Plugin()
 class DeploymentOwner extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true, config: DeploymentConfig } as const
+	static readonly forkable = true
+	declare static readonly $spec: typeof DeploymentConfig
 	readonly config = this.$use.config(DeploymentConfig)
 }
 
@@ -45,14 +45,14 @@ const PrivateSchema = v.object({ value: v.optional(secret(v.string())) })
 
 @Plugin()
 class PrivateConfig extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: PrivateSchema } as const
+	declare static readonly $spec: typeof PrivateSchema
 	readonly config = this.$use.config(PrivateSchema)
 }
 
 it('withdraws secret metadata when a replacement schema uses an ordinary field', async () => {
 	const publicSchema = v.object({ value: v.optional(v.string(), 'public default') })
 	class PublicConfigImpl extends BasePlugin {
-		static readonly [PLUXEL_SPEC] = { config: publicSchema } as const
+		declare static readonly $spec: typeof publicSchema
 	}
 	const PublicConfig = lowerHostReplacement(PrivateConfig, PublicConfigImpl)
 	__setPluginConfig(PublicConfig, {
@@ -142,17 +142,14 @@ it('reads all four config layers at a deployed fork and falls back to environmen
 		const resolved = await resolveHostApplication(
 			() => ({
 				plugins: [
-					plugin(DeploymentOwner, {
-						forks: {
-							deployment: {
-								config: [
-									{ value: 'code', codeOnly: 'from-code' },
-									fromFile('deployment.json'),
-									{ value: fromEnv('VALUE'), envOnly: fromEnv('ENV_ONLY') },
-								],
-								configMode: 'saved-first',
-							},
-						},
+					DeploymentOwner,
+					plugin(DeploymentOwner.fork('deployment'), {
+						config: [
+							{ value: 'code', codeOnly: 'from-code' },
+							fromFile('deployment.json'),
+							{ value: fromEnv('VALUE'), envOnly: fromEnv('ENV_ONLY') },
+						],
+						configMode: 'saved-first',
 					}),
 				],
 				document: { storage: () => storage },
@@ -201,7 +198,7 @@ const PartConfig = v.object({
 const RootConfig = v.object({ title: v.optional(v.string(), 'schema-default') })
 
 class ConfiguredPart extends PluginPart<PartOwner> {
-	static readonly [PLUXEL_SPEC] = { config: PartConfig } as const
+	declare static readonly $spec: typeof PartConfig
 	readonly config = this.$use.config(PartConfig)
 	private control!: ConfigControl<typeof PartConfig>
 	protected init(init: PluginInit) {
@@ -214,11 +211,11 @@ class ConfiguredPart extends PluginPart<PartOwner> {
 
 @Plugin()
 class PartOwner extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = {
-		forkable: true,
-		config: RootConfig,
-		parts: { part: ConfiguredPart },
-	} as const
+	static readonly forkable = true
+	declare static readonly $spec: {
+		readonly config: typeof RootConfig
+		readonly parts: { readonly part: typeof ConfiguredPart }
+	}
 	readonly part = this.$use.part(ConfiguredPart)
 	readonly config = this.$use.config(RootConfig)
 }
@@ -243,12 +240,10 @@ it('selects and validates Part subtrees within each default or fork owner record
 		plugins: [
 			plugin(PartOwner, {
 				config: { part: { value: 'declared-default' } },
-				forks: {
-					tenant: {
-						config: { part: { value: 'declared-fork' } },
-						configMode: 'saved-first',
-					},
-				},
+			}),
+			plugin(PartOwner.fork('tenant'), {
+				config: { part: { value: 'declared-fork' } },
+				configMode: 'saved-first',
 			}),
 		],
 		document: { storage: () => storage },
@@ -333,17 +328,17 @@ it('applies global and exact-node modes to a later directory publication with mu
 	)
 	await writeFile(
 		join(root, 'package/index.mjs'),
-		`import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core';
+		`import { BasePlugin, Plugin } from '@pluxel/core';
 import { __setPluginConfig, __setPluginDefinition } from '@pluxel/core/toolchain';
 import * as v from 'valibot';
 globalThis.configLayerModuleLoads = (globalThis.configLayerModuleLoads ?? 0) + 1;
 const schema = v.object({value:v.string()});
 class Later extends BasePlugin {
- static [PLUXEL_SPEC] = { forkable: true, config: schema };
+ static forkable = true;
  config = this.$use.config(schema);
 }
 class Separate extends BasePlugin {
- static [PLUXEL_SPEC] = { forkable: true, config: schema };
+ static forkable = true;
  config = this.$use.config(schema);
 }
 for (const [plugin, definition] of [[Later,${JSON.stringify(nodes.later.definition)}],[Separate,${JSON.stringify(nodes.separate.definition)}]]) {
@@ -360,11 +355,10 @@ export { Later, Separate };
 export default ({bindings}) => ({
  sources:[{directory:'entries',include:['*.mjs']}],
  externalPlugins:[
-  {definition:Later,autoStart:Boolean(bindings.activate),forks:{
-   east:{configMode:'declared-first',config:{value:'declared-east'}},
-   absent:{deploy:false,configMode:'declared-only',config:{value:'never-materialized'}}
-  }},
-  {definition:Separate,configMode:'declared-only',config:{value:'declared-separate'}}
+  {target:Later,autoStart:Boolean(bindings.activate)},
+  {target:Later.fork('east'),configMode:'declared-first',config:{value:'declared-east'}},
+  {target:Later.fork('absent'),deploy:false,configMode:'declared-only',config:{value:'never-materialized'}},
+  {target:Separate,configMode:'declared-only',config:{value:'declared-separate'}}
  ],
  document:{storage:()=>bindings.storage}, config:{mode:'saved-first'},
  policy:{modes:{autoStart:'declared-only'}}
@@ -403,9 +397,9 @@ try {
  const policy=await host.policy.get();assert.equal(policy.ok,true);assert.deepEqual(policy.managedInput,{});assert.deepEqual(policy.effective.forks,[nodes.east]);
  assert.equal(writes,0,'loading and reading must not seed managed records');
  const {Later}=await import(root+'/package/index.mjs');
- await assert.rejects(createHost({plugins:[plugin(Later)],externalPlugins:[{definition:nodes.later.definition}]}),
+ await assert.rejects(createHost({plugins:[plugin(Later)],externalPlugins:[{target:nodes.later}]}),
   error=>error.message.includes('externalPlugins[0] duplicates plugins[0]'));
- await assert.rejects(createHost({externalPlugins:[{definition:{invalid:true},config:{value:'bad'}}]}),/must be a Plugin definition target/);
+ await assert.rejects(createHost({externalPlugins:[{target:{invalid:true},config:{value:'bad'}}]}),/must be a Plugin node target/);
  console.log('CONFIG_LAYERS_NATIVE_OK');
 } finally {await host.close()}
 `,
@@ -421,13 +415,12 @@ it('reports unverified credentials and rejects plaintext before returning an off
 	const ref = formatPluginNodeReference(owner)
 	await writeFile(
 		join(root, 'app.mjs'),
-		`import { BasePlugin, PLUXEL_SPEC, Plugin, secret } from '@pluxel/core';
+		`import { BasePlugin, Plugin, secret } from '@pluxel/core';
 import { __setPluginConfig, __setPluginDefinition } from '@pluxel/core/toolchain';
 import { plugin } from '@pluxel/host';
 import * as v from 'valibot';
 const schema = v.object({ count: v.number(), token: secret(v.string()) });
 class Credentials extends BasePlugin {
- static [PLUXEL_SPEC] = { config: schema };
  config = this.$use.config(schema);
 }
 Plugin()(Credentials);
@@ -474,12 +467,10 @@ it('projects Part credential paths relative to the current occurrence and fork',
 			plugin(PartOwner, {
 				autoStart: true,
 				config: { part: { value: 'default', token: inlineSecret('default-credential') } },
-				forks: {
-					tenant: {
-						autoStart: true,
-						config: { part: { value: 'tenant', token: inlineSecret('fork-credential') } },
-					},
-				},
+			}),
+			plugin(PartOwner.fork('tenant'), {
+				autoStart: true,
+				config: { part: { value: 'tenant', token: inlineSecret('fork-credential') } },
 			}),
 		],
 	})

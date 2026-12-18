@@ -1,6 +1,5 @@
 import {
 	BasePlugin,
-	PLUXEL_SPEC,
 	Plugin,
 	definePluginRef,
 	defineServiceRef,
@@ -50,7 +49,7 @@ class IncidentPage extends RpcTarget implements Disposable {
 
 @Plugin()
 class Alerts extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 	readonly opened: IncidentPage[] = []
 	waitForApproval?: () => Promise<void>
 

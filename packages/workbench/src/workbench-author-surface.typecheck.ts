@@ -16,6 +16,9 @@ type AttachmentPlacement = import('@pluxel/workbench').WorkbenchAttachmentPlacem
 type Content = import('@pluxel/workbench').WorkbenchContent
 type ContentAction = import('@pluxel/workbench').WorkbenchContentAction
 type ContentData = import('@pluxel/workbench').WorkbenchContentData<never>
+type ContentSchema = import('@pluxel/workbench').WorkbenchContentSchema
+type ContentSlot = import('@pluxel/workbench').WorkbenchContentSlot
+type ContentSlotMap = import('@pluxel/workbench').WorkbenchContentSlotMap
 type Definition = import('@pluxel/workbench').WorkbenchDefinition<{}>
 
 // @ts-expect-error State transport is internal to the entry lease.
@@ -35,12 +38,6 @@ type Bindings = import('@pluxel/workbench').WorkbenchBindings
 type ContentBinding = import('@pluxel/workbench').WorkbenchContentBinding
 // @ts-expect-error Content factories are supplied contextually by ctx.service(WorkbenchRef).publish().
 type ContentFactory = import('@pluxel/workbench').WorkbenchContentFactory
-// @ts-expect-error Schema constraints are inferred by workbench.data()/action().
-type ContentSchema = import('@pluxel/workbench').WorkbenchContentSchema
-// @ts-expect-error Content slots are inferred by workbench.content().
-type ContentSlot = import('@pluxel/workbench').WorkbenchContentSlot
-// @ts-expect-error Content slot maps are inferred by workbench.content().
-type ContentSlotMap = import('@pluxel/workbench').WorkbenchContentSlotMap
 // @ts-expect-error Entries are inferred from their exact descriptors.
 type Entry = import('@pluxel/workbench').WorkbenchEntry
 // @ts-expect-error Entry maps are inferred by workbench.define().

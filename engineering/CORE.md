@@ -42,7 +42,7 @@ Core effects/commit hooks 管理固定 FS、托管状态与 Vault：首次操作
 
 身份与 codec 由 [Plugin Identity](PLUGIN_IDENTITY.md) 维护。Core intern address 后以 slot object 查图；展示名称和 constructor object 不作 graph key。
 
-required edges 只来自 semantic lowering 的 constructor value-import provenance。root direct requirements 保持参数顺序，reachable Part requirements 按 definition 聚合到 owner graph；Part 不创建 node。`init.optional(Ref)` 的重启边同样聚合到 owner。`init.attachTo(Ref, setup)` 按目标索引声明，独立追踪每个声明和每次 Part 挂载，只在实际建立接入时创建子 Context。[生命周期](CORE_LIFECYCLE_SEMANTICS.md)
+required edges 只来自 semantic lowering 的 constructor value-import provenance。root direct requirements 保持参数顺序，reachable Part requirements 按 definition 聚合到 owner graph；Part 不创建 node。`setup.optional(Ref)` 的重启边同样聚合到 owner。`setup.attachTo(Ref, cb)` 按目标索引声明，独立追踪每个声明和每次 Part 挂载，只在实际建立接入时创建子 Context。[生命周期](CORE_LIFECYCLE_SEMANTICS.md)
 
 `isRunning/getInstance/resolvedDependencies/resolvePluginNode/isMaterialized/watch` 使用 non-creating lookup；未知地址、constructor 或拒绝的 restart/remove/binding 不留下 slot。只有 materialize 和显式 internal intern 创建 slot。未 lowering 的 Plugin 明确失败。
 
@@ -87,7 +87,7 @@ Core 开始 generation 时先取 Host 按节点声明的 `startTimeoutMs`，再�
 
 同步 construction stack 向原始 implementation 注入 node Context，并在 generation state 上保留 `declaredRequirements` 与 `resolvedByRequirement` 映射。default/fork 的 `new.target` 相同。root constructor 只取有序 direct requirements；provider factory 从聚合 graph 建立只读 requirement-to-running-provider map。Part frame 创建 child Context，按其 direct requirements 取 facade，不查询 catalog、加载代码或绕过 committed override。
 
-`pluginMethodDecorator(DepToken, fn | { setup, invoke })` 严格遵守 DI 契约：穿透 `CallReceiver` 还原真 owner（Plugin 或 `PluginPart`）generation `Context`，核验 `DepToken` 已声明在所属类构造函数必需依赖中，按该 generation 留存的 committed binding 返回缓存的 caller facade（自动遵循 `dependencyOverrides` / `providerDefaults`），并按 `(ownerCtx, method)` 惰性托管每代状态槽（绑定到 `ownerCtx.effects`，`setup` 抛错不缓存失败态）。
+`pluginMethodDecorator(DepToken, fn | { setup, invoke })` 严格遵守 DI 契约：穿透 `CallReceiver` 还原真 owner（Plugin 或 `PluginPart`）generation `Context`，核验 `DepToken` 已声明在所属类构造函数必需依赖中，按该 generation 留存的 committed binding 返回缓存的 caller facade（自动遵循 `dependencyOverrides` / `providerDefaults`），并在调用 `handler.setup(...)` 前校验 `ownerCtx.signal.aborted` 以防止已销毁 generation 泄漏资源，按 `(ownerCtx, method)` 惰性托管每代状态槽（绑定到 `ownerCtx.effects`，`setup` 抛错不缓存失败态）。
 
 required/optional 请求共用以 consumer Context/provider generation 为 key 的 facade cache。同一 occurrence 可复用，不同 root/Part occurrence 各有 facade，底层委托同一 raw provider。method/getter invocation 的独立 receiver 固定 caller Context，field 读写委托 raw provider，保持单一状态。method/getter/write 均检查 provider 和 consumer admission，任一 generation 撤回后旧 facade 失效。
 
@@ -109,7 +109,7 @@ semantic pass 拒绝以下 Plugin inheritance 成员：
 
 Part 是 generation-local containment。definition 保留各 occurrence 的 direct requirement 顺序，owner graph 对 root/Part requirements 去重；provider override 作用于全部 occurrence。Part 没有独立 selection、blocked 或 running 状态。
 
-module-private occurrence state 保存 child Context、immediate parent、partPath 与 `PluginUse` 运行时。Context shape 不增加归属字段。`BasePlugin` 与 `PluginPart` 采用四层正交作者面：类级静态契约 `static readonly [PLUXEL_SPEC]`（`forkable` / `config` / `parts`）、纯必需 DI `constructor`、构造期字段组合入口 `this.$use`（`config` / `part`，构造结束即闭闸并从 `captureCallerSurface` 排除 `$use` 与 `init`）、以及一次性启动装配窗口 `init(init: PluginInit)`（`signal`、`optional`、`attachTo`、`onConfigUpdate`、`configControl`，每个 Plugin 与 Part 独立维护一次性 `initActive` 闸门）。`BasePlugin.ctx` 保留 public caller/inspection 用途。owner-view 按 Part Context 惰性缓存，scope service 保持 owning Plugin generation backing，root service 保留根访问限制。dependency facade 向 provider 传播 caller scope 和 partPath。Part constructor/init/cleanup 失败归入 owner lifecycle report 并带 partPath；teardown 关闭全部 Part admission，统一 drain generation effects。`Effects.own` 与 `PluginCleanup` 均兼容 TC39 `Disposable` / `AsyncDisposable` 及 `{ dispose() }`，`OwnerInvocationLease` 亦实现 `[Symbol.dispose]()`。
+module-private occurrence state 保存 child Context、immediate parent、partPath 与 `PluginUse` 运行时。Context shape 不增加归属字段。`BasePlugin` 与 `PluginPart` 采用四层正交作者面：类级声明 `static readonly forkable = true`（仅可分叉具体 Plugin）与纯类型 `declare static readonly $spec`（配置/Part 类型桥，零运行期值）、纯必需 DI `constructor`、构造期字段组合入口 `this.$use`（`config` / `part`，构造结束即闭闸并从 `captureCallerSurface` 排除 `$use` 与 `init`）、以及一次性启动装配窗口 `init(setup: PluginInit)`（`signal`、`optional`、`attachTo`、`onConfigUpdate`、`configControl`，每个 Plugin 与 Part 独立维护一次性 `initActive` 闸门）。`BasePlugin.ctx` 保留 public caller/inspection 用途。owner-view 按 Part Context 惰性缓存，scope service 保持 owning Plugin generation backing，root service 保留根访问限制。dependency facade 向 provider 传播 caller scope 和 partPath。Part constructor/init/cleanup 失败归入 owner lifecycle report 并带 partPath；teardown 关闭全部 Part admission，统一 drain generation effects。`Effects.own` 与 `PluginCleanup` 均兼容 TC39 `Disposable` / `AsyncDisposable` 及 `{ dispose() }`，`OwnerInvocationLease` 亦实现 `[Symbol.dispose]()`。
 
 固定 dependency 事件使用 Plugin 上的具名 `EventChannel` 属性。`ctx.events.channel()` 和 `ctx.events.group(define)` 在当前 Context 创建独立通道，订阅归属注入依赖的消费方或当前 attachment，见[事件服务](../packages/core/src/services/events/README.md)。无需 graph dependency 的全局广播集中在 `ctx.events.bus`（`on/once/many/at/when/waitFor/emit/emitAll/emitSettled/off`），按 `ctx.caller ?? ctx` 归属 owner effects。Core lifecycle/route invalidation 使用专门内部 subscription。
 

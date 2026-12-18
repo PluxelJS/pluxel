@@ -1,4 +1,4 @@
-import { BasePlugin, Plugin, PluginPart, PLUXEL_SPEC, type PluginInit } from '@pluxel/core'
+import { BasePlugin, Plugin, PluginPart, type PluginInit } from '@pluxel/core'
 import * as f from 'valibot-form'
 import * as v from 'valibot'
 
@@ -344,63 +344,66 @@ const AuditPartConfig = v.pipe(
 )
 
 class CachePart extends PluginPart<ConfigPartsShowcasePlugin> {
-	static readonly [PLUXEL_SPEC] = { config: CachePartConfig }
+	declare static readonly $spec: typeof CachePartConfig
 	readonly config = this.$use.config(CachePartConfig)
 
-	protected override init(init: PluginInit): void {
-		init.onConfigUpdate(this.config, ({ desired }) => {
+	protected override init(setup: PluginInit): void {
+		setup.onConfigUpdate(this.config, ({ desired }) => {
 			this.ctx.logger.debug('CachePart config updated', desired)
 		})
 	}
 }
 
 class RetryPart extends PluginPart<ConfigPartsShowcasePlugin> {
-	static readonly [PLUXEL_SPEC] = { config: RetryPartConfig }
+	declare static readonly $spec: typeof RetryPartConfig
 	readonly config = this.$use.config(RetryPartConfig)
 
-	protected override init(init: PluginInit): void {
-		init.onConfigUpdate(this.config, ({ desired }) => {
+	protected override init(setup: PluginInit): void {
+		setup.onConfigUpdate(this.config, ({ desired }) => {
 			this.ctx.logger.debug('RetryPart config updated', desired)
 		})
 	}
 }
 
 class WebhookIngressPart extends PluginPart<IngressGroupPart> {
-	static readonly [PLUXEL_SPEC] = { config: WebhookIngressConfig }
+	declare static readonly $spec: typeof WebhookIngressConfig
 	readonly config = this.$use.config(WebhookIngressConfig)
 
-	protected override init(init: PluginInit): void {
-		init.onConfigUpdate(this.config, ({ desired }) => {
+	protected override init(setup: PluginInit): void {
+		setup.onConfigUpdate(this.config, ({ desired }) => {
 			this.ctx.logger.debug('WebhookIngressPart config updated', desired)
 		})
 	}
 }
 
 class PollingIngressPart extends PluginPart<IngressGroupPart> {
-	static readonly [PLUXEL_SPEC] = { config: PollingIngressConfig }
+	declare static readonly $spec: typeof PollingIngressConfig
 	readonly config = this.$use.config(PollingIngressConfig)
 
-	protected override init(init: PluginInit): void {
-		init.onConfigUpdate(this.config, ({ desired }) => {
+	protected override init(setup: PluginInit): void {
+		setup.onConfigUpdate(this.config, ({ desired }) => {
 			this.ctx.logger.debug('PollingIngressPart config updated', desired)
 		})
 	}
 }
 
 class IngressGroupPart extends PluginPart<ConfigPartsShowcasePlugin> {
-	static readonly [PLUXEL_SPEC] = {
-		parts: { webhook: WebhookIngressPart, polling: PollingIngressPart },
+	declare static readonly $spec: {
+		readonly parts: {
+			readonly webhook: typeof WebhookIngressPart
+			readonly polling: typeof PollingIngressPart
+		}
 	}
 	readonly webhook = this.$use.part(WebhookIngressPart)
 	readonly polling = this.$use.part(PollingIngressPart)
 }
 
 class AuditPart extends PluginPart<ConfigPartsShowcasePlugin> {
-	static readonly [PLUXEL_SPEC] = { config: AuditPartConfig }
+	declare static readonly $spec: typeof AuditPartConfig
 	readonly config = this.$use.config(AuditPartConfig)
 
-	protected override init(init: PluginInit): void {
-		init.onConfigUpdate(this.config, ({ desired }) => {
+	protected override init(setup: PluginInit): void {
+		setup.onConfigUpdate(this.config, ({ desired }) => {
 			this.ctx.logger.debug('AuditPart config updated', desired)
 		})
 	}
@@ -411,14 +414,14 @@ class AuditPart extends PluginPart<ConfigPartsShowcasePlugin> {
 	displayName: '多分区配置演示 · Pipeline',
 })
 export class ConfigPartsShowcasePlugin extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = {
-		config: RootPipelineConfig,
-		parts: {
-			cache: CachePart,
-			retry: RetryPart,
-			ingress: IngressGroupPart,
-			audit: AuditPart,
-		},
+	declare static readonly $spec: {
+		readonly config: typeof RootPipelineConfig
+		readonly parts: {
+			readonly cache: typeof CachePart
+			readonly retry: typeof RetryPart
+			readonly ingress: typeof IngressGroupPart
+			readonly audit: typeof AuditPart
+		}
 	}
 	readonly config = this.$use.config(RootPipelineConfig)
 	readonly cache = this.$use.part(CachePart)
@@ -426,8 +429,8 @@ export class ConfigPartsShowcasePlugin extends BasePlugin {
 	readonly ingress = this.$use.part(IngressGroupPart)
 	readonly audit = this.$use.part(AuditPart)
 
-	protected override init(init: PluginInit): void {
-		init.onConfigUpdate(this.config, ({ desired }) => {
+	protected override init(setup: PluginInit): void {
+		setup.onConfigUpdate(this.config, ({ desired }) => {
 			this.ctx.logger.debug('RootPipelineConfig updated', desired)
 		})
 		this.ctx.logger.info('ConfigPartsShowcasePlugin initialized', {

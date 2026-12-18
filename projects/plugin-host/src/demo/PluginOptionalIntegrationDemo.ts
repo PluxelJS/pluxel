@@ -61,9 +61,9 @@ const OptionalProvider = definePluginRef<PluginOptionalIntegrationProvider>()
 export class PluginOptionalIntegrationConsumer extends BasePlugin {
 	private readonly log = new PluginLogger(this)
 
-	override init(init: PluginInit): void {
+	override init(setup: PluginInit): void {
 		this.log.info('consumer init')
-		init.attachTo(OptionalProvider, (provider) => {
+		setup.attachTo(OptionalProvider, (provider) => {
 			this.log.info('optional provider attached', {
 				provider: formatPluginNodeReference(provider.ctx.pluginInfo.nodeAddress),
 			})

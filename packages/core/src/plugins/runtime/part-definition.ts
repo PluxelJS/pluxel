@@ -1,8 +1,7 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import { assertConfigSecretPlacement } from '../../services/config/secret'
 import { isStandardSchemaV1 } from '../../services/config/standardSchema'
-import type { PLUXEL_SPEC } from '../composition/symbols'
-import type { PluginPartSpecDeclaration } from '../spec'
+import type { PluginConfigSpec } from '../spec'
 import {
 	assertLoweringConstructor,
 	invalidPluginDeclaration,
@@ -17,7 +16,8 @@ import {
 
 export type PluginPartClass<T extends object = object> = Function & {
 	readonly prototype: T
-	readonly [PLUXEL_SPEC]?: PluginPartSpecDeclaration
+	readonly forkable?: never
+	readonly $spec?: PluginConfigSpec
 }
 
 export type PartConfigDeclaration = Readonly<{

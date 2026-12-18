@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { BasePlugin, PLUXEL_SPEC, Plugin, parsePluginNodeAddress } from '@pluxel/core'
+import { BasePlugin, Plugin, parsePluginNodeAddress } from '@pluxel/core'
 import { Ok, Panic, Result, TaggedError } from '@pluxel/core/better-result'
 import { snapshotScriptResult } from '../../src/agent/result-codec'
 import { createPluginControlReference } from '@pluxel/core/internal/control-reference'
@@ -16,7 +16,7 @@ const subject = 'admin:alice'
 
 @Plugin()
 class JsonAddressOwner extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 }
 
 function input(runId: string, extra: Partial<ScriptSubmission> = {}): ScriptSubmission {

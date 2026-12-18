@@ -11,6 +11,7 @@ import { requirePluginHostCoordinator, requireHostPolicyStore } from './install'
 import {
 	DetachedPluginTargetError,
 	pluginNodeIndexKey,
+	type ConfigInputPatch,
 	type Context,
 	type PluginDefinitionAddress,
 	type PluginDefinitionTarget,
@@ -27,6 +28,7 @@ import {
 	requirePluginService,
 	resolveDefinitionTarget,
 	resolveNodeTarget,
+	type PluginTargetConfigInput,
 } from '@pluxel/core/internal'
 import {
 	PluginGraphRejectedError,
@@ -147,42 +149,49 @@ export type HostForkRemoveOptions = HostOperationOptions &
 		expectedConfigManagedRevision?: string
 	}>
 
-export type HostForkEnsureOptions = HostForkRemoveOptions &
-	Readonly<{
-		/** Omitted preserves existing policy; a new fork remains disabled for auto-start. */
-		autoStart?: boolean
-		/** Sparse initial input for a newly persisted fork. */
-		config?: Readonly<Record<string, unknown>>
-		selectFor?: Readonly<{
-			consumer: PluginNodeTarget
-			token: PluginDefinitionTarget
+export type HostForkEnsureOptions<TTarget extends PluginForkNodeTarget = PluginForkNodeTarget> =
+	HostForkRemoveOptions &
+		Readonly<{
+			/** Omitted preserves existing policy; a new fork remains disabled for auto-start. */
+			autoStart?: boolean
+			/** Sparse initial input for a newly persisted fork. */
+			config?: [PluginTargetConfigInput<TTarget>] extends [never]
+				? never
+				: ConfigInputPatch<PluginTargetConfigInput<TTarget>> & object
+			selectFor?: Readonly<{
+				consumer: PluginNodeTarget
+				token: PluginDefinitionTarget
+			}>
 		}>
-	}>
 
-export async function ensureFork(
+export async function ensureFork<TTarget extends PluginForkNodeTarget = PluginForkNodeTarget>(
 	ctx: Context,
-	fork: PluginForkNodeTarget,
-	options: HostForkEnsureOptions = {},
+	fork: TTarget,
+	options?: NoInfer<HostForkEnsureOptions<TTarget>>,
 ): Promise<HostForkEnsureResult> {
+	const resolvedOptions = (options ?? {}) as HostForkEnsureOptions
 	const node = parseForkAddress(fork)
 	if (!node) return invalidFork('Invalid fork node address')
 	const coordinator = requirePluginHostCoordinator(ctx)
 	try {
 		const selectFor =
-			options.selectFor === undefined
+			resolvedOptions.selectFor === undefined
 				? undefined
 				: (() => {
-						assertDataObject(options.selectFor, 'fork ensure selectFor', ['consumer', 'token'])
+						assertDataObject(resolvedOptions.selectFor, 'fork ensure selectFor', [
+							'consumer',
+							'token',
+						])
 						return {
-							consumer: resolveNodeTarget(options.selectFor.consumer).address,
-							token: resolveDefinitionTarget(options.selectFor.token),
+							consumer: resolveNodeTarget(resolvedOptions.selectFor.consumer).address,
+							token: resolveDefinitionTarget(resolvedOptions.selectFor.token),
 						}
 					})()
 		const patch = hostGraphPolicyPatch(
 			{ type: 'ensure-fork', node },
-			...(options.autoStart === undefined
+			...(resolvedOptions.autoStart === undefined
 				? []
-				: [{ type: 'set-auto-start' as const, node, autoStart: options.autoStart }]),
+				: [{ type: 'set-auto-start' as const, node, autoStart: resolvedOptions.autoStart }]),
 			...(selectFor
 				? [
 						{
@@ -197,11 +206,11 @@ export async function ensureFork(
 		return await coordinator.runExclusive(
 			'fork-ensure',
 			async (session): Promise<HostForkEnsureResult> => {
-				session.validateGraphPolicyPatch(patch, options.expectedManagedRevision)
+				session.validateGraphPolicyPatch(patch, resolvedOptions.expectedManagedRevision)
 				const store = requireConfigService(ctx) as HostConfigStore
 				const conflict = configRevisionConflict(
 					store.managedRevisionFor(node),
-					options.expectedConfigManagedRevision,
+					resolvedOptions.expectedConfigManagedRevision,
 				)
 				if (conflict)
 					return Object.freeze({
@@ -219,7 +228,7 @@ export async function ensureFork(
 						onGraphCommitted,
 					})
 				let report: PluginApplyReport
-				if (options.config === undefined) report = await update()
+				if (resolvedOptions.config === undefined) report = await update()
 				else {
 					const { catalog, graphPolicy } = session.state()
 					const authority = pluginCatalogEntry(catalog, node.definition)?.candidate.declaration
@@ -233,7 +242,7 @@ export async function ensureFork(
 						})
 					let managed: Readonly<Record<string, unknown>>
 					try {
-						managed = snapshotConfigInput(options.config)
+						managed = snapshotConfigInput(resolvedOptions.config)
 					} catch (error) {
 						return Object.freeze({
 							ok: false as const,
@@ -307,7 +316,7 @@ export async function ensureFork(
 					report,
 				})
 			},
-			options,
+			resolvedOptions,
 		)
 	} catch (error) {
 		return forkMutationFailure(error)

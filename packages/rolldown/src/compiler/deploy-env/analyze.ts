@@ -1,5 +1,10 @@
 import type { Program } from 'oxc-parser'
-import { parsePluginDefinitionAddress, type PluginDefinitionAddress } from '@pluxel/core'
+import {
+	parsePluginDefinitionAddress,
+	parsePluginNodeAddress,
+	type PluginDefinitionAddress,
+	type PluginNodeAddress,
+} from '@pluxel/core'
 import { validateVaultKey } from '@pluxel/core/internal'
 import { projectRawInput, type RawInputProjectionFailureKind, type FormSchema } from 'valibot-form'
 import * as v from 'valibot'
@@ -89,29 +94,47 @@ export async function parseStaticRuntimeDeclaration(
 	const targets: StaticConfigEnvironmentTarget[] = []
 	const owners = new Map<AstNode, ApplicationNodeOwner>()
 	const seenDefinitions = new Map<string, string>()
+	const seenForks = new Map<string, string>()
+	const pluginForkNodes: Array<{ key: string; node: ApplicationNode }> = []
 	for (const node of nodes) {
 		const { module, forkId } = node
 		const file = module.id
-		const fixed = options.requireStaticPlugins && node.role === 'plugins' && forkId === undefined
+		const isStaticPlugin = Boolean(options.requireStaticPlugins && node.role === 'plugins')
 		const inputs = await readApplicationInputs(node, sourceResolver, error)
-		if (!fixed && inputs.length === 0) continue
+		if (!isStaticPlugin && inputs.length === 0) continue
 		const owner =
 			owners.get(node.selector) ?? (await resolveApplicationNodeOwner(node, sourceResolver, error))
 		owners.set(node.selector, owner)
-		if (fixed && owner.kind === 'symbol') {
+		if (isStaticPlugin && owner.kind === 'symbol') {
 			const key = sourceSymbolKey(owner.symbol)
-			const previous = seenDefinitions.get(key)
-			if (previous)
-				error(
-					`[static-application] ${file} ${node.label} repeats the Plugin declaration in ${previous}`,
-					{
-						code: 'invalid_declaration',
-						node: node.selector,
-						file,
-					},
-				)
-			seenDefinitions.set(key, node.label)
-			catalog.push(owner.symbol)
+			if (forkId === undefined) {
+				const previous = seenDefinitions.get(key)
+				if (previous)
+					error(
+						`[static-application] ${file} ${node.label} repeats the Plugin declaration in ${previous}`,
+						{
+							code: 'invalid_declaration',
+							node: node.selector,
+							file,
+						},
+					)
+				seenDefinitions.set(key, node.label)
+				catalog.push(owner.symbol)
+			} else {
+				const forkKey = `${key}\0${forkId}`
+				const previous = seenForks.get(forkKey)
+				if (previous)
+					error(
+						`[static-application] ${file} ${node.label} repeats fork ${JSON.stringify(forkId)} declared in ${previous}`,
+						{
+							code: 'invalid_declaration',
+							node: node.selector,
+							file,
+						},
+					)
+				seenForks.set(forkKey, node.label)
+				pluginForkNodes.push({ key, node })
+			}
 		}
 		for (const input of inputs) {
 			const { path, kind } = input
@@ -189,6 +212,18 @@ export async function parseStaticRuntimeDeclaration(
 			)
 		}
 	}
+	for (const { key, node } of pluginForkNodes) {
+		if (!seenDefinitions.has(key)) {
+			error(
+				`[static-application] ${node.module.id} ${node.label} declares fork ${JSON.stringify(node.forkId)} without registering its default Plugin node in plugins`,
+				{
+					code: 'invalid_declaration',
+					node: node.selector,
+					file: node.module.id,
+				},
+			)
+		}
+	}
 	assertCompatibleFanout(targets, id, error)
 	const frozenTargets = Object.freeze(targets)
 	return Object.freeze({
@@ -218,6 +253,213 @@ type ApplicationNodeOwner = Readonly<
 	| { name: string; kind: 'literal'; definition: PluginDefinitionAddress }
 >
 
+type MatchedForkCall = Readonly<{
+	target: AstNode
+	args: AstNode[]
+	call: AstNode
+}>
+
+function matchMemberCall(raw: AstNode, methodName: string): MatchedForkCall | undefined {
+	const node = unwrapExpression(raw)
+	if (node.type !== 'CallExpression' || node.optional === true) return undefined
+	const callee = unwrapExpression(node.callee as AstNode)
+	if (callee.type !== 'MemberExpression' || callee.computed === true || callee.optional === true)
+		return undefined
+	if (readIdentifier(callee.property) !== methodName) return undefined
+	return {
+		target: unwrapExpression(callee.object as AstNode),
+		args: arrayOf(node.arguments) as AstNode[],
+		call: node,
+	}
+}
+
+function collectFactoryTargetAliases(factory: AstNode): Map<string, AstNode> {
+	const aliases = new Map<string, AstNode>()
+	const body = unwrapExpression(factory.body as AstNode)
+	if (body.type !== 'BlockStatement') return aliases
+	for (const rawStmt of arrayOf(body.body)) {
+		const stmt = rawStmt as AstNode
+		if (stmt.type !== 'VariableDeclaration' || stmt.kind !== 'const') continue
+		for (const rawDecl of arrayOf(stmt.declarations)) {
+			const decl = rawDecl as AstNode
+			const name = readIdentifier(decl.id)
+			const init = decl.init as AstNode | undefined
+			if (!name || !init) continue
+			const expr = unwrapExpression(init)
+			if (matchMemberCall(expr, 'fork') || matchMemberCall(expr, 'nodeAddress')) {
+				aliases.set(name, expr)
+			}
+		}
+	}
+	return aliases
+}
+
+function readForkIdArgument(
+	args: readonly AstNode[],
+	node: AstNode,
+	label: string,
+	file: string,
+	error: DeclarationError,
+): string {
+	const arg = args.length === 1 ? args[0] : undefined
+	if (!arg || arg.type === 'SpreadElement') {
+		error(`[static-application] ${file} ${label} fork() requires a single literal fork id`, {
+			code: 'unsupported_expression',
+			node,
+			file,
+		})
+	}
+	const forkId = readLiteralString(unwrapExpression(arg))
+	if (!forkId) {
+		error(`[static-application] ${file} ${label} fork() requires a non-empty literal fork id`, {
+			code: 'unsupported_expression',
+			node: arg,
+			file,
+		})
+	}
+	return forkId
+}
+
+function resolveAliasedTarget(
+	raw: AstNode,
+	factoryAliases: ReadonlyMap<string, AstNode>,
+	module: SchemaModule,
+): AstNode {
+	const unwrapped = unwrapExpression(raw)
+	if (unwrapped.type !== 'Identifier') return unwrapped
+	const name = readIdentifier(unwrapped)
+	if (!name) return unwrapped
+	const factoryAlias = factoryAliases.get(name)
+	if (factoryAlias) return factoryAlias
+	if (!module.mutableBindings.has(name)) {
+		const decl = module.declarations.get(name)
+		if (decl) {
+			const expr = unwrapExpression(decl)
+			if (matchMemberCall(expr, 'fork') || matchMemberCall(expr, 'nodeAddress')) return expr
+		}
+	}
+	return unwrapped
+}
+
+function parseLiteralNodeAddress(
+	target: AstNode,
+	label: string,
+	file: string,
+	error: DeclarationError,
+): PluginNodeAddress {
+	const record = (expression: AstNode, at: string): Record<string, unknown> =>
+		Object.fromEntries(
+			[...directObjectProperties(expression, at, file, error)].map(([key, { value }]) => {
+				const unwrapped = unwrapExpression(value)
+				return [
+					key,
+					(key === 'definition' || key === 'entry') && unwrapped.type === 'ObjectExpression'
+						? record(unwrapped, `${at}.${key}`)
+						: readLiteralString(unwrapped),
+				]
+			}),
+		)
+	try {
+		return parsePluginNodeAddress(record(target, label))
+	} catch (failure) {
+		error(
+			`[static-application] ${file} ${label} has an invalid literal PluginNodeAddress: ${String(failure)}`,
+			{
+				code: 'invalid_declaration',
+				node: target,
+				file,
+			},
+		)
+	}
+}
+
+function unwrapPluginTarget(
+	rawSelector: AstNode,
+	label: string,
+	file: string,
+	factoryAliases: ReadonlyMap<string, AstNode>,
+	module: SchemaModule,
+	error: DeclarationError,
+): { selector: AstNode; forkId?: string } {
+	const target = resolveAliasedTarget(rawSelector, factoryAliases, module)
+	const fork = matchMemberCall(target, 'fork')
+	if (!fork) return { selector: target }
+	const forkId = readForkIdArgument(fork.args, fork.call, label, file, error)
+	if (fork.target.type !== 'Identifier') {
+		error(
+			`[static-application] ${file} ${label} fork() receiver must be a direct Plugin identifier`,
+			{
+				code: 'unsupported_expression',
+				node: fork.target,
+				file,
+			},
+		)
+	}
+	return { selector: fork.target, forkId }
+}
+
+function unwrapExternalTarget(
+	rawTarget: AstNode,
+	label: string,
+	file: string,
+	factoryAliases: ReadonlyMap<string, AstNode>,
+	module: SchemaModule,
+	error: DeclarationError,
+): { selector: AstNode; forkId?: string } {
+	const target = resolveAliasedTarget(rawTarget, factoryAliases, module)
+	if (target.type === 'ObjectExpression') {
+		const address = parseLiteralNodeAddress(target, `${label}.target`, file, error)
+		return {
+			selector: target,
+			...(address.variant === 'fork' ? { forkId: address.forkId } : {}),
+		}
+	}
+	if (target.type === 'CallExpression' && target.optional !== true) {
+		if (coreHelper(module, target) === 'resolvePluginNodeAddress') {
+			const args = directCallArguments(target, 'resolvePluginNodeAddress', file, error)
+			if (args.length !== 1 || !args[0]) {
+				error(
+					`[static-application] ${file} ${label}.target resolvePluginNodeAddress() requires one argument`,
+					{ code: 'invalid_declaration', node: target, file },
+				)
+			}
+			return unwrapExternalTarget(args[0], label, file, factoryAliases, module, error)
+		}
+		const nodeAddr = matchMemberCall(target, 'nodeAddress')
+		if (nodeAddr) {
+			if (nodeAddr.args.length === 0) {
+				const inner = resolveAliasedTarget(nodeAddr.target, factoryAliases, module)
+				const innerFork = matchMemberCall(inner, 'fork')
+				if (innerFork) {
+					const forkId = readForkIdArgument(
+						innerFork.args,
+						innerFork.call,
+						`${label}.target`,
+						file,
+						error,
+					)
+					return { selector: innerFork.target, forkId }
+				}
+				return { selector: target }
+			}
+			if (nodeAddr.args.length === 1) {
+				const forkId = readForkIdArgument(nodeAddr.args, target, `${label}.target`, file, error)
+				return { selector: target, forkId }
+			}
+			error(
+				`[static-application] ${file} ${label}.target nodeAddress() expects 0 or 1 literal fork id argument`,
+				{ code: 'invalid_declaration', node: target, file },
+			)
+		}
+		const fork = matchMemberCall(target, 'fork')
+		if (fork) {
+			const forkId = readForkIdArgument(fork.args, fork.call, `${label}.target`, file, error)
+			return { selector: target, forkId }
+		}
+	}
+	return { selector: target }
+}
+
 /** Read the default and fork declarations using the lexical scope of each array. */
 export async function readApplicationNodes({
 	module,
@@ -237,6 +479,7 @@ export async function readApplicationNodes({
 	checkImmutable?: boolean
 }): Promise<ApplicationNode[]> {
 	const nodes: ApplicationNode[] = []
+	const factoryAliases = collectFactoryTargetAliases(factory)
 	for (const role of ['plugins', 'externalPlugins'] as const) {
 		const expression = fields.get(role)?.value
 		if (!expression) continue
@@ -249,70 +492,113 @@ export async function readApplicationNodes({
 				)
 			if (checkImmutable) assertDeclarationsNotMutated(factory, expression, role, module.id, error)
 			const file = array.module.id
+			const activeAliases = array.module === module ? factoryAliases : new Map<string, AstNode>()
 			for (const [index, raw] of arrayOf(array.node.elements).entries()) {
 				const label = `${role}[${index}]`
-				const item = raw ? unwrapExpression(raw as AstNode) : array.node
+				if (!raw || (raw as AstNode).type === 'SpreadElement') {
+					error(`[static-application] ${file} ${label} does not allow holes or spread elements`, {
+						code: 'unsupported_expression',
+						node: (raw as AstNode | null) ?? array.node,
+						file,
+					})
+				}
+				const item = unwrapExpression(raw as AstNode)
 				try {
 					let entryFields: ObjectFields
 					let selector: AstNode | undefined
+					let forkId: string | undefined
 					if (role === 'plugins') {
 						const helper = item.type === 'CallExpression' && hostHelper(array.module, item)
-						if (helper !== 'plugin')
-							error(`[static-application] ${file} ${label} must use plugin()`, {
-								code: 'unsupported_expression',
+						let rawSelector: AstNode | undefined
+						if (helper === 'plugin') {
+							const args = directCallArguments(item, helper, file, error)
+							if (args.length === 0 || args.length > 2) {
+								error(`[static-application] ${file} ${label} plugin() expects 1 or 2 arguments`, {
+									code: 'invalid_declaration',
+									node: item,
+									file,
+								})
+							}
+							rawSelector = args[0]
+							const options = args[1] && unwrapExpression(args[1])
+							entryFields =
+								options && readIdentifier(options) !== 'undefined'
+									? directObjectProperties(options, label, file, error)
+									: new Map()
+							const nestedForks = entryFields.get('forks')
+							if (nestedForks) {
+								error(
+									`[static-application] ${file} ${label}.forks is not supported; declare fork entries directly in plugins using plugin(Plugin.fork('id'), options) or Plugin.fork('id')`,
+									{ code: 'invalid_declaration', node: nestedForks, file },
+								)
+							}
+						} else if (item.type === 'Identifier' || matchMemberCall(item, 'fork')) {
+							rawSelector = item
+							entryFields = new Map()
+						} else {
+							error(
+								`[static-application] ${file} ${label} must be a Plugin class, Plugin.fork(id), or plugin(target, options)`,
+								{ code: 'unsupported_expression', node: item, file },
+							)
+						}
+						if (!rawSelector)
+							error(`[static-application] ${file} ${label} requires a Plugin selector`, {
+								code: 'invalid_declaration',
 								node: item,
 								file,
 							})
-						const args = directCallArguments(item, helper, file, error)
-						selector = args[0]
-						const options = args[1] && unwrapExpression(args[1])
-						entryFields = options ? directObjectProperties(options, label, file, error) : new Map()
+						const unwrapped = unwrapPluginTarget(
+							rawSelector,
+							label,
+							file,
+							activeAliases,
+							array.module,
+							error,
+						)
+						selector = unwrapped.selector
+						forkId = unwrapped.forkId
 					} else {
 						entryFields = directObjectProperties(item, label, file, error)
-						selector = entryFields.get('definition')?.value
-					}
-					if (!selector)
-						error(`[static-application] ${file} ${label} requires a Plugin selector`, {
-							code: 'invalid_declaration',
-							node: item,
-							file,
-						})
-					const node = { role, module: array.module, label, selector, fields: entryFields }
-					nodes.push(node)
-					const input = entryFields.get('forks')?.value
-					if (!input) continue
-					const table = unwrapExpression(input)
-					if (table.type !== 'ObjectExpression')
-						error(`[static-application] ${file} ${label}.forks must be a direct object literal`, {
-							code: 'unsupported_expression',
-							node: table,
-							file,
-						})
-					for (const [forkId, { value }] of directObjectProperties(
-						table,
-						`${label}.forks`,
-						file,
-						error,
-					)) {
-						const forkLabel = `${node.label}.forks[${JSON.stringify(forkId)}]`
-						const fork = unwrapExpression(value)
-						try {
-							if (fork.type !== 'ObjectExpression')
-								error(
-									`[static-application] ${file} ${forkLabel} must be a direct declaration object`,
-									{
-										code: 'unsupported_expression',
-										node: fork,
-										file,
-									},
-								)
-							const forkFields = directObjectProperties(fork, forkLabel, file, error)
-							nodes.push({ ...node, label: forkLabel, forkId, fields: forkFields })
-						} catch (failure) {
-							if (!recover) throw failure
-							recover(failure, file, fork)
+						const legacyDefinition = entryFields.get('definition')
+						if (legacyDefinition) {
+							error(
+								`[static-application] ${file} ${label}.definition is not supported; use target instead`,
+								{ code: 'invalid_declaration', node: legacyDefinition, file },
+							)
 						}
+						const nestedForks = entryFields.get('forks')
+						if (nestedForks) {
+							error(
+								`[static-application] ${file} ${label}.forks is not supported; declare fork entries flat in externalPlugins with target`,
+								{ code: 'invalid_declaration', node: nestedForks, file },
+							)
+						}
+						const rawTarget = entryFields.get('target')?.value
+						if (!rawTarget)
+							error(`[static-application] ${file} ${label} requires a target`, {
+								code: 'invalid_declaration',
+								node: item,
+								file,
+							})
+						const unwrapped = unwrapExternalTarget(
+							rawTarget,
+							label,
+							file,
+							activeAliases,
+							array.module,
+							error,
+						)
+						selector = unwrapped.selector
+						forkId = unwrapped.forkId
 					}
+					nodes.push({
+						role,
+						module: array.module,
+						label,
+						selector,
+						fields: entryFields,
+						...(forkId === undefined ? {} : { forkId }),
+					})
 				} catch (failure) {
 					if (!recover) throw failure
 					recover(failure, file, item)
@@ -377,7 +663,7 @@ export async function resolveApplicationNodeOwner(
 	const selector = unwrapExpression(node.selector)
 
 	if (node.role === 'externalPlugins') {
-		return resolveExternalDefinitionTarget(selector, module, label, file, sourceResolver, error)
+		return resolveExternalNodeTarget(selector, module, label, file, sourceResolver, error)
 	}
 
 	const name = readIdentifier(selector)
@@ -397,82 +683,62 @@ export async function resolveApplicationNodeOwner(
 	return { name, kind: 'symbol', symbol }
 }
 
-async function resolveExternalDefinitionTarget(
+async function resolveExternalNodeTarget(
 	rawTarget: AstNode,
 	module: SchemaModule,
 	label: string,
 	file: string,
 	sourceResolver: ConfigSchemaSourceResolver,
 	error: DeclarationError,
+	allowRef = false,
 ): Promise<ApplicationNodeOwner> {
 	const target = unwrapExpression(rawTarget)
 	if (target.type === 'ObjectExpression') {
-		const record = (expression: AstNode, at: string): Record<string, unknown> =>
-			Object.fromEntries(
-				[...directObjectProperties(expression, at, file, error)].map(([key, { value }]) => [
-					key,
-					key === 'entry' && value.type === 'ObjectExpression'
-						? record(value, `${at}.entry`)
-						: readLiteralString(value),
-				]),
-			)
-		try {
-			const definition = parsePluginDefinitionAddress(record(target, label))
-			return { name: definition.exportName, kind: 'literal', definition }
-		} catch (failure) {
-			error(
-				`[static-application] ${file} ${label}.definition has an invalid literal Plugin address: ${String(failure)}`,
-				{
-					code: 'invalid_declaration',
-					node: target,
-					file,
-				},
-			)
-		}
+		const address = parseLiteralNodeAddress(target, `${label}.target`, file, error)
+		return { name: address.definition.exportName, kind: 'literal', definition: address.definition }
 	}
 
 	if (target.type === 'CallExpression' && target.optional !== true) {
-		if (coreHelper(module, target) === 'resolvePluginDefinitionAddress') {
-			const args = directCallArguments(target, 'resolvePluginDefinitionAddress', file, error)
+		if (coreHelper(module, target) === 'resolvePluginNodeAddress') {
+			const args = directCallArguments(target, 'resolvePluginNodeAddress', file, error)
 			if (args.length !== 1 || !args[0]) {
 				error(
-					`[static-application] ${file} ${label}.definition resolvePluginDefinitionAddress() requires one argument`,
+					`[static-application] ${file} ${label}.target resolvePluginNodeAddress() requires one argument`,
 					{ code: 'invalid_declaration', node: target, file },
 				)
 			}
-			return resolveExternalDefinitionTarget(args[0], module, label, file, sourceResolver, error)
+			return resolveExternalNodeTarget(args[0], module, label, file, sourceResolver, error, false)
 		}
-		const callee = unwrapExpression(target.callee as AstNode)
-		if (
-			callee.type === 'MemberExpression' &&
-			callee.computed !== true &&
-			callee.optional !== true
-		) {
-			const method = readIdentifier(callee.property)
-			const args = arrayOf(target.arguments) as AstNode[]
-			if (method === 'definitionAddress' && args.length === 0) {
-				return resolveExternalDefinitionTarget(
-					callee.object as AstNode,
-					module,
-					label,
-					file,
-					sourceResolver,
-					error,
-				)
+		const nodeAddr = matchMemberCall(target, 'nodeAddress')
+		if (nodeAddr && (nodeAddr.args.length === 0 || nodeAddr.args.length === 1)) {
+			if (nodeAddr.args.length === 1) {
+				readForkIdArgument(nodeAddr.args, target, `${label}.target`, file, error)
 			}
-			if (method === 'fork' && args.length === 1 && args[0]?.type !== 'SpreadElement') {
-				return resolveExternalDefinitionTarget(
-					callee.object as AstNode,
-					module,
-					label,
-					file,
-					sourceResolver,
-					error,
-				)
-			}
+			return resolveExternalNodeTarget(
+				nodeAddr.target,
+				module,
+				label,
+				file,
+				sourceResolver,
+				error,
+				true,
+			)
+		}
+		const fork = matchMemberCall(target, 'fork')
+		if (fork) {
+			readForkIdArgument(fork.args, fork.call, `${label}.target`, file, error)
+			return resolveExternalNodeTarget(
+				fork.target,
+				module,
+				label,
+				file,
+				sourceResolver,
+				error,
+				false,
+			)
 		}
 		error(
-			`[static-application] ${file} ${label}.definition must be a PluginRef, literal PluginDefinitionAddress, Plugin.definitionAddress(), resolvePluginDefinitionAddress(), or Plugin identifier`,
+			`[static-application] ${file} ${label}.target must be a Plugin node target (Ref.nodeAddress(forkId?), Descriptor, Descriptor.fork(id), Plugin, Plugin.fork(id), or PluginNodeAddress)`,
 			{
 				code: 'unsupported_expression',
 				node: target,
@@ -484,7 +750,7 @@ async function resolveExternalDefinitionTarget(
 	const name = readIdentifier(target)
 	if (!name) {
 		error(
-			`[static-application] ${file} ${label}.definition must be a PluginRef, literal PluginDefinitionAddress, Plugin.definitionAddress(), resolvePluginDefinitionAddress(), or Plugin identifier`,
+			`[static-application] ${file} ${label}.target must be a Plugin node target (Ref.nodeAddress(forkId?), Descriptor, Descriptor.fork(id), Plugin, Plugin.fork(id), or PluginNodeAddress)`,
 			{
 				code: 'unsupported_expression',
 				node: target,
@@ -495,6 +761,16 @@ async function resolveExternalDefinitionTarget(
 
 	const refTarget = pluginRefTargetType(module, name)
 	if (refTarget) {
+		if (!allowRef) {
+			error(
+				`[static-application] ${file} ${label}.target cannot pass PluginRef ${name} directly; call ${name}.nodeAddress() or ${name}.nodeAddress(forkId)`,
+				{
+					code: 'invalid_declaration',
+					node: target,
+					file,
+				},
+			)
+		}
 		if (module.classes.has(refTarget)) {
 			return {
 				name: refTarget,
@@ -538,13 +814,45 @@ async function resolveExternalDefinitionTarget(
 	return { name, kind: 'reference', symbol }
 }
 
-const HOST_APP_ENTRIES = new Set([
-	'@pluxel/host',
+const PORTABLE_HOST_APP_ENTRIES = new Set([
 	'@pluxel/host/application',
 	'@pluxel/host/embedded',
 	'@pluxel/host/cloudflare',
 ])
+const HOST_APP_ENTRIES = new Set(['@pluxel/host', ...PORTABLE_HOST_APP_ENTRIES])
 const HOST_ENTRIES = new Set(['@pluxel/host/bindings', ...HOST_APP_ENTRIES])
+
+function isApplicationDefinitionHelper(source: string, imported: string | undefined): boolean {
+	if (source === '@pluxel/host') return imported === 'defineHostApplication'
+	if (PORTABLE_HOST_APP_ENTRIES.has(source)) return imported === 'defineApplication'
+	return false
+}
+
+function resolveApplicationCallHelper(
+	module: SchemaModule,
+	call: AstNode,
+): 'defineHostApplication' | 'defineApplication' | undefined {
+	if (call.type !== 'CallExpression' || call.optional === true) return undefined
+	const callee = unwrapExpression(call.callee as AstNode)
+	if (callee.type === 'Identifier') {
+		const local = readIdentifier(callee)
+		const binding = local ? module.imports.get(local) : undefined
+		if (!binding || binding.namespace) return undefined
+		return isApplicationDefinitionHelper(binding.source, binding.imported)
+			? (binding.imported as 'defineHostApplication' | 'defineApplication')
+			: undefined
+	}
+	if (callee.type === 'MemberExpression' && !callee.computed && !callee.optional) {
+		const receiver = readIdentifier(unwrapExpression(callee.object as AstNode))
+		const binding = receiver ? module.imports.get(receiver) : undefined
+		const prop = readIdentifier(callee.property)
+		if (!binding || !binding.namespace) return undefined
+		return isApplicationDefinitionHelper(binding.source, prop)
+			? (prop as 'defineHostApplication' | 'defineApplication')
+			: undefined
+	}
+	return undefined
+}
 
 function readHostHelper(source: string, name: string | undefined): string | undefined {
 	if (!HOST_ENTRIES.has(source)) return undefined
@@ -767,6 +1075,7 @@ export function readApplicationDeclaration(options: {
 	module: SchemaModule
 	factory: AstNode
 	fields: ObjectFields
+	defaultExportBinding?: string
 } {
 	const { ast, code, id, error } = options
 	let module = collectConfigSchemaModule(ast, code, id)
@@ -775,21 +1084,24 @@ export function readApplicationDeclaration(options: {
 	if (defaults.length !== 1) {
 		error(`[static-application] ${id} must contain exactly one default export`)
 	}
-	const declaration = unwrapExpression((defaults[0] as unknown as AstNode).declaration as AstNode)
-	const callee =
-		declaration.type === 'CallExpression' ? readIdentifier(declaration.callee) : undefined
-	const configBinding = callee ? module.imports.get(callee) : undefined
-	if (
-		!configBinding ||
-		configBinding.namespace ||
-		!HOST_APP_ENTRIES.has(configBinding.source) ||
-		configBinding.imported !== 'defineApplication'
-	) {
+	let declaration = unwrapExpression((defaults[0] as unknown as AstNode).declaration as AstNode)
+	let defaultExportBinding: string | undefined
+	if (declaration.type === 'Identifier') {
+		const name = readIdentifier(declaration)
+		if (name && !module.imports.has(name) && !module.mutableBindings.has(name)) {
+			const init = module.declarations.get(name)
+			if (init) {
+				declaration = unwrapExpression(init)
+				defaultExportBinding = name
+			}
+		}
+	}
+	const helper = resolveApplicationCallHelper(module, declaration)
+	if (!helper) {
 		error(
-			`[application] ${id} must default-export an application declared with defineApplication()`,
+			`[application] ${id} must default-export an application declared with defineHostApplication() or defineApplication()`,
 		)
 	}
-	const helper = configBinding.imported
 	const factoryArguments = directCallArguments(declaration, helper, id, error)
 	const factory = factoryArguments[0] && unwrapExpression(factoryArguments[0])
 	if (
@@ -830,7 +1142,12 @@ export function readApplicationDeclaration(options: {
 	}
 	const fields = directObjectProperties(application, 'application', id, error)
 
-	return { module, factory, fields }
+	return {
+		module,
+		factory,
+		fields,
+		...(defaultExportBinding ? { defaultExportBinding } : {}),
+	}
 }
 
 function sourceRange(module: SchemaModule, node: AstNode): string {

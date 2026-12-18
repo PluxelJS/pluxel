@@ -487,8 +487,8 @@ console.log('INSTALLED_AGENT_SDK_NODE_OK')
 
 const application = `
 import {readFile} from 'node:fs/promises'
-import { BasePlugin, Plugin, PLUXEL_SPEC, SERVICE_ACCESS, type PluginInit } from '@pluxel/core'
-import {defineApplication,defineHostService,plugin,type HostApplication} from '@pluxel/host'
+import { BasePlugin, Plugin, SERVICE_ACCESS, type PluginInit } from '@pluxel/core'
+import {defineHostApplication,defineHostService,plugin,type HostApplication} from '@pluxel/host'
 import {installRootService,installOwnerViewService} from '@pluxel/core/host'
 import {elysia,ElysiaApp} from '@pluxel/services/elysia'
 import {listenElysia} from '@pluxel/services/elysia/node'
@@ -501,11 +501,11 @@ export {ScriptCliAuthentication}
 const Schema=v.object({count:v.optional(v.number(),2)})
 @Plugin({displayName:'Installed counter'})
 export class Counter extends BasePlugin {
- static readonly [PLUXEL_SPEC] = { config: Schema } as const
+ declare static readonly $spec: typeof Schema
  readonly config=this.$use.config(Schema)
  calls=0
  async increment(by:number){await Promise.resolve();this.calls+=by;return {calls:this.calls,count:this.config.count}}
- protected override init(init: PluginInit){this.ctx.service(ElysiaApp).get('/installed-service',()=>this.calls);this.ctx.logger.info('installed counter started');init.onConfigUpdate(this.config,({desired})=>{this.ctx.logger.info('adopted {count}',{count:desired.count})})}
+ protected override init(setup: PluginInit){this.ctx.service(ElysiaApp).get('/installed-service',()=>this.calls);this.ctx.logger.info('installed counter started');setup.onConfigUpdate(this.config,({desired})=>{this.ctx.logger.info('adopted {count}',{count:desired.count})})}
 }
 export class Tally {
  private count=0
@@ -523,7 +523,7 @@ function applicationServices(){return defineHostService({name:'installed-agent-s
   let count=0;return {serial:++backing.serial,next:()=>++count}
  }})
 ]})}
-export default defineApplication((startup):HostApplication=>({
+export default defineHostApplication((startup):HostApplication=>({
  plugins:[plugin(ScriptCliAuthentication, { autoStart: true }), plugin(Counter, { autoStart: true })],
  services:[applicationServices(),elysia(),managementAccess(),management(),managementHttp({scripts:true})],
  coreConfig:{vault:{backend:'bindings'},logtape:({createRuntimeLogSink})=>({sinks:{history:createRuntimeLogSink({windowLines:100})},loggers:[{category:['pluxel'],lowestLevel:'trace',sinks:['history']},{category:['logtape','meta'],lowestLevel:'fatal',sinks:[]}]})},

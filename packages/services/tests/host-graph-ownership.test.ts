@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createOwnerContext } from '@pluxel/core/internal'
 import {
-	PLUXEL_SPEC,
 	pluginNodeAddressEqual,
 	type PluginDefinitionAddress,
 	type PluginNodeAddress,
@@ -38,7 +37,7 @@ describe('runtime host-owned graph state', () => {
 	it('keeps auto-start and stopped durable orphan nodes visible after source unlink', async () => {
 		@PluginDecorator()
 		class Orphan extends BasePlugin {
-			static readonly [PLUXEL_SPEC] = { forkable: true } as const
+			static readonly forkable = true
 		}
 		lowerTestPlugin(Orphan)
 		await using host = await createServiceInternalTestHarness()

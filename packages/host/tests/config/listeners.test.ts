@@ -1,11 +1,4 @@
-import {
-	BasePlugin,
-	PLUXEL_SPEC,
-	Plugin,
-	PluginPart,
-	type ConfigControl,
-	type PluginInit,
-} from '@pluxel/core'
+import { BasePlugin, Plugin, PluginPart, type ConfigControl, type PluginInit } from '@pluxel/core'
 import {
 	notifyRunningPluginConfigUpdate,
 	requireConfigService,
@@ -20,7 +13,7 @@ const changes: string[] = []
 let validations = 0
 
 class DeliverySettings extends PluginPart<Pipeline> {
-	static readonly [PLUXEL_SPEC] = { config: target } as const
+	declare static readonly $spec: typeof target
 	readonly config = this.$use.config(target)
 
 	init(init: PluginInit) {
@@ -46,10 +39,10 @@ const route = v.object({
 
 @Plugin()
 class Pipeline extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = {
-		config: route,
-		parts: { delivery: DeliverySettings },
-	} as const
+	declare static readonly $spec: {
+		readonly config: typeof route
+		readonly parts: { readonly delivery: typeof DeliverySettings }
+	}
 	readonly delivery = this.$use.part(DeliverySettings)
 	readonly config = this.$use.config(route)
 
@@ -100,7 +93,7 @@ it('notifies the part before the owner and retries from the last confirmed confi
 })
 
 class StaticEndpoint extends PluginPart<StaticPipeline> {
-	static readonly [PLUXEL_SPEC] = { config: target } as const
+	declare static readonly $spec: typeof target
 	readonly config = this.$use.config(target)
 }
 
@@ -108,10 +101,10 @@ let ownerNotifications = 0
 
 @Plugin()
 class StaticPipeline extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = {
-		config: target,
-		parts: { endpoint: StaticEndpoint },
-	} as const
+	declare static readonly $spec: {
+		readonly config: typeof target
+		readonly parts: { readonly endpoint: typeof StaticEndpoint }
+	}
 	readonly endpoint = this.$use.part(StaticEndpoint)
 	readonly config = this.$use.config(target)
 
@@ -142,7 +135,7 @@ const inspected = Promise.withResolvers<void>()
 
 @Plugin()
 class Sender extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: target } as const
+	declare static readonly $spec: typeof target
 	readonly config = this.$use.config(target)
 
 	async init(init: PluginInit) {
@@ -154,7 +147,7 @@ class Sender extends BasePlugin {
 
 @Plugin()
 class Receiver extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: target } as const
+	declare static readonly $spec: typeof target
 	readonly config = this.$use.config(target)
 	private lateRegister: (() => void) | undefined
 
@@ -197,7 +190,7 @@ const admitted = Promise.withResolvers<AbortSignal>()
 
 @Plugin()
 class Stream extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: target } as const
+	declare static readonly $spec: typeof target
 	readonly config = this.$use.config(target)
 
 	init(init: PluginInit) {
@@ -244,7 +237,7 @@ const richConfig = v.object({
 })
 
 class RichDelivery extends PluginPart<RichOwner> {
-	static readonly [PLUXEL_SPEC] = { config: target } as const
+	declare static readonly $spec: typeof target
 	readonly config = this.$use.config(target)
 	private control!: ConfigControl<typeof target>
 	view() {
@@ -261,10 +254,10 @@ class RichDelivery extends PluginPart<RichOwner> {
 
 @Plugin()
 class RichOwner extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = {
-		config: richConfig,
-		parts: { delivery: RichDelivery },
-	} as const
+	declare static readonly $spec: {
+		readonly config: typeof richConfig
+		readonly parts: { readonly delivery: typeof RichDelivery }
+	}
 	readonly config = this.$use.config(richConfig)
 	readonly delivery = this.$use.part(RichDelivery)
 	private control!: ConfigControl<typeof richConfig>
@@ -395,12 +388,12 @@ const shaped = v.pipe(
 	v.transform(({ shape }) => (shape === 'map' ? new Map([['value', 3]]) : { value: 3 })),
 )
 class ShapePart extends PluginPart<Composite> {
-	static readonly [PLUXEL_SPEC] = { config: shaped } as const
+	declare static readonly $spec: typeof shaped
 	config = this.$use.config(shaped)
 }
 @Plugin()
 class Composite extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { parts: { part: ShapePart } } as const
+	declare static readonly $spec: { readonly parts: { readonly part: typeof ShapePart } }
 	part = this.$use.part(ShapePart)
 }
 it('rejects non-record transform outputs at the exact Part before publishing a composite', async () => {
@@ -425,7 +418,7 @@ const ownSettingsSchema = v.object({ helper: v.optional(v.string(), 'local') })
 
 class LocalHelper extends PluginPart<OwnSettings> {}
 class OwnSettings extends PluginPart<LocalOwner> {
-	static readonly [PLUXEL_SPEC] = { config: ownSettingsSchema } as const
+	declare static readonly $spec: typeof ownSettingsSchema
 	readonly helper = this.$use.part(LocalHelper)
 	readonly config = this.$use.config(ownSettingsSchema)
 	private control!: ConfigControl<typeof ownSettingsSchema>
@@ -449,7 +442,7 @@ class OwnSettings extends PluginPart<LocalOwner> {
 
 @Plugin()
 class LocalOwner extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { parts: { settings: OwnSettings } } as const
+	declare static readonly $spec: { readonly parts: { readonly settings: typeof OwnSettings } }
 	readonly settings = this.$use.part(OwnSettings)
 }
 
@@ -487,7 +480,7 @@ it('injects and edits a Part field that shares a name with a configless child Pa
 })
 
 class LeafSettings extends PluginPart<SettingsGroup> {
-	static readonly [PLUXEL_SPEC] = { config: target } as const
+	declare static readonly $spec: typeof target
 	config = this.$use.config(target)
 	private control!: ConfigControl<typeof target>
 
@@ -505,16 +498,19 @@ class LeafSettings extends PluginPart<SettingsGroup> {
 	}
 }
 class SettingsGroup extends PluginPart<MirroredSettings> {
-	static readonly [PLUXEL_SPEC] = { parts: { leaf: LeafSettings } } as const
+	declare static readonly $spec: { readonly parts: { readonly leaf: typeof LeafSettings } }
 	leaf = this.$use.part(LeafSettings)
 }
 const emptySchema = v.object({})
 @Plugin()
 class MirroredSettings extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = {
-		config: emptySchema,
-		parts: { left: SettingsGroup, right: SettingsGroup },
-	} as const
+	declare static readonly $spec: {
+		readonly config: typeof emptySchema
+		readonly parts: {
+			readonly left: typeof SettingsGroup
+			readonly right: typeof SettingsGroup
+		}
+	}
 	config = this.$use.config(emptySchema)
 	left = this.$use.part(SettingsGroup)
 	right = this.$use.part(SettingsGroup)
@@ -556,7 +552,8 @@ const presetSchema = v.pipe(
 )
 @Plugin()
 class PresetReader extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true, config: presetSchema } as const
+	static readonly forkable = true
+	declare static readonly $spec: typeof presetSchema
 	config = this.$use.config(presetSchema)
 	private control!: ConfigControl<typeof presetSchema>
 
@@ -575,7 +572,9 @@ it('retains both fork bindings when a schema returns a field already published b
 	await using host = await createHost({
 		document: 'session',
 		plugins: [
-			plugin(PresetReader, { forks: { source: { autoStart: true }, copy: { autoStart: true } } }),
+			PresetReader,
+			plugin(PresetReader.fork('source'), { autoStart: true }),
+			plugin(PresetReader.fork('copy'), { autoStart: true }),
 		],
 	})
 	await host.start()

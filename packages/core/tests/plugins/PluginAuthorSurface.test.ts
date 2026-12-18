@@ -3,7 +3,6 @@ import * as v from 'valibot'
 import {
 	BasePlugin,
 	definePluginRef,
-	PLUXEL_SPEC,
 	Plugin,
 	PluginPart,
 	type ConfigControl,
@@ -42,10 +41,10 @@ let partAEscapedCall: (() => unknown) | undefined
 let partBCaughtPartAEscape = false
 
 class ChildPartA extends PluginPart<OwnerWithParts> {
-	static readonly [PLUXEL_SPEC] = { config: PartConfig } as const
+	declare static readonly $spec: typeof PartConfig
 	readonly config = this.$use.config(PartConfig)
-	protected override init(init: PluginInit) {
-		partAEscapedCall = () => init.configControl(PartConfig)
+	protected override init(setup: PluginInit) {
+		partAEscapedCall = () => setup.configControl(PartConfig)
 	}
 }
 
@@ -66,10 +65,10 @@ class ChildPartB extends PluginPart<OwnerWithParts> {
 
 @Plugin()
 class OwnerWithParts extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = {
-		config: OwnerConfig,
-		parts: { partA: ChildPartA },
-	} as const
+	declare static readonly $spec: {
+		readonly config: typeof OwnerConfig
+		readonly parts: { readonly partA: typeof ChildPartA }
+	}
 	readonly config = this.$use.config(OwnerConfig)
 	readonly partA = this.$use.part(ChildPartA)
 	readonly partB = this.$use.part(ChildPartB)
@@ -80,14 +79,14 @@ class OwnerWithParts extends BasePlugin {
 	controlBySchema!: ConfigControl<typeof OwnerConfig>
 	crossOwnerError: unknown
 
-	protected override init(init: PluginInit) {
-		this.callEscapedControl = () => init.configControl(this.config)
-		this.callEscapedOnUpdate = () => init.onConfigUpdate(this.config, () => {})
-		this.control1 = init.configControl(this.config)
-		this.control2 = init.configControl(this.config)
-		this.controlBySchema = init.configControl(OwnerConfig)
+	protected override init(setup: PluginInit) {
+		this.callEscapedControl = () => setup.configControl(this.config)
+		this.callEscapedOnUpdate = () => setup.onConfigUpdate(this.config, () => {})
+		this.control1 = setup.configControl(this.config)
+		this.control2 = setup.configControl(this.config)
+		this.controlBySchema = setup.configControl(OwnerConfig)
 		try {
-			init.configControl(this.partA.config)
+			setup.configControl(this.partA.config)
 		} catch (error) {
 			this.crossOwnerError = error
 		}
@@ -115,8 +114,8 @@ class SyncDisposablePart extends PluginPart<DisposableOwner> {
 @Plugin()
 class DisposableOwner extends BasePlugin {
 	readonly part = this.$use.part(SyncDisposablePart)
-	protected override init(init: PluginInit): AsyncDisposable {
-		init.attachTo(TargetRef, (_provider, ctx) => {
+	protected override init(setup: PluginInit): AsyncDisposable {
+		setup.attachTo(TargetRef, (_provider, ctx) => {
 			disposableAttachmentSignal = ctx.signal
 			return {
 				async [Symbol.asyncDispose]() {
@@ -137,7 +136,7 @@ class DisposableOwner extends BasePlugin {
 describe('Plugin author surface ($use, PluginInit, ctx.signal, TC39 disposal)', () => {
 	it('fails fast when this.$use.config() is called twice or after construction', async () => {
 		class DoubleConfig extends BasePlugin {
-			static readonly [PLUXEL_SPEC] = { config: OwnerConfig }
+			declare static readonly $spec: typeof OwnerConfig
 			readonly a = (() => {
 				const use = this.$use
 				return use.config(OwnerConfig)
@@ -160,7 +159,7 @@ describe('Plugin author surface ($use, PluginInit, ctx.signal, TC39 disposal)', 
 		})
 
 		class LateUseConfig extends BasePlugin {
-			static readonly [PLUXEL_SPEC] = { config: OwnerConfig }
+			declare static readonly $spec: typeof OwnerConfig
 			readonly config = (() => {
 				const use = this.$use
 				return use.config(OwnerConfig)
@@ -331,8 +330,8 @@ describe('Plugin author surface ($use, PluginInit, ctx.signal, TC39 disposal)', 
 		const release = Promise.withResolvers<void>()
 
 		class SignalOwner extends BasePlugin {
-			protected override async init(init: PluginInit) {
-				entered.resolve({ ctxSignal: this.ctx.signal, initSignal: init.signal, ctx: this.ctx })
+			protected override async init(setup: PluginInit) {
+				entered.resolve({ ctxSignal: this.ctx.signal, initSignal: setup.signal, ctx: this.ctx })
 				await release.promise
 			}
 		}

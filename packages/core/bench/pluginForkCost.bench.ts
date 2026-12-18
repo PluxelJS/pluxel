@@ -1,6 +1,5 @@
 import {
 	BasePlugin,
-	PLUXEL_SPEC,
 	Plugin,
 	type Context,
 	type PluginDefinitionAddress,
@@ -35,7 +34,7 @@ let constructedGenerations = 0
 
 // The benchmark uses imperative lowering because Node's strip-only runner cannot parse decorators.
 class ForkCostProviderV1 extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 	readonly ownedState = new Uint8Array(providerStateBytes)
 
 	constructor() {
@@ -45,7 +44,7 @@ class ForkCostProviderV1 extends BasePlugin {
 }
 
 class ForkCostProviderV2 extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 	readonly ownedState = new Uint8Array(providerStateBytes)
 
 	constructor() {

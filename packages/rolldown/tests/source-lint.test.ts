@@ -148,10 +148,11 @@ it('skips parsing plain utility modules while preserving all source lint trigger
 	expect(mayTriggerSourceLint('class A { x = \\u0074his.$use.config(schema) }')).toBe(true)
 	expect(mayTriggerSourceLint("import { BasePlugin } from '@pluxel/\\core'")).toBe(true)
 	expect(mayTriggerSourceLint('class A { x = this.$use.part(Part) }')).toBe(true)
-	expect(mayTriggerSourceLint('static readonly [PLUXEL_SPEC] = {}')).toBe(true)
+	expect(mayTriggerSourceLint('static readonly $spec = {}')).toBe(true)
+	expect(mayTriggerSourceLint('static readonly forkable = true')).toBe(true)
 	expect(
 		mayTriggerSourceLint(
-			"import { defineApplication } from '@pluxel/host'; export default defineApplication(() => ({ externalPlugins: [] }))",
+			"import { defineHostApplication } from '@pluxel/host'; export default defineHostApplication(() => ({ externalPlugins: [] }))",
 		),
 	).toBe(true)
 	expect(mayTriggerSourceLint('dialog.error(err)')).toBe(true)

@@ -1,4 +1,3 @@
-import { PLUXEL_SPEC } from '@pluxel/core'
 import { BasePlugin, Plugin, createCoreInternalTestHost } from '@pluxel/core/internal/test'
 import { expect, it } from 'vitest'
 import * as v from 'valibot'
@@ -10,7 +9,7 @@ let finishInit: ReturnType<typeof Promise.withResolvers<void>>
 
 @Plugin()
 class ConfiguredProvider extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: configSchema }
+	declare static readonly $spec: typeof configSchema
 	readonly config = this.$use.config(configSchema)
 
 	override async init() {

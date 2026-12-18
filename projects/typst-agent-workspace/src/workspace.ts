@@ -256,7 +256,7 @@ export async function renderSnapshots(
 	const host = await createHost({
 		plugins: [
 			plugin(FontsPlugin, { config: { files: fonts, maxFontBytes: 64 * 1024 * 1024 } }),
-			plugin(TypstPlugin),
+			TypstPlugin,
 			plugin(ReportRenderPlugin, { autoStart: true, config: { job, entry } }),
 		],
 		services: [

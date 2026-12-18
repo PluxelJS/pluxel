@@ -3,7 +3,7 @@ title: Vite 项目脚本与 HMR
 description: 在当前 Vite 模块图中执行普通 TypeScript，访问真实插件和 Context，并控制源码更新批次。
 ---
 
-项目脚本由目标 Vite 的现有 ModuleRunner 加载。它与应用共享 Plugin constructor、服务声明和模块身份。配置、插件、策略与日志使用 [Script SDK](./scripts.md)，异步控制操作成功直接返回值，失败抛出 `ScriptError`。`sdk.plugin(PluginClass)` 与 `sdk.plugin(PluginClass.fork('east'))` 直接按当前实现选择节点，既能通过 `.instance()` 借用受守卫的实例，又基于 `static readonly [PLUXEL_SPEC]` 提供与 `/control` 等价的强类型 `config`；脱离源码的部署通过 `pluxel agent sync-control` 取得[控制描述符与配置源码描述](./plugin-control.md)后，以完全相同的 `sdk.plugin(Descriptor)` 形式调用。脱离 Vite 的部署使用同一 SDK 的上传执行。
+项目脚本由目标 Vite 的现有 ModuleRunner 加载。它与应用共享 Plugin constructor、服务声明和模块身份。配置、插件、策略与日志使用 [Script SDK](./scripts.md)，异步控制操作成功直接返回值，失败抛出 `ScriptError`。`sdk.plugin(PluginClass)` 与 `sdk.plugin(PluginClass.fork('east'))` 直接按当前实现选择节点，既能通过 `.instance()` 借用受守卫的实例，又基于 `declare static readonly $spec` 提供与 `/control` 等价的强类型 `config`；脱离源码的部署通过 `pluxel agent sync-control` 取得[控制描述符与配置源码描述](./plugin-control.md)后，以完全相同的 `sdk.plugin(Descriptor)` 形式调用。脱离 Vite 的部署使用同一 SDK 的上传执行。
 
 源码定位使用 `@pluxel/agent-sdk` 的普通函数，直接运行 Node；声明、Part、Schema 和应用输入的查询见[源码查询](./inspection.md)。
 

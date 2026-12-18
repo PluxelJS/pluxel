@@ -25,12 +25,22 @@ beforeAll(async () => {
 	}
 })
 
+function matchPluginEntry(
+	entry: NonNullable<typeof declaration.plugins>[number],
+	target: unknown,
+): boolean {
+	return (
+		entry === target ||
+		(typeof entry === 'object' && entry !== null && 'plugin' in entry && entry.plugin === target)
+	)
+}
+
 describe('plugin-host catalog', () => {
 	it('selects safe in-memory implementations without auto-starting Redis', () => {
-		for (const plugin of [RedisPlugin, RedisCacheBackendPlugin, RedisRatesBackendPlugin]) {
-			const entry = declaration.plugins?.find((candidate) => candidate.plugin === plugin)
-			expect(entry).toBeDefined()
-			expect(entry?.autoStart).toBeUndefined()
+		expect(declaration.policy?.defaultAutoStart).toBe(true)
+		for (const target of [RedisPlugin, RedisCacheBackendPlugin, RedisRatesBackendPlugin]) {
+			const entry = declaration.plugins?.find((candidate) => matchPluginEntry(candidate, target))
+			expect(entry).toMatchObject({ plugin: target, autoStart: false })
 		}
 		const defaults = declaration.policy?.providerDefaults?.map(({ token, provider }) => ({
 			token: resolvePluginDefinitionAddress(token),
@@ -61,10 +71,10 @@ describe('plugin-host catalog', () => {
 			token: S3.definitionAddress(),
 			provider: S3Plugin.nodeAddress(),
 		})
-		const s3 = declaration.plugins?.filter((entry) => entry.plugin === S3Plugin)
+		const s3 = declaration.plugins?.filter((entry) => matchPluginEntry(entry, S3Plugin))
 		expect(s3).toHaveLength(1)
 		expect(s3?.[0]).toMatchObject({
-			autoStart: true,
+			plugin: S3Plugin,
 			config: {
 				buckets: {
 					drafts: { backend: { bucketName: 'draft-previews' } },
@@ -73,7 +83,10 @@ describe('plugin-host catalog', () => {
 			},
 		})
 		expect(
-			declaration.plugins?.filter((entry) => entry.plugin === ReportStudioPlugin),
-		).toHaveLength(1)
+			s3?.[0] && typeof s3[0] === 'object' && 'autoStart' in s3[0] ? s3[0].autoStart : undefined,
+		).toBeUndefined()
+		expect(
+			declaration.plugins?.filter((entry) => matchPluginEntry(entry, ReportStudioPlugin)),
+		).toEqual([ReportStudioPlugin])
 	})
 })

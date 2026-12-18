@@ -2,7 +2,7 @@ import { installOwnerViewService } from '@pluxel/core/host'
 import { app, BrowserWindow } from 'electron'
 import { fileURLToPath } from 'node:url'
 import { createScriptScope } from '@pluxel/agent-sdk/host'
-import { startHost, defineApplication, defineHostService, plugin } from '@pluxel/host'
+import { startHost, defineHostApplication, defineHostService, plugin } from '@pluxel/host'
 import {
 	inspectHost,
 	probeEnvironment,
@@ -12,7 +12,7 @@ import { DesktopApp, DesktopInfo } from '@pluxel-example/host-electron'
 
 const sourceUrl = 'https://electron.example.test/greeting'
 const expectedSource = 'Electron main process'
-const application = defineApplication(() => ({
+const application = defineHostApplication(() => ({
 	coreConfig: {
 		logtape: {},
 		vault: { backend: 'bindings' },

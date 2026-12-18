@@ -28,7 +28,7 @@ vp run verify
 打开 `src/status.ts`，写入以下代码：
 
 ```ts twoslash
-import { BasePlugin, Plugin, PLUXEL_SPEC } from '@pluxel/core'
+import { BasePlugin, Plugin } from '@pluxel/core'
 import * as v from 'valibot'
 
 // 1. 定义配置 Schema：包含默认值与校验规则
@@ -40,8 +40,8 @@ export const StatusConfig = v.object({
 // 2. 声明插件类
 @Plugin({ displayName: 'Status' })
 export class StatusPlugin extends BasePlugin {
-	// 3. 静态契约槽（也可由 vp exec pluxel lint --fix 自动补全）
-	static readonly [PLUXEL_SPEC] = { config: StatusConfig }
+	// 3. 纯类型配置契约（也可由 vp exec pluxel lint --fix 自动补全）
+	declare static readonly $spec: typeof StatusConfig
 
 	// 4. 注入配置：框架自动校验并返回深度冻结的配置对象
 	private readonly config = this.$use.config(StatusConfig)

@@ -1,10 +1,4 @@
-import {
-	BasePlugin,
-	PLUXEL_SPEC,
-	Plugin,
-	parsePluginNodeAddress,
-	type PluginNodeAddress,
-} from '@pluxel/core'
+import { BasePlugin, Plugin, parsePluginNodeAddress, type PluginNodeAddress } from '@pluxel/core'
 import { PLUGIN_LOWERING_ABI_VERSION, __setPluginConfig } from '@pluxel/core/toolchain'
 import { plugin, createHost } from '../../src/index'
 import { createScriptScope } from '../../src/agent-runtime'
@@ -14,7 +8,7 @@ import { expect, it } from 'vitest'
 let generation = 0
 @Plugin()
 class Counter extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 	readonly generation = ++generation
 	count = 0
 }
@@ -104,7 +98,7 @@ const replaceableSchema = {
 
 @Plugin()
 class Replaceable extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: replaceableSchema } as const
+	declare static readonly $spec: typeof replaceableSchema
 	readonly config = this.$use.config(replaceableSchema)
 	value() {
 		return this.config
@@ -131,7 +125,7 @@ it('rejects an imported constructor superseded by the actual catalog', async () 
 		const counter = sdk.plugin(Counter)
 		const retained = await counter.instance()
 		class ReplacementImpl extends Replaceable {
-			static override readonly [PLUXEL_SPEC] = { config: replaceableSchema } as const
+			declare static readonly $spec: typeof replaceableSchema
 		}
 		const Replacement = lowerHostReplacement(Replaceable, ReplacementImpl)
 		__setPluginConfig(Replacement, {

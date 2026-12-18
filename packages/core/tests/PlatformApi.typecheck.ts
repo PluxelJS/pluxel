@@ -2,7 +2,6 @@ import { expectTypeOf } from 'vitest'
 import * as v from 'valibot'
 import {
 	BasePlugin,
-	PLUXEL_SPEC,
 	SERVICE_ACCESS,
 	definePluginRef,
 	defineServiceRef,
@@ -167,7 +166,7 @@ export function disposalProtocols(effects: Effects, ctx: PluginContext): void {
 // 4. Vault refinements: Disposable subscriptions, readonly blobs.list, generateDeployKey, tx.read, PluginNodeTarget, VaultErrorCode.
 abstract class VaultToken extends BasePlugin {}
 class VaultForkablePlugin extends VaultToken {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 }
 declare const vaultRef: ReturnType<typeof definePluginRef<VaultForkablePlugin>>
 

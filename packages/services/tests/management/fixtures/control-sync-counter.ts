@@ -1,4 +1,4 @@
-import { BasePlugin, Plugin, PLUXEL_SPEC, type PluginInit } from '@pluxel/core'
+import { BasePlugin, Plugin, type PluginInit } from '@pluxel/core'
 
 const schema = {
 	'~standard': {
@@ -15,11 +15,11 @@ const schema = {
 }
 @Plugin()
 export class ScriptCounter extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: schema } as const
+	declare static readonly $spec: typeof schema
 	readonly config = this.$use.config(schema)
 	count = 2
-	override init(init: PluginInit) {
-		init.onConfigUpdate(this.config, ({ desired }) => {
+	override init(setup: PluginInit) {
+		setup.onConfigUpdate(this.config, ({ desired }) => {
 			this.count = desired.count
 		})
 	}

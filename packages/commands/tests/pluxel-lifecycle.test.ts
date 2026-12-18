@@ -2,7 +2,7 @@ import { setTimeout as nativeDelay } from 'node:timers/promises'
 import { RpcStub } from 'capnweb'
 import {
 	DetachedPluginTargetError,
-	PLUXEL_SPEC,
+	isForkablePlugin,
 	defineServiceRef,
 	formatPluginDefinitionReference,
 	type PluginConstructor,
@@ -62,9 +62,6 @@ function lowerLocalPlugin(Target: PluginConstructor, id = Target.name): PluginCo
 			throw error
 		}
 	}
-	const spec = Object.hasOwn(Target, PLUXEL_SPEC)
-		? (Target as { [PLUXEL_SPEC]?: { readonly forkable?: true } })[PLUXEL_SPEC]
-		: undefined
 	__setPluginDefinition(Target, {
 		abiVersion: PLUGIN_LOWERING_ABI_VERSION,
 		kind: 'plugin',
@@ -72,7 +69,7 @@ function lowerLocalPlugin(Target: PluginConstructor, id = Target.name): PluginCo
 			entry: { kind: 'source-entry', sourceSpace: 'app', path: `pluxel-test:${id}` },
 			exportName: 'Plugin',
 		},
-		...(spec?.forkable === true ? { forkable: true } : {}),
+		...(isForkablePlugin(Target) ? { forkable: true } : {}),
 	})
 	return Target
 }
@@ -577,7 +574,7 @@ describe('Commands Pluxel lifecycle', () => {
 		let rejection: unknown
 		@Plugin()
 		class RegionalForecast extends BasePlugin {
-			static readonly [PLUXEL_SPEC] = { forkable: true } as const
+			static readonly forkable = true
 			override init() {
 				try {
 					this.ctx
@@ -1264,7 +1261,7 @@ describe('Commands Pluxel lifecycle', () => {
 				}
 			}
 
-			protected override init(_init: PluginInit) {
+			protected override init() {
 				this.ctx
 					.service(Commands)
 					.register(hostPartDefs.partRead, () => Result.ok({ value: 'part' }))
@@ -1284,7 +1281,7 @@ describe('Commands Pluxel lifecycle', () => {
 				return use.part(HealthPart)
 			})()
 
-			protected override init(_init: PluginInit) {
+			protected override init() {
 				this.ctx
 					.service(Commands)
 					.register(hostPartDefs.ownerRead, () => Result.ok({ value: 'owner' }))
@@ -1330,7 +1327,7 @@ describe('Commands Pluxel lifecycle', () => {
 
 		@Plugin()
 		class OwnedOnly extends BasePlugin {
-			protected override init(_init: PluginInit) {
+			protected override init() {
 				const svc = this.ctx.service(Commands)
 				const unownedTree = { read: valueSpec }
 				for (const attempt of [
@@ -1380,9 +1377,9 @@ describe('Commands Pluxel lifecycle', () => {
 
 		@Plugin()
 		class TargetOwner extends BasePlugin {
-			static readonly [PLUXEL_SPEC] = { forkable: true } as const
+			static readonly forkable = true
 
-			protected override init(_init: PluginInit) {
+			protected override init() {
 				this.ctx.service(Commands).register(defs.read, () => Result.ok({ value: 'targeted' }))
 			}
 		}

@@ -43,10 +43,10 @@ const provided = definePluginRef<Provided>()
 const shared = definePluginRef<Required>()
 export class Consumer extends BasePlugin {
 	child = this.$use.part(Child)
-	init(init: PluginInit) {
-		init.attachTo(extra, () => {})
-		init.optional(provided)
-		init.optional(shared)
+	init(setup: PluginInit) {
+		setup.attachTo(extra, () => {})
+		setup.optional(provided)
+		setup.optional(shared)
 	}
 }
 `
@@ -455,11 +455,11 @@ export class CounterPlugin extends BasePlugin {
 	private readonly config = this.$use.config(CounterConfig)
 }
 `
-	const appSource = `import { defineApplication } from '@pluxel/host'
+	const appSource = `import { defineHostApplication } from '@pluxel/host'
 import { DynamicPlugin } from '@acme/dynamic-plugin'
 
-export default defineApplication(() => ({
-	externalPlugins: [{ definition: DynamicPlugin, autoStart: true }],
+export default defineHostApplication(() => ({
+	externalPlugins: [{ target: DynamicPlugin, autoStart: true }],
 }))
 `
 	await using tree = await createDiskFixture({
@@ -491,8 +491,8 @@ export default defineApplication(() => ({
 	).rejects.toThrow(/pluxel\/plugin-spec-sync/)
 	await exec(process.execPath, [bin, 'lint', '--root', counterRoot, '--fix'], { cwd: tree.path })
 	const fixedCounter = await readFile(join(counterRoot, 'src/index.ts'), 'utf8')
-	expect(fixedCounter).toContain('PLUXEL_SPEC')
-	expect(fixedCounter).toContain('static readonly [PLUXEL_SPEC] = { config: CounterConfig }')
+	expect(fixedCounter).not.toContain('PLUXEL_SPEC')
+	expect(fixedCounter).toContain('declare static readonly $spec: typeof CounterConfig')
 	await exec(process.execPath, [bin, 'lint', '--root', counterRoot], { cwd: tree.path })
 
 	await expect(

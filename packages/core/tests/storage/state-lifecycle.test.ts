@@ -2,7 +2,7 @@ import * as nativeFs from 'node:fs'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { dirname, join } from 'node:path'
-import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
+import { BasePlugin, Plugin } from '@pluxel/core'
 import { enterOwnerInvocation } from '@pluxel/core/invocation'
 import { Store } from '@pluxel/core/store'
 import * as v from 'valibot'
@@ -15,7 +15,7 @@ import { StateCodec } from '../../src/state/codec'
 
 @Plugin()
 class HandleOwner extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 	readonly state = this.ctx.state
 	admission() {
 		return enterOwnerInvocation(this.ctx)

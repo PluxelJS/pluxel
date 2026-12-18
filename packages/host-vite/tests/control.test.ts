@@ -74,7 +74,7 @@ export async function generatePluginControl({ marker, mode, signal }) {
 
 it('binds app imports and independent Plugin sources to the evaluated definitions', async () => {
 	const original = `
-import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
+import { BasePlugin, Plugin } from '@pluxel/core'
 import type { Payload } from './payload.ts'
 const schema = {
 	'~standard': {
@@ -89,7 +89,7 @@ const schema = {
 }
 @Plugin()
 export class Owner extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: schema }
+	declare static readonly $spec: typeof schema
 	private readonly config = this.$use.config(schema)
 	value(input: Payload): Payload { return input }
 	count() { return this.config.count }
@@ -304,10 +304,10 @@ export class Inferred extends BasePlugin {
 		'unrelated.ts': "Reflect.set(globalThis, 'unrelatedModule', {})\n",
 		'app.ts': `
 import './unrelated.ts'
-import { defineApplication, plugin } from '@pluxel/host'
+import { defineHostApplication, plugin } from '@pluxel/host'
 import { Owner } from './owner.ts'
 import { Inferred } from './inferred.ts'
-export default defineApplication(() => ({
+export default defineHostApplication(() => ({
 	name: 'async-control-fixture',
 	plugins: [plugin(Owner, { autoStart: true }), plugin(Inferred)],
 }))

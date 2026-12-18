@@ -42,7 +42,7 @@ export {
 	type ConfigRevisionNotice,
 	pluginConfigReset,
 	readHostConfigState,
-	previewPendingDeployment,
+	previewPending,
 	reloadSavedConfig,
 } from './config'
 export { HostConfigStore } from './config-store'

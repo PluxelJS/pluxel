@@ -1,6 +1,5 @@
 import {
 	BasePlugin,
-	PLUXEL_SPEC,
 	Plugin,
 	pluginDefinitionIndexKey,
 	pluginNodeIndexKey,
@@ -11,7 +10,7 @@ import { requirePluginService, type ConcretePluginDefinitionCandidate } from '@p
 import { expect, it, vi } from 'vitest'
 import { emptyAppliedPluginGraphSnapshot } from '../../src/reconcile'
 import { createPluginCatalogSnapshot } from '../../src/catalog'
-import { plugin, createHost } from '../../src/index'
+import { createHost } from '../../src/index'
 import { createScriptScope } from '../../src/agent-runtime'
 import { captureScriptPluginListOptions, scriptPluginList } from '../../src/agent/discovery'
 import {
@@ -308,18 +307,12 @@ it.each(['policy', 'declared', 'session', 'desired', 'applied'] as const)(
 
 @Plugin()
 class Discoverable extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 }
 
 it('captures caller-owned filters before admission and rejects the original invalid query asynchronously', async () => {
 	await using host = await createHost({
-		plugins: [
-			plugin(Discoverable, {
-				forks: {
-					east: {},
-				},
-			}),
-		],
+		plugins: [Discoverable, Discoverable.fork('east')],
 		document: 'session',
 	})
 	await host.start()
@@ -353,13 +346,7 @@ it('captures caller-owned filters before admission and rejects the original inva
 
 it('paginates across script scopes on one real Host and feeds discovered addresses directly to selection', async () => {
 	await using host = await createHost({
-		plugins: [
-			plugin(Discoverable, {
-				forks: {
-					east: {},
-				},
-			}),
-		],
+		plugins: [Discoverable, Discoverable.fork('east')],
 		document: 'session',
 	})
 	await host.start()

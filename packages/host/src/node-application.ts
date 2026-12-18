@@ -64,7 +64,7 @@ export type HostApplicationFactory<
 	| Promise<HostApplication<HostStartupContext<TBindings>>>
 
 /** Node applications receive the full loader startup context. */
-export const defineApplication: <
+export const defineHostApplication: <
 	TBindings extends Readonly<Record<string, unknown>> = Readonly<Record<string, unknown>>,
 	const T extends HostApplicationFactory<TBindings> = HostApplicationFactory<TBindings>,
 >(

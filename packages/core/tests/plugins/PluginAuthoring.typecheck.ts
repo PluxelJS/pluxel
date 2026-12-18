@@ -2,14 +2,17 @@ import { expectTypeOf } from 'vitest'
 import * as v from 'valibot'
 import {
 	BasePlugin,
-	PLUXEL_SPEC,
 	Plugin,
 	PluginPart,
 	definePluginRef,
+	isForkablePlugin,
 	pluginMethodDecorator,
 	secret,
+	type ForkablePluginConstructor,
 	type PluginAttachmentContext,
+	type PluginConstructor,
 	type PluginContext,
+	type PluginFork,
 	type PluginInit,
 } from '@pluxel/core'
 
@@ -23,13 +26,11 @@ abstract class UnrelatedToken extends BasePlugin {
 
 const CacheConfig = v.object({ ttlMs: v.number() })
 
-// Valid @Plugin({ provides: Abstract, ... }) on subclass with [PLUXEL_SPEC].
+// Valid @Plugin({ provides: Abstract, ... }) on subclass with static readonly forkable and pure type $spec.
 @Plugin({ provides: AbstractCache, displayName: 'Memory Cache', startTimeoutMs: 5_000 })
 class MemoryCache extends AbstractCache {
-	static readonly [PLUXEL_SPEC] = {
-		forkable: true,
-		config: CacheConfig,
-	} as const
+	static readonly forkable = true
+	declare static readonly $spec: typeof CacheConfig
 
 	private readonly config = this.$use.config(CacheConfig)
 
@@ -38,6 +39,15 @@ class MemoryCache extends AbstractCache {
 	}
 }
 void MemoryCache
+
+// isForkablePlugin() compile-time narrowing on dynamic PluginConstructor.
+export function narrowDynamicForkable(ctor: PluginConstructor): PluginFork | undefined {
+	if (isForkablePlugin(ctor)) {
+		expectTypeOf(ctor).toEqualTypeOf<ForkablePluginConstructor<PluginConstructor>>()
+		return ctor.fork('east')
+	}
+	return undefined
+}
 
 // @ts-expect-error @Plugin({ provides }) rejects a class that does not extend the abstract token.
 @Plugin({ provides: AbstractCache })
@@ -64,7 +74,7 @@ class LegacyPositional2 extends AbstractCache {
 }
 void LegacyPositional2
 
-// @ts-expect-error forkable option moved from @Plugin() to static readonly [PLUXEL_SPEC].
+// @ts-expect-error forkable option moved from @Plugin() to static readonly forkable = true.
 @Plugin({ forkable: true })
 class LegacyForkableOption extends BasePlugin {}
 void LegacyForkableOption
@@ -81,45 +91,55 @@ class NotAPlugin {
 }
 void NotAPlugin
 
-// @ts-expect-error forkable: true without `as const` widens to boolean and is rejected by @Plugin().
+// @ts-expect-error Mutable `static forkable = true` widens to boolean and is rejected by @Plugin().
 @Plugin()
-class NonConstForkable extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true }
+class MutableForkable extends BasePlugin {
+	static forkable = true
 }
-void NonConstForkable
+void MutableForkable
 
-// @ts-expect-error forkable: false is not a valid PluginSpecDeclaration value.
+// @ts-expect-error `static readonly forkable = false` is rejected by @Plugin().
 @Plugin()
 class FalseForkable extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: false } as const
+	static readonly forkable = false
 }
 void FalseForkable
 
 const BadPrimitive = v.string()
-// @ts-expect-error Primitive schema in [PLUXEL_SPEC].config is rejected by @Plugin().
+// @ts-expect-error Primitive schema shorthand in $spec is rejected by @Plugin().
 @Plugin()
 class InvalidSpecPrimitive extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: BadPrimitive }
+	declare static readonly $spec: typeof BadPrimitive
 }
 void InvalidSpecPrimitive
 
+// @ts-expect-error Primitive schema in $spec.config is rejected by @Plugin().
+@Plugin()
+class InvalidSpecCompositePrimitive extends BasePlugin {
+	declare static readonly $spec: { readonly config: typeof BadPrimitive }
+}
+void InvalidSpecCompositePrimitive
+
 const TokenSecret = secret(v.string())
-// @ts-expect-error Positional secret() in [PLUXEL_SPEC].config is rejected by @Plugin().
+const BadSecretConfig = v.object({ keys: v.array(TokenSecret) })
+// @ts-expect-error Positional secret() in $spec is rejected by @Plugin().
 @Plugin()
 class InvalidSpecSecret extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: v.object({ keys: v.array(TokenSecret) }) }
+	declare static readonly $spec: typeof BadSecretConfig
 }
 void InvalidSpecSecret
 
+const NamedPartConfig = v.object({ enabled: v.boolean() })
 class NamedPart extends PluginPart {
-	static readonly [PLUXEL_SPEC] = { config: v.object({ enabled: v.boolean() }) }
+	declare static readonly $spec: typeof NamedPartConfig
 }
+const CollidingConfig = v.object({ child: v.string() })
 // @ts-expect-error Owner config key colliding with Part field name is rejected by @Plugin().
 @Plugin()
 class CollidingSpecOwner extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = {
-		config: v.object({ child: v.string() }),
-		parts: { child: NamedPart },
+	declare static readonly $spec: {
+		readonly config: typeof CollidingConfig
+		readonly parts: { readonly child: typeof NamedPart }
 	}
 }
 void CollidingSpecOwner
@@ -129,16 +149,16 @@ const CacheRef = definePluginRef<AbstractCache>()
 
 @Plugin()
 class LifecycleSurface extends BasePlugin {
-	protected override init(init: PluginInit) {
+	protected override init(setup: PluginInit) {
 		expectTypeOf(this.ctx).toEqualTypeOf<PluginContext>()
 		expectTypeOf(this.ctx.caller).toEqualTypeOf<PluginContext | undefined>()
 		expectTypeOf(this.ctx.signal).toEqualTypeOf<AbortSignal>()
-		expectTypeOf(init.signal).toEqualTypeOf<AbortSignal>()
+		expectTypeOf(setup.signal).toEqualTypeOf<AbortSignal>()
 
-		const optionalCache = init.optional(CacheRef)
+		const optionalCache = setup.optional(CacheRef)
 		expectTypeOf(optionalCache).toEqualTypeOf<AbstractCache | undefined>()
 
-		init.attachTo(CacheRef, (cache, ctx) => {
+		setup.attachTo(CacheRef, (cache, ctx) => {
 			expectTypeOf(cache).toEqualTypeOf<AbstractCache>()
 			expectTypeOf(ctx).toEqualTypeOf<PluginAttachmentContext>()
 			expectTypeOf(ctx.signal).toEqualTypeOf<AbortSignal>()

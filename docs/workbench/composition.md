@@ -63,7 +63,7 @@ this.ctx.service(WorkbenchRef)?.publish(FontConsumerWorkbench, {
 
 示例从部署配置初始化消费插件实例的 `fontSetRef`，之后的选择写在该实例中。关闭页面会释放本次打开的 RPC target，重新打开仍可读取同一实例的选择。插件重启时重新从配置初始化。业务需要跨重启保存时，由消费方在自己的写入方法中保存到节点存储或业务文档。 [插件状态存储](../plugin-development/state.md)
 
-在 Pluxel 源码仓库的 `projects/plugin-host` 目录，`src/demo/PluginContributionFontDemo.ts` 用 `static readonly [PLUXEL_SPEC] = { forkable: true, ... } as const` 声明消费插件。执行 `vp test run src/demo/PluginContributionFontDemo.test.ts` 可启动两个隔离的消费节点，验证修改 `sales` 后重新打开仍能读到新值，`finance` 保留原值。此示例由测试装配。
+在 Pluxel 源码仓库的 `projects/plugin-host` 目录，`src/demo/PluginContributionFontDemo.ts` 用 `static readonly forkable = true` 与 `declare static readonly $spec` 声明消费插件。执行 `vp test run src/demo/PluginContributionFontDemo.test.ts` 可启动两个隔离的消费节点，验证修改 `sales` 后重新打开仍能读到新值，`finance` 保留原值。此示例由测试装配。
 
 ## 向中心插件注册来源
 

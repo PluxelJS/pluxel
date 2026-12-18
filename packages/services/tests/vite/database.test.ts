@@ -13,7 +13,7 @@ export const database = definePgDatabase({ schema: {} })`
 	await using fixture = await createDiskFixture({
 		'package.json': JSON.stringify({ name: 'database-source-fixture', type: 'module' }),
 		'app.ts':
-			"import { defineApplication } from '@pluxel/host'; export default defineApplication(() => ({ plugins: [] }))",
+			"import { defineHostApplication } from '@pluxel/host'; export default defineHostApplication(() => ({ plugins: [] }))",
 		'database.ts': source,
 		'drizzle/0000_initial.sql': sql,
 		'drizzle/pluxel-migrations.json': JSON.stringify({ lineage: 'fixture' }),

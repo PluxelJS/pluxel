@@ -46,12 +46,12 @@ throw new Error('SCHEMA_MUST_NOT_EXECUTE')
 	await writeFile(
 		join(packageRoot, 'src/shared.ts'),
 		`
-import { definePluginRef, PLUXEL_SPEC, PluginPart } from '@pluxel/core'
+import { definePluginRef, PluginPart } from '@pluxel/core'
 import type { Chat } from '@fixture/chat'
 import { SharedSchema } from './schema'
 const ChatRef = definePluginRef<Chat>()
 export class SharedPart extends PluginPart {
-  static readonly [PLUXEL_SPEC] = { config: SharedSchema }
+  declare static readonly $spec: typeof SharedSchema
   init(init) { init.attachTo(ChatRef, () => {}) }
   readonly config = this.$use.config(SharedSchema)
 }
@@ -60,15 +60,15 @@ export class SharedPart extends PluginPart {
 	await writeFile(
 		join(packageRoot, 'src/index.ts'),
 		`
-import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
+import { BasePlugin, Plugin } from '@pluxel/core'
 import { SharedPart } from './shared'
 @Plugin() export class MailPlugin extends BasePlugin {
-  static readonly [PLUXEL_SPEC] = { parts: { primary: SharedPart, backup: SharedPart } }
+  declare static readonly $spec: { readonly parts: { readonly primary: typeof SharedPart; readonly backup: typeof SharedPart } }
   readonly primary = this.$use.part(SharedPart)
   readonly backup = this.$use.part(SharedPart)
 }
 @Plugin() export class OtherPlugin extends BasePlugin {
-  static readonly [PLUXEL_SPEC] = { parts: { shared: SharedPart } }
+  declare static readonly $spec: { readonly parts: { readonly shared: typeof SharedPart } }
   readonly shared = this.$use.part(SharedPart)
 }
 throw new Error('PLUGIN_MUST_NOT_EXECUTE')

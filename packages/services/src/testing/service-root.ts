@@ -32,30 +32,23 @@ export async function createServiceTestApplication(
 			].includes(key)
 		)
 			throw new TypeError(`[pluxel/test] unsupported option ${key}`)
+	if (options.policy?.defaultAutoStart === true) {
+		throw new TypeError(
+			'[pluxel/test] options.policy supplies test policy only; start plugins explicitly with host.start() instead of defaultAutoStart: true',
+		)
+	}
 	if (options.plugins !== undefined) {
 		if (!Array.isArray(options.plugins)) {
-			throw new TypeError('[pluxel/test] options.plugins must be an array of plugin() declarations')
+			throw new TypeError(
+				'[pluxel/test] options.plugins must be an array of Plugin constructors, forks, or plugin() declarations',
+			)
 		}
 		for (const entry of options.plugins) {
 			if (!entry || typeof entry !== 'object') continue
-			if (entry.autoStart === true) {
+			if ('autoStart' in entry && entry.autoStart === true) {
 				throw new TypeError(
 					'[pluxel/test] options.plugins supplies input bindings and policy only; start plugins explicitly with host.start() instead of autoStart: true',
 				)
-			}
-			if (entry.forks && typeof entry.forks === 'object') {
-				for (const forkEntry of Object.values(entry.forks)) {
-					if (
-						forkEntry &&
-						typeof forkEntry === 'object' &&
-						'autoStart' in forkEntry &&
-						forkEntry.autoStart === true
-					) {
-						throw new TypeError(
-							'[pluxel/test] options.plugins supplies input bindings and policy only; start forks explicitly with host.start() instead of autoStart: true',
-						)
-					}
-				}
 			}
 		}
 	}

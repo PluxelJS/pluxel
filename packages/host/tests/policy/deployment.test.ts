@@ -1,4 +1,4 @@
-import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
+import { BasePlugin, Plugin } from '@pluxel/core'
 import { requirePluginService } from '@pluxel/core/internal'
 import { expect, it } from 'vitest'
 import { plugin, createHost, defineHostService } from '../../src/index'
@@ -9,7 +9,7 @@ let drainArchive: (() => Promise<void>) | undefined
 
 @Plugin()
 class Archive extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 	init() {
 		return drainArchive
 	}
@@ -144,7 +144,8 @@ it('keeps a stored fork selection through removal and reappearance of its provid
 	await using host = await createHost({
 		plugins: [
 			plugin(Reports, { autoStart: true }),
-			plugin(Archive, { forks: { regional: {} } }),
+			Archive,
+			Archive.fork('regional'),
 			plugin(RegionalReports, {
 				autoStart: true,
 				dependencyOverrides: [{ token, provider }],

@@ -1,11 +1,4 @@
-import {
-	BasePlugin,
-	Plugin,
-	PluginPart,
-	PLUXEL_SPEC,
-	type ConfigControl,
-	type PluginInit,
-} from '@pluxel/core'
+import { BasePlugin, Plugin, PluginPart, type ConfigControl, type PluginInit } from '@pluxel/core'
 import { requirePluginService } from '@pluxel/core/internal'
 import { plugin, createHost } from '@pluxel/host'
 import { RpcStub, serialize } from 'capnweb'
@@ -31,7 +24,7 @@ const Connections = v.object({
 })
 
 class ConnectionPart extends PluginPart<ConnectionPair> {
-	static readonly [PLUXEL_SPEC] = { config: Connections } as const
+	declare static readonly $spec: typeof Connections
 	readonly config = this.$use.config(Connections)
 	private configControl!: ConfigControl<typeof Connections>
 	save(label: string, expectedManagedRevision: string) {
@@ -40,17 +33,17 @@ class ConnectionPart extends PluginPart<ConnectionPair> {
 			{ expectedManagedRevision },
 		)
 	}
-	override init(init: PluginInit) {
-		this.configControl = init.configControl(this.config)
-		init.onConfigUpdate(this.config, () => {})
+	override init(setup: PluginInit) {
+		this.configControl = setup.configControl(this.config)
+		setup.onConfigUpdate(this.config, () => {})
 	}
 }
 
 @Plugin()
 class ConnectionPair extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = {
-		parts: { east: ConnectionPart, west: ConnectionPart },
-	} as const
+	declare static readonly $spec: {
+		readonly parts: { readonly east: typeof ConnectionPart; readonly west: typeof ConnectionPart }
+	}
 	readonly east = this.$use.part(ConnectionPart)
 	readonly west = this.$use.part(ConnectionPart)
 }

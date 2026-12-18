@@ -14,7 +14,7 @@
 | Script SDK        | [`sdk-types.ts`](../packages/host/src/agent/sdk-types.ts)、[`sdk.ts`](../packages/host/src/agent/sdk.ts)                                   | typed target、事务内检查、同进程成员视图             |
 | 材料服务 / 客户端 | [Host materials](../packages/host/src/agent/materials.ts)、[client materials](../packages/agent-sdk/src/client/materials.ts)               | committed 快照、分块读取、完整验证、原子安装         |
 
-Core 拥有规范身份（`PluginDefinitionAddress` / `PluginNodeAddress`）与带运行时证据的目标（Target）两层边界。`*Address()` 方法（`definitionAddress()`、`nodeAddress()`、`forkNodeAddress(forkId)`）一律返回 100% 纯可序列化的标准地址，不携带证据；需要保留控制证据或配置/实例类型时直接传递目标——`PluginDescriptor<I, O, S, Forkable>`、`PluginControlForkTarget<I, O, S>`（来自 `descriptor.fork(forkId)`，仅在 `Forkable = true` 时存在）、源码 Plugin 类及其 `PluginSourceForkTarget<P>`（来自 `MyPlugin.fork(forkId)`），或纯 `PluginNodeAddress`。SDK `sdk.plugin(target)` 接收统一 `PluginControlTarget = PluginNodeTarget`。证据不进入 equality、route 或持久化 key。
+Core 拥有规范身份（`PluginDefinitionAddress` / `PluginNodeAddress`）与带运行时证据的目标（Target）两层边界。`*Address()` 方法（`definitionAddress()`、`nodeAddress()`、`Ref.nodeAddress(forkId)`）一律返回 100% 纯可序列化的标准地址，不携带证据；需要保留控制证据或配置/实例类型时直接传递目标——`PluginDescriptor<I, O, S, Forkable>`、`PluginControlForkTarget<I, O, S>`（来自 `descriptor.fork(forkId)`，仅在 `Forkable = true` 时存在）、源码 Plugin 类及其 `PluginFork<P>`（来自 `MyPlugin.fork(forkId)`），或纯 `PluginNodeAddress`。SDK `sdk.plugin(target)` 接收统一 `PluginControlTarget = PluginNodeTarget`。证据不进入 equality、route 或持久化 key。
 
 ## 生成与声明
 
@@ -68,9 +68,9 @@ Vite 只保留已接纳候选的待分析输入。第一次请求检查是否有
 
 ## typed 配置与实例
 
-控制描述符 `PluginDescriptor<I, O, S, Forkable>` 代表默认节点目标，当 `Forkable = true` 时其 `.fork(forkId)` 返回带证据的 `PluginControlForkTarget<I, O, S>`；源码 Plugin 类同样直接作为默认节点目标，其 `.fork(forkId)`（在 `static readonly [PLUXEL_SPEC] = { forkable: true } as const` 时开放）返回 `PluginSourceForkTarget<P>`。Core WeakMap 将控制契约摘要或精确 constructor 绑定到原目标对象；同 identity 的新版本不覆盖旧证据。对目标做 spread、`Object.assign` 或跨 realm 复制后传给 SDK 或解析器会直接抛出 `DetachedPluginTargetError`；纯 `PluginNodeAddress`（含 `*Address()` 与 `ref.address`）与 JSON 反序列化对象只表达标准身份，不包含实例或配置证据，尝试访问实例报 `control_evidence_missing`。
+控制描述符 `PluginDescriptor<I, O, S, Forkable>` 代表默认节点目标，当 `Forkable = true` 时其 `.fork(forkId)` 返回带证据的 `PluginControlForkTarget<I, O, S>`；源码 Plugin 类同样直接作为默认节点目标，其 `.fork(forkId)`（在 `static readonly forkable = true` 时开放）返回 `PluginFork<P>`。Core WeakMap 将控制契约摘要或精确 constructor 绑定到原目标对象；同 identity 的新版本不覆盖旧证据。对目标做 spread、`Object.assign` 或跨 realm 复制后传给 SDK 或解析器会直接抛出 `DetachedPluginTargetError`；纯 `PluginNodeAddress`（含 `*Address()` 与 `ref.address`）与 JSON 反序列化对象只表达标准身份，不包含实例或配置证据，尝试访问实例报 `control_evidence_missing`。
 
-所有 `sdk.plugin(target)` 返回的引用均有 `address`（纯 `PluginNodeAddress`）、`status`、`start`、`stop`、`restart`。控制描述符/其 `.fork()` 与源码类/其 `.fork()`（配置类型由 `[PLUXEL_SPEC]` 静态派生）都开放 `instance`，并在有配置时开放强类型 `ScriptPluginConfig<I, O>`；readonly 函数属性让提取/赋值后仍保持 I/O 约束。配置不同的联合只开放 `get`，无配置/已擦除关联不开放 `config`。源码类在未声明静态 `config` spec 时无强类型配置投影；纯 `PluginNodeAddress` 只有动态管理。`ref.address` 为纯规范地址，不保留控制证据；需要保留证据重新选择时保存原描述符、源码类或 `.fork()` 目标本身。SDK 引用和 view 限本 run，目标对象与地址可跨 run 保存。
+所有 `sdk.plugin(target)` 返回的引用均有 `address`（纯 `PluginNodeAddress`）、`status`、`start`、`stop`、`restart`。控制描述符/其 `.fork()` 与源码类/其 `.fork()`（配置类型由 `declare static readonly $spec` 静态派生）都开放 `instance`，并在有配置时开放强类型 `ScriptPluginConfig<I, O>`；readonly 函数属性让提取/赋值后仍保持 I/O 约束。配置不同的联合只开放 `get`，无配置/已擦除关联不开放 `config`。源码类在未声明静态 `config` spec 时无强类型配置投影；纯 `PluginNodeAddress` 只有动态管理。`ref.address` 为纯规范地址，不保留控制证据；需要保留证据重新选择时保存原描述符、源码类或 `.fork()` 目标本身。SDK 引用和 view 限本 run，目标对象与地址可跨 run 保存。
 
 工厂、引用和配置方法通过闭包固定目标，不依赖 receiver。scope 先检查接纳，异步控制成功返回值，已知失败抛 `ScriptError`，details 保留完整来源、revision、持久化、采用状态和 lifecycle report；未知异常保持原对象。Node/Vite describe 同时声明 plugin、plugin.config、plugin.instance。restart 后可重新取得新 generation view，旧 view 保持撤回。
 

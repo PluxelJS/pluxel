@@ -1,4 +1,4 @@
-import { BasePlugin, PLUXEL_SPEC, Plugin, formatPluginNodeReference } from '@pluxel/core'
+import { BasePlugin, Plugin, formatPluginNodeReference } from '@pluxel/core'
 import { Passthrough } from '@pluxel/core/fs'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { requireFs, requirePluginService, requireVaultHost } from '@pluxel/core/internal'
@@ -13,7 +13,7 @@ const BotConfig = v.object({ enabled: v.boolean() })
 
 @Plugin()
 class Bot extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: BotConfig } as const
+	declare static readonly $spec: typeof BotConfig
 	readonly config = this.$use.config(BotConfig)
 	addCredential(namespace: string, key: string) {
 		return this.ctx.vault.kv({ namespace }).set(key, 'private')

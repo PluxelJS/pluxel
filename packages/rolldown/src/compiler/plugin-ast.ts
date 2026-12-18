@@ -6,6 +6,7 @@ import {
 	isNodeLike,
 	unwrapExpression,
 	type EstreeNode,
+	type VisitorKeys,
 } from './ast.ts'
 
 export const pluginDeclarationPackages: Set<string> = new Set([
@@ -290,87 +291,85 @@ export function dollarUseCall(value: unknown, method: 'config' | 'part'): Estree
 		: null
 }
 
-/** Own `PropertyDefinition` members whose computed key binds `PLUXEL_SPEC`. Does not inspect superclasses. */
-export function findPluxelSpecMembers<T extends ImportedName>(
-	classNode: EstreeNode,
-	imports: ReadonlyMap<string, T>,
-	visible?: (local: string) => boolean,
-): EstreeNode[] {
+const TS_VALUE_WRAPPER_TYPES = new Set([
+	'TSAsExpression',
+	'TSSatisfiesExpression',
+	'TSTypeAssertion',
+	'TSNonNullExpression',
+	'TSInstantiationExpression',
+	'TSParameterProperty',
+	'TSEnumDeclaration',
+])
+
+function findOwnNamedMembers(classNode: EstreeNode, name: string): EstreeNode[] {
 	const body = getNodeField(classNode, 'body')
 	if (!body) return []
 	const found: EstreeNode[] = []
 	for (const member of getNodeArrayField(body, 'body')) {
-		if (member.type !== 'PropertyDefinition' || member.computed !== true) continue
+		if (
+			member.type !== 'PropertyDefinition' &&
+			member.type !== 'AccessorProperty' &&
+			member.type !== 'MethodDefinition'
+		)
+			continue
+		if (member.type === 'MethodDefinition' && member.kind === 'constructor') continue
 		const key = getNodeField(member, 'key')
-		if (frameworkBinding(key, 'PLUXEL_SPEC', imports, visible)) found.push(member)
+		if (!key || key.type === 'PrivateIdentifier') continue
+		if (getStaticPropertyName(key, Boolean(member.computed)) === name) found.push(member)
 	}
 	return found
 }
 
-export function isAsConstType(annotation: EstreeNode | null): boolean {
-	if (annotation?.type !== 'TSTypeReference') return false
-	const typeName = getNodeField(annotation, 'typeName')
-	return typeName?.type === 'Identifier' && typeName.name === 'const'
+/** Own class members named `forkable` (excluding `#private`). Does not inspect superclasses. */
+export function findForkableMembers(classNode: EstreeNode): EstreeNode[] {
+	return findOwnNamedMembers(classNode, 'forkable')
 }
 
-export function inspectPluxelSpecInitializer(value: EstreeNode): Readonly<{
-	expression: EstreeNode
-	hasAsConst: boolean
-	hasNonConstAs: boolean
-}> {
-	let current = value
-	let hasAsConst = false
-	let hasNonConstAs = false
-	for (;;) {
-		if (current.type === 'ParenthesizedExpression') {
-			const next = getNodeField(current, 'expression')
-			if (!next) break
-			current = next
-			continue
-		}
-		if (current.type === 'TSSatisfiesExpression') {
-			const next = getNodeField(current, 'expression')
-			if (!next) break
-			current = next
-			continue
-		}
-		if (current.type === 'TSAsExpression' || current.type === 'TSTypeAssertion') {
-			const annotation = getNodeField(current, 'typeAnnotation')
-			if (isAsConstType(annotation)) hasAsConst = true
-			else hasNonConstAs = true
-			const next = getNodeField(current, 'expression')
-			if (!next) break
-			current = next
-			continue
-		}
-		break
+/** Own class members named `$spec` (excluding `#private`). Does not inspect superclasses. */
+export function findDollarSpecMembers(classNode: EstreeNode): EstreeNode[] {
+	return findOwnNamedMembers(classNode, '$spec')
+}
+
+/** Match a runtime `MemberExpression` accessing `.$spec` or `['$spec']` (never type-level queries). */
+export function isDollarSpecMemberAccess(node: unknown): node is EstreeNode {
+	if (!isNodeLike(node) || node.type !== 'MemberExpression') return false
+	const property = getNodeField(node, 'property')
+	if (!property || property.type === 'PrivateIdentifier') return false
+	return getStaticPropertyName(property, Boolean(node.computed)) === '$spec'
+}
+
+/** Whether a node sits inside a pure TypeScript type-only AST branch. */
+export function isInsideTypeOnlyBranch(ancestors: readonly EstreeNode[]): boolean {
+	for (let index = ancestors.length - 1; index >= 0; index--) {
+		const ancestor = ancestors[index]!
+		if (ancestor.type.startsWith('TS') && !TS_VALUE_WRAPPER_TYPES.has(ancestor.type)) return true
+		if (ancestor.type === 'PropertyDefinition' && ancestor.declare === true) return true
 	}
-	return { expression: current, hasAsConst, hasNonConstAs }
+	return false
 }
 
-export function isLiteralTrue(value: EstreeNode): boolean {
-	const inspected = inspectPluxelSpecInitializer(value)
-	if (inspected.hasNonConstAs) return false
-	return inspected.expression.type === 'Literal' && inspected.expression.value === true
-}
-
-/** Match `<ClassExpr>[PLUXEL_SPEC].<prop>` and return `{ target, specKey, property }`. */
-export function matchPluxelSpecMemberAccess<T extends ImportedName>(
-	node: unknown,
-	imports: ReadonlyMap<string, T>,
-	visible?: (local: string) => boolean,
-): Readonly<{ target: EstreeNode; specKey: EstreeNode; property: string }> | null {
-	const outer = unwrapExpression(node)
-	if (outer?.type !== 'MemberExpression') return null
-	const property = getStaticPropertyName(outer.property, Boolean(outer.computed))
-	if (!property) return null
-	const inner = unwrapExpression(outer.object)
-	if (inner?.type !== 'MemberExpression' || inner.computed !== true) return null
-	const specKey = getNodeField(inner, 'property')
-	const target = getNodeField(inner, 'object')
-	if (!specKey || !target || !frameworkBinding(specKey, 'PLUXEL_SPEC', imports, visible))
-		return null
-	return { target, specKey, property }
+/** Find runtime value reads/writes of `.$spec` in an ESTree subtree, skipping type-only branches. */
+export function findDollarSpecValueReads(root: EstreeNode, keysByType: VisitorKeys): EstreeNode[] {
+	const found: EstreeNode[] = []
+	const visit = (node: EstreeNode): void => {
+		if (node.type.startsWith('TS') && !TS_VALUE_WRAPPER_TYPES.has(node.type)) return
+		if (node.type === 'PropertyDefinition' && node.declare === true) return
+		if (isDollarSpecMemberAccess(node)) found.push(node)
+		const keys = keysByType[node.type]
+		if (!keys) return
+		for (const key of keys) {
+			const value = node[key]
+			if (Array.isArray(value)) {
+				for (const child of value) {
+					if (isNodeLike(child)) visit(child)
+				}
+			} else if (isNodeLike(value)) {
+				visit(value)
+			}
+		}
+	}
+	visit(root)
+	return found
 }
 
 /** Extract a static data property value from a plain ObjectExpression (ignoring spreads/computed/accessors). */

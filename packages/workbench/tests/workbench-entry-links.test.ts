@@ -1,9 +1,4 @@
-import {
-	PLUXEL_SPEC,
-	definePluginRef,
-	defineServiceRef,
-	parsePluginNodeAddress,
-} from '@pluxel/core'
+import { definePluginRef, defineServiceRef, parsePluginNodeAddress } from '@pluxel/core'
 import { BasePlugin, Plugin } from '@pluxel/core/internal/test'
 import { createServiceInternalTestHarness } from '@pluxel/services/internal/test'
 import {
@@ -57,7 +52,7 @@ const bindings = {
 
 @Plugin()
 class EditorPlugin extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 	publication?: WorkbenchPublication<typeof EditorWorkbench>
 	initialLink?: WorkbenchEntryLink
 

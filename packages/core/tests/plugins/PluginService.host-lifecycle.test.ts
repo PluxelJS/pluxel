@@ -53,9 +53,9 @@ let optionalCleanups: number
 class Optional extends BasePlugin {
 	connected = false
 
-	override init(init: PluginInit) {
+	override init(setup: PluginInit) {
 		optionalStarts++
-		const provider = init.optional(ProviderRef)
+		const provider = setup.optional(ProviderRef)
 		this.connected = provider !== undefined
 		if (provider)
 			this.ctx.effects.defer(() => {
@@ -248,8 +248,8 @@ const FailedLinkRef = definePluginRef<FailedLink>()
 
 @Plugin()
 class LinkObserver extends BasePlugin {
-	override init(init: PluginInit) {
-		init.optional(FailedLinkRef)
+	override init(setup: PluginInit) {
+		setup.optional(FailedLinkRef)
 	}
 }
 

@@ -57,10 +57,11 @@ export function snapshotHostPolicy(
 ): ResolvedHostPolicy {
 	assertPolicyRecord(
 		input,
-		['mode', 'modes', 'providerDefaults', ...HOST_EXECUTION_POLICY_FIELDS],
+		['defaultAutoStart', 'mode', 'modes', 'providerDefaults', ...HOST_EXECUTION_POLICY_FIELDS],
 		'policy',
 	)
 	const {
+		defaultAutoStart,
 		mode,
 		modes = {},
 		providerDefaults,
@@ -69,6 +70,9 @@ export function snapshotHostPolicy(
 		startConcurrency,
 		stopConcurrency,
 	} = input
+	if (defaultAutoStart !== undefined && typeof defaultAutoStart !== 'boolean') {
+		throw new HostPolicyInputError('[host] policy.defaultAutoStart must be a boolean')
+	}
 	assertPolicyRecord(modes, HOST_POLICY_FIELDS, 'policy.modes')
 	const fallback = parseHostInputMode(mode, 'policy.mode')
 	return Object.freeze({

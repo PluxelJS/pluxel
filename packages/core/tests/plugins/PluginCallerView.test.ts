@@ -51,8 +51,8 @@ class Consumer extends BasePlugin {
 		super()
 	}
 
-	override init(init: PluginInit) {
-		const provider = init.optional(ProviderRef)
+	override init(setup: PluginInit) {
+		const provider = setup.optional(ProviderRef)
 		this.optional = provider
 	}
 }

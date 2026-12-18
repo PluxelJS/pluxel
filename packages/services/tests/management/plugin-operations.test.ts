@@ -1,10 +1,4 @@
-import {
-	BasePlugin,
-	parsePluginNodeAddress,
-	Plugin,
-	PLUXEL_SPEC,
-	type PluginInit,
-} from '@pluxel/core'
+import { BasePlugin, parsePluginNodeAddress, Plugin, type PluginInit } from '@pluxel/core'
 import { requirePluginService } from '@pluxel/core/internal'
 import { plugin, createHost } from '@pluxel/host'
 import { requirePluginHostCoordinator } from '@pluxel/host/internal'
@@ -20,7 +14,7 @@ abstract class Queue extends BasePlugin {}
 
 @Plugin({ provides: Queue })
 class LocalQueue extends Queue {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 }
 
 @Plugin({ provides: Queue })
@@ -33,16 +27,17 @@ const config = v.object({ endpoint: v.optional(v.pipe(v.string(), v.trim()), 'de
 
 @Plugin()
 class Dispatcher extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true, config } as const
+	static readonly forkable = true
+	declare static readonly $spec: typeof config
 	readonly config = this.$use.config(config)
 
 	constructor(readonly queue: Queue) {
 		super()
 	}
 
-	override init(init: PluginInit) {
+	override init(setup: PluginInit) {
 		if (this.config.endpoint === 'offline') throw new Error('queue connection failed')
-		init.onConfigUpdate(this.config, ({ desired }) => {
+		setup.onConfigUpdate(this.config, ({ desired }) => {
 			if (desired.endpoint === 'offline') throw new Error('queue connection failed')
 		})
 	}
@@ -60,8 +55,10 @@ function application() {
 			plugin(LocalQueue),
 			plugin(BackupQueue),
 			plugin(Reporter),
-			plugin(Dispatcher, {
-				forks: { canary: { configMode: 'saved-first', config: { endpoint: 'offline' } } },
+			Dispatcher,
+			plugin(Dispatcher.fork('canary'), {
+				configMode: 'saved-first',
+				config: { endpoint: 'offline' },
 			}),
 		],
 		services: [managementAccess(), management()],

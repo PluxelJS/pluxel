@@ -214,7 +214,7 @@ export class Owner extends BasePlugin {
 		)
 		await writeFile(
 			resolve(root, 'src/app.ts'),
-			`import { plugin, defineApplication } from '@pluxel/host'; import { Owner } from './owner'; export default defineApplication(() => ({ plugins: [plugin(Owner)] }))`,
+			`import { plugin, defineHostApplication } from '@pluxel/host'; import { Owner } from './owner'; export default defineHostApplication(() => ({ plugins: [plugin(Owner)] }))`,
 		)
 		const buildVariant = (variant: 'workbench' | 'headless') =>
 			runPack({
@@ -346,14 +346,14 @@ export class Private extends BasePlugin {
 			),
 			writeFile(
 				resolve(application, 'src/app.ts'),
-				`import { plugin, defineApplication } from '@pluxel/host'
+				`import { plugin, defineHostApplication } from '@pluxel/host'
 import { servicesPreset } from '@pluxel/services/preset'
 import { External } from 'fixture-worker-owner'
 import { Public } from './public'
 import { Feature } from './feature'
 import { Private } from './private'
 export const product = { title: 'Modules probe' }
-export default defineApplication(async startup => ({
+export default defineHostApplication(async startup => ({
  plugins: [plugin(Public), plugin(Feature), plugin(External, { autoStart: true }), plugin(Private, { autoStart: true })],
  services: await servicesPreset(startup, { workbench: false }),
  coreConfig: { vault: { backend: 'bindings' } },
@@ -568,7 +568,7 @@ it('compiles package-local imports and records actual entry names in relocatable
 		await writeFile(resolve(root, 'src/value.ts'), 'export const value = 42')
 		await writeFile(
 			resolve(root, 'src/app.ts'),
-			"import {defineApplication} from '@pluxel/host'; import {value} from '#value'; import {extra} from '#external'; export const product={title:String(value+extra)}; export default defineApplication(()=>({plugins:[]}))",
+			"import {defineHostApplication} from '@pluxel/host'; import {value} from '#value'; import {extra} from '#external'; export const product={title:String(value+extra)}; export default defineHostApplication(()=>({plugins:[]}))",
 		)
 		await expect(
 			runPack({

@@ -2,11 +2,11 @@ import type {
 	PluginConfigChange,
 	PluginConstructor,
 	PluginDefaultNodeAddress,
+	PluginFork,
 	PluginForkNodeAddress,
 	PluginNodeAddress,
 	PluginNodeTarget,
 	PluginContext,
-	PluginSourceForkTarget,
 	RootContext,
 } from '@pluxel/core'
 import type {
@@ -24,7 +24,11 @@ import type {
 } from '@pluxel/core/internal/control-reference'
 import type { LogCursor, LogReadOptions, LogStreamMeta } from '@pluxel/core/logging'
 import type { VaultOperationOptions, VaultProvisionChange } from '@pluxel/core/vault'
-import type { HostConfigReloadOptions, HostConfigState, HostPendingDeployment } from '../config'
+import type {
+	HostDeploymentReloadOptions,
+	HostDeploymentState,
+	HostPendingDeployment,
+} from '../config'
 import type { HostOperationOptions } from '../coordinator'
 import type { DeploymentReloadSnapshot, PluginApplyReportSnapshot } from '../apply-report'
 import type { HostPluginStatusSnapshot } from '../status'
@@ -97,13 +101,13 @@ type PluginTargetAddress<T extends PluginControlTarget> = T extends
 	| AnyPluginDescriptor
 	| PluginDefaultNodeAddress
 	? PluginDefaultNodeAddress
-	: T extends PluginSourceForkTarget | AnyPluginControlForkTarget | PluginForkNodeAddress
+	: T extends PluginFork | AnyPluginControlForkTarget | PluginForkNodeAddress
 		? PluginForkNodeAddress
 		: PluginNodeAddress
 
 type SourceConstructorOf<T> = T extends PluginConstructor
 	? T
-	: T extends PluginSourceForkTarget<infer P>
+	: T extends PluginFork<infer P>
 		? P
 		: never
 
@@ -291,7 +295,7 @@ interface ScriptPluginOperations<T extends PluginControlTarget> {
  * and any source or `/control` evidence, while each operation resolves current committed Host state.
  * All control functions are safe to extract. Closing the run revokes their admission.
  * Concrete source classes/forks and generated `/control` descriptors/forks provide typed
- * configuration (derived from `[PLUXEL_SPEC]` or control declarations; omitted when unconfigured)
+ * configuration (derived from `$spec` or control declarations; omitted when unconfigured)
  * and typed business instance access. Erased constructors and plain discovered addresses expose
  * dynamic configuration; plain addresses have no `instance()` method.
  */
@@ -342,13 +346,13 @@ export interface ScriptSdk {
 		) => Promise<ScriptPolicySnapshot>
 	}
 	readonly deployment: {
-		readonly status: (owner?: PluginNodeTarget) => Promise<HostConfigState>
-		readonly previewPendingDeployment: (
+		readonly status: (owner?: PluginNodeTarget) => Promise<HostDeploymentState>
+		readonly previewPending: (
 			options?: Pick<HostOperationOptions, 'signal'>,
 		) => Promise<HostPendingDeployment | null>
 		/** The document must still match the preview revision when adoption commits. */
 		readonly reload: (
-			options: HostConfigReloadOptions & Readonly<{ expectedRevision: string }>,
+			options: HostDeploymentReloadOptions & Readonly<{ expectedRevision: string }>,
 		) => Promise<DeploymentReloadSnapshot>
 	}
 	readonly vault: {

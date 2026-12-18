@@ -1,4 +1,4 @@
-import { BasePlugin, formatPluginNodeReference, Plugin, PLUXEL_SPEC } from '@pluxel/core'
+import { BasePlugin, formatPluginNodeReference, Plugin } from '@pluxel/core'
 import { requirePluginService } from '@pluxel/core/internal'
 import { OUTBOUND_HTTP_LOG_STREAM_ID, type RuntimeLogEvent } from '@pluxel/core/logging'
 import { plugin as declarePlugin, createHost } from '@pluxel/host'
@@ -11,7 +11,7 @@ import { createHostManagementTarget } from '@pluxel/services/management/endpoint
 
 @Plugin()
 class OutboundWorker extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 	read(url: string) {
 		return this.ctx.wretch.get(url).text()
 	}

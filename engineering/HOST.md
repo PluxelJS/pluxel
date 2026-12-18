@@ -2,7 +2,7 @@
 
 Host 拥有服务安装、应用启动、catalog、运行意图和资源关闭，复用 Core 的 graph/lifecycle。应用用法见 [Host services](../docs/host/services.md)，整体分层与 Core 设施 / Host Service / Plugin 的选型边界见 [Plugin 系统](PLUGIN_SYSTEM.md#能力归属边界)。
 
-`defineApplication(factory)` 返回工厂本身，由驱动在启动时求值。Node 应用可用 `servicesPreset()` 和 `vitePreset()` 组合运行时服务及开发附件，使用 `@pluxel/rolldown` 的 `pluxelApplication()` 构建交付。
+`defineHostApplication(factory)`（Node 入口）与 `defineApplication(factory)`（跨平台入口）返回工厂本身，由驱动在启动时求值。Node 应用可用 `servicesPreset()` 和 `vitePreset()` 组合运行时服务及开发附件，使用 `@pluxel/rolldown` 的 `pluxelApplication()` 构建交付。
 
 嵌入式应用拥有 JS 引擎和插件文件，Host 拥有一次启动的 catalog、服务与根。宿主先排空并关闭根，再释放引擎；下一次冷启动从已安装制品重建 catalog。示例同时验收内建能力和通过服务借用的原生能力。 [示例索引](../projects/README.md#cross-platform-host-examples)
 
@@ -22,11 +22,11 @@ Host 拥有服务安装、应用启动、catalog、运行意图和资源关闭�
 
 ## 应用工厂与运行寿命
 
-`@pluxel/host/application`（及 `/embedded`、`/cloudflare`）统一导出 `defineApplication(({ env }) => …)` 与 `plugin(...)`（编译期禁止 `fromFile`）及服务安装函数，类型名为 `PortableApplication` / `PortableApplicationFactory`。工厂为每个根返回插件、服务与完整的 `coreConfig`。直接启动的输入是部署变量与已解析的 Vault 记录。每个根用冻结的部署变量选择插件和服务，完成 catalog、fork 和服务依赖校验。`@pluxel/host` 的 Node 入口同样导出 `defineApplication<TBindings>`（类型名为 `HostApplication` / `HostApplicationFactory`），其工厂参数为 `HostStartupContext<TBindings>`（`env` 接通 `HostEnvironmentVariables`），可直接读取启动路径、模式和部署信息。Node 托管加载器另外解析动态来源、文件与环境绑定。Node 的 `startHost(application, { env?, root?, mode?, bindings?, signal? })` 和嵌入式的 `startEmbeddedHost(application, inputs?)` 返回已验收的根，调用方持有并关闭它。三端共用准备、启动验收和发布钩子。默认验收只在失败时投影完整状态，自定义 `acceptStartup` 始终收到完整快照。 [应用工厂](../packages/host/src/application.ts) · [直接启动](../packages/host/src/embedded-application.ts) · [启动判定](../packages/host/src/application-start.ts)
+`@pluxel/host/application`（及 `/embedded`、`/cloudflare`）统一导出 `defineApplication(({ env }) => …)` 与 `plugin(...)`（编译期禁止 `fromFile`）及服务安装函数，类型名为 `PortableApplication` / `PortableApplicationFactory`。工厂为每个根返回插件、服务与完整的 `coreConfig`。直接启动的输入是部署变量与已解析的 Vault 记录。每个根用冻结的部署变量选择插件和服务，完成 catalog、fork 和服务依赖校验。`@pluxel/host` 的 Node 入口导出 `defineHostApplication<TBindings>`（类型名为 `HostApplication` / `HostApplicationFactory`），其工厂参数为 `HostStartupContext<TBindings>`（`env` 接通 `HostEnvironmentVariables`），可直接读取启动路径、模式和部署信息；Node、Embedded 与 Cloudflare 三入口通过内部 `shared-exports.ts` 统一共享公共类型与错误类导出。`PortableApplicationFactory` 是 `HostApplicationFactory` 的严格子类型，Node 的 `startHost` / `runHostApplication` 直接兼容两者。Node 托管加载器另外解析动态来源、文件与环境绑定。Node 的 `startHost(application, { env?, root?, mode?, bindings?, signal? })` 和嵌入式的 `startEmbeddedHost(application, inputs?)` 返回已验收的根，调用方持有并关闭它。三端共用准备、启动验收和发布钩子。默认验收只在失败时投影完整状态，自定义 `acceptStartup` 始终收到完整快照。 [应用工厂](../packages/host/src/application.ts) · [直接启动](../packages/host/src/embedded-application.ts) · [启动判定](../packages/host/src/application-start.ts)
 
 Cloudflare 的两个入口共用 `startApplicationRoot` 和事件驱动。`await startWorkerHost(application, { env })` 在模块求值期间启动固定内存根。平台在此期间持有执行期限，覆盖验收和失败回滚。驱动发布前恢复本根的生命周期计时，其他根始终按各自策略执行。配置和策略存储首次读取管理版本号时才创建随机命名空间。初始文档采用和文件观察跳过管理回执构造。
 
-`createWorkerApp(application)` 在首个事件进入 `worker.run({ env, ctx }, callback)` 时启动根，当前事件通过 `ctx.waitUntil` 持有冷启动任务。相同部署变量的并发事件等待同一次启动，后续事件复用已启动的根、服务和插件。部署变量按字符串键值比较。新快照启动成功后接替原根，已接纳的旧事件结算后再关闭原根。新快照启动失败会使等待它的事件失败，下次同配置事件可以重试。平台回收 isolate 后由下一实例重新启动。 [Worker 驱动](../packages/host/src/cloudflare.ts) · [workerd 回归](../packages/host/tests/cloudflare/runtime-and-state.test.ts)
+`createWorkerHost(application)` 在首个事件进入 `worker.run({ env, ctx }, callback)` 时启动根，当前事件通过 `ctx.waitUntil` 持有冷启动任务。相同部署变量的并发事件等待同一次启动，后续事件复用已启动的根、服务和插件。部署变量按字符串键值比较。新快照启动成功后接替原根，已接纳的旧事件结算后再关闭原根。新快照启动失败会使等待它的事件失败，下次同配置事件可以重试。平台回收 isolate 后由下一实例重新启动。 [Worker 驱动](../packages/host/src/cloudflare.ts) · [workerd 回归](../packages/host/tests/cloudflare/runtime-and-state.test.ts)
 
 每次 `run` 建立独立的 SDK scope，持有本次取消信号、插件借用和 effects。原生 Request、事件 bindings 和请求产生的流由 handler 显式传入业务方法。默认在回调结束时释放 scope。依赖插件的响应体以 `responseBody: 'scope'` 和请求 signal 把借用延长到读完、取消或异常。其他事件继续使用常驻根。HTTP 响应完成或客户端断连后，平台为同次事件的全部 `waitUntil` 工作合计最多保留 30 秒。 [Market HTTP 与 Cron](../projects/plugin-market/src/worker.ts) · [Workers 执行上下文](https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil)
 
@@ -38,7 +38,7 @@ Cloudflare 的两个入口共用 `startApplicationRoot` 和事件驱动。`await
 2. 创建唯一 root，解析文档 factory，读取保存输入，组合八项 policy，一次绑定四项执行参数。
 3. 创建 PluginService/coordinator，按 `requires` 顺序准备服务。
 
-`PluginHost` 严格区分预启动（`pre-start`）与已启动（`started`）阶段：在 `host.start()` 完成之前，只读查询（`status`、`catalog`、`policy.get`、`config.get`、`config.validate`、`deployment.status`、`deployment.previewPendingDeployment`）直接读取已准备的初始状态，绝不静默启动插件；变更与节点控制操作（`startNode` / `stopNode` / `restartNode` / `updateCatalog` / `config.patch|apply|reset` / `policy.patch|reset|set*` / `forks.*` / `deployment.reload`）则明确 fail-fast 报错提示先执行 `host.start()`。异步生命周期方法统一支持 `{ signal?: AbortSignal }`。策略单点修改收口为 `host.policy.{setAutoStart, setProviderDefault, setDependencyOverride}` 并统一返回 `HostPolicyResult`。
+`PluginHost` 严格区分预启动（`pre-start`）与已启动（`started`）阶段：在 `host.start()` 完成之前，只读查询（`status`、`catalog`、`policy.get`、`config.get`、`config.validate`、`deployment.status`、`deployment.previewPending`）直接读取已准备的初始状态，绝不静默启动插件；变更与节点控制操作（`startNode` / `stopNode` / `restartNode` / `updateCatalog` / `config.patch|apply|reset` / `policy.patch|reset|set*` / `forks.*` / `deployment.reload`）则明确 fail-fast 报错提示先执行 `host.start()`。异步生命周期方法统一支持 `{ signal?: AbortSignal }`。`host.config.*` 与 `host.forks.ensure` 在传入具体类、`PluginFork` 或 `/control` 描述符时按目标泛型推导强类型配置。策略单点修改收口为 `host.policy.{setAutoStart, setProviderDefault, setDependencyOverride}` 并统一返回 `HostPolicyResult`；声明期策略 `policy.defaultAutoStart` 仅在 `snapshotHostDeclarations` 阶段展开为 `plugins` 中省略 `autoStart` 且未设 `deploy: false` 条目的默认自启（不持久化，不作用于 `sources` 或 `externalPlugins`）。部署文档状态与重载配套类型统一为 `HostDeploymentState` / `HostDeploymentReloadOptions` / `HostDeploymentReloadResult` / `HostDeploymentReloadApplication`。
 
 Core 直接装配时立即绑定执行配置；Host 的内部延迟绑定保持 Context shape 不变。同步 service factory 惰性构造 view，异步资源通常由 `prepare({ ctx, dependencies, effects })` 获取。内建 FS/托管状态/Vault 首次操作共享各自准备任务，独立于服务顺序。准备失败沿同一个 root 清理路径，保留原错误和清理错误。
 
@@ -172,6 +172,6 @@ Node srvx/Vite 接线已有覆盖；Bun、Deno、Worker adapter、published Elys
 
 可选字段的绑定格式由它接受的实际值决定。仅接受 `undefined` 的字段没有外部绑定格式。凭据字段按 `secret()` 内层输入类型选择格式，也可通过 `inlineSecret(value)` 提供完整值。`inlineSecret()` 在声明时拒绝 `undefined` 实参和凭据值中的绑定引用。实际文件内容和解码值由 Host 和 schema 校验。
 
-Node 入口的 `plugin()` 通过两个重载区分可移植声明和允许文件的声明。两个重载均按插件的 `[PLUXEL_SPEC]` 检查对象字面量（未声明 `forkable: true` 时编译期拒绝 `forks`）。应用、Embedded 与 Cloudflare 入口导出同一个 `plugin()` 函数，只接受可移植选项。`PortableApplication`、Embedded Host 和 Worker Host 也只接纳可移植声明。配置层、嵌套字段、fork 与 vault 的文件绑定由 Node 入口接纳。 [Plugin 与 Part 的配置类型](CONFIG.md#typescript-声明与路径)
+`plugins` 数组采用平铺形态，接受裸 `PluginConstructor`、裸 `PluginFork` 或 `plugin(target, options?)`（静态 `plugins` 中若声明 `P.fork(id)` 必须同时显式声明默认节点 `P`，拒绝重复同节点声明）；`externalPlugins` 同步平铺为 `{ target: PluginDefaultNodeTarget | PluginForkNodeTarget, ... }`。Node 入口的 `plugin()` 通过两个重载区分可移植声明和允许文件的声明，均按目标类或 `PluginFork<P>` 上的纯类型 `declare static readonly $spec` 检查配置对象（`PluginFork` 目标额外开放 `deploy?: boolean` 选项）。应用、Embedded 与 Cloudflare 入口导出同一个 `plugin()` 函数，只接受可移植选项。`PortableApplication`、Embedded Host 和 Worker Host 也只接纳可移植声明。配置层、嵌套字段、fork 与 vault 的文件绑定由 Node 入口接纳。 [Plugin 与 Part 的配置类型](CONFIG.md#typescript-声明与路径)
 
 根管理入口 `requireVaultHost(root).admin` 提供解锁、范围元数据、`generateDeployKey` 和解锁通知（`VaultKvTransaction` 同步提供 `tx.read(key, schema)`，`blobs.list()` 返回冻结只读数组，订阅句柄实现 `Disposable`，`@pluxel/core/vault` 导出 `VaultErrorCode`）。一次根打开由所有调用方共享。管理面可按 owner（接受 `PluginNodeTarget`）、namespace、类别查询名称；KV 元数据只包含 key、存在性、来源、可写性和修订。`$` 前缀命名空间保留给框架，插件访问和 Vault inventory 拒绝该前缀。配置凭据使用 `$config`，由节点配置协调队列读写和投影。 [配置凭据](CONFIG.md#配置凭据)事务、订阅、格式和恢复的实现约束见 [Core Vault](../packages/core/src/vault/加密实现规范.md)，发布和运行用法见[插件指南](../docs/plugin-development/vault.md)。

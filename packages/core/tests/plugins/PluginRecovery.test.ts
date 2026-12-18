@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import * as v from 'valibot'
-import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
+import { BasePlugin, Plugin } from '@pluxel/core'
 import { createCoreTestHost } from '@pluxel/core/internal/test'
 
 const QueueConfig = v.object({ connected: v.boolean() })
@@ -9,7 +9,7 @@ let failingGeneration: 'construction' | 'config' | 'init' | undefined
 
 @Plugin()
 export class JobQueue extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: QueueConfig }
+	declare static readonly $spec: typeof QueueConfig
 	private readonly config = this.$use.config(QueueConfig)
 	private open = false
 

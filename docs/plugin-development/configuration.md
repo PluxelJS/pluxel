@@ -7,10 +7,10 @@ description: 使用 Valibot Schema 统一定义插件配置的类型推导、默
 
 ## 配置凭据
 
-用 `secret()` 标记一个凭据输入。它保留 schema 的校验和输出类型。插件通过正常的 `this.$use.config()` 注入和 `init.onConfigUpdate()` 收到原始凭据对应的已校验输出。
+用 `secret()` 标记一个凭据输入。它保留 schema 的校验和输出类型。插件通过正常的 `this.$use.config()` 注入和 `setup.onConfigUpdate()` 收到原始凭据对应的已校验输出。
 
 ```ts no-twoslash
-import { BasePlugin, Plugin, PLUXEL_SPEC, secret } from '@pluxel/core'
+import { BasePlugin, Plugin, secret } from '@pluxel/core'
 import * as v from 'valibot'
 
 const Config = v.object({
@@ -25,7 +25,7 @@ const Config = v.object({
 
 @Plugin()
 export class BotsPlugin extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: Config }
+	declare static readonly $spec: typeof Config
 	private readonly config = this.$use.config(Config)
 }
 ```
@@ -38,10 +38,10 @@ export class BotsPlugin extends BasePlugin {
 
 ## 先添加一个有默认值的字段
 
-在插件类中使用 `static readonly [PLUXEL_SPEC]` 声明静态契约槽，并用 `this.$use.config()` 注入 Valibot Schema：
+在插件类中使用纯类型 `declare static readonly $spec` 声明静态配置类型，并用 `this.$use.config()` 注入 Valibot Schema：
 
 ```ts twoslash
-import { BasePlugin, Plugin, PLUXEL_SPEC } from '@pluxel/core'
+import { BasePlugin, Plugin } from '@pluxel/core'
 import * as v from 'valibot'
 
 // 1. 定义配置 Schema
@@ -51,12 +51,12 @@ export const WorkerConfig = v.object({
 
 @Plugin({ displayName: 'Worker' })
 export class WorkerPlugin extends BasePlugin {
-	// 2. 声明静态契约槽（也可由 vp exec pluxel lint --fix 自动补全）
-	static readonly [PLUXEL_SPEC] = { config: WorkerConfig }
+	// 2. 纯类型配置契约（零额外 import，也可由 vp exec pluxel lint --fix 自动补全）
+	declare static readonly $spec: typeof WorkerConfig
 	// 3. 注入配置：得到经过校验与默认值填充的冻结对象
 	private readonly config = this.$use.config(WorkerConfig)
 
-	protected override init() {
+	protected override init(): void {
 		// 4. 读取配置项
 		this.ctx.logger.info('Worker initialized', { concurrency: this.config.concurrency })
 	}
@@ -65,9 +65,9 @@ export class WorkerPlugin extends BasePlugin {
 
 首次运行且无外部配置时，`this.config.concurrency` 会自动采用默认值 `4`。如果传入了非法数值（例如 `0`），配置校验将失败并阻止插件进入运行状态，同时输出具体字段的校验报错。
 
-## 配置字段与静态契约槽
+## 配置字段与静态契约（`$spec`）
 
-`this.$use.config(schema)` 直接初始化 Plugin 或 PluginPart 的一个实例字段（构造结束后 `$use` 即闭闸），并与同一类上的 `static readonly [PLUXEL_SPEC] = { config: schema }` 对应。可传入具名常量，也可在 `[PLUXEL_SPEC]` 中内联 `v.object(...)` 后通过 `this.$use.config(WorkerPlugin[PLUXEL_SPEC].config)` 复用同一份 schema。日常可以先写 `this.$use.config(...)` 和 `this.$use.part(...)`，再执行 `vp exec pluxel lint --fix` 由 `pluxel/plugin-spec-sync` 自动补齐并同步 `[PLUXEL_SPEC]`。字段位置、数量、同步一致性和可赋值性由 `pluxel lint` 与构建共同检查。
+`this.$use.config(schema)` 直接初始化 Plugin 或 PluginPart 的一个实例字段（构造结束后 `$use` 即闭闸），是运行时与编译器唯一的配置事实来源。同一类上的 `declare static readonly $spec: typeof Schema` 是纯编译期类型桥（零运行时值、零额外 import，**不可在运行时表达式中读取 `Class.$spec`**），为 `plugin(...)`、`host.config.*`、`host.forks.ensure`、`@pluxel/test` 与 `ScriptSdk` 提供强类型推导，同时原生兼容 TypeScript `isolatedDeclarations: true`（使用 `private readonly config = this.$use.config(...)` 并为外部未标注的 schema 补写显式类型即可）。日常可以先写 `this.$use.config(...)` 和 `this.$use.part(...)`，再执行 `vp exec pluxel lint --fix` 由 `pluxel/plugin-spec-sync` 自动补齐并同步 `$spec`（会保留已手写的显式 schema 类型注解）。字段位置、数量、同步一致性和可赋值性由 `pluxel lint` 与构建共同检查。
 
 Core 接受输入和输出均为普通对象的 Standard Schema。Workbench 可展开 Valibot 对象、严格对象及其交集。运行时在 `init()` 前注入配置。普通对象与数组深冻结，Date、Map、Set 等按运行代拷贝。
 
@@ -121,12 +121,12 @@ export const WorkerConfig = v.object({
 })
 
 // @filename: WorkerPlugin.ts
-import { BasePlugin, Plugin, PLUXEL_SPEC } from '@pluxel/core'
+import { BasePlugin, Plugin } from '@pluxel/core'
 import { WorkerConfig } from './config.ts'
 
 @Plugin({ displayName: 'Worker' })
 export class WorkerPlugin extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: WorkerConfig }
+	declare static readonly $spec: typeof WorkerConfig
 	private readonly config = this.$use.config(WorkerConfig)
 }
 ```
@@ -135,10 +135,10 @@ export class WorkerPlugin extends BasePlugin {
 
 ## 让运行中的 Plugin 接收配置更新
 
-Host 确认保存有效输入后，将更新投递给运行中的 Plugin/Part。插件在 `init(init: PluginInit)` 中通过 `init.onConfigUpdate()` 注册自己的监听器。只改一条 bot 的规则或 `secret()` 凭据时，可以只调整它的资源，其他连接继续工作。停机节点在下次启动时读取最新配置。
+Host 确认保存有效输入后，将更新投递给运行中的 Plugin/Part。插件在 `init(setup: PluginInit)` 中通过 `setup.onConfigUpdate()` 注册自己的监听器。只改一条 bot 的规则或 `secret()` 凭据时，可以只调整它的资源，其他连接继续工作。停机节点在下次启动时读取最新配置。
 
 ```ts twoslash
-import { BasePlugin, Plugin, PLUXEL_SPEC, type PluginInit } from '@pluxel/core'
+import { BasePlugin, Plugin, type PluginInit } from '@pluxel/core'
 import * as v from 'valibot'
 
 const GatewayConfig = v.object({
@@ -148,15 +148,15 @@ const GatewayConfig = v.object({
 
 @Plugin()
 export class GatewayPlugin extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: GatewayConfig }
+	declare static readonly $spec: typeof GatewayConfig
 	private readonly config = this.$use.config(GatewayConfig)
 	private runtimeOptions = { timeoutMs: 5_000, concurrency: 4 }
 
-	protected override init(init: PluginInit) {
+	protected override init(setup: PluginInit): void {
 		this.runtimeOptions = { ...this.config }
 
 		// 注册配置更新回调
-		init.onConfigUpdate(this.config, ({ desired }) => {
+		setup.onConfigUpdate(this.config, ({ desired }) => {
 			this.runtimeOptions = {
 				timeoutMs: desired.timeoutMs,
 				concurrency: desired.concurrency,
@@ -175,14 +175,7 @@ export class GatewayPlugin extends BasePlugin {
 配置包含多个独立资源（例如多个连接、存储桶或机器人）时，可使用 `@pluxel/core` 提供的纯内存原语 `createKeyedReconciler` 隔离单条运行期故障，并在配置变更时只重启变化条目：
 
 ```ts no-twoslash
-import {
-	BasePlugin,
-	createKeyedReconciler,
-	Plugin,
-	PLUXEL_SPEC,
-	secret,
-	type PluginInit,
-} from '@pluxel/core'
+import { BasePlugin, createKeyedReconciler, Plugin, secret, type PluginInit } from '@pluxel/core'
 import * as v from 'valibot'
 
 const BotSpec = v.object({
@@ -195,7 +188,7 @@ const BotsConfig = v.object({
 
 @Plugin()
 export class BotsPlugin extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: BotsConfig }
+	declare static readonly $spec: typeof BotsConfig
 	private readonly config = this.$use.config(BotsConfig)
 	private readonly bots = createKeyedReconciler(this.ctx, {
 		name: 'bots',
@@ -217,9 +210,9 @@ export class BotsPlugin extends BasePlugin {
 		},
 	})
 
-	protected override async init(init: PluginInit) {
-		await this.bots.reconcile(this.config.bots, { signal: init.signal })
-		init.onConfigUpdate(this.config, async ({ desired }) => {
+	protected override async init(setup: PluginInit): Promise<void> {
+		await this.bots.reconcile(this.config.bots, { signal: setup.signal })
+		setup.onConfigUpdate(this.config, async ({ desired }) => {
 			await this.bots.reconcile(desired.bots)
 		})
 	}
@@ -232,19 +225,19 @@ export class BotsPlugin extends BasePlugin {
 
 ## 从插件的业务方法写入
 
-需要在业务方法中读写自身配置时，在 `init(init: PluginInit)` 中通过 `init.configControl(this.config)`（或传入同一份 schema）按需获取强类型控制句柄 `ConfigControl<typeof Schema>`。两种写法都能让 `patch` 推导转换前的输入类型，内联 schema 也可通过注入字段推导。业务 API 应先核对调用者对该业务操作的权限。
+需要在业务方法中读写自身配置时，在 `init(setup: PluginInit)` 中通过 `setup.configControl(this.config)`（或传入同一份 schema）按需获取强类型控制句柄 `ConfigControl<typeof Schema>`。两种写法都能让 `patch` 推导转换前的输入类型，内联 schema 也可通过注入字段推导。业务 API 应先核对调用者对该业务操作的权限。
 
 ```ts no-twoslash
-import { BasePlugin, Plugin, PLUXEL_SPEC, type ConfigControl, type PluginInit } from '@pluxel/core'
+import { BasePlugin, Plugin, type ConfigControl, type PluginInit } from '@pluxel/core'
 
 @Plugin({ displayName: 'Worker' })
 export class WorkerPlugin extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: WorkerConfig }
+	declare static readonly $spec: typeof WorkerConfig
 	private readonly config = this.$use.config(WorkerConfig)
 	private configControl?: ConfigControl<typeof WorkerConfig>
 
-	protected override init(init: PluginInit) {
-		this.configControl = init.configControl(this.config)
+	protected override init(setup: PluginInit): void {
+		this.configControl = setup.configControl(this.config)
 	}
 
 	readSettings() {
@@ -284,32 +277,32 @@ export const ServerConfig = v.object({
 })
 ```
 
-PluginPart 可以拥有自己的配置 schema。在宿主类的 `static readonly [PLUXEL_SPEC]` 中通过 `parts` 列出带配置的 Part（键与宿主类字段名一致），支持多层嵌套，并可由 `vp exec pluxel lint --fix` 自动同步：
+PluginPart 可以拥有自己的配置 schema。在宿主类的 `declare static readonly $spec` 中通过 `parts` 列出带配置的 Part（键与宿主类字段名一致），支持多层嵌套，并可由 `vp exec pluxel lint --fix` 自动同步：
 
 ```ts no-twoslash
-import { BasePlugin, Plugin, PluginPart, PLUXEL_SPEC } from '@pluxel/core'
+import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
 import * as v from 'valibot'
 
 const SearchConfig = v.object({ enabled: v.optional(v.boolean(), true) })
 const CacheConfig = v.object({ maxEntries: v.optional(v.number(), 1_000) })
 
 class CachePart extends PluginPart<SearchPlugin> {
-	static readonly [PLUXEL_SPEC] = { config: CacheConfig }
+	declare static readonly $spec: typeof CacheConfig
 	private readonly config = this.$use.config(CacheConfig)
 }
 
 @Plugin()
 export class SearchPlugin extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = {
-		config: SearchConfig,
-		parts: { cache: CachePart },
+	declare static readonly $spec: {
+		readonly config: typeof SearchConfig
+		readonly parts: { readonly cache: typeof CachePart }
 	}
 	private readonly cache = this.$use.part(CachePart)
 	private readonly config = this.$use.config(SearchConfig)
 }
 ```
 
-`plugin(SearchPlugin, { config: { cache: { maxEntries: 500 } } })` 将输入交给 `CachePart`。Owner 的配置键与 Part 字段名必须互异。只有 Part 提供配置时，宿主只需在 `[PLUXEL_SPEC]` 中写 `{ parts: { ... } }`。Plugin 及所挂 Part 均无配置且不可 fork 时，直接省略 `[PLUXEL_SPEC]`，Host 会在编译期自动拒绝默认节点和 fork 的 `config`。 [在宿主中声明配置与绑定](../host/configuration.md#声明配置与凭据)
+`plugin(SearchPlugin, { config: { cache: { maxEntries: 500 } } })` 将输入交给 `CachePart`。Owner 的配置键与 Part 字段名必须互异。只有 Part 提供配置时，宿主只需在 `$spec` 中写 `{ readonly parts: { ... } }`。Plugin 及所挂 Part 均无配置时，直接省略 `$spec`，Host 会在编译期自动拒绝默认节点和 fork 的 `config`。 [在宿主中声明配置与绑定](../host/configuration.md#声明配置与凭据)
 
 ## 配置表单
 

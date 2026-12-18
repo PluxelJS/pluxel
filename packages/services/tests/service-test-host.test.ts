@@ -1,13 +1,7 @@
 import { inlineSecret, plugin } from '@pluxel/host'
 import { parseDeploymentDocument } from '@pluxel/host/internal'
 import { ElysiaApp, elysia } from '@pluxel/services/elysia'
-import {
-	pluginDefinitionIndexKey,
-	parsePluginNodeAddress,
-	BasePlugin,
-	Plugin,
-	PLUXEL_SPEC,
-} from '@pluxel/core'
+import { pluginDefinitionIndexKey, parsePluginNodeAddress, BasePlugin, Plugin } from '@pluxel/core'
 import { createPluginControlReference } from '@pluxel/core/internal/control-reference'
 import { createServiceInternalTestHost } from '@pluxel/services/internal/test'
 import { createTestHost } from '@pluxel/test'
@@ -41,7 +35,7 @@ class DependencyConsumer extends BasePlugin {
 
 @Plugin({ displayName: 'Forkable fixture' })
 class ForkableFixture extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 }
 
 @Plugin()
@@ -75,7 +69,7 @@ const SeedConfig = v.object({
 })
 @Plugin()
 class SeedFixture extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: SeedConfig } as const
+	declare static readonly $spec: typeof SeedConfig
 	readonly config = this.$use.config(SeedConfig)
 }
 
@@ -189,15 +183,33 @@ describe('service test host', () => {
 		await expect(workbenchNoHttp.http.fetch('/probe')).rejects.toThrow(/\[pluxel\/test\].*elysia/i)
 	})
 
-	it('rejects autoStart: true on options.plugins honestly instead of silently dropping it', async () => {
+	it('rejects autoStart: true and policy.defaultAutoStart: true honestly instead of silently dropping them', async () => {
 		await expect(
 			createTestHost({ plugins: [plugin(PublicFixture, { autoStart: true })] }),
 		).rejects.toThrow(/\[pluxel\/test\].*autoStart/)
 		await expect(
 			createTestHost({
-				plugins: [plugin(ForkableFixture, { forks: { east: { autoStart: true } } })],
+				plugins: [ForkableFixture, plugin(ForkableFixture.fork('east'), { autoStart: true })],
 			}),
 		).rejects.toThrow(/\[pluxel\/test\].*autoStart/)
+		await expect(
+			createTestHost({
+				policy: { defaultAutoStart: true },
+				plugins: [PublicFixture],
+			}),
+		).rejects.toThrow(/\[pluxel\/test\].*defaultAutoStart/)
+	})
+
+	it('accepts bare plugin constructors and bare forks in options.plugins without auto-starting them', async () => {
+		await using host = await createTestHost({
+			plugins: [PublicFixture, ForkableFixture, ForkableFixture.fork('east')],
+		})
+		expect(host.isRunning(PublicFixture)).toBe(false)
+		expect(host.isRunning(ForkableFixture)).toBe(false)
+		expect(host.isRunning(ForkableFixture.fork('east'))).toBe(false)
+		const [pub, fork] = await host.start([PublicFixture, ForkableFixture.fork('east')])
+		expect(pub).toBeInstanceOf(PublicFixture)
+		expect(fork).toBeInstanceOf(ForkableFixture)
 	})
 
 	it('starts a typed dependency closure without exposing root authority', async () => {

@@ -44,10 +44,10 @@ import {
 	pluginConfigPatch,
 	pluginConfigApply,
 	pluginConfigReset,
-	previewPendingDeployment,
+	previewPending,
 	readHostConfigState,
 	reloadSavedConfig,
-	type HostConfigReloadOptions,
+	type HostDeploymentReloadOptions,
 } from '../config'
 import { assertDataObject } from '../config-records'
 import { createHostPolicy } from '../policy-management'
@@ -731,14 +731,10 @@ export function createScriptScope(
 			}),
 			deployment: Object.freeze({
 				status: (owner?: PluginNodeTarget) => run(() => readHostConfigState(ctx, owner), runError),
-				previewPendingDeployment: (input?: Pick<HostOperationOptions, 'signal'>) =>
-					queued(
-						() => previewPendingDeployment(ctx, mutationOptions(input)),
-						runError,
-						input?.signal,
-					),
+				previewPending: (input?: Pick<HostOperationOptions, 'signal'>) =>
+					queued(() => previewPending(ctx, mutationOptions(input)), runError, input?.signal),
 				reload: (
-					reloadOptions: HostConfigReloadOptions & Readonly<{ expectedRevision: string }>,
+					reloadOptions: HostDeploymentReloadOptions & Readonly<{ expectedRevision: string }>,
 				) => {
 					const opSignal =
 						reloadOptions && typeof reloadOptions === 'object' ? reloadOptions.signal : undefined

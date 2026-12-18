@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import {
 	createHost,
-	defineApplication,
+	defineHostApplication,
 	plugin,
 	type HostApplicationFactory,
 	type HostStartupContext,
@@ -22,10 +22,10 @@ const startup = { root: process.cwd(), mode: 'test' as const, bindings: {}, env:
 
 describe('shared Host application startup', () => {
 	it('declares without evaluation and preserves contextual startup and concrete return types', async () => {
-		expect(defineApplication).toBe(definePortableApplication)
+		expect(defineHostApplication).toBe(definePortableApplication)
 		for (const entry of [portablePlugin, embeddedPlugin, workerPlugin]) expect(entry).toBe(plugin)
 		let calls = 0
-		const application = defineApplication((input) => {
+		const application = defineHostApplication((input) => {
 			expectTypeOf(input).toEqualTypeOf<HostStartupContext>()
 			calls++
 			return { plugins: [], name: 'specific' as const }
@@ -36,15 +36,15 @@ describe('shared Host application startup', () => {
 		expect(calls).toBe(1)
 		expect(() => {
 			// @ts-expect-error An application declaration must be a factory.
-			defineApplication({ plugins: [] })
+			defineHostApplication({ plugins: [] })
 		}).toThrow('must be a factory')
 		// The helper defers evaluation, including invalid JavaScript factory results.
 		// @ts-expect-error Unknown result fields are not application configuration.
-		defineApplication(() => ({ plugins: [], typo: true }))
+		defineHostApplication(() => ({ plugins: [], typo: true }))
 		// @ts-expect-error Unknown async result fields are rejected as well.
-		defineApplication(async () => ({ plugins: [], configure() {} }))
+		defineHostApplication(async () => ({ plugins: [], configure() {} }))
 		// A service-only application can omit the plugin catalog.
-		defineApplication(async () => ({ services: [] }))
+		defineHostApplication(async () => ({ services: [] }))
 	})
 
 	it('resolves fresh services and rolls back when application preparation fails', async () => {
@@ -92,7 +92,7 @@ export default async ({env,bindings}) => {
 		const barrier = new Promise<void>((resolve) => {
 			release = resolve
 		})
-		const application = defineApplication(async (snapshot) => {
+		const application = defineHostApplication(async (snapshot) => {
 			seen.push(snapshot)
 			await barrier
 			return {
@@ -140,7 +140,7 @@ export default async ({env,bindings}) => {
 			sources: [{ directory: 'selected', include: ['*.mjs'] }],
 			policy: { startTimeoutMs: 1500 },
 		}
-		const application = defineApplication(() => {
+		const application = defineHostApplication(() => {
 			// Mutate after the factory result is received, while input resolution yields.
 			queueMicrotask(() =>
 				queueMicrotask(() => {
@@ -161,7 +161,7 @@ export default async ({env,bindings}) => {
 		const failure = new Error('factory failure')
 		await expect(
 			resolveHostApplication(
-				defineApplication(async () => {
+				defineHostApplication(async () => {
 					throw failure
 				}),
 				startup,

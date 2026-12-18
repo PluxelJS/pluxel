@@ -10,18 +10,18 @@ description: 使用 Valibot Schema 与表单元数据自动生成规范的可视
 使用 `f.formMeta()` 为字段注入标题与说明：
 
 ```ts twoslash
-import { BasePlugin, Plugin, PLUXEL_SPEC } from '@pluxel/core'
+import { BasePlugin, Plugin } from '@pluxel/core'
 import * as f from 'valibot-form'
 import * as v from 'valibot'
 
+const ServiceConfig = v.object({
+	enabled: v.optional(v.pipe(v.boolean(), f.formMeta({ title: '启用服务' })), true),
+})
+
 @Plugin()
 export class ServicePlugin extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = {
-		config: v.object({
-			enabled: v.optional(v.pipe(v.boolean(), f.formMeta({ title: '启用服务' })), true),
-		}),
-	}
-	private readonly config = this.$use.config(ServicePlugin[PLUXEL_SPEC].config)
+	declare static readonly $spec: typeof ServiceConfig
+	private readonly config = this.$use.config(ServiceConfig)
 }
 ```
 
@@ -34,7 +34,7 @@ export class ServicePlugin extends BasePlugin {
 <ConfigurationExampleLayout>
 
 ```ts twoslash
-import { BasePlugin, Plugin, PLUXEL_SPEC } from '@pluxel/core'
+import { BasePlugin, Plugin } from '@pluxel/core'
 import * as f from 'valibot-form'
 import * as v from 'valibot'
 
@@ -138,7 +138,7 @@ const Config = v.object({
 
 @Plugin({ displayName: 'Example' })
 export class ExamplePlugin extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: Config }
+	declare static readonly $spec: typeof Config
 	private readonly config = this.$use.config(Config)
 
 	override init() {

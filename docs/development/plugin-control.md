@@ -5,7 +5,7 @@ description: 使用构建生成的插件描述符、配置源码声明和实例�
 
 插件构建会生成独立的 `control` 入口。入口里的值是冻结的 `PluginDescriptor` 目标，提供纯数据地址方法 `.definitionAddress()` 和 0 参 `.nodeAddress()`，以及（当 `forkable: true` 时）返回带控制证据 fork 目标的 `.fork(forkId)`。它们携带构建绑定的类型、可分叉标记与校验信息，类型文件保留原 class 的方法、属性、继承、重载与泛型。脚本直接将描述符传给 `sdk.plugin(Descriptor)` 或 `sdk.plugin(Descriptor.fork('east'))`，再使用同一个引用读取配置、启停节点或调用业务实例。
 
-同一 Vite 项目内，优先从源码查看成员和类型。项目脚本直接导入插件类，用 `sdk.plugin(PluginClass)` 或 `sdk.plugin(PluginClass.fork('east'))` 选择当前实现，既保留实例签名又基于 `static readonly [PLUXEL_SPEC]` 提供等价的强类型 `config`，服务用 `sdk.ctx.service(ServiceClass)`。脚本与 Host 分开安装、需要独立控制目录或访问没有源码的部署时，使用控制入口。Vite 对源码材料的按需生成与暂停规则见[开发控制台](./dev-console.md#hmr-批次控制)。
+同一 Vite 项目内，优先从源码查看成员和类型。项目脚本直接导入插件类，用 `sdk.plugin(PluginClass)` 或 `sdk.plugin(PluginClass.fork('east'))` 选择当前实现，既保留实例签名又基于 `declare static readonly $spec` 提供等价的强类型 `config`，服务用 `sdk.ctx.service(ServiceClass)`。脚本与 Host 分开安装、需要独立控制目录或访问没有源码的部署时，使用控制入口。Vite 对源码材料的按需生成与暂停规则见[开发控制台](./dev-console.md#hmr-批次控制)。
 
 ## 核对配置采用
 
@@ -145,15 +145,15 @@ const { get, patch } = config
 
 `counter.address` 是 100% 纯可序列化的 canonical `PluginNodeAddress`（不携带执行证据），可直接返回 JSON 或用于日志过滤；将 `counter.address` 再传回 `sdk.plugin(counter.address)` 会按纯发现地址处理（仅保留动态配置与生命周期管理，不提供 `instance()`）。需要在不同 run 中复用强类型配置与实例调用时，直接保留并传递原 `Counter` / `Counter.fork('east')` 或源码类目标。
 
-| 传入目标                                          | 使用位置                     | 类型与运行时能力                                            |
-| ------------------------------------------------- | ---------------------------- | ----------------------------------------------------------- |
-| `/control` 描述符 `Counter` / `Counter.fork(id)`  | 上传脚本和 Vite 项目脚本     | 强类型 `instance()`、强类型 `config` 与源码声明描述         |
-| 源码类 `CounterPlugin` / `CounterPlugin.fork(id)` | 同一 Vite 模块图中的项目脚本 | 强类型 `instance()`、基于 `[PLUXEL_SPEC]` 的强类型 `config` |
-| 擦除 `PluginConstructor` 或纯 `PluginNodeAddress` | 上传脚本和 Vite 项目脚本     | 动态配置与生命周期（纯地址无 `instance()`）                 |
+| 传入目标                                          | 使用位置                     | 类型与运行时能力                                    |
+| ------------------------------------------------- | ---------------------------- | --------------------------------------------------- |
+| `/control` 描述符 `Counter` / `Counter.fork(id)`  | 上传脚本和 Vite 项目脚本     | 强类型 `instance()`、强类型 `config` 与源码声明描述 |
+| 源码类 `CounterPlugin` / `CounterPlugin.fork(id)` | 同一 Vite 模块图中的项目脚本 | 强类型 `instance()`、基于 `$spec` 的强类型 `config` |
+| 擦除 `PluginConstructor` 或纯 `PluginNodeAddress` | 上传脚本和 Vite 项目脚本     | 动态配置与生命周期（纯地址无 `instance()`）         |
 
 直接 import class 时，脚本和 Host 必须使用同一个已加载的 constructor。包管理器的独立安装目录可能与项目 `node_modules` 中的副本不同。HMR 后旧 class 目标抛出 `stale_target`，重新导入当前实现再选择。class 的使用条件由目标 Vite 模块图决定，见[项目脚本](./dev-console.md)。
 
-执行证据仅绑定在原始不可变目标对象上（具体类、`.fork(id)` 或 `/control` 描述符）。展开复制（`{ ...target }`）或来自其他 Core 副本的目标会 fail-closed 抛出 `DetachedPluginTargetError`。`*Address()`（`.definitionAddress()`、`.nodeAddress()`、`Ref.forkNodeAddress(id)`）始终返回纯 canonical 地址，TypeScript 断言无法伪造实例能力。
+执行证据仅绑定在原始不可变目标对象上（具体类、`.fork(id)` 或 `/control` 描述符）。展开复制（`{ ...target }`）或来自其他 Core 副本的目标会 fail-closed 抛出 `DetachedPluginTargetError`。`*Address()`（`.definitionAddress()`、`.nodeAddress()`、`Ref.nodeAddress(id)`）始终返回纯 canonical 地址，TypeScript 断言无法伪造实例能力。
 
 脚本直接返回 `counter.address` 或将其放入普通对象/Result 时，值本身即纯 JSON 地址。目标对象可以跨 run 持有；SDK 引用与实例视图仍属于各自的 run。
 
@@ -234,7 +234,7 @@ export default (async ({ plugin }) => {
 
 `get` 返回 Schema 输出，`patch` 与 `validate` 接受 Schema 输入的递归 patch，数组整体替换。`managedInput` 和 `effectiveInput` 继续表达观察到的原始数据。`validate` 只预览候选输出；返回的 application 字段仍描述当前运行状态。保存与采用、版本冲突的处理见[自动化脚本](./scripts.md#读取计算条件修改与核对采用)。
 
-已知无配置的描述符和未在 `[PLUXEL_SPEC]` 声明配置的源码类不开放 `config`。配置不同的目标联合只提供 `config.get()`；写入前先缩小目标类型，再创建引用。擦除态 `PluginConstructor` 或运行时发现的纯 `PluginNodeAddress` 提供动态配置方法，配置字段为未知数据，调用方自行验证。
+已知无配置的描述符和未在 `$spec` 声明配置的源码类不开放 `config`。配置不同的目标联合只提供 `config.get()`；写入前先缩小目标类型，再创建引用。擦除态 `PluginConstructor` 或运行时发现的纯 `PluginNodeAddress` 提供动态配置方法，配置字段为未知数据，调用方自行验证。
 
 ## 调用原插件实例
 
@@ -261,7 +261,7 @@ export default (async ({ plugin }) => {
 
 ## 默认节点、fork 与更新
 
-直接传 `Counter` 选择默认节点；对声明了 `forkable: true` 的插件，传 `Counter.fork('tenant-a')` 选择带证据的 fork 目标（未声明 `forkable: true` 的描述符或类在编译期即拒绝 `.fork()`）。选择目标不会物化节点，fork 需要先由应用声明，再通过引用的 `start()` 启动。以下片段用于应用已经声明的 fork：
+直接传 `Counter` 选择默认节点；对声明了 `static readonly forkable = true` 的插件，传 `Counter.fork('tenant-a')` 选择带证据的 fork 目标（未声明可分叉的类或描述符在编译期即拒绝 `.fork()`）。选择目标不会物化节点，fork 需要先由应用声明，再通过引用的 `start()` 启动。以下片段用于应用已经声明的 fork：
 
 ```ts
 const counter = sdk.plugin(Counter)

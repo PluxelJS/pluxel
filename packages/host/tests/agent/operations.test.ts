@@ -1,4 +1,4 @@
-import { BasePlugin, PLUXEL_SPEC, Plugin, type PluginInit } from '@pluxel/core'
+import { BasePlugin, Plugin, type PluginInit } from '@pluxel/core'
 import * as v from 'valibot'
 import { expect, it } from 'vitest'
 import type { Script } from '../../src/agent'
@@ -10,7 +10,8 @@ const queueSchema = v.object({ workers: v.optional(v.number(), 2) })
 
 @Plugin()
 class Queue extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true, config: queueSchema } as const
+	static readonly forkable = true
+	declare static readonly $spec: typeof queueSchema
 	readonly settings = this.$use.config(queueSchema)
 	private workers = 0
 
@@ -33,7 +34,7 @@ it('edits one running fork from a script and leaves the accepted change visible 
 	const east = Queue.fork('east')
 	const west = Queue.fork('west')
 	await using host = await createHost({
-		plugins: [plugin(Queue, { forks: { east: { autoStart: true }, west: { autoStart: true } } })],
+		plugins: [Queue, plugin(east, { autoStart: true }), plugin(west, { autoStart: true })],
 		document: 'session',
 	})
 	await host.start()

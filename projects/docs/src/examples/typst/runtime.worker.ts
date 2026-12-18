@@ -47,7 +47,7 @@ async function start(font: ExampleFont) {
 					fontUrls,
 				},
 			}),
-			plugin(ThemePlugin),
+			ThemePlugin,
 			plugin(ReportPlugin, { autoStart: true }),
 		],
 	}))

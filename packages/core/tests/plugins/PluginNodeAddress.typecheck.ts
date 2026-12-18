@@ -3,7 +3,7 @@ import * as v from 'valibot'
 import {
 	BasePlugin,
 	definePluginRef,
-	PLUXEL_SPEC,
+	isForkablePlugin,
 	resolvePluginDefinitionAddress,
 	resolvePluginNodeAddress,
 	type ForkablePluginConstructor,
@@ -12,12 +12,12 @@ import {
 	type PluginDefaultNodeTarget,
 	type PluginDefinitionAddress,
 	type PluginDefinitionTarget,
+	type PluginFork,
 	type PluginForkNodeAddress,
 	type PluginForkNodeTarget,
 	type PluginNodeAddress,
 	type PluginNodeTarget,
 	type PluginRef,
-	type PluginSourceForkTarget,
 	type PluginToken,
 } from '@pluxel/core'
 import type {
@@ -47,7 +47,7 @@ abstract class StorageToken extends BasePlugin {
 const CounterConfig = v.object({ initial: v.number() })
 
 class CounterPlugin extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: CounterConfig }
+	declare static readonly $spec: typeof CounterConfig
 	readonly count = 1
 	increment(by: number): number {
 		return this.count + by
@@ -57,10 +57,8 @@ class CounterPlugin extends BasePlugin {
 const RegionConfig = v.object({ region: v.string(), replicas: v.optional(v.number(), 1) })
 
 class ForkablePlugin extends StorageToken {
-	static readonly [PLUXEL_SPEC] = {
-		forkable: true,
-		config: RegionConfig,
-	} as const
+	static readonly forkable = true
+	declare static readonly $spec: typeof RegionConfig
 	read(key: string): string {
 		return key
 	}
@@ -90,7 +88,7 @@ export const invalidFork: PluginForkNodeAddress = CounterPlugin.nodeAddress()
 // Concrete forkable plugin: .fork() preserves exact constructor type & config inference.
 expectTypeOf<typeof ForkablePlugin>().toExtend<ForkablePluginConstructor>()
 const east = ForkablePlugin.fork('east')
-expectTypeOf(east).toEqualTypeOf<PluginSourceForkTarget<typeof ForkablePlugin>>()
+expectTypeOf(east).toEqualTypeOf<PluginFork<typeof ForkablePlugin>>()
 expectTypeOf<PluginConstructorOf<typeof east>>().toEqualTypeOf<typeof ForkablePlugin>()
 expectTypeOf<PluginSpecConfigInput<PluginConstructorOf<typeof east>>>().toEqualTypeOf<{
 	region: string
@@ -101,12 +99,31 @@ export const eastNode: PluginForkNodeAddress = east.nodeAddress()
 // @ts-expect-error Fork target nodeAddress() returns PluginForkNodeAddress, never default.
 export const invalidDefault: PluginDefaultNodeAddress = east.nodeAddress()
 
-// Covariance safety on PluginSourceForkTarget<out P> and PluginRef<out T>.
+// isForkablePlugin(ctor) compile-time narrowing on erased PluginConstructor and concrete unions.
+export function forkIfSupported(
+	ctor: PluginConstructor,
+	maybeConcrete: typeof CounterPlugin | typeof ForkablePlugin,
+): void {
+	if (isForkablePlugin(ctor)) {
+		expectTypeOf(ctor).toEqualTypeOf<ForkablePluginConstructor<PluginConstructor>>()
+		const narrowedFork = ctor.fork('east')
+		expectTypeOf(narrowedFork).toEqualTypeOf<
+			PluginFork<ForkablePluginConstructor<PluginConstructor>>
+		>()
+	}
+	if (isForkablePlugin(maybeConcrete)) {
+		const narrowedConcreteFork = maybeConcrete.fork('east')
+		expectTypeOf(narrowedConcreteFork).toExtend<PluginFork>()
+		expectTypeOf(narrowedConcreteFork.nodeAddress()).toEqualTypeOf<PluginForkNodeAddress>()
+	}
+}
+
+// Covariance safety on PluginFork<out P> and PluginRef<out T>.
 const subEast = ForkableSubPlugin.fork('sub')
-export const widenedSourceFork: PluginSourceForkTarget = subEast
-declare const genericFork: PluginSourceForkTarget
-// @ts-expect-error A widened PluginSourceForkTarget cannot narrow back to a specific subclass.
-export const narrowedSourceFork: PluginSourceForkTarget<typeof ForkablePlugin> = genericFork
+export const widenedSourceFork: PluginFork = subEast
+declare const genericFork: PluginFork
+// @ts-expect-error A widened PluginFork cannot narrow back to a specific subclass.
+export const narrowedSourceFork: PluginFork<typeof ForkablePlugin> = genericFork
 
 declare const authRef: PluginRef<CounterPlugin>
 declare const baseRef: PluginRef<BasePlugin>
@@ -123,14 +140,22 @@ export const invalidServiceRef = () => definePluginRef<PlainService>()
 // PluginRef projections and target boundaries.
 export const refDef: PluginDefinitionAddress = authRef.definitionAddress()
 export const refDefaultNode: PluginDefaultNodeAddress = authRef.nodeAddress()
-export const refForkNode: PluginForkNodeAddress = authRef.forkNodeAddress('east')
+export const refForkNode: PluginForkNodeAddress = authRef.nodeAddress('east')
+// @ts-expect-error PluginRef.forkNodeAddress() was removed in favor of nodeAddress(forkId).
+export const legacyRefFork = authRef.forkNodeAddress('east')
+// @ts-expect-error PluginRef.nodeAddress() requires a string forkId when provided.
+export const invalidRefNumberFork = authRef.nodeAddress(123)
+// @ts-expect-error Zero-arg PluginRef.nodeAddress() returns PluginDefaultNodeAddress, not fork.
+export const refDefaultNotFork: PluginForkNodeAddress = authRef.nodeAddress()
+// @ts-expect-error Fork-arg PluginRef.nodeAddress(forkId) returns PluginForkNodeAddress, not default.
+export const refForkNotDefault: PluginDefaultNodeAddress = authRef.nodeAddress('east')
 // @ts-expect-error PluginRef.definition was removed in favor of .definitionAddress().
 export const legacyRefDef = authRef.definition
 // @ts-expect-error PluginRef is a definition target, never directly a PluginNodeTarget.
 export const refNotNodeTarget: PluginNodeTarget = authRef
 export const refIsDefTarget: PluginDefinitionTarget = authRef
 export const refNodeIsNodeTarget: PluginNodeTarget = authRef.nodeAddress()
-export const refForkIsForkTarget: PluginForkNodeTarget = authRef.forkNodeAddress('east')
+export const refForkIsForkTarget: PluginForkNodeTarget = authRef.nodeAddress('east')
 
 // PluginDescriptor<I, O, S, Forkable> forkability guard.
 declare const singleDesc: PluginDescriptor<never, object, CounterPlugin, false>

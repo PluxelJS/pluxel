@@ -171,9 +171,12 @@ export type {
 	PluginSpecGuard,
 } from './plugins/spec'
 export {
+	isPluginFork,
 	resolveDefinitionTarget,
 	resolveNodeTarget,
 	resolveSourceTestTarget,
+	type PluginTargetConfigInput,
+	type PluginTargetConfigOutput,
 	type ResolvedPluginNodeTarget,
 	type ResolvedSourceTestTarget,
 } from './internal/plugin-target'

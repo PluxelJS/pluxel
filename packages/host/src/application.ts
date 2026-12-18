@@ -1,11 +1,11 @@
 import { declareApplication, type ApplicationDefinition } from './application-factory'
 import type { HostEnvironmentVariables } from './environment'
 import type { HostApplication, HostOptions } from './host'
-import type { PluginConstructor } from '@pluxel/core'
 import {
 	plugin as nodePlugin,
 	type HostDeclarations,
 	type HostPluginDeclaration,
+	type HostPluginTarget,
 	type PortablePluginNodeOptionsFor,
 } from './node-declarations'
 
@@ -59,11 +59,14 @@ export {
 	type PortablePluginNodeOptionsFor,
 } from './bindings'
 export type {
+	HostPluginTarget,
 	HostPluginDeclaration,
-	HostExternalPluginDeclaration,
+	HostPluginEntry,
+	HostExternalPluginEntry,
 	HostPluginNodeOptions,
+	HostPluginForkOptions,
 } from './node-declarations'
-export const plugin: <P extends PluginConstructor>(
-	target: P,
-	options?: PortablePluginNodeOptionsFor<NoInfer<P>>,
-) => HostPluginDeclaration<P, false> = nodePlugin
+export const plugin: <T extends HostPluginTarget>(
+	target: T,
+	options?: PortablePluginNodeOptionsFor<NoInfer<T>>,
+) => HostPluginDeclaration<T, false> = nodePlugin

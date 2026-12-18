@@ -1,7 +1,7 @@
 import type { D1Database } from '@cloudflare/workers-types'
 import { formatPluginNodeReference } from '@pluxel/core'
 import { defineApplication, plugin } from '@pluxel/host/application'
-import { createWorkerApp } from '@pluxel/host/cloudflare'
+import { createWorkerHost } from '@pluxel/host/cloudflare'
 import { sqlite } from '@pluxel/services/sqlite'
 import { d1 } from '@pluxel/services/sqlite/d1'
 import { Notes } from './notes'
@@ -9,9 +9,9 @@ import { Notes } from './notes'
 const owner = formatPluginNodeReference(Notes.nodeAddress())
 const fork = Notes.fork('other')
 function start(binding: D1Database) {
-	return createWorkerApp(
+	return createWorkerHost(
 		defineApplication(() => ({
-			plugins: [plugin(Notes, { autoStart: true, forks: { other: { autoStart: true } } })],
+			plugins: [plugin(Notes, { autoStart: true }), plugin(fork, { autoStart: true })],
 			services: [
 				sqlite(
 					d1([

@@ -28,10 +28,10 @@ const patterns = [
 
 const hosts = [
 	{
-		code: `import { defineApplication, plugin } from '@pluxel/host'
+		code: `import { defineHostApplication, plugin } from '@pluxel/host'
 import { OrdersPlugin } from '@app/orders'
 
-export default defineApplication(() => ({
+export default defineHostApplication(() => ({
   plugins: [plugin(OrdersPlugin, { autoStart: true })],
 }))`,
 		description: '在 plugins 中声明随应用发布的插件。用 autoStart 选择主动启动的节点。',
@@ -41,9 +41,9 @@ export default defineApplication(() => ({
 		title: '随应用发布插件',
 	},
 	{
-		code: `import { defineApplication } from '@pluxel/host'
+		code: `import { defineHostApplication } from '@pluxel/host'
 
-export default defineApplication(() => ({
+export default defineHostApplication(() => ({
   sources: [{ directory: './plugins', include: ['*.mjs'] }],
 }))`,
 		description:
@@ -59,10 +59,10 @@ const toolchain = [
 	{
 		title: '安装服务',
 		file: 'src/app.ts',
-		code: `import { defineApplication } from '@pluxel/host'
+		code: `import { defineHostApplication } from '@pluxel/host'
 import { servicesPreset } from '@pluxel/services/preset'
 
-export default defineApplication(async (startup) => ({
+export default defineHostApplication(async (startup) => ({
   services: await servicesPreset(startup),
 }))`,
 	},

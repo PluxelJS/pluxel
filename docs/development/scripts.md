@@ -89,7 +89,7 @@ export default (async (sdk, run) => {
 
 `policy.get/validate/patch/reset` 管理 Host 执行策略，修改使用相同的 `expectedManagedRevision` 条件。策略结果会区分已保存策略与需要重建 Host 才采用的设置。`updates.latest()` 读取 Host 最近一次更新报告，没有记录时返回 `null`。
 
-`sdk.deployment.status(owner?)` 读取当前部署文档状态（`owner` 接受任意 `PluginNodeTarget`），返回该节点的配置编辑修订。`sdk.deployment.previewPendingDeployment()` 返回待采用修订、保存策略的前后值及受影响的配置路径。审阅后，将该 `revision` 传给 `sdk.deployment.reload(revision)`，再检查运行图报告与各节点的配置采用情况。文档在期间变化会抛出 `deployment_revision_conflict`，调用方可以重新预览。
+`sdk.deployment.status(owner?)` 读取当前部署文档状态（`owner` 接受任意 `PluginNodeTarget`），返回该节点的配置编辑修订。`sdk.deployment.previewPending()` 返回待采用修订、保存策略的前后值及受影响的配置路径。审阅后，将该 `revision` 传给 `sdk.deployment.reload(revision)`，再检查运行图报告与各节点的配置采用情况。文档在期间变化会抛出 `deployment_revision_conflict`，调用方可以重新预览。
 
 `sdk.vault.provision({ owner, namespace, key, kind: 'kv', action: 'set', value })` 向明确的节点范围（`owner` 接受 `PluginNodeTarget`）写入凭据。`kind: 'blob'` 的写入接受 `bytes`，`action: 'delete'` 清除选定记录。回执为 `void`，失败的 `ScriptError.details.vaultCode` 保留 Vault 的原因。 [凭据运维](../host/configuration.md#离线-vault-运维)
 
@@ -182,7 +182,7 @@ vp add -D @pluxel/cli @pluxel/agent-sdk @pluxel/core @pluxel/host typescript
 ```ts
 import { servicesPreset } from '@pluxel/services/preset'
 
-// 在 defineApplication 的 startup 回调中
+// 在 defineHostApplication 的 startup 回调中
 const services = await servicesPreset(startup, {
 	workbench: false,
 	managementHttp: { scripts: true },
@@ -256,7 +256,7 @@ export default (async (sdk) => {
 
 服务访问与缺失、权限和契约错误见[借用已安装的服务](#借用已安装的服务)。插件自己的业务 Result、异常和资源协议保持原样。
 
-`sdk.plugin()` 同步选择目标，错误参数或关闭的 run 同步抛错。`*Address()` 方法（`.definitionAddress()`、`.nodeAddress()`、`Ref.forkNodeAddress(id)`）只返回纯地址，`.fork(id)` 只创建带证据的 fork 目标，均不查询或启动插件。异步操作的错误参数形状、无效数值和未知实现缺陷仍可 reject；原业务方法保持自己的返回类型、异常和资源协议。加载、执行、结果编码或清理失败形成 `failed`，带有阶段和错误，清理错误另存 `cleanupError`。
+`sdk.plugin()` 同步选择目标，错误参数或关闭的 run 同步抛错。`*Address()` 方法（`.definitionAddress()`、`.nodeAddress()`、`Ref.nodeAddress(id)`）只返回纯地址，`.fork(id)` 只创建带证据的 fork 目标，均不查询或启动插件。异步操作的错误参数形状、无效数值和未知实现缺陷仍可 reject；原业务方法保持自己的返回类型、异常和资源协议。加载、执行、结果编码或清理失败形成 `failed`，带有阶段和错误，清理错误另存 `cleanupError`。
 
 如果原业务方法返回共享 Better Result，脚本可以显式处理它，也可以作为顶层业务结果返回。执行边界用原生 `Result.codec` 编码为 `{ status: 'ok', value }` 或 `{ status: 'error', error }`；业务 `Err` 留在成功运行的 `run.value` 内，由调用方判断。识别依据是共享库实例，普通 JSON 的同名字段不改变执行语义。Result payload 使用相同的 JSON 约束；嵌套 Result、业务 Error/TaggedError 和资源句柄由作者显式投影，执行器不会调用任意 `toJSON`。
 

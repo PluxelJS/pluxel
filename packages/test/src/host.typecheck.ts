@@ -10,7 +10,6 @@ import {
 import { Type } from '@pluxel/commands/typebox'
 import { createPermContext, permContext } from '@pluxel/services/permissions'
 import {
-	PLUXEL_SPEC,
 	definePluginRef,
 	type BasePlugin,
 	type CallContextEntry,
@@ -69,10 +68,8 @@ declare abstract class AbstractCapability extends BasePlugin {
 	abstract read(): string
 }
 declare class FirstPlugin extends AbstractCapability {
-	static readonly [PLUXEL_SPEC]: {
-		readonly forkable: true
-		readonly config: typeof FirstConfig
-	}
+	static readonly forkable: true
+	static readonly $spec: typeof FirstConfig
 	readonly first: true
 	read(): string
 }
@@ -91,9 +88,9 @@ AbstractCapability.fork('east')
 
 const validFirstConfig: PluginTestConfigInput<typeof FirstPlugin> = { retries: 2 }
 const validForkConfig: PluginTestConfigInput<typeof fork> = { retries: 3 }
-// @ts-expect-error PluginTestConfigInput enforces [PLUXEL_SPEC] config field types.
+// @ts-expect-error PluginTestConfigInput enforces $spec config field types.
 const invalidFirstConfig: PluginTestConfigInput<typeof FirstPlugin> = { retries: 'bad' }
-// @ts-expect-error PluginTestConfigInput enforces [PLUXEL_SPEC] config field types on forks.
+// @ts-expect-error PluginTestConfigInput enforces $spec config field types on forks.
 const invalidForkConfig: PluginTestConfigInput<typeof fork> = { retries: 'bad' }
 type SecondConfigInput = Assert<Equal<PluginTestConfigInput<typeof SecondPlugin>, never>>
 type FirstCtor = Assert<Equal<PluginConstructorOf<typeof fork>, typeof FirstPlugin>>
@@ -329,6 +326,10 @@ type ExportSurfaceCheck = [
 void (null as unknown as ExportSurfaceCheck)
 void PluginLifecycleAssertionError
 
+const withBarePlugins = await createTestHost({
+	plugins: [FirstPlugin, fork, SecondPlugin],
+})
+void withBarePlugins
 const withWorkbench = await createTestHost({ workbench: true })
 withWorkbench.workbench.open
 const withoutWorkbench = await createTestHost()

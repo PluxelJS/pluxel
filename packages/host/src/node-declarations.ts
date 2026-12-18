@@ -2,24 +2,28 @@ import { snapshotHostDocument, type HostDocumentOptions } from './document-stora
 import {
 	DetachedPluginTargetError,
 	formatPluginDefinitionReference,
+	formatPluginNodeReference,
 	parsePluginNodeAddress,
 	pluginDefinitionIndexKey,
 	pluginNodeIndexKey,
 	type CoreFacilitiesConfig,
 	type PluginConstructor,
+	type PluginDefaultNodeTarget,
 	type PluginDefinitionAddress,
 	type PluginDefinitionTarget,
+	type PluginFork,
 	type PluginForkNodeAddress,
+	type PluginForkNodeTarget,
 	type PluginNodeAddress,
 	type PluginNodeTarget,
 } from '@pluxel/core'
 import {
 	assertStartTimeoutMs,
 	consumePluginDefinitionCandidate,
+	isPluginFork,
 	resolveDefinitionTarget,
 	resolveNodeTarget,
 	type IsErasedPluginConstructor,
-	type IsForkablePlugin,
 	type PluginSpecConfigInput,
 	type PreparedCoreFacilities,
 } from '@pluxel/core/internal'
@@ -49,7 +53,12 @@ import type {
 	HostNodePolicyMode,
 	HostPolicyOptions,
 } from './policy'
-import { snapshotHostPolicy, snapshotPolicyArray, type ResolvedHostPolicy } from './policy-input'
+import {
+	HostPolicyInputError,
+	snapshotHostPolicy,
+	snapshotPolicyArray,
+	type ResolvedHostPolicy,
+} from './policy-input'
 
 type FileLayer<AllowFile extends boolean> = AllowFile extends false ? never : JsonFileValueRef
 type ConfigLayers<Declaration, AllowFile extends boolean> = [Declaration] extends [never]
@@ -58,6 +67,8 @@ type ConfigLayers<Declaration, AllowFile extends boolean> = [Declaration] extend
 type VaultInputRef<AllowFile extends boolean> = AllowFile extends false
 	? Exclude<InputValueRef, FileValueRef>
 	: InputValueRef
+
+export type HostPluginTarget = PluginConstructor | PluginFork
 
 export type HostPluginNodeOptions<
 	Declaration = HostConfigDeclaration,
@@ -75,72 +86,80 @@ export type HostPluginNodeOptions<
 	}>[]
 }>
 
-type HostPluginForkOptions<Node> = Omit<Node, 'autoStart' | 'dependencyOverrides'> &
-	(
-		| (Pick<HostPluginNodeOptions, 'autoStart' | 'dependencyOverrides'> &
-				Readonly<{ deploy?: true }>)
-		| Readonly<{ deploy: boolean; autoStart?: false; dependencyOverrides?: never }>
-	)
-type WithForks<Node, Forkable extends boolean = boolean> = Node &
-	([Forkable] extends [false]
-		? Readonly<{ forks?: never }>
-		: Readonly<{ forks?: Readonly<Record<string, HostPluginForkOptions<Node>>> }>)
+export type HostPluginForkOptions<
+	Declaration = HostConfigDeclaration,
+	AllowFile extends boolean = boolean,
+> =
+	| (HostPluginNodeOptions<Declaration, AllowFile> & Readonly<{ deploy?: true }>)
+	| (Omit<HostPluginNodeOptions<Declaration, AllowFile>, 'autoStart' | 'dependencyOverrides'> &
+			Readonly<{ deploy: false; autoStart?: false; dependencyOverrides?: undefined }>)
 
-type PluginNodeOptionsFor<P extends PluginConstructor, AllowFile extends boolean> = WithForks<
-	HostPluginNodeOptions<
-		IsErasedPluginConstructor<P> extends true
-			? HostConfigDeclaration<AllowFile>
-			: ConfigDeclarationInput<PluginSpecConfigInput<P>, AllowFile>,
-		AllowFile
-	>,
-	IsForkablePlugin<P>
->
-export type PortablePluginNodeOptionsFor<P extends PluginConstructor> = PluginNodeOptionsFor<
-	P,
+type ConfigDeclarationFor<P extends PluginConstructor, AllowFile extends boolean> =
+	IsErasedPluginConstructor<P> extends true
+		? HostConfigDeclaration<AllowFile>
+		: ConfigDeclarationInput<PluginSpecConfigInput<P>, AllowFile>
+
+type PluginTargetOptionsFor<T extends HostPluginTarget, AllowFile extends boolean> =
+	T extends PluginFork<infer P>
+		? HostPluginForkOptions<ConfigDeclarationFor<P, AllowFile>, AllowFile>
+		: T extends PluginConstructor
+			? HostPluginNodeOptions<ConfigDeclarationFor<T, AllowFile>, AllowFile>
+			: never
+
+export type PortablePluginNodeOptionsFor<T extends HostPluginTarget> = PluginTargetOptionsFor<
+	T,
 	false
 >
-export type HostPluginNodeOptionsFor<P extends PluginConstructor> = PluginNodeOptionsFor<P, true>
+export type HostPluginNodeOptionsFor<T extends HostPluginTarget> = PluginTargetOptionsFor<T, true>
 
 declare const PLUGIN_DECLARATION: unique symbol
 declare const PLUGIN_USES_FILE: unique symbol
 const declarations = new WeakSet<object>()
 export type HostPluginDeclaration<
-	P extends PluginConstructor = PluginConstructor,
+	T extends HostPluginTarget = HostPluginTarget,
 	UsesFile extends boolean = boolean,
-> = WithForks<HostPluginNodeOptions> &
-	Readonly<{ plugin: P; [PLUGIN_DECLARATION]: true; [PLUGIN_USES_FILE]?: UsesFile }>
+> = (T extends PluginFork ? HostPluginForkOptions : HostPluginNodeOptions) &
+	Readonly<{ plugin: T; [PLUGIN_DECLARATION]: true; [PLUGIN_USES_FILE]?: UsesFile }>
 
-export function plugin<P extends PluginConstructor>(
-	target: P,
-	options?: PortablePluginNodeOptionsFor<NoInfer<P>>,
-): HostPluginDeclaration<P, false>
-export function plugin<P extends PluginConstructor>(
-	target: P,
-	options: HostPluginNodeOptionsFor<NoInfer<P>>,
-): HostPluginDeclaration<P, true>
-export function plugin<P extends PluginConstructor>(
-	target: P,
+export type HostPluginEntry<AllowFile extends boolean = boolean> =
+	| PluginConstructor
+	| PluginFork
+	| HostPluginDeclaration<HostPluginTarget, AllowFile>
+
+export type HostExternalPluginEntry<AllowFile extends boolean = boolean> =
+	| (HostPluginNodeOptions<HostConfigDeclaration<AllowFile>, AllowFile> &
+			Readonly<{ target: PluginDefaultNodeTarget; deploy?: undefined }>)
+	| (HostPluginForkOptions<HostConfigDeclaration<AllowFile>, AllowFile> &
+			Readonly<{ target: PluginForkNodeTarget }>)
+
+export function plugin<T extends HostPluginTarget>(
+	target: T,
+	options?: PortablePluginNodeOptionsFor<NoInfer<T>>,
+): HostPluginDeclaration<T, false>
+export function plugin<T extends HostPluginTarget>(
+	target: T,
+	options: HostPluginNodeOptionsFor<NoInfer<T>>,
+): HostPluginDeclaration<T, true>
+export function plugin<T extends HostPluginTarget>(
+	target: T,
 	options?: object,
-): HostPluginDeclaration<P> {
-	if (typeof target !== 'function')
-		throw new TypeError('[host] plugin() requires a Plugin constructor')
-	if (options !== undefined) assertDataObject(options, 'plugin() options', ['forks', ...nodeFields])
+): HostPluginDeclaration<T> {
+	const isFork = isPluginFork(target)
+	if (typeof target !== 'function' && !isFork)
+		throw new TypeError('[host] plugin() requires a Plugin constructor or Plugin.fork(id) target')
+	if (options !== undefined)
+		assertDataObject(options, 'plugin() options', isFork ? forkNodeFields : nodeFields)
 	const declaration = Object.freeze({ ...options, plugin: target })
 	declarations.add(declaration)
-	return declaration as HostPluginDeclaration<P>
+	return declaration as HostPluginDeclaration<T>
 }
-
-export type HostExternalPluginDeclaration<Node = HostPluginNodeOptions> = WithForks<Node> &
-	Readonly<{ definition: PluginDefinitionTarget }>
 
 export type HostDeclarations<AllowFile extends boolean = boolean> = Readonly<{
 	name?: string
 	document?: 'session' | HostDocumentOptions
 	vaultInventory?: readonly VaultMetadataScopeInput[]
-	plugins?: readonly HostPluginDeclaration<PluginConstructor, AllowFile>[]
-	externalPlugins?: readonly HostExternalPluginDeclaration<
-		HostPluginNodeOptions<HostConfigDeclaration<AllowFile>, AllowFile>
-	>[]
+	plugins?: readonly HostPluginEntry<AllowFile>[]
+	externalPlugins?: readonly HostExternalPluginEntry<AllowFile>[]
 	services?: readonly HostService[]
 	coreConfig?: CoreFacilitiesConfig
 	policy?: HostPolicyOptions
@@ -201,6 +220,7 @@ const nodeFields = [
 	'vault',
 	'dependencyOverrides',
 ] as const
+const forkNodeFields = [...nodeFields, 'deploy'] as const
 
 /** Both application drivers and portable Hosts interpret the same code declarations. */
 export function snapshotHostDeclarations(input: HostDeclarations): {
@@ -209,9 +229,17 @@ export function snapshotHostDeclarations(input: HostDeclarations): {
 } {
 	if (input.name !== undefined && (typeof input.name !== 'string' || !input.name.trim()))
 		throw new TypeError('[host] name must be a non-empty string')
+
+	const defaultAutoStart = readDefaultAutoStart(input.policy)
 	const plugins: PluginConstructor[] = []
 	const declaredNodes: PluginNodeAddress[] = []
-	const definitions = new Map<string, string>()
+	const seenNodes = new Map<string, string>()
+	const registeredDefaults = new Map<string, { ctor: PluginConstructor; label: string }>()
+	const pluginForks: Array<{
+		definition: PluginDefinitionAddress
+		ctor: PluginConstructor
+		label: string
+	}> = []
 	const autoStart: HostAutoStartChoice[] = []
 	const forks: HostForkChoice[] = []
 	const dependencyOverrides: HostDependencyOverrideChoice[] = []
@@ -222,19 +250,48 @@ export function snapshotHostDeclarations(input: HostDeclarations): {
 
 	const addNode = (
 		owner: PluginNodeAddress,
-		declaration: HostPluginNodeOptions,
+		declaration: HostPluginNodeOptions | HostPluginForkOptions | undefined,
 		label: string,
-		config: HostPluginNodeOptions['config'],
+		allowDefaultAutoStart: boolean,
 	) => {
+		const key = pluginNodeIndexKey(owner)
+		const previous = seenNodes.get(key)
+		if (previous !== undefined)
+			throw new TypeError(
+				`[host] ${label} duplicates ${previous} for ${formatPluginNodeReference(owner)}`,
+			)
+		seenNodes.set(key, label)
+
+		let deployed = true
+		if (owner.variant === 'fork') {
+			const deploy =
+				declaration !== undefined && 'deploy' in declaration ? declaration.deploy : undefined
+			if (deploy !== undefined && typeof deploy !== 'boolean')
+				throw new TypeError(`[host] ${label}.deploy must be a boolean`)
+			if (deploy === false) {
+				deployed = false
+				if (declaration?.autoStart === true || declaration?.dependencyOverrides !== undefined)
+					throw new TypeError(
+						`[host] ${label} with deploy: false cannot enable autoStart or declare dependencyOverrides`,
+					)
+			} else {
+				forks.push({ node: owner as PluginForkNodeAddress, deploy: true })
+			}
+		}
+
 		declaredNodes.push(owner)
-		if (declaration.autoStart !== undefined) {
+		if (declaration?.autoStart !== undefined) {
 			if (typeof declaration.autoStart !== 'boolean')
 				throw new TypeError(`[host] ${label}.autoStart must be a boolean`)
 			autoStart.push({ node: owner, autoStart: declaration.autoStart })
+		} else if (allowDefaultAutoStart && defaultAutoStart && deployed) {
+			autoStart.push({ node: owner, autoStart: true })
 		}
+		if (declaration === undefined) return
+
 		if (declaration.configMode !== undefined) records.push({ owner, mode: declaration.configMode })
-		if (config !== undefined || declaration.vault !== undefined) {
-			bindings.push(snapshotNodeInputs(owner, config, declaration.vault))
+		if (declaration.config !== undefined || declaration.vault !== undefined) {
+			bindings.push(snapshotNodeInputs(owner, declaration.config, declaration.vault))
 		}
 		if (declaration.policyMode !== undefined) {
 			nodeModes.push(
@@ -246,7 +303,7 @@ export function snapshotHostDeclarations(input: HostDeclarations): {
 		}
 		if (declaration.startTimeoutMs !== undefined) {
 			assertStartTimeoutMs(declaration.startTimeoutMs, `[host] ${label}.startTimeoutMs`)
-			nodeStartTimeoutMs.set(pluginNodeIndexKey(owner), declaration.startTimeoutMs)
+			nodeStartTimeoutMs.set(key, declaration.startTimeoutMs)
 		}
 		for (const entry of optionalArray(
 			declaration.dependencyOverrides,
@@ -281,70 +338,83 @@ export function snapshotHostDeclarations(input: HostDeclarations): {
 		}
 	}
 
-	const addDeclaration = (
-		definition: PluginDefinitionAddress,
-		entry: WithForks<HostPluginNodeOptions>,
-		label: string,
-	) => {
-		const key = pluginDefinitionIndexKey(definition)
-		const previous = definitions.get(key)
-		if (previous !== undefined)
+	for (const [index, entry] of optionalArray(input.plugins, 'plugins').entries()) {
+		const label = `plugins[${index}]`
+		let target: HostPluginTarget
+		let options: HostPluginNodeOptions | HostPluginForkOptions | undefined
+		if (typeof entry === 'function') {
+			target = entry
+		} else if (isPluginFork(entry)) {
+			target = entry
+		} else if (entry !== null && typeof entry === 'object' && declarations.has(entry)) {
+			target = entry.plugin
+			options = entry
+		} else {
 			throw new TypeError(
-				`[host] ${label} duplicates ${previous} for ${formatPluginDefinitionReference(definition)}`,
+				`[host] ${label} must be a Plugin constructor, Plugin.fork(id), or plugin() declaration`,
 			)
-		definitions.set(key, label)
-		addNode(parsePluginNodeAddress({ definition, variant: 'default' }), entry, label, entry.config)
-		if (entry.forks === undefined) return
-		assertDataObject(entry.forks, `${label}.forks`)
-		for (const [forkId, fork] of Object.entries(entry.forks)) {
-			const forkLabel = `${label}.forks[${JSON.stringify(forkId)}]`
-			assertDataObject(fork, forkLabel, [...nodeFields, 'deploy'])
-			if (fork.deploy !== undefined && typeof fork.deploy !== 'boolean')
-				throw new TypeError(`[host] ${forkLabel}.deploy must be a boolean`)
-			const node: HostPluginNodeOptions = fork
-			if (
-				fork.deploy === false &&
-				(node.autoStart === true || node.dependencyOverrides !== undefined)
-			)
-				throw new TypeError(
-					`[host] ${forkLabel} with deploy: false cannot enable autoStart or declare dependencyOverrides`,
-				)
+		}
+
+		if (typeof target === 'function') {
+			const { declaration } = consumePluginDefinitionCandidate(target)
 			const owner = parsePluginNodeAddress({
-				definition,
-				variant: 'fork',
-				forkId,
-			}) as PluginForkNodeAddress
-			if (fork.deploy !== false) forks.push({ node: owner, deploy: true })
-			addNode(owner, fork, forkLabel, fork.config)
+				definition: declaration.address,
+				variant: 'default',
+			})
+			addNode(owner, options, label, true)
+			registeredDefaults.set(pluginDefinitionIndexKey(declaration.address), { ctor: target, label })
+			plugins.push(target)
+		} else if (isPluginFork(target)) {
+			const resolved = resolveNodeTarget(target)
+			if (resolved.kind !== 'constructor' || resolved.address.variant !== 'fork')
+				throw new TypeError(
+					`[host] ${label} must be a Plugin constructor, Plugin.fork(id), or plugin() declaration`,
+				)
+			const { declaration } = consumePluginDefinitionCandidate(resolved.implementation)
+			if (!declaration.forkable) throw new TypeError(`[host] ${label} requires a forkable Plugin`)
+			addNode(resolved.address, options, label, true)
+			pluginForks.push({
+				definition: declaration.address,
+				ctor: resolved.implementation,
+				label,
+			})
+		} else {
+			throw new TypeError(
+				`[host] ${label}.plugin must be a Plugin constructor or Plugin.fork(id) target`,
+			)
 		}
 	}
 
-	for (const [index, entry] of optionalArray(input.plugins, 'plugins').entries()) {
-		const label = `plugins[${index}]`
-		if (!declarations.has(entry))
-			throw new TypeError(`[host] ${label} must be created with plugin()`)
-		const ctor = entry.plugin
-		if (typeof ctor !== 'function')
-			throw new TypeError(`[host] ${label}.plugin must be a Plugin constructor`)
-		const { declaration } = consumePluginDefinitionCandidate(ctor)
-		addDeclaration(declaration.address, entry, label)
-		if (!declaration.forkable && entry.forks !== undefined && Object.keys(entry.forks).length > 0)
-			throw new TypeError(`[host] ${label}.forks requires a forkable Plugin`)
-		plugins.push(ctor)
+	for (const forkEntry of pluginForks) {
+		const defaultEntry = registeredDefaults.get(pluginDefinitionIndexKey(forkEntry.definition))
+		if (!defaultEntry) {
+			throw new TypeError(
+				`[host] ${forkEntry.label} requires default node ${formatPluginDefinitionReference(forkEntry.definition)} to be declared in plugins`,
+			)
+		}
+		if (defaultEntry.ctor !== forkEntry.ctor) {
+			throw new TypeError(
+				`[host] ${forkEntry.label} does not match the constructor declared at ${defaultEntry.label}`,
+			)
+		}
 	}
+
 	for (const [index, entry] of optionalArray(input.externalPlugins, 'externalPlugins').entries()) {
 		const label = `externalPlugins[${index}]`
-		assertDataObject(entry, label, ['definition', 'forks', ...nodeFields])
-		let definition: PluginDefinitionAddress
+		assertDataObject(entry, label, ['target', ...forkNodeFields])
+		let owner: PluginNodeAddress
 		try {
-			definition = resolveDefinitionTarget(entry.definition)
+			owner = resolveNodeTarget(entry.target).address
 		} catch (cause) {
 			if (cause instanceof DetachedPluginTargetError) throw cause
-			throw new TypeError(`[host] ${label}.definition must be a Plugin definition target`, {
+			throw new TypeError(`[host] ${label}.target must be a Plugin node target`, {
 				cause,
 			})
 		}
-		addDeclaration(definition, entry, label)
+		if (owner.variant !== 'fork' && Object.hasOwn(entry, 'deploy')) {
+			throw new TypeError(`[host] ${label}.deploy is only supported on fork targets`)
+		}
+		addNode(owner, entry, label, false)
 	}
 	return {
 		options: Object.freeze({
@@ -365,6 +435,27 @@ export function snapshotHostDeclarations(input: HostDeclarations): {
 		}),
 		bindings: Object.freeze(bindings),
 	}
+}
+
+function readDefaultAutoStart(policy: HostPolicyOptions | undefined): boolean {
+	if (policy === undefined) return false
+	if (
+		!policy ||
+		typeof policy !== 'object' ||
+		Array.isArray(policy) ||
+		![Object.prototype, null].includes(Object.getPrototypeOf(policy))
+	) {
+		snapshotHostPolicy(policy)
+	}
+	const descriptor = Object.getOwnPropertyDescriptor(policy, 'defaultAutoStart')
+	if (descriptor === undefined) return false
+	if (!descriptor.enumerable || !('value' in descriptor)) {
+		snapshotHostPolicy(policy)
+	}
+	if (descriptor.value !== undefined && typeof descriptor.value !== 'boolean') {
+		throw new HostPolicyInputError('[host] policy.defaultAutoStart must be a boolean')
+	}
+	return descriptor.value === true
 }
 
 function optionalArray<T>(value: readonly T[] | undefined, label: string): readonly T[] {

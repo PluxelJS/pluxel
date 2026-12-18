@@ -15,8 +15,8 @@ import type { HostPolicyField } from './policy'
 import type { HostPersistenceResult } from './persistence'
 import {
 	readHostConfigState,
-	type HostConfigReloadResult,
-	type HostConfigState,
+	type HostDeploymentReloadResult,
+	type HostDeploymentState,
 	type HostPluginConfigResult,
 } from './config'
 import { DeploymentRevisionConflict } from './document-storage'
@@ -66,7 +66,7 @@ export type PluginApplyReportSnapshot = Readonly<{
 		| Readonly<{ status: 'committed'; summary: PluginApplyCommitSummary }>
 }>
 
-export type DeploymentReloadSnapshot = Omit<HostConfigReloadResult, 'report'> &
+export type DeploymentReloadSnapshot = Omit<HostDeploymentReloadResult, 'report'> &
 	Readonly<{
 		report: PluginApplyReportSnapshot
 	}>
@@ -74,12 +74,12 @@ export type DeploymentReloadSnapshot = Omit<HostConfigReloadResult, 'report'> &
 export type DeploymentReloadFailure = Readonly<{
 	code: 'deployment_revision_conflict' | 'deployment_rejected'
 	message: string
-	document: HostConfigState['document']
+	document: HostDeploymentState['document']
 }>
 
 export function projectDeploymentReload(
 	ctx: Context,
-	result: HostConfigReloadResult,
+	result: HostDeploymentReloadResult,
 ): DeploymentReloadSnapshot {
 	return Object.freeze({ ...result, report: projectPluginApplyReport(ctx, result.report) })
 }

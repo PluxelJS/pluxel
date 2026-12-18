@@ -24,7 +24,7 @@ async function runFixture(
 ) {
 	const files: Record<string, string> = {
 		'app.ts':
-			'import { defineApplication } from "@pluxel/host"; export default defineApplication(() => ({ plugins: [] }))',
+			'import { defineHostApplication } from "@pluxel/host"; export default defineHostApplication(() => ({ plugins: [] }))',
 		'package.json': JSON.stringify({
 			type: 'module',
 			peerDependencies: { capnweb: supported },

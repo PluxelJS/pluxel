@@ -7,14 +7,14 @@
  */
 
 import {
-	PLUXEL_SPEC,
+	isForkablePlugin,
 	Plugin,
 	resolvePluginDefinitionAddress,
 	type ForkablePluginConstructor,
 	type PluginConstructor,
 	type PluginDefinitionTarget,
+	type PluginFork,
 	type PluginOptions,
-	type PluginSourceForkTarget,
 	type PluginToken,
 } from '@pluxel/core'
 import { __setPluginDefinition, PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
@@ -23,7 +23,7 @@ export type LowerTestReplacementOptions<TForkable extends true | undefined = tru
 	Readonly<{
 		/** Marker facts owned by this replacement evaluation. */
 		plugin?: PluginOptions
-		/** Mark this replacement evaluation as forkable and attach own `[PLUXEL_SPEC]`. */
+		/** Mark this replacement evaluation as forkable and attach own `static readonly forkable = true`. */
 		forkable?: TForkable
 		/** Direct constructor requirements; aggregate graph edges are derived during ingestion. */
 		requires?: readonly PluginDefinitionTarget[]
@@ -46,7 +46,7 @@ export function lowerTestReplacement<
 	T extends PluginConstructor,
 	const TForkable extends true | undefined = undefined,
 >(
-	previous: PluginConstructor | PluginSourceForkTarget,
+	previous: PluginConstructor | PluginFork,
 	replacement: T,
 	options: LowerTestReplacementOptions<TForkable> = {},
 ): TForkable extends true ? ForkablePluginConstructor<T> : T {
@@ -60,20 +60,11 @@ export function lowerTestReplacement<
 		)
 	}
 	const provides = options.provides ?? options.plugin?.provides
-	const ownSpec = Object.hasOwn(replacement, PLUXEL_SPEC)
-		? (replacement as unknown as Record<PropertyKey, unknown>)[PLUXEL_SPEC]
-		: undefined
-	const ownForkable =
-		ownSpec !== undefined &&
-		ownSpec !== null &&
-		typeof ownSpec === 'object' &&
-		(ownSpec as { forkable?: unknown }).forkable === true
+	const ownForkable = isForkablePlugin(replacement)
 	const forkable = options.forkable === true || ownForkable ? true : undefined
 	if (options.forkable === true && !ownForkable) {
-		const baseSpec =
-			ownSpec !== undefined && ownSpec !== null && typeof ownSpec === 'object' ? ownSpec : {}
-		Object.defineProperty(replacement, PLUXEL_SPEC, {
-			value: Object.freeze({ ...baseSpec, forkable: true }),
+		Object.defineProperty(replacement, 'forkable', {
+			value: true,
 			configurable: true,
 		})
 	}

@@ -5,11 +5,11 @@ import MagicString from 'magic-string'
 import { hasPluginSourceEntry, readSourceExportEntries } from '../source-exports'
 import {
 	dollarUseCall,
-	findPluxelSpecMembers,
+	findDollarSpecMembers,
+	findDollarSpecValueReads,
+	findForkableMembers,
 	findPluginMarker,
 	frameworkBinding,
-	inspectPluxelSpecInitializer,
-	isLiteralTrue,
 	pluginDeclarationPackages,
 } from './plugin-ast'
 import { bindingNames, factoryBindings } from './config-scope.ts'
@@ -26,19 +26,16 @@ import {
 	type PluginEntryAddress,
 } from '@pluxel/core'
 import { isStartTimeoutMs, PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
-import type { Program } from 'oxc-parser'
+import { visitorKeys, type Program } from 'oxc-parser'
 import { allowOptionalQuerySuffix, type ViteCompatPlugin } from './compat.ts'
 import {
 	type AstNode,
 	type EstreeNode,
-	getNodeArrayField,
 	getNodeField,
-	getStaticPropertyName,
 	normalizePatterns,
 	parseStandaloneWithLang as parseCachedStandaloneWithLang,
 	readIdentifier,
 	readLiteralString,
-	unwrapExpression,
 	walkAst,
 } from './ast.ts'
 import {
@@ -1089,7 +1086,9 @@ export function analyzePluginSemantics(
 	const error = (message: string): never => {
 		throw new Error(message)
 	}
+	validateDollarSpecValueReads(ast, id, error)
 	for (const raw of analysis.classes.values()) {
+		validateDollarSpec(raw, id, error)
 		validateCallerViewPrivateBrand(raw, analysis, id, error)
 		validateCallerViewCallableFields(raw, analysis, id, error)
 		validateCallerViewDeclaredFields(raw, analysis, id, error)
@@ -1101,9 +1100,9 @@ export function analyzePluginSemantics(
 				`[pluxel:plugin-part] ${id} ${raw.name} must not use @Plugin; PluginPart has no graph identity`,
 			)
 		}
-		const occurrences = partOccurrences(raw, analysis, id, error)
+		partOccurrences(raw, analysis, id, error)
 		if (raw.pluginPartSubclass) validatePluginPartConstructor(raw, id, error)
-		const spec = extractPluxelSpec(raw, analysis, occurrences, id, error)
+		const forkable = extractForkableFlag(raw, analysis, id, error)
 		if (raw.marked) validateMarker(raw, id, analysis, error)
 		if (!raw.marked && !raw.abstract) continue
 		const definition = addresses.get(originKey(id, raw.name))
@@ -1114,7 +1113,7 @@ export function analyzePluginSemantics(
 			definition,
 			requires: [],
 			optional: [],
-			...(spec.forkable ? { forkable: true } : {}),
+			...(forkable ? { forkable: true } : {}),
 		})
 	}
 	return { definitions, packageDependencies: new Map() }
@@ -1392,6 +1391,7 @@ async function analyzeSemanticModule(options: SemanticModuleOptions) {
 		refs.push({ start, end, definition: address })
 	}
 
+	validateDollarSpecValueReads(analysis.ast, id, options.error)
 	const definitions: PluginSemanticDefinition[] = []
 	const dependencyInventory: DependencyInventoryNode[] = []
 	const partOwners: PartOwnerFacts[] = []
@@ -1399,6 +1399,7 @@ async function analyzeSemanticModule(options: SemanticModuleOptions) {
 	const partOptional: PartOptionalFacts[] = []
 	const owners: InspectedSemanticOwner[] = []
 	for (const raw of analysis.classes.values()) {
+		validateDollarSpec(raw, id, options.error)
 		validateCallerViewPrivateBrand(raw, analysis, id, options.error)
 		validateCallerViewCallableFields(raw, analysis, id, options.error)
 		validateCallerViewDeclaredFields(raw, analysis, id, options.error)
@@ -1411,7 +1412,7 @@ async function analyzeSemanticModule(options: SemanticModuleOptions) {
 			)
 		}
 		const occurrences = partOccurrences(raw, analysis, id, options.error)
-		const spec = extractPluxelSpec(raw, analysis, occurrences, id, options.error)
+		const forkable = extractForkableFlag(raw, analysis, id, options.error)
 		const targets = await resolvePartTargets(occurrences, analysis, id, options)
 		const owner = {
 			key: originKey(id, raw.name),
@@ -1503,7 +1504,7 @@ async function analyzeSemanticModule(options: SemanticModuleOptions) {
 			optional,
 			...attachmentFacts,
 			...(provides ? { provides } : {}),
-			...(spec.forkable ? { forkable: true } : {}),
+			...(forkable ? { forkable: true } : {}),
 		})
 		if (raw.marked) {
 			dependencyInventory.push({
@@ -1513,7 +1514,7 @@ async function analyzeSemanticModule(options: SemanticModuleOptions) {
 				optional,
 				...attachmentFacts,
 				parts: targets,
-				forkable: spec.forkable,
+				forkable,
 			})
 		}
 	}
@@ -2382,160 +2383,104 @@ function optionalDeclarations(
 	return { optional: [...optional.values()], attachments }
 }
 
-function extractPluxelSpec(
-	raw: RawClass,
-	analysis: ModuleAnalysis,
-	occurrences: readonly Readonly<{ fieldName: string; partName: string }>[],
+function validateDollarSpecValueReads(
+	ast: Program,
 	id: string,
 	error: (message: string) => never,
-): Readonly<{ forkable: boolean }> {
-	const specMembers = findPluxelSpecMembers(raw.node as unknown as EstreeNode, analysis.imports)
-	const bodyMembers = arrayOf((raw.node.body as AstNode | undefined)?.body) as AstNode[]
-	const hasOwnConfigUse = bodyMembers.some(
-		(member) =>
-			member.type === 'PropertyDefinition' && Boolean(dollarUseCall(member.value, 'config')),
-	)
-	if (specMembers.length > 0) {
-		if (raw.abstract) {
-			error(
-				`[pluxel:plugin-spec] ${id} abstract class ${raw.name} must not declare static readonly [PLUXEL_SPEC]`,
-			)
-		}
-		if (!raw.marked && !raw.pluginPartSubclass) {
-			error(
-				`[pluxel:plugin-spec] ${id} ${raw.name} [PLUXEL_SPEC] is only valid on a concrete @Plugin or PluginPart`,
-			)
-		}
-		if (specMembers.length > 1) {
-			error(`[pluxel:plugin-spec] ${id} ${raw.name} must declare [PLUXEL_SPEC] at most once`)
-		}
-		const member = specMembers[0]!
-		const memberValue = getNodeField(member, 'value')
-		if (!member.static || !member.readonly || member.declare || member.optional || !memberValue) {
-			error(
-				`[pluxel:plugin-spec] ${id} ${raw.name} must declare static readonly [PLUXEL_SPEC] = { ... }`,
-			)
-		}
-		const inspected = inspectPluxelSpecInitializer(memberValue)
-		if (inspected.hasNonConstAs) {
-			error(`[pluxel:plugin-spec] ${id} ${raw.name} [PLUXEL_SPEC] must not use non-const "as" cast`)
-		}
-		if (inspected.expression.type !== 'ObjectExpression') {
-			error(`[pluxel:plugin-spec] ${id} ${raw.name} [PLUXEL_SPEC] must be a plain object literal`)
-		}
-		const allowedKeys = raw.pluginPartSubclass
-			? new Set(['config', 'parts'])
-			: new Set(['forkable', 'config', 'parts'])
-		const seen = new Set<string>()
-		let forkable = false
-		let hasSpecConfig = false
-		let specParts: EstreeNode | undefined
-		for (const prop of getNodeArrayField(inspected.expression, 'properties')) {
-			if (
-				prop.type !== 'Property' ||
-				prop.computed === true ||
-				prop.kind !== 'init' ||
-				prop.method === true
-			) {
-				error(`[pluxel:plugin-spec] ${id} ${raw.name} [PLUXEL_SPEC] must use plain static fields`)
-			}
-			const key = getStaticPropertyName(prop.key, false)
-			if (!key) {
-				error(`[pluxel:plugin-spec] ${id} ${raw.name} [PLUXEL_SPEC] must use static keys`)
-			}
-			if (seen.has(key)) {
-				error(
-					`[pluxel:plugin-spec] ${id} ${raw.name} [PLUXEL_SPEC] has duplicate field ${JSON.stringify(key)}`,
-				)
-			}
-			seen.add(key)
-			if (!allowedKeys.has(key)) {
-				if (key === 'forkable' && raw.pluginPartSubclass) {
-					error(`[pluxel:plugin-spec] ${id} ${raw.name} PluginPart must not declare forkable`)
-				}
-				error(
-					`[pluxel:plugin-spec] ${id} ${raw.name} unsupported [PLUXEL_SPEC] field ${JSON.stringify(key)}`,
-				)
-			}
-			const value = getNodeField(prop, 'value')
-			if (!value) continue
-			if (key === 'forkable') {
-				if (!isLiteralTrue(value)) {
-					error(
-						`[pluxel:plugin-spec] ${id} ${raw.name} [PLUXEL_SPEC].forkable must be the boolean literal true`,
-					)
-				}
-				forkable = true
-			} else if (key === 'config') {
-				hasSpecConfig = true
-			} else if (key === 'parts') {
-				specParts = value
-			}
-		}
-		if (hasSpecConfig && !hasOwnConfigUse) {
-			error(
-				`[pluxel:plugin-spec] ${id} ${raw.name} [PLUXEL_SPEC].config is declared without this.$use.config()`,
-			)
-		}
-		if (!hasSpecConfig && hasOwnConfigUse) {
-			error(
-				`[pluxel:plugin-spec] ${id} ${raw.name} declares this.$use.config() and must include config in [PLUXEL_SPEC]`,
-			)
-		}
-		if (specParts) {
-			const inspectedParts = inspectPluxelSpecInitializer(specParts)
-			if (inspectedParts.hasNonConstAs || inspectedParts.expression.type !== 'ObjectExpression') {
-				error(
-					`[pluxel:plugin-spec] ${id} ${raw.name} [PLUXEL_SPEC].parts must be a plain object literal`,
-				)
-			}
-			const partProps = getNodeArrayField(inspectedParts.expression, 'properties')
-			if (partProps.length === 0) {
-				error(`[pluxel:plugin-spec] ${id} ${raw.name} [PLUXEL_SPEC].parts must not be empty`)
-			}
-			const occurrenceByField = new Map(occurrences.map((item) => [item.fieldName, item.partName]))
-			const seenParts = new Set<string>()
-			for (const prop of partProps) {
-				if (
-					prop.type !== 'Property' ||
-					prop.computed === true ||
-					prop.kind !== 'init' ||
-					prop.method === true
-				) {
-					error(
-						`[pluxel:plugin-spec] ${id} ${raw.name} [PLUXEL_SPEC].parts must use plain static fields`,
-					)
-				}
-				const field = getStaticPropertyName(prop.key, false)
-				const value = getNodeField(prop, 'value')
-				const expectedPart = field ? occurrenceByField.get(field) : undefined
-				if (!field || !value || !expectedPart) {
-					error(
-						`[pluxel:plugin-spec] ${id} ${raw.name} [PLUXEL_SPEC].parts.${field ?? '<unknown>'} does not match a this.$use.part() field`,
-					)
-				}
-				if (seenParts.has(field)) {
-					error(
-						`[pluxel:plugin-spec] ${id} ${raw.name} [PLUXEL_SPEC].parts has duplicate field ${JSON.stringify(field)}`,
-					)
-				}
-				seenParts.add(field)
-				const actualPart = readIdentifier(unwrapExpression(value))
-				if (!actualPart) {
-					error(
-						`[pluxel:plugin-spec] ${id} ${raw.name} [PLUXEL_SPEC].parts.${field} must be a PluginPart class identifier`,
-					)
-				}
-			}
-		}
-		return { forkable }
-	}
-	if ((raw.marked || raw.pluginPartSubclass) && hasOwnConfigUse) {
+): void {
+	const reads = findDollarSpecValueReads(ast as unknown as EstreeNode, visitorKeys)
+	if (reads.length > 0) {
 		error(
-			`[pluxel:plugin-spec] ${id} ${raw.name} declares this.$use.config() and must declare static readonly [PLUXEL_SPEC]`,
+			`[pluxel:plugin-spec] ${id} $spec is type-only (declare static readonly $spec) and must not be accessed at runtime`,
 		)
 	}
-	return { forkable: false }
+}
+
+function validateDollarSpec(raw: RawClass, id: string, error: (message: string) => never): void {
+	const specMembers = findDollarSpecMembers(raw.node as unknown as EstreeNode)
+	if (specMembers.length === 0) return
+	if (raw.abstract) {
+		error(`[pluxel:plugin-spec] ${id} abstract class ${raw.name} must not declare $spec`)
+	}
+	if (!raw.marked && !raw.pluginPartSubclass) {
+		error(
+			`[pluxel:plugin-spec] ${id} ${raw.name} $spec is only valid on a concrete @Plugin or PluginPart`,
+		)
+	}
+	if (specMembers.length > 1) {
+		error(`[pluxel:plugin-spec] ${id} ${raw.name} must declare $spec at most once`)
+	}
+	const member = specMembers[0]!
+	const memberValue = getNodeField(member, 'value')
+	if (member.type !== 'PropertyDefinition' || member.declare !== true || memberValue !== null) {
+		error(
+			`[pluxel:plugin-spec] ${id} ${raw.name}.$spec must be type-only (declare static readonly $spec: ...), not a runtime property`,
+		)
+	}
+	if (
+		member.static !== true ||
+		member.readonly !== true ||
+		member.optional === true ||
+		member.computed === true ||
+		!getNodeField(member, 'typeAnnotation')
+	) {
+		error(
+			`[pluxel:plugin-spec] ${id} ${raw.name} must declare $spec as declare static readonly $spec: ...`,
+		)
+	}
+}
+
+function extractForkableFlag(
+	raw: RawClass,
+	analysis: ModuleAnalysis,
+	id: string,
+	error: (message: string) => never,
+): boolean {
+	if (
+		!raw.marked &&
+		!raw.pluginPartSubclass &&
+		!raw.basePluginSubclass &&
+		!participatesInPluginInheritance(raw, analysis)
+	) {
+		return false
+	}
+	const members = findForkableMembers(raw.node as unknown as EstreeNode)
+	if (members.length === 0) return false
+	if (raw.abstract) {
+		error(
+			`[pluxel:plugin-spec] ${id} abstract class ${raw.name} must not declare static readonly forkable`,
+		)
+	}
+	if (raw.pluginPartSubclass) {
+		error(`[pluxel:plugin-spec] ${id} ${raw.name} PluginPart must not declare forkable`)
+	}
+	if (!raw.marked) {
+		error(
+			`[pluxel:plugin-spec] ${id} ${raw.name} forkable is only valid on a concrete @Plugin class`,
+		)
+	}
+	if (members.length > 1) {
+		error(
+			`[pluxel:plugin-spec] ${id} ${raw.name} must declare static readonly forkable at most once`,
+		)
+	}
+	const member = members[0]!
+	if (
+		member.type !== 'PropertyDefinition' ||
+		member.static !== true ||
+		member.readonly !== true ||
+		member.declare === true ||
+		member.optional === true ||
+		member.computed === true
+	) {
+		error(`[pluxel:plugin-spec] ${id} ${raw.name} must declare static readonly forkable = true`)
+	}
+	const value = getNodeField(member, 'value')
+	const unwrapped = value ? unwrapParentheses(value) : undefined
+	if (unwrapped?.type !== 'Literal' || unwrapped.value !== true) {
+		error(`[pluxel:plugin-spec] ${id} ${raw.name}.forkable must be the boolean literal true`)
+	}
+	return true
 }
 
 async function markerProvider(
@@ -2629,7 +2574,7 @@ function validateMarker(
 		}
 		if (key === 'forkable') {
 			error(
-				`[pluxel:plugin-marker] ${id} ${raw.name} forkable moved from @Plugin() to static readonly [PLUXEL_SPEC] = { forkable: true } as const`,
+				`[pluxel:plugin-marker] ${id} ${raw.name} forkable moved from @Plugin() to static readonly forkable = true`,
 			)
 		}
 		error(
@@ -3196,7 +3141,7 @@ function simpleTypeReference(value: unknown): string | undefined {
 }
 
 export function semanticHint(code: string): boolean {
-	return /\b(?:Plugin|PluginPart|BasePlugin|PLUXEL_SPEC|definePluginRef|defineServiceRef|installRootService|installScopeService|installOwnerViewService)\b|\.\$use\s*\./.test(
+	return /\b(?:Plugin|PluginPart|BasePlugin|forkable|definePluginRef|defineServiceRef|installRootService|installScopeService|installOwnerViewService)\b|\.\$use\s*\.|\$spec\b/.test(
 		code,
 	)
 }

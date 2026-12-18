@@ -1,10 +1,4 @@
-import {
-	formatPluginNodeReference,
-	BasePlugin,
-	PLUXEL_SPEC,
-	Plugin,
-	type PluginInit,
-} from '@pluxel/core'
+import { formatPluginNodeReference, BasePlugin, Plugin, type PluginInit } from '@pluxel/core'
 import { Passthrough } from '@pluxel/core/fs'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { expect, it, onTestFinished, vi } from 'vitest'
@@ -19,7 +13,7 @@ const FileConfiguredSchema = v.object({ value: v.optional(v.string(), 'default')
 
 @Plugin()
 class FileConfigured extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: FileConfiguredSchema } as const
+	declare static readonly $spec: typeof FileConfiguredSchema
 	readonly config = this.$use.config(FileConfiguredSchema)
 
 	init(init: PluginInit) {

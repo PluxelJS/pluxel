@@ -1,5 +1,5 @@
 import { defineApplication, installOwnerViewService } from '@pluxel/host/application'
-import { plugin as declarePlugin, createWorkerApp } from '@pluxel/host/cloudflare'
+import { plugin as declarePlugin, createWorkerHost } from '@pluxel/host/cloudflare'
 import { closeOnHotReload } from '@pluxel/host-vite/hmr'
 import { MarketDeployment } from './deployment'
 import { MarketPlugin } from './market-plugin'
@@ -22,7 +22,7 @@ const application = defineApplication(({ env }) => ({
 	],
 }))
 
-export const host = createWorkerApp(application)
+export const host = createWorkerHost(application)
 if (import.meta.hot) {
 	await closeOnHotReload(import.meta.hot, host)
 	import.meta.hot.accept('./market-plugin', async (next) => {

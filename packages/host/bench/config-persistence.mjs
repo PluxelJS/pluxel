@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import * as fs from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { BasePlugin, PLUXEL_SPEC, Plugin, formatPluginNodeReference } from '@pluxel/core'
+import { BasePlugin, Plugin, formatPluginNodeReference } from '@pluxel/core'
 import { Passthrough } from '@pluxel/core/fs'
 import {
 	__setPluginConfig,
@@ -33,7 +33,7 @@ const schema = v.object({
 let applied
 let starts = 0
 class Configured extends BasePlugin {
-	static [PLUXEL_SPEC] = { forkable: true, config: schema }
+	static forkable = true
 	init(init) {
 		starts++
 		applied = this.config
@@ -73,10 +73,8 @@ const [target, ...peers] = records
 const updated = { ...target.config, label: 'bench-updated' }
 const options = {
 	plugins: [
-		declarePlugin(Configured, {
-			autoStart: true,
-			forks: Object.fromEntries(peers.map(({ owner }) => [owner.forkId, { autoStart: false }])),
-		}),
+		declarePlugin(Configured, { autoStart: true }),
+		...peers.map(({ owner }) => declarePlugin(Configured.fork(owner.forkId), { autoStart: false })),
 	],
 	coreConfig: {
 		zenfs: { mounts: { '/': { backend: Passthrough, fs, prefix } }, durableMounts: ['/'] },

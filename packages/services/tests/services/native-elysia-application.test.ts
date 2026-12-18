@@ -164,10 +164,10 @@ class NativeStreamingApplicationPlugin extends BasePlugin {
 const NativeApp = definePluginRef<NativeApplicationPlugin>()
 @Plugin()
 class IntegrationRoutes extends BasePlugin {
-	protected override init(init: PluginInit) {
+	protected override init(setup: PluginInit) {
 		const app = this.ctx.service(ElysiaApp)
 		app.get('/integration/weather', () => 'forecast')
-		init.attachTo(NativeApp, (_provider, ctx) => {
+		setup.attachTo(NativeApp, (_provider, ctx) => {
 			expect(ctx.service(ElysiaApp)).toBe(app)
 			ctx.service(ElysiaApp).get('/integration/late', () => 'late')
 		})

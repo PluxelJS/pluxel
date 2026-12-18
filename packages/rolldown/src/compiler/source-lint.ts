@@ -16,7 +16,7 @@ const errorLogMethodHint = /(?:warn|error|fatal)/
 export function mayTriggerSourceLint(code: string, lint?: PluxelLintGroups): boolean {
 	if (code.includes('\\')) return true
 	if (code.includes('@pluxel/core')) return true
-	if (code.includes('$use') || code.includes('PLUXEL_SPEC')) return true
+	if (code.includes('$use') || code.includes('$spec') || code.includes('forkable')) return true
 	if (code.includes('externalPlugins') && code.includes('@pluxel/host')) return true
 	if (lint?.logging !== false) {
 		if (code.includes('@logtape/logtape') && code.includes('getLogger')) return true

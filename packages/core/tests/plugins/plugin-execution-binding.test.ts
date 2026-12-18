@@ -1,5 +1,5 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { BasePlugin, PLUXEL_SPEC, Plugin, pluginNodeIndexKey, type PluginInit } from '@pluxel/core'
+import { BasePlugin, Plugin, pluginNodeIndexKey, type PluginInit } from '@pluxel/core'
 import {
 	assertPluginLifecycleIssue,
 	createCoreInternalTestHost,
@@ -14,9 +14,9 @@ function waitForAbort(signal: AbortSignal): Promise<void> {
 
 @Plugin({ startTimeoutMs: 25 })
 class TimedPlugin extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
-	override init(init: PluginInit) {
-		return waitForAbort(init.signal)
+	static readonly forkable = true
+	override init(setup: PluginInit) {
+		return waitForAbort(setup.signal)
 	}
 }
 
@@ -24,9 +24,9 @@ let onDefaultPluginInit: ((signal: AbortSignal) => void) | undefined
 
 @Plugin()
 class DefaultTimeoutPlugin extends BasePlugin {
-	override init(init: PluginInit) {
-		const aborted = waitForAbort(init.signal)
-		onDefaultPluginInit?.(init.signal)
+	override init(setup: PluginInit) {
+		const aborted = waitForAbort(setup.signal)
+		onDefaultPluginInit?.(setup.signal)
 		return aborted
 	}
 }

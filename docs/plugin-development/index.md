@@ -9,9 +9,9 @@ description: 掌握 Pluxel 插件的核心模型、依赖注入、生命周期�
 
 插件通过 Context 使用框架内建能力。移植插件时，先核对目标宿主提供的网络、存储和日志后端。 [跨平台宿主契约](../host/runtime-portability.md)
 
-- **[依赖与拓扑](./model.md)**：通过构造函数注入必需依赖、在 `init(init: PluginInit)` 中用 `init.optional` 读取初始化所需的可选依赖、用 `init.attachTo` 登记独立回收的资源，并按生命周期耦合度在抽象令牌、桥接插件与中心注册表（`declare module`）等协作模式间选型。
-- **[生命周期与清理](./lifecycle.md)**：通过 `init(init: PluginInit)` 钩子启动后台任务，结合 `init.signal` / `ctx.signal` 与 `ctx.effects` 登记资源释放回调，确保热重载与退出时无泄漏。
-- **[配置模型](./configuration.md)**：使用 Valibot Schema、`static readonly [PLUXEL_SPEC]` 与 `this.$use.config()` 统一定义配置类型、默认值、运行时校验与 Workbench 管理表单。
+- **[依赖与拓扑](./model.md)**：通过构造函数注入必需依赖、在 `init(setup: PluginInit)` 中用 `setup.optional` 读取初始化所需的可选依赖、用 `setup.attachTo` 登记独立回收的资源，并按生命周期耦合度在抽象令牌、桥接插件与中心注册表（`declare module`）等协作模式间选型。
+- **[生命周期与清理](./lifecycle.md)**：通过 `init(setup: PluginInit)` 钩子启动后台任务，结合 `setup.signal` / `ctx.signal` 与 `ctx.effects` 登记资源释放回调，确保热重载与退出时无泄漏。
+- **[配置模型](./configuration.md)**：使用 Valibot Schema、`declare static readonly $spec` 与 `this.$use.config()` 统一定义配置类型、默认值、运行时校验与 Workbench 管理表单。
 - **事件通知**　用 `ctx.events.channel()` 或 `ctx.events.group(...)` 声明提供方的具名通道。宿主范围的通知用 `ctx.events.bus.emit(name, ...)` 广播。 [事件指南](./events.md)
 - **[结构化日志](./logging.md)**：使用 `ctx.logger` 输出携带上下文的结构化日志，方便本地调试与运维排查。
 - **[受管出站 HTTP](./outbound-http.md)**：通过 `ctx.wretch` 或 `ctx.fetch` 请求外部服务，沿用宿主的代理和出站限制。
@@ -35,6 +35,7 @@ description: 掌握 Pluxel 插件的核心模型、依赖注入、生命周期�
 
 在设计较复杂的业务交互时，建议参考以下设计模式：
 
+- [插件架构与依赖选型](./architecture.md)：按契约稳定性、扩展拓扑、生命周期隔离、运行时依赖传播与演进成本选择单包、可选接入、桥接插件或中心注册表。
 - [API 契约设计](./contracts.md)：明确插件对外暴露的方法签名、参数校验与对象所有权。
 - [错误处理与 Better Result](./better-result.md)：在预期失败、可恢复分支与领域错误较多的场景下优雅处理返回结果。
 - [本地缓存与异步工具](./kit.md)：管理内存缓存、并发排队、合并请求（singleflight）、超时重试与取消信号。

@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-	BasePlugin,
-	PLUXEL_SPEC,
-	Plugin,
-	StateError,
-	type PluginDefinitionAddress,
-} from '@pluxel/core'
+import { BasePlugin, Plugin, StateError, type PluginDefinitionAddress } from '@pluxel/core'
 import {
 	consumePluginDefinitionCandidate,
 	createCoreContextHostWithFacilities,
@@ -31,7 +25,7 @@ function defAddr(exportName: string): PluginDefinitionAddress {
 
 function createStatePlugin() {
 	class StatePlugin extends BasePlugin {
-		static readonly [PLUXEL_SPEC] = { forkable: true } as const
+		static readonly forkable = true
 	}
 	Plugin()(StatePlugin)
 	__setPluginDefinition(StatePlugin, {

@@ -1,6 +1,5 @@
 import {
 	BasePlugin,
-	PLUXEL_SPEC,
 	Plugin,
 	formatPluginNodeReference,
 	secret,
@@ -36,7 +35,8 @@ const Config = v.object({
 })
 @Plugin()
 class Configured extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true, config: Config } as const
+	static readonly forkable = true
+	declare static readonly $spec: typeof Config
 	readonly settings = this.$use.config(Config)
 	private settingsControl!: ConfigControl<typeof Config>
 	ownConfig() {
@@ -101,8 +101,9 @@ it('merges layers and derives env/JSON/text transports while isolating credentia
 					autoStart: true,
 					config: sharedLayers,
 					vault: { session: inlineSecret('private-vault') },
-					forks: { explicit: { config: sharedLayers }, independent: {} },
 				}),
+				plugin(Configured.fork('explicit'), { config: sharedLayers }),
+				Configured.fork('independent'),
 			],
 		})
 		await host.start()

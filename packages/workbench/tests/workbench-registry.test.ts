@@ -1,6 +1,5 @@
 import { type Workbench, workbench } from '@pluxel/workbench'
 import {
-	PLUXEL_SPEC,
 	definePluginRef,
 	defineServiceRef,
 	formatPluginNodeReference,
@@ -316,7 +315,7 @@ let attachmentConsumerInitHook: ((owner: AttachmentBindingConsumer) => void) | u
 
 @Plugin({ displayName: 'Provider' })
 class ProviderPlugin extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 	protected override init() {
 		this.ctx.service(WorkbenchRef)?.publish(ProviderWorkbench, {
 			picker: ({ consumer }) => {
@@ -329,7 +328,7 @@ class ProviderPlugin extends BasePlugin {
 
 @Plugin()
 class AttachmentBindingConsumer extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 	constructor(readonly provider: ProviderPlugin) {
 		super()
 	}

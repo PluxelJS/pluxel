@@ -24,7 +24,6 @@ import {
 	createServiceInternalTestHarness,
 	type ServiceInternalTestHarness,
 } from '@pluxel/services/internal/test'
-import { PLUXEL_SPEC } from '@pluxel/core'
 import { BasePlugin, Plugin } from '@pluxel/core/internal/test'
 import { type DatabaseArtifact } from '../../src/database/artifact'
 import { attachPostgresPoolErrorHandler } from '../../src/database/pg/adapters/postgres'
@@ -564,7 +563,7 @@ describe('DatabaseService', () => {
 			)
 			@Plugin()
 			class ExtensionOwner extends BasePlugin {
-				static readonly [PLUXEL_SPEC] = { forkable: true } as const
+				static readonly forkable = true
 				open() {
 					return this.ctx.service(Pg).use(definition)
 				}

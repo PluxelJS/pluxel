@@ -1,6 +1,6 @@
 import { defineApplication, plugin, fromEnv, InputBindingError } from '@pluxel/host/application'
 
-import { createWorkerApp, startWorkerHost } from '@pluxel/host/cloudflare'
+import { createWorkerHost, startWorkerHost } from '@pluxel/host/cloudflare'
 import { RequestConsumer } from './consumer'
 import { ExtraProvider, RequestProvider } from './provider'
 
@@ -46,7 +46,7 @@ const application = defineApplication(() => ({
 		},
 	},
 }))
-const worker = createWorkerApp(application)
+const worker = createWorkerHost(application)
 
 let launches = 0
 const fixed = await startWorkerHost(

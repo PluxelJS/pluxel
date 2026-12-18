@@ -1,6 +1,5 @@
 import {
 	BasePlugin,
-	PLUXEL_SPEC,
 	Plugin,
 	type PluginDefaultNodeAddress,
 	type PluginDefinitionAddress,
@@ -10,7 +9,7 @@ import {
 import * as v from 'valibot'
 import {
 	createHost,
-	defineApplication,
+	defineHostApplication,
 	defineHostService,
 	fromEnv,
 	fromFile,
@@ -38,15 +37,22 @@ import {
 	type HostApplicationFactory,
 	type HostConfigSecret,
 	type HostDeployment,
+	type HostDeploymentReloadApplication,
+	type HostDeploymentReloadOptions,
+	type HostDeploymentReloadResult,
+	type HostDeploymentState,
 	type HostDocumentOptions,
 	type HostDocumentProvider,
 	type HostDocumentStorage,
 	type HostEnvironmentVariables,
-	type HostExternalPluginDeclaration,
+	type HostExternalPluginEntry,
 	type HostOperationOptions,
 	type HostPluginConfig,
 	type HostPluginConfigResultOk,
+	type HostPluginEntry,
+	type HostPluginForkOptions,
 	type HostPluginStatusOverview,
+	type HostPluginTarget,
 	type HostPolicy,
 	type HostPolicyResult,
 	type HostProviderDefault,
@@ -74,7 +80,7 @@ import {
 	type EmbeddedHostOptions,
 } from '@pluxel/host/embedded'
 import {
-	createWorkerApp,
+	createWorkerHost,
 	defineApplication as defineWorkerApplication,
 	plugin as workerPlugin,
 	startWorkerHost,
@@ -110,7 +116,8 @@ const ConfigSchema = v.object({ count: v.optional(v.number(), 1), tag: v.optiona
 
 @Plugin()
 class ForkableConfigured extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true, config: ConfigSchema } as const
+	static readonly forkable = true
+	declare static readonly $spec: typeof ConfigSchema
 	readonly config = this.$use.config(ConfigSchema)
 }
 
@@ -128,15 +135,16 @@ class ExampleProvider extends ExampleToken {
 	}
 }
 
-// 1. plugin() compile-time guards on [PLUXEL_SPEC]
-plugin(ForkableConfigured, {
-	config: { count: 2 },
-	forks: { east: { config: { tag: 'east' } } },
-})
+// 1. plugin() compile-time guards on $spec / forkable
+plugin(ForkableConfigured, { config: { count: 2 } })
+plugin(ForkableConfigured.fork('east'), { config: { tag: 'east' } })
+plugin(ForkableConfigured.fork('staged'), { deploy: false, config: { tag: 'staged' } })
 plugin(NonForkableUnconfigured, { autoStart: true })
 
-// @ts-expect-error non-forkable plugin cannot declare forks
-plugin(NonForkableUnconfigured, { forks: { east: {} } })
+// @ts-expect-error non-forkable plugin cannot fork
+NonForkableUnconfigured.fork('east')
+// @ts-expect-error nested forks option was removed
+plugin(ForkableConfigured, { forks: { east: {} } })
 // @ts-expect-error unconfigured plugin cannot declare config
 plugin(NonForkableUnconfigured, { config: { any: 1 } })
 // @ts-expect-error configured plugin checks config field types
@@ -156,21 +164,28 @@ fromFile('a.json', { format: 'json', trimTrailingNewline: true })
 // @ts-expect-error trimTrailingNewline is forbidden for binary format
 fromFile('a.bin', { format: 'binary', trimTrailingNewline: false })
 
-// 3. defineApplication<TBindings> & startHost bindings requirement
-const appWithBindings = defineApplication<{ port: number }>((startup) => {
+// 3. defineHostApplication<TBindings> & startHost bindings requirement
+const appWithBindings = defineHostApplication<{ port: number }>((startup) => {
 	const _port: number = startup.bindings.port
 	const _env: HostEnvironmentVariables = startup.env
 	void _port
 	void _env
-	return { document: 'session', plugins: [plugin(ForkableConfigured)] }
+	return { document: 'session', plugins: [ForkableConfigured, ForkableConfigured.fork('east')] }
 })
 void (() => startHost(appWithBindings, { bindings: { port: 3000 } }))
 // @ts-expect-error bindings is required when TBindings has required keys
 void (() => startHost(appWithBindings))
 
-const appDefault = defineApplication(() => ({ plugins: [plugin(NonForkableUnconfigured)] }))
+const appDefault = defineHostApplication(() => ({
+	policy: { defaultAutoStart: true },
+	plugins: [NonForkableUnconfigured],
+}))
 void (() => startHost(appDefault))
 void (() => startHost(appDefault, { env: { A: '1' }, root: '/tmp', mode: 'test' }))
+const portableApp = definePortableApplication(() => ({
+	plugins: [NonForkableUnconfigured],
+}))
+void (() => startHost(portableApp))
 
 // 4. PluginHost target narrowings
 declare const host: PluginHost
@@ -181,9 +196,11 @@ void (() =>
 		// @ts-expect-error forks cannot be global provider defaults
 		provider: ForkableConfigured.fork('east'),
 	}))
-void (() => host.forks.ensure(ForkableConfigured.fork('east')))
+void (() => host.forks.ensure(ForkableConfigured.fork('east'), { config: { tag: 'east' } }))
 // @ts-expect-error default node cannot be passed to forks.ensure
 void (() => host.forks.ensure(ForkableConfigured))
+void (() => host.config.patch(ForkableConfigured, { set: { count: 2 } }))
+void (() => host.deployment.previewPending())
 
 // 5. ScriptSdk.plugin() target branches
 declare const sdk: ScriptSdk
@@ -228,15 +245,22 @@ export type PublicExportsCheck = [
 	HostApplicationFactory,
 	HostConfigSecret,
 	HostDeployment,
+	HostDeploymentReloadApplication,
+	HostDeploymentReloadOptions,
+	HostDeploymentReloadResult,
+	HostDeploymentState,
 	HostDocumentOptions,
 	HostDocumentProvider,
 	HostDocumentStorage,
 	HostEnvironmentVariables,
-	HostExternalPluginDeclaration,
+	HostExternalPluginEntry,
 	HostOperationOptions,
 	HostPluginConfig,
 	HostPluginConfigResultOk,
+	HostPluginEntry,
+	HostPluginForkOptions,
 	HostPluginStatusOverview,
+	HostPluginTarget,
 	HostPolicy,
 	HostPolicyResult,
 	HostProviderDefault,
@@ -287,7 +311,7 @@ void [
 	defineEmbeddedApplication,
 	embeddedPlugin,
 	startEmbeddedHost,
-	createWorkerApp,
+	createWorkerHost,
 	defineWorkerApplication,
 	workerPlugin,
 	startWorkerHost,

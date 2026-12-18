@@ -22,8 +22,8 @@ describe('static Node artifact deployment assembly', () => {
 				'package.json': JSON.stringify({ name: 'application', type: 'module' }),
 				src: {
 					'app.ts':
-						"import { defineApplication } from '@pluxel/host'\n" +
-						"export default defineApplication(() => ({ name: 'node-artifact-fixture', plugins: [] }))\n",
+						"import { defineHostApplication } from '@pluxel/host'\n" +
+						"export default defineHostApplication(() => ({ name: 'node-artifact-fixture', plugins: [] }))\n",
 				},
 				mixed: {
 					'package.json': JSON.stringify({ name: 'mixed-worker-package', version: '1.0.0' }),
@@ -181,8 +181,8 @@ describe('static Node artifact deployment assembly', () => {
 			}),
 			src: {
 				'app.ts':
-					"import { defineApplication } from '@pluxel/host'\n" +
-					"export default defineApplication(() => ({ name: 'native-worker-fixture', plugins: [] }))\n",
+					"import { defineHostApplication } from '@pluxel/host'\n" +
+					"export default defineHostApplication(() => ({ name: 'native-worker-fixture', plugins: [] }))\n",
 				'entry.ts':
 					"import { defineNodeModule } from '@pluxel/services/node'\n" +
 					"export const task = defineNodeModule({ moduleUrl: import.meta.url, entry: './worker.ts' })\n",

@@ -32,18 +32,18 @@ describe('static config environment production watch', () => {
 			`,
 			'plugin.ts': `
 				import { plugin, fromEnv } from '@pluxel/host/bindings'
-				import { BasePlugin, Plugin, PLUXEL_SPEC } from '@pluxel/core'
+				import { BasePlugin, Plugin } from '@pluxel/core'
 				import { DemoConfig } from './barrel'
 				@Plugin() export class DemoPlugin extends BasePlugin {
-					static readonly [PLUXEL_SPEC] = { config: DemoConfig }
+					declare static readonly $spec: typeof DemoConfig
 					readonly settings = this.$use.config(DemoConfig)
 				}
 				export const plugins = [plugin(DemoPlugin, { config: { port: fromEnv('APP_PORT') } })] as const
 			`,
 			'entry.ts': `
-				import { defineApplication } from '@pluxel/host'
+				import { defineHostApplication } from '@pluxel/host'
 				import { plugins } from './plugin'
-				export default defineApplication(() => ({
+				export default defineHostApplication(() => ({
 					name: 'watch-fixture',
 					plugins,
 				}))
@@ -133,14 +133,14 @@ describe('static config environment production watch', () => {
 		'locates an unsupported schema expression in a build: $operand',
 		async ({ expression, operand, reason }) => {
 			const code = `
-			import { plugin, defineApplication, fromEnv } from '@pluxel/host'
+			import { plugin, defineHostApplication, fromEnv } from '@pluxel/host'
 			import { Schema } from './schema'
-			import { BasePlugin, Plugin, PLUXEL_SPEC } from '@pluxel/core'
+			import { BasePlugin, Plugin } from '@pluxel/core'
 			@Plugin() class DemoPlugin extends BasePlugin {
-				static readonly [PLUXEL_SPEC] = { config: Schema }
+				declare static readonly $spec: typeof Schema
 				readonly settings = this.$use.config(Schema)
 			}
-			export default defineApplication(() => ({
+			export default defineHostApplication(() => ({
 				plugins: [plugin(DemoPlugin, { config: { port: fromEnv('APP_PORT') } })],
 			}))
 		`

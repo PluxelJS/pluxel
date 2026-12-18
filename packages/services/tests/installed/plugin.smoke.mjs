@@ -102,7 +102,7 @@ export const services=[elysia(),{name:'fixture.service',provides:[installRootSer
 await writeFile(join(root, 'services.mjs'), serviceSource('one'))
 await writeFile(
 	join(root, 'app.ts'),
-	`import {defineApplication,plugin} from '@pluxel/host';import {services} from './services.mjs';import {Installed} from '@test/fixed';export default defineApplication(() => ({services,plugins:[plugin(Installed, { autoStart: true })],sources:[{directory:'./entries',include:['*.mjs','*.ts']}],externalPlugins:[{definition:${JSON.stringify(definition)},autoStart:true},{definition:${JSON.stringify(typedDefinition)},autoStart:true}]}));`,
+	`import {defineHostApplication,plugin} from '@pluxel/host';import {services} from './services.mjs';import {Installed} from '@test/fixed';export default defineHostApplication(() => ({services,plugins:[plugin(Installed, { autoStart: true })],sources:[{directory:'./entries',include:['*.mjs','*.ts']}],externalPlugins:[{target:{definition:${JSON.stringify(definition)},variant:'default'},autoStart:true},{target:{definition:${JSON.stringify(typedDefinition)},variant:'default'},autoStart:true}]}));`,
 )
 globalThis.__installedHostSmoke = []
 globalThis.__typedHostSmoke = []

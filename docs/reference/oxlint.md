@@ -14,7 +14,7 @@ vp exec pluxel lint --rules
 
 | 规则组        | 执行策略                   | 检查范围                                                                                                                                                                                            |
 | ------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `correctness` | 13 条，始终强制            | `$use.config` 的位置、字段、注入时序、默认值和 schema，`static readonly [PLUXEL_SPEC]` 同步（`plugin-spec-sync`），Plugin 注册、依赖引用、`externalPlugins` 值导入守卫、`process.exit` 与 Part 声明 |
+| `correctness` | 13 条，始终强制            | `$use.config` 的位置、字段、注入时序、默认值和 schema，`declare static readonly $spec` 同步（`plugin-spec-sync`），Plugin 注册、依赖引用、`externalPlugins` 值导入守卫、`process.exit` 与 Part 声明 |
 | `logging`     | 3 条，默认开启，可按组关闭 | 渲染错误信息、结构化错误字段、LogTape 的 `getLogger` 来源                                                                                                                                           |
 
 在包的 `package.json` 中使用 `"pluxel": { "lint": { "logging": false } }` 关闭整组。`pluxelApplication()`、`pluxelVite()`、`pluginPackage()` 和 `definePluxelVitestConfig({ pluxel: … })` 接受 `lint` 选项。显式指定的组覆盖清单的同名项。Vite 从显式 `packageJsonPath` 或所属源码根的最近包读取清单。清单和显式选项都会校验，传入 `correctness`、规则 ID、未知组名或非布尔值会报错。

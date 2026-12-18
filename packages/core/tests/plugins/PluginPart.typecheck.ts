@@ -1,6 +1,5 @@
 import {
 	BasePlugin,
-	PLUXEL_SPEC,
 	Plugin,
 	PluginPart,
 	type Context,
@@ -44,9 +43,9 @@ class TypeBranch extends PluginPart<TypeOwner> {
 		void this.$use
 		// @ts-expect-error this.parts was replaced by this.$use.part().
 		void this.parts
-		// @ts-expect-error this.plugins was moved to init(init: PluginInit).
+		// @ts-expect-error this.plugins was moved to init(setup: PluginInit).
 		void this.plugins
-		// @ts-expect-error this.configs was split between this.$use.config() and init(init).
+		// @ts-expect-error this.configs was split between this.$use.config() and init(setup).
 		void this.configs
 	}
 
@@ -54,8 +53,8 @@ class TypeBranch extends PluginPart<TypeOwner> {
 		return 'ready'
 	}
 
-	protected override init(init: PluginInit) {
-		expectTypeOf(init.signal).toEqualTypeOf<AbortSignal>()
+	protected override init(setup: PluginInit) {
+		expectTypeOf(setup.signal).toEqualTypeOf<AbortSignal>()
 	}
 }
 
@@ -85,17 +84,17 @@ class WrongOwner extends BasePlugin {
 void WrongOwner
 
 class ForkablePart extends PluginPart<TypeOwner> {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 }
 
 @Plugin()
 class MountsForkablePart extends BasePlugin {
-	// @ts-expect-error PluginPart cannot declare forkable: true in [PLUXEL_SPEC].
+	// @ts-expect-error PluginPart cannot declare static readonly forkable = true.
 	readonly bad = this.$use.part(ForkablePart)
 }
 void MountsForkablePart
 
-// @ts-expect-error PluginPart cannot declare forkable: true when checked as PluginPartClass.
+// @ts-expect-error PluginPart cannot declare static readonly forkable = true when checked as PluginPartClass.
 export const invalidPartClass: PluginPartClass = ForkablePart
 
 // @ts-expect-error Arbitrary structural owners are not valid PluginPart hosts.

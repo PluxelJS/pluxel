@@ -115,6 +115,11 @@ export function pluginMethodDecorator<T extends BasePlugin, TState = never>(
 			if (byMethod?.has(key)) {
 				state = byMethod.get(key)!
 			} else {
+				if (ownerCtx.signal.aborted) {
+					throw new Error(
+						`[pluxel/core] Generation ${ownerCtx.pluginInfo.displayName} is closed; cannot initialize decorated method ${String(key)}`,
+					)
+				}
 				// If setup throws, do NOT cache the failure state.
 				state = handler.setup(provider, ownerCtx, key)
 				if (!byMethod) {

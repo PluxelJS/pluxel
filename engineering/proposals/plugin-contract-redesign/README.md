@@ -1,5 +1,8 @@
 # Plugin 作者面、引用契约与平台 API 重构提案
 
+> [!IMPORTANT]
+> 本目录中的初版方案已于 `25f293ab1` 落地；针对初版暴露的运行时 `[PLUXEL_SPEC]` 双写税、`fork` 声明形态分裂、`app.ts` 样板冗余、命名不一致与 `--isolatedDeclarations` 阻碍点，**二轮提纯方案 [契约二轮提纯与重构前审计](contract-simplification.md) 也已全仓落地**（优先于下方三份初版文档中的冲突项；现行公开契约以 `docs/` 与 `engineering/` 权威页为准）。
+
 本目录汇总面向下一轮 breaking release 的全系统公开 API 重构设计，按三个正交层面拆分为三份子提案，统一围绕「**契约可读、单一事实来源、对人及 Coding Agent 零黑魔法**」收口：
 
 | 层面                       | 负责范围                                                                                                                                                                                                                                                                                                                                                                                               | 设计入口                                          | 当前状态       |

@@ -247,9 +247,9 @@ it.each(['standalone', 'modules'] as const)(
 		await using fixture = await createDiskFixture({
 			'package.json': manifest({ name: 'node-app' }),
 			'app.ts': `
-import { defineApplication } from '@pluxel/host'
+import { defineHostApplication } from '@pluxel/host'
 import 'wrapper'
-export default defineApplication(() => ({ name: 'node-target', plugins: [] }))
+export default defineHostApplication(() => ({ name: 'node-target', plugins: [] }))
 `,
 			'node_modules/wrapper/package.json': manifest({ name: 'wrapper', exports: './entry.js' }),
 			'node_modules/wrapper/entry.js': "export { message } from 'edge-only'",

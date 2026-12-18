@@ -13,17 +13,17 @@ import {
 } from '../../compiler/plugin-ast.ts'
 import { createRule, report, type SourceLintRule } from '../shared/rule.ts'
 
-const HOST_APP_SOURCES = new Set([
-	'@pluxel/host',
+const PORTABLE_HOST_APP_SOURCES = new Set([
 	'@pluxel/host/application',
 	'@pluxel/host/embedded',
 	'@pluxel/host/cloudflare',
 ])
+const HOST_APP_SOURCES = new Set(['@pluxel/host', ...PORTABLE_HOST_APP_SOURCES])
 
-function hostImportName(
+function hostImportBinding(
 	callee: EstreeNode | null,
 	imports: ReadonlyMap<string, Binding>,
-): string | undefined {
+): { source: string; imported: string } | undefined {
 	if (!callee) return undefined
 	if (callee.type === 'Identifier') {
 		const local = readIdentifier(callee)
@@ -31,18 +31,41 @@ function hostImportName(
 		return binding &&
 			!binding.typeOnly &&
 			!binding.namespace &&
+			binding.imported &&
 			HOST_APP_SOURCES.has(binding.source)
-			? (binding.imported ?? undefined)
+			? { source: binding.source, imported: binding.imported }
 			: undefined
 	}
 	if (callee.type === 'MemberExpression' && callee.computed !== true) {
 		const local = readIdentifier(callee.object)
 		const binding = local ? imports.get(local) : undefined
-		return binding && !binding.typeOnly && binding.namespace && HOST_APP_SOURCES.has(binding.source)
-			? (getStaticPropertyName(callee.property, false) ?? undefined)
+		const prop = getStaticPropertyName(callee.property, false)
+		return binding &&
+			!binding.typeOnly &&
+			binding.namespace &&
+			prop &&
+			HOST_APP_SOURCES.has(binding.source)
+			? { source: binding.source, imported: prop }
 			: undefined
 	}
 	return undefined
+}
+
+function isApplicationFactoryCall(
+	callee: EstreeNode | null,
+	imports: ReadonlyMap<string, Binding>,
+): boolean {
+	const resolved = hostImportBinding(callee, imports)
+	if (!resolved) return false
+	if (resolved.source === '@pluxel/host') return resolved.imported === 'defineHostApplication'
+	return PORTABLE_HOST_APP_SOURCES.has(resolved.source) && resolved.imported === 'defineApplication'
+}
+
+function isPluginHelperCall(
+	callee: EstreeNode | null,
+	imports: ReadonlyMap<string, Binding>,
+): boolean {
+	return hostImportBinding(callee, imports)?.imported === 'plugin'
 }
 
 function resolveArrayLiteral(
@@ -59,6 +82,21 @@ function resolveArrayLiteral(
 	return current?.type === 'ArrayExpression' ? current : undefined
 }
 
+function collectFactoryConstants(factory: EstreeNode): Map<string, EstreeNode> {
+	const constants = new Map<string, EstreeNode>()
+	const body = unwrapExpression(getNodeField(factory, 'body'))
+	if (body?.type !== 'BlockStatement') return constants
+	for (const statement of getNodeArrayField(body, 'body')) {
+		if (statement.type !== 'VariableDeclaration' || statement.kind !== 'const') continue
+		for (const decl of getNodeArrayField(statement, 'declarations')) {
+			const name = readIdentifier(decl.id)
+			const init = getNodeField(decl, 'init')
+			if (name && init) constants.set(name, init)
+		}
+	}
+	return constants
+}
+
 function extractReturnedApplicationObject(factory: EstreeNode): EstreeNode | undefined {
 	const body = unwrapExpression(getNodeField(factory, 'body'))
 	if (!body) return undefined
@@ -71,13 +109,60 @@ function extractReturnedApplicationObject(factory: EstreeNode): EstreeNode | und
 	return arg?.type === 'ObjectExpression' ? arg : undefined
 }
 
-function extractDefinitionTarget(
+function extractPluginSelectorName(
+	raw: EstreeNode,
+	factoryConstants: ReadonlyMap<string, EstreeNode>,
+	seen = new Set<string>(),
+): string | undefined {
+	const node = unwrapExpression(raw)
+	if (!node) return undefined
+	if (node.type === 'Identifier' && typeof node.name === 'string') {
+		if (!seen.has(node.name) && factoryConstants.has(node.name)) {
+			seen.add(node.name)
+			const resolved = extractPluginSelectorName(
+				factoryConstants.get(node.name)!,
+				factoryConstants,
+				seen,
+			)
+			if (resolved) return resolved
+		}
+		return node.name
+	}
+	if (node.type === 'CallExpression' && node.optional !== true) {
+		const callee = unwrapExpression(node.callee)
+		if (
+			callee?.type === 'MemberExpression' &&
+			callee.computed !== true &&
+			callee.optional !== true &&
+			getStaticPropertyName(callee.property, false) === 'fork' &&
+			getNodeArrayField(node, 'arguments').length === 1
+		) {
+			const obj = getNodeField(callee, 'object')
+			return obj ? extractPluginSelectorName(obj, factoryConstants, seen) : undefined
+		}
+	}
+	return undefined
+}
+
+function extractNodeTarget(
 	raw: EstreeNode,
 	imports: ReadonlyMap<string, Binding>,
+	factoryConstants: ReadonlyMap<string, EstreeNode>,
+	seen = new Set<string>(),
 ): { node: EstreeNode; local: string; isNamespaceMember: boolean } | undefined {
 	const node = unwrapExpression(raw)
 	if (!node) return undefined
 	if (node.type === 'Identifier' && typeof node.name === 'string') {
+		if (!seen.has(node.name) && factoryConstants.has(node.name)) {
+			seen.add(node.name)
+			const resolved = extractNodeTarget(
+				factoryConstants.get(node.name)!,
+				imports,
+				factoryConstants,
+				seen,
+			)
+			if (resolved) return { ...resolved, node }
+		}
 		return { node, local: node.name, isNamespaceMember: false }
 	}
 	if (node.type === 'MemberExpression' && node.computed !== true) {
@@ -90,19 +175,25 @@ function extractDefinitionTarget(
 	if (node.type !== 'CallExpression' || node.optional === true) return undefined
 	const callee = unwrapExpression(node.callee)
 	if (!callee) return undefined
-	if (frameworkBinding(callee, 'resolvePluginDefinitionAddress', imports)) {
+	if (
+		frameworkBinding(callee, 'resolvePluginNodeAddress', imports) ||
+		frameworkBinding(callee, 'resolvePluginDefinitionAddress', imports)
+	) {
 		const args = getNodeArrayField(node, 'arguments')
-		return args.length === 1 && args[0] ? extractDefinitionTarget(args[0], imports) : undefined
+		return args.length === 1 && args[0]
+			? extractNodeTarget(args[0], imports, factoryConstants, seen)
+			: undefined
 	}
 	if (callee.type === 'MemberExpression' && callee.computed !== true && callee.optional !== true) {
 		const method = getStaticPropertyName(callee.property, false)
 		const args = getNodeArrayField(node, 'arguments')
 		if (
+			(method === 'nodeAddress' && (args.length === 0 || args.length === 1)) ||
 			(method === 'definitionAddress' && args.length === 0) ||
 			(method === 'fork' && args.length === 1)
 		) {
 			const obj = getNodeField(callee, 'object')
-			return obj ? extractDefinitionTarget(obj, imports) : undefined
+			return obj ? extractNodeTarget(obj, imports, factoryConstants, seen) : undefined
 		}
 	}
 	return undefined
@@ -124,11 +215,11 @@ const externalPluginsNoUnregisteredValueImport = createRule(
 		type: 'problem',
 		docs: {
 			description:
-				'Disallow value-importing an unregistered Plugin class into externalPlugins; use import type + definePluginRef or a /control descriptor instead',
+				'Disallow value-importing an unregistered Plugin class into externalPlugins; use import type + definePluginRef().nodeAddress() or a /control descriptor instead',
 		},
 		messages: {
 			unregisteredValueImport:
-				'`{{name}}` is value-imported from `{{source}}` for `externalPlugins` without being registered in `plugins: [...]`. Use `import type` with `definePluginRef<{{name}}>()` or import a `/control` descriptor to avoid bundling the external plugin.',
+				'`{{name}}` is value-imported from `{{source}}` for `externalPlugins` without being registered in `plugins: [...]`. Use `import type` with `definePluginRef<{{name}}>().nodeAddress()` or import a `/control` descriptor to avoid bundling the external plugin.',
 		},
 	},
 	(context) => ({
@@ -138,15 +229,22 @@ const externalPluginsNoUnregisteredValueImport = createRule(
 				(binding) =>
 					!binding.typeOnly &&
 					HOST_APP_SOURCES.has(binding.source) &&
-					(binding.namespace || binding.imported === 'defineApplication'),
+					(binding.namespace ||
+						(binding.source === '@pluxel/host'
+							? binding.imported === 'defineHostApplication'
+							: binding.imported === 'defineApplication')),
 			)
 			if (!hasDefineApp) return
 
 			for (const statement of getNodeArrayField(program, 'body')) {
 				if (statement.type !== 'ExportDefaultDeclaration') continue
-				const decl = unwrapExpression(getNodeField(statement, 'declaration'))
+				let decl = unwrapExpression(getNodeField(statement, 'declaration'))
+				if (decl?.type === 'Identifier' && typeof decl.name === 'string') {
+					const init = constants.get(decl.name)
+					if (init) decl = unwrapExpression(init)
+				}
 				if (decl?.type !== 'CallExpression') continue
-				if (hostImportName(unwrapExpression(decl.callee), imports) !== 'defineApplication') continue
+				if (!isApplicationFactoryCall(unwrapExpression(decl.callee), imports)) continue
 				const args = getNodeArrayField(decl, 'arguments')
 				const factory = args.length === 1 ? unwrapExpression(args[0]) : null
 				if (
@@ -156,6 +254,7 @@ const externalPluginsNoUnregisteredValueImport = createRule(
 					continue
 				const appObject = extractReturnedApplicationObject(factory)
 				if (!appObject) continue
+				const factoryConstants = collectFactoryConstants(factory)
 
 				const registered = new Set<string>()
 				const pluginsArray = resolveArrayLiteral(
@@ -164,12 +263,18 @@ const externalPluginsNoUnregisteredValueImport = createRule(
 				)
 				if (pluginsArray) {
 					for (const element of getNodeArrayField(pluginsArray, 'elements')) {
-						const call = unwrapExpression(element)
-						if (call?.type !== 'CallExpression') continue
-						if (hostImportName(unwrapExpression(call.callee), imports) !== 'plugin') continue
-						const pluginArgs = getNodeArrayField(call, 'arguments')
-						const selector = pluginArgs[0] ? unwrapExpression(pluginArgs[0]) : null
-						const name = selector ? readIdentifier(selector) : undefined
+						const item = unwrapExpression(element)
+						if (!item) continue
+						let selector: EstreeNode | undefined = item
+						if (
+							item.type === 'CallExpression' &&
+							isPluginHelperCall(unwrapExpression(item.callee), imports)
+						) {
+							selector = getNodeArrayField(item, 'arguments')[0]
+						}
+						const name = selector
+							? extractPluginSelectorName(selector, factoryConstants)
+							: undefined
 						if (name) registered.add(name)
 					}
 				}
@@ -182,9 +287,9 @@ const externalPluginsNoUnregisteredValueImport = createRule(
 				for (const element of getNodeArrayField(externalArray, 'elements')) {
 					const entry = unwrapExpression(element)
 					if (entry?.type !== 'ObjectExpression') continue
-					const definitionExpr = readPlainObjectProperty(entry, 'definition')
-					if (!definitionExpr) continue
-					const target = extractDefinitionTarget(definitionExpr, imports)
+					const targetExpr = readPlainObjectProperty(entry, 'target')
+					if (!targetExpr) continue
+					const target = extractNodeTarget(targetExpr, imports, factoryConstants)
 					if (!target) continue
 					if (!target.isNamespaceMember && registered.has(target.local)) continue
 					const binding = imports.get(target.local)

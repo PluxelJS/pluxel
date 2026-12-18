@@ -1,4 +1,4 @@
-import { BasePlugin, PLUXEL_SPEC, Plugin } from '@pluxel/core'
+import { BasePlugin, Plugin } from '@pluxel/core'
 import { createCoreTestHost } from '@pluxel/core/internal/test'
 import { lowerTestReplacement } from '@pluxel/test/unsafe'
 import { describe, expect, it } from 'vitest'
@@ -16,7 +16,7 @@ lowerTestReplacement(OriginalPlugin, ReplacementPlugin)
 
 @Plugin()
 class ForkableOriginalPlugin extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 	readonly revision: string = 'original'
 }
 
@@ -39,7 +39,7 @@ describe('@pluxel/test/unsafe', () => {
 		expect(host.require(ReplacementPlugin).revision).toBe('replacement')
 	})
 
-	it('propagates forkable: true from static [PLUXEL_SPEC] onto lowered replacements', async () => {
+	it('propagates forkable: true onto lowered replacements', async () => {
 		await using host = createCoreTestHost()
 		const originalEast = ForkableOriginalPlugin.fork('east')
 		await host.add(originalEast)

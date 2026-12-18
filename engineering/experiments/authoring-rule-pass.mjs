@@ -7,7 +7,7 @@ import { pluxelRuleNames, pluxelRulePolicy } from '../../packages/rolldown/src/l
 // One source revision with a violation of each authoring rule.
 const code = `
 import { BasePlugin, Plugin, PluginPart, definePluginRef } from '@pluxel/core'
-import { defineApplication } from '@pluxel/host'
+import { defineHostApplication } from '@pluxel/host'
 import { Provider } from 'providers'
 import { ExternalOnly } from './external-only'
 import { getLogger } from '@logtape/logtape'
@@ -33,9 +33,9 @@ export class Orders extends BasePlugin {
   }
 }
 
-export default defineApplication(() => ({
+export default defineHostApplication(() => ({
   plugins: [],
-  externalPlugins: [{ definition: ExternalOnly }],
+  externalPlugins: [{ target: ExternalOnly }],
 }))
 `
 

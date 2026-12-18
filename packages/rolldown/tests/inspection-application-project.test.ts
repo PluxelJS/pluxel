@@ -12,14 +12,14 @@ import {
 
 const reference = 'package:@fixture/mail::MailPlugin'
 const plugin = `
-import { BasePlugin, PLUXEL_SPEC, Plugin, PluginPart } from '@pluxel/core'
+import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
 export const Schema = (() => { throw new Error('SCHEMA_MUST_NOT_EXECUTE') })()
 export class Retry extends PluginPart {
-  static readonly [PLUXEL_SPEC] = { config: Schema }
+  declare static readonly $spec: typeof Schema
   settings = this.$use.config(Schema)
 }
 @Plugin() export class MailPlugin extends BasePlugin {
-  static readonly [PLUXEL_SPEC] = { config: Schema, parts: { retry: Retry } }
+  declare static readonly $spec: { readonly config: typeof Schema; readonly parts: { readonly retry: typeof Retry } }
   settings = this.$use.config(Schema)
   retry = this.$use.part(Retry)
 }
@@ -32,10 +32,10 @@ const manifest = JSON.stringify({
 })
 function application(source: string, name: string, mapping = `{ endpoint: '${name}' }`) {
 	return `
-import { defineApplication, fromEnv, fromFile, plugin } from '@pluxel/host'
+import { defineHostApplication, fromEnv, fromFile, plugin } from '@pluxel/host'
 import { MailPlugin, Schema } from '${source}'
 throw new Error('ENTRY_MUST_NOT_EXECUTE')
-export default defineApplication(() => ({
+export default defineHostApplication(() => ({
   plugins: [plugin(MailPlugin, {
     config: [computeConfig(), ${mapping.replaceAll(/:\s*([^,}]+)/g, (_, value) => `: fromEnv(${value.trim()})`)}, fromFile('./private/config.json')],
   })],

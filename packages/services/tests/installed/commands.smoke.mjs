@@ -95,10 +95,10 @@ const weatherCommands = definePluginCommands(weatherRef, {
 )
 await writeFile(
 	join(root, 'app.ts'),
-	`import { defineApplication, plugin } from '@pluxel/host'
+	`import { defineHostApplication, plugin } from '@pluxel/host'
 import { commands } from '@pluxel/commands/pluxel'
 import { Weather } from './dist/weather.mjs'
-export default defineApplication(({ bindings }) => ({
+export default defineHostApplication(({ bindings }) => ({
 	services: [commands()], plugins: bindings.weather ? [plugin(Weather, { autoStart: true })] : [],
 	document: 'session'
 }))`,
@@ -159,13 +159,13 @@ assert.deepEqual(await getScriptResult(weather.receipt), weather)
 
 await writeFile(
 	join(root, 'deployed.mjs'),
-	`import { defineApplication, plugin } from '@pluxel/host'
+	`import { defineHostApplication, plugin } from '@pluxel/host'
 import { listenElysia } from '@pluxel/services/elysia/node'
 import { servicesPreset } from '@pluxel/services/preset'
 import { Commands } from '@pluxel/commands/pluxel'
 import { createPermContext, permContext } from '@pluxel/services/permissions'
 import { Weather } from './dist/weather.mjs'
-export default defineApplication(async startup => ({
+export default defineHostApplication(async startup => ({
 	plugins: [plugin(Weather, { autoStart: true })],
 	services: await servicesPreset(startup, { workbench: false, managementHttp: { scripts: true } }),
 	document: 'session',

@@ -8,7 +8,7 @@
 Plugin 只用一个普通 class field 声明配置：
 
 ```ts
-static readonly [PLUXEL_SPEC] = { config: PluginConfig } as const
+declare static readonly $spec: typeof PluginConfig
 private readonly config = this.$use.config(PluginConfig)
 ```
 

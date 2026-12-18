@@ -54,7 +54,7 @@ draft records/graph -> verify -> prepare stop/start plan -> stop old generations
 - reachable PluginPart 的 required provider 在 owner graph 上统一调度；Part constructor/init/cleanup 失败结束整个 owner generation，
   report 保留 definition-local `partPath`，但不产生 Part lifecycle 状态；
 - Part occurrence attribution 由 Core internal state 与 effects metadata 持有；Context 不公开 attribution 或等价 identity accessor；
-- `init(init: PluginInit)` 为每个 Plugin 和每个 `PluginPart` 各自打开独立的一次性 `initActive` 窗口（`isPluginInitializing(owner)`），窗口内才允许调用 `init.optional` / `init.attachTo` / `init.onConfigUpdate` / `init.configControl` 以及 `Commands.register` / `Perm.register` / `PermissionEngine.provide` / `Workbench.publish`；`init.signal` 联动 `startTimeoutMs` 与整代寿命信号 `ctx.signal`；
+- `init(setup: PluginInit)` 为每个 Plugin 和每个 `PluginPart` 各自打开独立的一次性 `initActive` 窗口（`isPluginInitializing(owner)`），窗口内才允许调用 `setup.optional` / `setup.attachTo` / `setup.onConfigUpdate` / `setup.configControl` 以及 `Commands.register` / `Perm.register` / `PermissionEngine.provide` / `Workbench.publish`；`setup.signal` 联动 `startTimeoutMs` 与整代寿命信号 `ctx.signal`；
 - `init()` abort 或 timeout 后的 late fulfillment 不会发布 running generation；late cleanup（函数或 TC39 `Disposable` / `AsyncDisposable` / `{ dispose() }`）会立即进入同一 drain/report 边界；
 - `CommitSummary` 描述 Core 已观察到的 lifecycle facts；宿主负责把这些事实解释为退出、告警、降级或重试策略。
 

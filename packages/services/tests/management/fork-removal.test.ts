@@ -1,4 +1,4 @@
-import { formatPluginNodeReference, BasePlugin, Plugin, PLUXEL_SPEC } from '@pluxel/core'
+import { formatPluginNodeReference, BasePlugin, Plugin } from '@pluxel/core'
 import { createPluginLogPolicyStore } from '@pluxel/core/logging'
 import { plugin, createHost, type HostDocumentStorage } from '@pluxel/host'
 import { RpcStub } from 'capnweb'
@@ -15,7 +15,8 @@ const ArchiveConfig = v.object({ restore: v.optional(v.boolean(), false) })
 
 @Plugin()
 class Archive extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true, config: ArchiveConfig } as const
+	static readonly forkable = true
+	declare static readonly $spec: typeof ArchiveConfig
 	readonly config = this.$use.config(ArchiveConfig)
 
 	async init() {
@@ -193,7 +194,7 @@ it('rejects a configuration write queued during removal before the same fork is 
 
 @Plugin()
 class FailingDrain extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 	init() {
 		return () => {
 			throw new Error('closing report stream failed')

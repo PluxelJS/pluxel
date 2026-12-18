@@ -2,7 +2,7 @@
 // vp exec node packages/services/bench/native/management-status.bench.mjs
 import { deepStrictEqual, equal } from 'node:assert/strict'
 import { performance } from 'node:perf_hooks'
-import { BasePlugin, PLUXEL_SPEC, Plugin } from '../../../core/dist/index.mjs'
+import { BasePlugin, Plugin } from '../../../core/dist/index.mjs'
 import {
 	__setPluginDefinition,
 	PLUGIN_LOWERING_ABI_VERSION,
@@ -13,7 +13,7 @@ import { RuntimeManagementTargetImpl } from '../../dist/management/internal/test
 
 // Register the decorator and definition explicitly for native Node.
 class StatusProvider extends BasePlugin {
-	static [PLUXEL_SPEC] = { forkable: true }
+	static forkable = true
 }
 Plugin({ displayName: 'Provider' })(StatusProvider)
 __setPluginDefinition(StatusProvider, {
@@ -95,9 +95,7 @@ for (const forkCount of [8, 1_000, 10_000]) {
 	await using host = await createServiceInternalTestHarness({
 		services: [],
 		workbench: false,
-		externalPlugins: [
-			{ definition, forks: Object.fromEntries(forks.map(({ forkId }) => [forkId, {}])) },
-		],
+		externalPlugins: forks.map((target) => ({ target })),
 	})
 	host.add(StatusProvider)
 	await host.commit()

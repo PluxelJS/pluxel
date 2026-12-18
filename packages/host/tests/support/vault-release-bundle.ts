@@ -26,7 +26,7 @@ export async function buildSealedVaultReleaseBundle() {
 		`
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { __setPluginDefinition, PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
-import { createWorkerApp, plugin } from '@pluxel/host/cloudflare'
+import { createWorkerHost, plugin } from '@pluxel/host/cloudflare'
 class Credentials extends BasePlugin {
  async read(){
   try {
@@ -39,7 +39,7 @@ class Credentials extends BasePlugin {
 Plugin()(Credentials)
 __setPluginDefinition(Credentials,{abiVersion:PLUGIN_LOWERING_ABI_VERSION,kind:'plugin',definition:{entry:{kind:'package-root',packageName:'vault-release-fixture'},exportName:'Credentials'}})
 const ciphertext=Uint8Array.from(atob('${Buffer.from(ciphertext).toString('base64')}'), c=>c.charCodeAt(0))
-const host=createWorkerApp(startup=>({plugins:[plugin(Credentials,{autoStart:true})],coreConfig:{vault:{backend:'sealed',ciphertext,deployIdentity:startup.env.PLUXEL_VAULT_DEPLOY_IDENTITY}}}))
+const host=createWorkerHost(startup=>({plugins:[plugin(Credentials,{autoStart:true})],coreConfig:{vault:{backend:'sealed',ciphertext,deployIdentity:startup.env.PLUXEL_VAULT_DEPLOY_IDENTITY}}}))
 export async function read(env,ctx={waitUntil(){}}) {
  return host.run({env,ctx},async sdk=>(await sdk.plugin(Credentials).instance()).instance.read())
 }

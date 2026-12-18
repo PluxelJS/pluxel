@@ -114,7 +114,7 @@ console.log(res.value.text)
 
 发布 npm 包并公开静态定义时，把 `@sinclair/typebox` 声明为直接依赖，让生成的声明和调用方引用同一份 schema 类型。
 
-`directory.snapshot()` 返回已提交的 `revision` 和 `descriptors`。`directory.subscribe(listener)` 返回取消订阅函数。`annotations` 可提供读写、幂等与弃用提示。配置控制命令集合时，在 `init.onConfigUpdate` 中返回 `{ restartRequired: true }`。重启后按新配置登记，目录随整个代提交。
+`directory.snapshot()` 返回已提交的 `revision` 和 `descriptors`。`directory.subscribe(listener)` 返回取消订阅函数。`annotations` 可提供读写、幂等与弃用提示。配置控制命令集合时，在 `setup.onConfigUpdate` 中返回 `{ restartRequired: true }`。重启后按新配置登记，目录随整个代提交。
 
 ### 延后执行选中的命令
 
@@ -365,7 +365,7 @@ const { digest, declarations } = await rpc.catalog.declarations({
 
 ## 向 Chimel 机器人提供聊天命令
 
-在 Chimel 应用中，插件在 `init(init: PluginInit)` 用 `init.attachTo` 向机器人登记。下面的命令接受 `/echo hello`，也接受平台传来的 `{ route: 'echo', input: { text: 'hello' } }`。两种入口共用 schema 和回复逻辑。
+在 Chimel 应用中，插件在 `init(setup: PluginInit)` 用 `setup.attachTo` 向机器人登记。下面的命令接受 `/echo hello`，也接受平台传来的 `{ route: 'echo', input: { text: 'hello' } }`。两种入口共用 schema 和回复逻辑。
 
 ```ts no-twoslash
 import { defineChatCommand } from '@chimel/commands'
@@ -377,7 +377,7 @@ const Chat = definePluginRef<ChimelHubPlugin>()
 
 @Plugin()
 export class EchoPlugin extends BasePlugin {
-	protected override init(init: PluginInit) {
+	protected override init(setup: PluginInit) {
 		const echo = defineChatCommand({
 			name: 'echo',
 			description: '回复一段文本',
@@ -385,7 +385,7 @@ export class EchoPlugin extends BasePlugin {
 			cli: { positionals: ['text'] },
 			execute: ({ text }, chat) => chat.reply(text),
 		})
-		init.attachTo(Chat, (bot) => bot.registerCommands(echo))
+		setup.attachTo(Chat, (bot) => bot.registerCommands(echo))
 	}
 }
 ```

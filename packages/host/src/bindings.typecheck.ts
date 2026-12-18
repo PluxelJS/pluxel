@@ -1,17 +1,27 @@
 import {
 	BasePlugin,
-	PLUXEL_SPEC,
 	PluginPart,
+	definePluginRef,
 	secret,
 	type PluginConstructor,
-	type PluginDefinitionAddress,
+	type PluginDefaultNodeAddress,
+	type PluginFork,
+	type PluginForkNodeAddress,
+	type PluginNodeAddress,
 } from '@pluxel/core'
-import { createHost, defineApplication, startHost } from '@pluxel/host'
+import {
+	createHost,
+	defineHostApplication,
+	startHost,
+	type HostApplicationFactory,
+	type PluginHost,
+} from '@pluxel/host'
 import {
 	defineApplication as definePortableApplication,
 	plugin as portablePlugin,
+	type PortableApplicationFactory,
 } from '@pluxel/host/application'
-import { createWorkerApp, plugin as workerPlugin } from '@pluxel/host/cloudflare'
+import { createWorkerHost, plugin as workerPlugin } from '@pluxel/host/cloudflare'
 import {
 	createEmbeddedHost,
 	plugin as embeddedPlugin,
@@ -51,14 +61,18 @@ const schema = v.object({
 	]),
 })
 class Worker extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true, config: schema } as const
+	static readonly forkable = true
+	declare static readonly $spec: typeof schema
 }
 class NonForkableWorker extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { config: schema } as const
+	declare static readonly $spec: typeof schema
 }
 
-defineApplication(() => ({
+defineHostApplication(() => ({
+	policy: { defaultAutoStart: true },
 	plugins: [
+		Worker,
+		Worker.fork('west'),
 		plugin(Worker, {
 			config: [
 				fromFile('config.json'),
@@ -70,7 +84,14 @@ defineApplication(() => ({
 					backend: { type: 'remote', password: fromFile('password') },
 				},
 			],
-			forks: { europe: { config: { bots: { ops: { token: fromEnv('BOT') } } } } },
+		}),
+		plugin(Worker.fork('europe'), {
+			config: { bots: { ops: { token: fromEnv('BOT') } } },
+		}),
+		plugin(Worker.fork('staged'), {
+			deploy: false,
+			autoStart: false,
+			config: { nested: { count: 1 } },
 		}),
 	],
 }))
@@ -80,15 +101,23 @@ plugin(Worker, { config: { typo: 1 } })
 // @ts-expect-error Literal credential.
 plugin(Worker, { config: { bots: { support: { token: 'literal' } } } })
 // @ts-expect-error Forks enforce the same contract.
-plugin(Worker, { forks: { europe: { config: { credentials: { id: 'id', key: 'key' } } } } })
-// @ts-expect-error Non-forkable plugins reject forks at compile time.
-plugin(NonForkableWorker, { forks: { europe: {} } })
+plugin(Worker.fork('europe'), { config: { credentials: { id: 'id', key: 'key' } } })
+// @ts-expect-error Non-forkable plugins cannot call .fork().
+NonForkableWorker.fork('europe')
+// @ts-expect-error Nested forks option was removed.
+plugin(Worker, { forks: { europe: {} } })
+// @ts-expect-error deploy is only valid on fork targets.
+plugin(Worker, { deploy: false })
+// @ts-expect-error deploy: false cannot enable autoStart.
+plugin(Worker.fork('europe'), { deploy: false, autoStart: true })
+// @ts-expect-error deploy: false cannot declare dependencyOverrides.
+plugin(Worker.fork('europe'), { deploy: false, dependencyOverrides: [] })
 // @ts-expect-error An atomic credential cannot be bound piecemeal.
 plugin(Worker, { config: { credentials: { id: fromEnv('ID'), key: fromEnv('KEY') } } })
 // @ts-expect-error The inner input type is checked.
 plugin(Worker, { config: { bots: { support: { token: inlineSecret(1) } } } })
 // @ts-expect-error Bare node objects are not declarations.
-defineApplication(() => ({ plugins: [{ plugin: Worker }] }))
+defineHostApplication(() => ({ plugins: [{ plugin: Worker }] }))
 
 const envOpts: EnvOptions = { format: 'json', optional: true }
 const fileOpts: FileOptions = { format: 'text', trimTrailingNewline: true }
@@ -154,7 +183,7 @@ plugin(Worker, { config: text })
 // @ts-expect-error A file ref with trimTrailingNewline cannot be passed as a JSON layer.
 plugin(Worker, { config: trimmed })
 // @ts-expect-error The restriction applies to file layers in arrays and forks.
-plugin(Worker, { forks: { east: { config: [binary] } } })
+plugin(Worker.fork('east'), { config: [binary] })
 // @ts-expect-error A number cannot be supplied as text.
 plugin(Worker, { config: { nested: { count: text } } })
 // @ts-expect-error A file ref with trimTrailingNewline cannot be passed to a JSON field.
@@ -177,86 +206,128 @@ plugin(Worker, { config: { optionalCredentialBytes: fromEnv('BYTES') } })
 plugin(Worker, { config: { undefinedValue: jsonEnv } })
 
 const portable = plugin(Worker, { config: { open: { token: fromEnv('TOKEN') } } })
+const portableFork = plugin(Worker.fork('east'), { config: { open: { token: fromEnv('TOKEN') } } })
 const nodeOnly = plugin(Worker, { config: { open: { token: text } } })
+const nodeOnlyFork = plugin(Worker.fork('east'), { config: { open: { token: text } } })
 expectTypeOf(portable).toEqualTypeOf<HostPluginDeclaration<typeof Worker, false>>()
+expectTypeOf(portableFork).toEqualTypeOf<HostPluginDeclaration<PluginFork<typeof Worker>, false>>()
 expectTypeOf(nodeOnly).toEqualTypeOf<HostPluginDeclaration<typeof Worker, true>>()
-void createHost({ plugins: [portable, nodeOnly] })
-void startHost(() => ({ plugins: [nodeOnly] }))
-void createEmbeddedHost({ plugins: [portable] })
-createWorkerApp(definePortableApplication(() => ({ plugins: [portable] })))
+expectTypeOf(nodeOnlyFork).toEqualTypeOf<HostPluginDeclaration<PluginFork<typeof Worker>, true>>()
+void createHost({ plugins: [Worker, Worker.fork('west'), portable, nodeOnly, nodeOnlyFork] })
+void startHost(() => ({ plugins: [nodeOnly, nodeOnlyFork] }))
+void createEmbeddedHost({ plugins: [Worker, Worker.fork('west'), portable, portableFork] })
+const portableApp = definePortableApplication(() => ({
+	plugins: [Worker, portableFork],
+}))
+createWorkerHost(portableApp)
+// PortableApplicationFactory is directly assignable to HostApplicationFactory and startHost().
+const asHostFactory: HostApplicationFactory = portableApp
+void asHostFactory
+void startHost(portableApp)
+declare const typedPortable: PortableApplicationFactory
+void startHost(typedPortable)
 
 // @ts-expect-error No overload should infer an options type that absorbs extra keys.
 plugin(Worker, { config: json, autoStart: true, typo: 1 })
 // @ts-expect-error The portable overload also rejects excess top-level options.
 plugin(Worker, { autoStart: true, typo: 1 })
-// @ts-expect-error Extra fields remain checked inside forks.
-plugin(Worker, { forks: { east: { config: json, typo: 1 } } })
+// @ts-expect-error Extra fields remain checked on forks.
+plugin(Worker.fork('east'), { config: json, typo: 1 })
 // @ts-expect-error A file layer does not make other layers accept unknown fields.
 plugin(Worker, { config: [json, { typo: 1 }] })
 // @ts-expect-error The portable factory rejects Node declarations imported from other modules.
 definePortableApplication(() => ({ plugins: [nodeOnly] }))
+// @ts-expect-error The portable factory rejects Node fork declarations from other modules.
+definePortableApplication(() => ({ plugins: [nodeOnlyFork] }))
 // @ts-expect-error Embedded Host rejects a Node declaration from another module.
 void createEmbeddedHost({ plugins: [nodeOnly] })
 // @ts-expect-error Embedded application startup rejects a Node declaration from another module.
 void startEmbeddedHost(() => ({ plugins: [nodeOnly] }))
 // @ts-expect-error Worker Host rejects a Node declaration from another module.
-createWorkerApp(() => ({ plugins: [nodeOnly] }))
+createWorkerHost(() => ({ plugins: [nodeOnly] }))
 // @ts-expect-error The application entry exposes just the portable overload.
 portablePlugin(Worker, { config: json })
 // @ts-expect-error Embedded forks cannot use file references.
-embeddedPlugin(Worker, { forks: { west: { config: { bots: { ops: { token: text } } } } } })
+embeddedPlugin(Worker.fork('west'), { config: { bots: { ops: { token: text } } } })
 // @ts-expect-error The Cloudflare entry rejects file references in the node vault.
 workerPlugin(Worker, { vault: { token: text } })
 
 declare const Unannotated: PluginConstructor
-declare const discovered: PluginDefinitionAddress
+declare const discoveredDefault: PluginDefaultNodeAddress
+declare const discoveredFork: PluginForkNodeAddress
+const WorkerRef = definePluginRef<Worker>()
 plugin(Unannotated, { config: { arbitrary: { token: text } } })
 portablePlugin(Unannotated, { config: { arbitrary: { token: textEnv } } })
 // @ts-expect-error The portable entry also checks nested values of unannotated plugins.
 portablePlugin(Unannotated, { config: { arbitrary: { token: text } } })
+void createHost({
+	externalPlugins: [
+		{ target: WorkerRef.nodeAddress(), autoStart: true },
+		{ target: WorkerRef.nodeAddress('east'), deploy: false, config: { nested: { count: 1 } } },
+		{ target: discoveredDefault, config: { a: 1 } },
+		{ target: discoveredFork, deploy: true, autoStart: true },
+	],
+})
+void createHost({
+	// @ts-expect-error Bare PluginRef cannot be passed as an externalPlugins target.
+	externalPlugins: [{ target: WorkerRef, autoStart: true }],
+})
+void createHost({
+	// @ts-expect-error Default targets cannot declare deploy.
+	externalPlugins: [{ target: discoveredDefault, deploy: false }],
+})
+void createHost({
+	// @ts-expect-error Fork targets with deploy: false cannot enable autoStart.
+	externalPlugins: [{ target: discoveredFork, deploy: false, autoStart: true }],
+})
 void createEmbeddedHost({
 	// @ts-expect-error A raw options array cannot bypass the restriction on discovered nodes.
-	externalPlugins: [{ definition: discovered, config: [{ token: text }] }],
+	externalPlugins: [{ target: discoveredDefault, config: [{ token: text }] }],
 })
 // @ts-expect-error A FileValueRef cannot pass as an object layer for an unannotated plugin.
 plugin(Unannotated, { config: text })
 
 class NoConfig extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 }
 class PlainUnconfigured extends BasePlugin {}
-plugin(NoConfig, { autoStart: true, vault: { token: text }, forks: { east: {} } })
+plugin(NoConfig, { autoStart: true, vault: { token: text } })
+plugin(NoConfig.fork('east'), { autoStart: true, vault: { token: text } })
 plugin(PlainUnconfigured, { autoStart: true, vault: { token: text } })
 // @ts-expect-error An explicitly unconfigured plugin cannot receive even an empty config.
 plugin(NoConfig, { config: {} })
-// @ts-expect-error A plugin without [PLUXEL_SPEC] cannot receive config.
+// @ts-expect-error A plugin without $spec cannot receive config.
 plugin(PlainUnconfigured, { config: {} })
-// @ts-expect-error A plugin without forkable: true cannot declare forks.
-plugin(PlainUnconfigured, { forks: { east: {} } })
+// @ts-expect-error A plugin without forkable = true cannot fork.
+PlainUnconfigured.fork('east')
 // @ts-expect-error A file cannot provide config to an unconfigured fork.
-plugin(NoConfig, { forks: { east: { config: json } } })
+plugin(NoConfig.fork('east'), { config: json })
 
 class Leaf extends PluginPart {
-	static readonly [PLUXEL_SPEC] = { config: schema } as const
+	declare static readonly $spec: typeof schema
 }
 class Empty extends PluginPart {}
 class Branch extends PluginPart {
-	static readonly [PLUXEL_SPEC] = { parts: { handler: Leaf, empty: Empty } } as const
+	declare static readonly $spec: {
+		readonly parts: { readonly handler: typeof Leaf; readonly empty: typeof Empty }
+	}
 }
 const owner = v.object({ count: v.number() })
 class Composite extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = {
-		forkable: true,
-		config: owner,
-		parts: { branch: Branch },
-	} as const
+	static readonly forkable = true
+	declare static readonly $spec: {
+		readonly config: typeof owner
+		readonly parts: { readonly branch: typeof Branch }
+	}
 }
 plugin(Composite, {
 	config: {
 		count: jsonEnv,
 		branch: { handler: { credentials: inlineSecret({ id: 'a', key: 'b' }) } },
 	},
-	forks: { east: { config: { branch: { handler: { bytes: binary } } } } },
+})
+plugin(Composite.fork('east'), {
+	config: { branch: { handler: { bytes: binary } } },
 })
 portablePlugin(Composite, { config: { branch: { handler: { nested: { count: 1 } } } } })
 // @ts-expect-error Composite branches without config are omitted.
@@ -265,3 +336,38 @@ plugin(Composite, { config: { branch: { empty: {} } } })
 plugin(Composite, { config: { branch: { handler: { nested: { count: '1' } } } } })
 // @ts-expect-error Nested configured Parts cannot use file inputs on a portable Host.
 portablePlugin(Composite, { config: { branch: { handler: { bytes: binary } } } })
+
+// Strong typing on host.config.* and host.forks.ensure
+declare const host: PluginHost
+declare const dynamicAddress: PluginNodeAddress
+void (async () => {
+	const res = await host.config.get(Worker)
+	if (res.ok) {
+		expectTypeOf(res.config.enabled).toEqualTypeOf<boolean>()
+		expectTypeOf(res.config.nested.count).toEqualTypeOf<number>()
+	}
+	const forkRes = await host.config.get(Worker.fork('east'))
+	if (forkRes.ok) {
+		expectTypeOf(forkRes.config.enabled).toEqualTypeOf<boolean>()
+	}
+	await host.config.patch(Worker, { set: { nested: { count: 3 } } })
+	await host.config.patch(Worker.fork('east'), { set: { enabled: true } })
+	await host.config.validate(Worker, { set: { nested: { count: 4 } } })
+	await host.config.patch(dynamicAddress, { set: { arbitrary: 'ok' } })
+	// @ts-expect-error Wrong field type rejected on host.config.patch.
+	await host.config.patch(Worker, { set: { nested: { count: 'bad' } } })
+	// @ts-expect-error Unknown field rejected on host.config.validate.
+	await host.config.validate(Worker.fork('east'), { set: { typo: 1 } })
+	// @ts-expect-error Unconfigured plugin rejects config patch set.
+	await host.config.patch(PlainUnconfigured, { set: { anything: 1 } })
+
+	await host.forks.ensure(Worker.fork('east'), { config: { nested: { count: 5 } } })
+	await host.forks.ensure(NoConfig.fork('east'), { autoStart: true })
+	await host.forks.ensure(discoveredFork, { config: { arbitrary: 1 } })
+	// @ts-expect-error Wrong config type rejected on host.forks.ensure.
+	await host.forks.ensure(Worker.fork('east'), { config: { nested: { count: 'bad' } } })
+	// @ts-expect-error Unconfigured fork rejects config on host.forks.ensure.
+	await host.forks.ensure(NoConfig.fork('east'), { config: { any: 1 } })
+
+	await host.deployment.previewPending()
+})()

@@ -1,4 +1,3 @@
-import { PLUXEL_SPEC } from '@pluxel/core'
 import {
 	BasePlugin,
 	Plugin,
@@ -82,7 +81,7 @@ let drainTogether: () => Promise<void>
 
 @Plugin()
 class IndependentWorker extends BasePlugin {
-	static readonly [PLUXEL_SPEC] = { forkable: true } as const
+	static readonly forkable = true
 	override init() {
 		return drainTogether
 	}

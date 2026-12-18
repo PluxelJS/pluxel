@@ -72,7 +72,7 @@ it('能够启动插件并调用其方法', async () => {
 - `coreConfig.http.fetch`：替换 `ctx.wretch` 和 `ctx.fetch` 共享的最终传输，保留宿主策略。 [出站请求测试](./outbound-http.md#在测试中替换传输)
 - `workbench`：设为 `true` 时启用纯内存 Workbench 测试驱动（`host.workbench.open()` 开箱可用，无需传 `elysia()`；仅在测试 Management HTTP 传输时才需附加 `elysia()`）。打开返回的 `WorkbenchOpenedLocalEntry` 同时提供 `dispose()` 与 `Symbol.dispose`，失败抛出带类型化 `code` 的 `WorkbenchOpenError`。
 - `policy` / `config`：传入自定义的初始策略或插件初始配置。
-- `plugins` 和 `env`：使用生产 Host 的节点声明提供输入绑定和策略（拒绝 `autoStart: true`，测试中须显式调用 `host.start()`）。用 `inlineSecret()` 提供内存凭据，后端通过 `coreConfig.vault` 选择。
+- `plugins` 和 `env`：使用生产 Host 的节点声明提供输入绑定和策略（拒绝 `autoStart: true` 与 `policy.defaultAutoStart: true`，测试中须显式调用 `host.start()`）。用 `inlineSecret()` 提供内存凭据，后端通过 `coreConfig.vault` 选择。
 
 ## 按需挂载测试服务
 
@@ -140,9 +140,9 @@ await host.start(CredentialsPlugin)
 
 ## 测试宿主核心 API
 
-节点操作直接传入具体源码类 `CounterPlugin`，或对声明了 `static readonly [PLUXEL_SPEC] = { forkable: true } as const` 的类传入不可变分叉目标 `const east = RegionPlugin.fork('east')`。`start()`、`require()`、`restart()` 与 `config.patch()` 均从目标推导准确实例类型和基于 `[PLUXEL_SPEC]` 的强类型配置。
+节点操作直接传入具体源码类 `CounterPlugin`，或对声明了 `static readonly forkable = true` 的类传入不可变分叉目标 `const east = RegionPlugin.fork('east')`（`PluginFork<typeof RegionPlugin>`）。`start()`、`require()`、`restart()` 与 `config.patch()` 均从目标推导准确实例类型和基于 `$spec` 的强类型配置。
 
-`catalog.add()`、`replaceDefinition()` 和全局 provider default 同样直接接收 constructor。测试目标携带原 constructor 的精确证据；纯地址（如 `CounterPlugin.nodeAddress()`、`ExternalRef.forkNodeAddress('east')` 或 JSON 解析结果）和 `/control` 描述符在编译期和运行期都会被拒绝。展开复制的伪造目标或其他 Core 副本的目标会抛出 `DetachedPluginTargetError`，已被 `replaceDefinition` 替换的旧类及其旧 `.fork()` 目标也会被拒绝。
+`catalog.add()`、`replaceDefinition()` 和全局 provider default 同样直接接收 constructor。测试目标携带原 constructor 的精确证据；纯地址（如 `CounterPlugin.nodeAddress()`、`ExternalRef.nodeAddress('east')` 或 JSON 解析结果）和 `/control` 描述符在编译期和运行期都会被拒绝。展开复制的伪造目标或其他 Core 副本的目标会抛出 `DetachedPluginTargetError`，已被 `replaceDefinition` 替换的旧类及其旧 `.fork()` 目标也会被拒绝。
 
 | 操作                                               | 说明                                         |
 | -------------------------------------------------- | -------------------------------------------- |
@@ -157,7 +157,7 @@ await host.start(CredentialsPlugin)
 
 ### 传入初始配置（首次启动）
 
-在启动插件时，可通过 `initialConfig` 传入受 `[PLUXEL_SPEC]` 类型检查的初始配置数据：
+在启动插件时，可通过 `initialConfig` 传入受 `$spec` 类型检查的初始配置数据：
 
 ```ts no-twoslash
 const worker = await host.start(WorkerPlugin, {
@@ -180,7 +180,7 @@ const result = await host.config.patch(WorkerPlugin, {
 	},
 })
 
-// 若插件注册了 init.onConfigUpdate，application 状态为 'applied'
+// 若插件注册了 setup.onConfigUpdate，application 状态为 'applied'
 expect(result).toMatchObject({ ok: true, application: 'applied' })
 ```
 

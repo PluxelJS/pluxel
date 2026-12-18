@@ -8,7 +8,7 @@ describe('HttpPlugin', () => {
 	it('exposes a validated Todo API backed by a required Plugin dependency', async () => {
 		const host = await createHost({
 			plugins: [
-				plugin(HttpPlugin),
+				HttpPlugin,
 				plugin(TodoPlugin, { config: { maxItems: 2, seedTitle: 'First task' } }),
 			],
 			services: [elysia()],
