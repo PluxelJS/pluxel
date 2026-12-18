@@ -51,9 +51,7 @@ class PrivateConfig extends BasePlugin {
 
 it('withdraws secret metadata when a replacement schema uses an ordinary field', async () => {
 	const publicSchema = v.object({ value: v.optional(v.string(), 'public default') })
-	class PublicConfigImpl extends BasePlugin {
-		declare static readonly $spec: typeof publicSchema
-	}
+	class PublicConfigImpl extends BasePlugin {}
 	const PublicConfig = lowerHostReplacement(PrivateConfig, PublicConfigImpl)
 	__setPluginConfig(PublicConfig, {
 		abiVersion: PLUGIN_LOWERING_ABI_VERSION,

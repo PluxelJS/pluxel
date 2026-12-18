@@ -124,9 +124,7 @@ it('rejects an imported constructor superseded by the actual catalog', async () 
 		expect(value()).toMatchObject({ count: 2 })
 		const counter = sdk.plugin(Counter)
 		const retained = await counter.instance()
-		class ReplacementImpl extends Replaceable {
-			declare static readonly $spec: typeof replaceableSchema
-		}
+		class ReplacementImpl extends Replaceable {}
 		const Replacement = lowerHostReplacement(Replaceable, ReplacementImpl)
 		__setPluginConfig(Replacement, {
 			abiVersion: PLUGIN_LOWERING_ABI_VERSION,

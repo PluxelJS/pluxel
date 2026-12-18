@@ -136,7 +136,6 @@ class DisposableOwner extends BasePlugin {
 describe('Plugin author surface ($use, PluginInit, ctx.signal, TC39 disposal)', () => {
 	it('fails fast when this.$use.config() is called twice or after construction', async () => {
 		class DoubleConfig extends BasePlugin {
-			declare static readonly $spec: typeof OwnerConfig
 			readonly a = (() => {
 				const use = this.$use
 				return use.config(OwnerConfig)
@@ -159,7 +158,6 @@ describe('Plugin author surface ($use, PluginInit, ctx.signal, TC39 disposal)', 
 		})
 
 		class LateUseConfig extends BasePlugin {
-			declare static readonly $spec: typeof OwnerConfig
 			readonly config = (() => {
 				const use = this.$use
 				return use.config(OwnerConfig)

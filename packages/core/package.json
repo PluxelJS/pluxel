@@ -13,6 +13,7 @@
 		"!**/*.map"
 	],
 	"type": "module",
+	"sideEffects": false,
 	"types": "./dist/index.d.mts",
 	"exports": {
 		".": {
