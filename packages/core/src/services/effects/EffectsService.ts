@@ -313,10 +313,13 @@ class EffectsImpl implements Effects, EffectGuardHost {
 			try {
 				await release(value)
 			} catch (releaseError) {
-				this.ctx.logger.error('effects acquire release error', {
-					error: releaseError,
-					tag: meta?.tag,
-				})
+				this.ctx.logger.error(
+					meta?.tag ? 'effects acquire release error ({tag})' : 'effects acquire release error',
+					{
+						error: releaseError,
+						tag: meta?.tag,
+					},
+				)
 			}
 			throw error
 		}
@@ -537,12 +540,17 @@ class EffectsImpl implements Effects, EffectGuardHost {
 									| null
 							)?.[EFFECTS_PART_PATH]
 							errors.push(partPath ? attachErrorPartPath(error, partPath) : error)
-							this.ctx.logger.error('effects dispose error', {
-								error,
-								tag: meta?.tag,
-								phase: PHASES[pIdx],
-								critical: meta?.critical,
-							})
+							this.ctx.logger.error(
+								meta?.tag
+									? 'effects dispose error ({phase}, {tag})'
+									: 'effects dispose error ({phase})',
+								{
+									error,
+									tag: meta?.tag,
+									phase: PHASES[pIdx],
+									critical: meta?.critical,
+								},
+							)
 						}
 					}
 				}

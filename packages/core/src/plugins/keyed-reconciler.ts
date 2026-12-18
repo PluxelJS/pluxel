@@ -113,8 +113,11 @@ export function createKeyedReconciler<TSpec, THandle, TSummary = unknown>(
 		for (const listener of listeners) {
 			try {
 				listener()
-			} catch {
-				ctx.logger.error('Keyed reconciler listener failed.', { reconciler: options.name })
+			} catch (error) {
+				ctx.logger.error('Keyed reconciler {reconciler} listener failed.', {
+					reconciler: options.name,
+					error,
+				})
 			}
 		}
 	}
@@ -136,8 +139,11 @@ export function createKeyedReconciler<TSpec, THandle, TSummary = unknown>(
 
 	function drain(attempt: Attempt<THandle, TSummary>) {
 		withdraw(attempt)?.abort()
-		return (attempt.draining ??= attempt.effects.dispose().catch(() => {
-			ctx.logger.error('Keyed reconciler item cleanup failed.', { reconciler: options.name })
+		return (attempt.draining ??= attempt.effects.dispose().catch((error) => {
+			ctx.logger.error('Keyed reconciler {reconciler} item cleanup failed.', {
+				reconciler: options.name,
+				error,
+			})
 		}))
 	}
 
@@ -175,7 +181,7 @@ export function createKeyedReconciler<TSpec, THandle, TSummary = unknown>(
 			})
 		} catch (error) {
 			if (!controller.signal.aborted) {
-				itemLogger.error('Keyed reconciler item failed to start.', { error })
+				itemLogger.error('Keyed reconciler {reconciler} item {id} failed to start.', { error })
 			}
 			result = { state: 'error', message: 'Item failed to start.' }
 		}

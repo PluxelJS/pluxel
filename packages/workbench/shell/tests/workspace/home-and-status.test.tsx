@@ -40,7 +40,7 @@ vi.mock('../../src/app/router/RouterLinkAdapter', () => ({
 }))
 vi.mock('valibot-form/web', () => ({ useAutoFormContext: () => ({ sections: [] }) }))
 
-const { HomeIntro } = await import('../../src/app/home/HomeIntro')
+const { HomeIntro, extractLogDetail } = await import('../../src/app/home/HomeIntro')
 const { RuntimeUpdateBanner } = await import('../../src/app/workbench/shell/RuntimeUpdateBanner')
 
 const roots: Root[] = []
@@ -381,5 +381,62 @@ describe('Workbench document outline', () => {
 		expect(viewport.scrollTop).toBeGreaterThan(0)
 		expect(scrollIntoView).not.toHaveBeenCalled()
 		expect(button.getAttribute('aria-current')).toBe('location')
+	})
+
+	it('extracts attributed plugin labels and avoids duplicating hints already in primary text or name', () => {
+		expect(
+			extractLogDetail(
+				{
+					epoch: 1,
+					seq: '1',
+					streamId: 'default',
+					ts: 0,
+					level: 'error',
+					category: ['pluxel', 'runtime', 'root-1'],
+					name: 'root',
+					pluginLabel: 'Orders (@test/orders::OrdersPlugin)',
+					pluginReference: 'package:@test/orders::OrdersPlugin',
+					msg: 'Sync failed',
+					error: { name: 'Error', message: 'connection refused' },
+				},
+				'Sync failed',
+			),
+		).toBe('Orders (@test/orders::OrdersPlugin): connection refused')
+
+		expect(
+			extractLogDetail(
+				{
+					epoch: 1,
+					seq: '2',
+					streamId: 'default',
+					ts: 0,
+					level: 'error',
+					category: ['pluxel', 'runtime', 'root-1'],
+					name: 'root',
+					pluginReference: 'package:@test/orders::OrdersPlugin',
+					msg: 'Plugin lifecycle operation failed (init_failed) [package:@test/orders::OrdersPlugin]: boom',
+					error: { name: 'Error', message: 'boom' },
+				},
+				'Plugin lifecycle operation failed (init_failed) [package:@test/orders::OrdersPlugin]: boom',
+			),
+		).toBeNull()
+
+		expect(
+			extractLogDetail(
+				{
+					epoch: 1,
+					seq: '3',
+					streamId: 'default',
+					ts: 0,
+					level: 'error',
+					category: ['pluxel', 'plugins', 'root-1'],
+					name: 'Orders (@test/orders::OrdersPlugin)(Orders)',
+					pluginLabel: 'Orders (@test/orders::OrdersPlugin)',
+					msg: 'Catalog sync failed',
+					error: { name: 'Error', message: 'timeout' },
+				},
+				'Catalog sync failed',
+			),
+		).toBe('timeout')
 	})
 })

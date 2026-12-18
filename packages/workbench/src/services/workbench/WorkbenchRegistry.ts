@@ -429,7 +429,7 @@ export class WorkbenchRegistry {
 							? this.reserveApi(result.api, publisher, lease)
 							: undefined
 						const bridge = new WorkbenchStateTarget((error) => {
-							owner.logger.error('Workbench View state delivery failed', {
+							owner.logger.error('Workbench View state delivery failed ({entry})', {
 								error,
 								node: publisher,
 								entry: entryKey,
@@ -540,7 +540,7 @@ export class WorkbenchRegistry {
 						? 'reused_target'
 						: 'factory_failed'
 			const diagnosticId = randomUUID()
-			candidate.target.owner.logger.error('Workbench entry factory failed', {
+			candidate.target.owner.logger.error('Workbench entry factory failed ({entry}, {code})', {
 				error,
 				diagnosticId,
 				code,

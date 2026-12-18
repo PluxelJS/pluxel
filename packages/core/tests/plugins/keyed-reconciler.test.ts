@@ -10,7 +10,7 @@ import {
 	createCoreInternalTestHost,
 	withCoreInternalTestContext,
 } from '@pluxel/core/internal/test'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 
 @Plugin()
 class Connections extends BasePlugin {
@@ -340,5 +340,49 @@ it('aborts reconcile() and retry() on pre-aborted and in-flight AbortSignal', as
 		retryController.abort(retryReason)
 		await expect(retrying).rejects.toBe(retryReason)
 		expect(retryItemSignal.aborted).toBe(true)
+	})
+})
+
+it('logs reconciler identity and error objects for listener, start and cleanup failures', async () => {
+	await withCoreInternalTestContext(async (ctx) => {
+		const errorSpy = vi.spyOn(ctx.logger, 'error').mockImplementation(() => {})
+		const listenerError = new Error('listener boom')
+		const startError = new Error('start boom')
+		const cleanupError = new Error('cleanup boom')
+		const items = createKeyedReconciler<number, number>(ctx, {
+			name: 'workers',
+			async run(id, spec, { effects, logger }) {
+				vi.spyOn(logger, 'error').mockImplementation((...args: unknown[]) => {
+					errorSpy(...(args as Parameters<typeof ctx.logger.error>))
+				})
+				if (spec === 0) throw startError
+				effects.defer(() => {
+					throw cleanupError
+				})
+				return { state: 'ready', handle: spec }
+			},
+		})
+		const unsubscribe = items.subscribe(() => {
+			throw listenerError
+		})
+		try {
+			await items.reconcile({ bad: 0, good: 1 })
+			await items.reconcile({ bad: 0 })
+		} finally {
+			unsubscribe()
+		}
+
+		expect(errorSpy).toHaveBeenCalledWith('Keyed reconciler {reconciler} listener failed.', {
+			reconciler: 'workers',
+			error: listenerError,
+		})
+		expect(errorSpy).toHaveBeenCalledWith(
+			'Keyed reconciler {reconciler} item {id} failed to start.',
+			{ error: startError },
+		)
+		expect(errorSpy).toHaveBeenCalledWith('Keyed reconciler {reconciler} item cleanup failed.', {
+			reconciler: 'workers',
+			error: expect.objectContaining({ errors: [cleanupError] }),
+		})
 	})
 })

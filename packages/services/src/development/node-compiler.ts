@@ -342,7 +342,10 @@ export class NodeArtifactCompiler {
 			`Failed to switch Node module consumers for ${entry.key}`,
 		)
 		await this.cleanupNodeCache(url).catch((error) => {
-			this.ctx.logger.warn('failed to prune Node module cache', { artifactKey: entry.key, error })
+			this.ctx.logger.warn('failed to prune Node module cache ({artifactKey})', {
+				artifactKey: entry.key,
+				error,
+			})
 		})
 	}
 
@@ -398,7 +401,10 @@ export class NodeArtifactCompiler {
 	}
 
 	private report(entry: NodeModuleCompileEntry, error: unknown): void {
-		this.ctx.logger.error('failed to rebuild Node module', { artifactKey: entry.key, error })
+		this.ctx.logger.error('failed to rebuild Node module ({artifactKey})', {
+			artifactKey: entry.key,
+			error,
+		})
 	}
 
 	private notifyError(
@@ -409,7 +415,7 @@ export class NodeArtifactCompiler {
 		try {
 			listener.onError(error)
 		} catch (reportError) {
-			this.ctx.logger.error('failed to report Node module update error', {
+			this.ctx.logger.error('failed to report Node module update error ({artifactKey})', {
 				artifactKey: entry.key,
 				error: reportError,
 			})
