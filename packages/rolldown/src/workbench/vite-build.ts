@@ -730,6 +730,7 @@ function createViteConfig(options: WorkbenchViteBuildOptions): InlineConfig {
 		root: options.applicationRoot,
 		cacheDir: options.cacheDir,
 		publicDir: false,
+		envDir: false,
 		clearScreen: false,
 		logLevel: 'error',
 		resolve: {

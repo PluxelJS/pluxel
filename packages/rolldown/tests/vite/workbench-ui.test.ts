@@ -719,4 +719,25 @@ export default () => ({ async render() {}, destroy() {} })
 			),
 		).toEqual([])
 	}, 60_000)
+
+	it('ignores root/.env files when building a portable Workbench producer bundle', async () => {
+		const files = producerFixtureFiles()
+		files['.env'] = 'VITE_WORKBENCH_LEAK=should-not-inline\n'
+		files['src/ui/manager.ts'] = `
+export const leaked = import.meta.env?.VITE_WORKBENCH_LEAK ?? 'isolated'
+export default () => ({ leaked, async render() {}, destroy() {} })
+`
+		await using fixture = await createFixture(files)
+		const outDir = join(fixture.path, 'artifact-env-isolated')
+
+		await buildWorkbenchFederationProducer({
+			root: fixture.path,
+			plan: createPlan('env-isolated'),
+			outDir,
+			minify: false,
+		})
+
+		const javascript = await readJavaScriptOutput(outDir)
+		expect(javascript).not.toContain('should-not-inline')
+	}, 60_000)
 })

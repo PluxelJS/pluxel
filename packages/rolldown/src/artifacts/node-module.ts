@@ -105,6 +105,9 @@ export async function buildNodeModule(options: BuildNodeModuleOptions): Promise<
 		await vite.build({
 			configFile: false,
 			root,
+			publicDir: false,
+			envDir: false,
+			clearScreen: false,
 			logLevel: 'silent',
 			oxc: { jsx: nodeJsx },
 			plugins: [

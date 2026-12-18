@@ -487,4 +487,22 @@ export const value = [active, values.answer]
 			).rejects.toThrow(message)
 		}
 	})
+
+	it('ignores static files in root/public and root/.env so single-file ESM output stays isolated', async () => {
+		await using fixture = await createFixture({
+			'package.json': '{"type":"module"}',
+			'task.ts': 'export const value = 42\nexport const leaked = import.meta.env?.VITE_LEAK\n',
+			'public/import/template.csv': 'a,b\n1,2\n',
+			'.env': 'VITE_LEAK=from-root-env\n',
+		})
+		const outFile = `${fixture.path}/dist/task.mjs`
+		await buildNodeModule({
+			root: fixture.path,
+			entryPath: `${fixture.path}/task.ts`,
+			outFile,
+		})
+		const output = await import(pathToFileURL(outFile).href)
+		expect(output.value).toBe(42)
+		expect(output.leaked).toBeUndefined()
+	})
 })
