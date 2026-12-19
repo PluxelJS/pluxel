@@ -34,6 +34,7 @@ import {
 } from './config'
 import {
 	formatPluginNodeReference,
+	type HostRuntime,
 	type PluginConstructor,
 	type PluginNodeAddress,
 	type PluginForkNodeTarget,
@@ -151,12 +152,14 @@ export async function createHostFromOptions(
 	options: HostOptions,
 	snapshotFacilities: SnapshotCoreFacilities,
 	readFile?: ReadInputFile,
+	runtime?: HostRuntime,
 ): Promise<PluginHost> {
 	assertDataObject(options, 'createHost options', [...HOST_DECLARATION_FIELDS, 'env'])
 	const declaration = snapshotHostDeclarations(options)
 	const bound = await resolveApplicationBindings(
 		{
 			...declaration.options,
+			...(runtime ? { runtime } : {}),
 			coreConfig: snapshotFacilities(options.coreConfig),
 		},
 		declaration.bindings,
@@ -186,6 +189,9 @@ export async function createResolvedHost(
 	const context = createCoreContextHostWithFacilities(
 		{
 			name: options.name,
+			...(options.runtime ? { runtime: options.runtime } : {}),
+			...(options.prebuild ? { prebuild: options.prebuild } : {}),
+			...(options.rawPrebuild ? { rawPrebuild: options.rawPrebuild } : {}),
 			executionBinding,
 			services: services.flatMap((service) => service.provides),
 			createLifecycleHooks: (root) => createHostServiceLifecycle(root, services),

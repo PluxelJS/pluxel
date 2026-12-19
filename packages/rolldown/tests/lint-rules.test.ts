@@ -21,10 +21,10 @@ RuleTester.it = it
 
 it('advertises the remediation supported by every registered source rule', () => {
 	const rules = Object.values(pluxelRulePolicy)
-	expect(rules).toHaveLength(14)
+	expect(rules).toHaveLength(15)
 	expect(
 		rules.filter(({ category, mandatory }) => category === 'correctness' && mandatory),
-	).toHaveLength(11)
+	).toHaveLength(12)
 	expect(
 		rules.filter(({ category, mandatory }) => category === 'logging' && !mandatory),
 	).toHaveLength(3)
@@ -1241,6 +1241,56 @@ const view = ${jsx}`
 	const result = fixSource(code, '/component.tsx')
 	expect(result.changed).toBe(false)
 	expect(result.diagnostics).toMatchObject([{ rule: 'plugin-ref-contract' }])
+})
+
+runRule('plugin-runtime-meta', pluxelRules['plugin-runtime-meta'], {
+	valid: [
+		'export const url = import.meta.url',
+		"if ((import.meta.pluxel?.target ?? 'node') === 'node') {}",
+		"if ((import.meta.pluxel?.catalog ?? 'open') === 'fixed') {}",
+		"const target = import.meta.pluxel?.target ?? 'node'; void target",
+		'const catalog = import.meta.pluxel?.catalog ?? `open`; void catalog',
+	],
+	invalid: [
+		{
+			code: "if (import.meta.pluxel?.target === 'node') {}",
+			output: "if ((import.meta.pluxel?.target ?? 'node') === 'node') {}",
+			errors: [{ messageId: 'missingFallback' }],
+		},
+		{
+			code: "if (import.meta.pluxel.target === 'node') {}",
+			output: "if ((import.meta.pluxel?.target ?? 'node') === 'node') {}",
+			errors: [{ messageId: 'missingFallback' }],
+		},
+		{
+			code: "if (import.meta.pluxel?.catalog === 'fixed') {}",
+			output: "if ((import.meta.pluxel?.catalog ?? 'open') === 'fixed') {}",
+			errors: [{ messageId: 'missingFallback' }],
+		},
+		{
+			code: "const target = import.meta.pluxel.target ?? 'node'",
+			output: "const target = import.meta.pluxel?.target ?? 'node'",
+			errors: [{ messageId: 'nonOptional' }],
+		},
+		{
+			code: "const target = import.meta.pluxel?.target ?? 'cloudflare'",
+			output: "const target = import.meta.pluxel?.target ?? 'node'",
+			errors: [{ messageId: 'wrongFallback' }],
+		},
+		{
+			code: "if (import.meta.pluxel?.target ?? 'node' === 'node') {}",
+			output: "if ((import.meta.pluxel?.target ?? 'node') === 'node') {}",
+			errors: [{ messageId: 'wrongFallback' }],
+		},
+		{
+			code: 'const { target } = import.meta.pluxel ?? {}',
+			errors: [{ messageId: 'bareObject' }],
+		},
+		{
+			code: 'const mode = import.meta.pluxel?.unknownProp',
+			errors: [{ messageId: 'unknownProperty' }],
+		},
+	],
 })
 
 it('preserves comments around removed decorator options and stops at the fix budget', () => {

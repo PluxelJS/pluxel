@@ -7,7 +7,7 @@ description: 在提交插件代码前，核对依赖声明、配置 Schema、资
 
 ## 1. 依赖与生命周期
 
-- [ ] 跨插件依赖方向与拆包边界是否已对照[插件架构与依赖选型](./architecture.md#动手编码前的-5-步架构自检)核对：易变业务单向依赖或 `setup.attachTo` 稳定底座、不为 1 对 1 业务过早拆桥接包、可选接入未因伴生值导入意外污染 `pluxel.targets`？
+- [ ] 跨插件依赖方向与拆包边界是否已对照[插件架构与依赖选型](./architecture.md#动手编码前的-5-步架构自检)核对：易变业务单向依赖或 `setup.attachTo` 稳定底座、不为 1 对 1 业务过早拆桥接包、局部平台分支统一使用 [`(import.meta.pluxel?.target ?? 'node')`](../development/plugin-package.md#构建期分支剪枝) 而未意外污染 `pluxel.targets`？
 - [ ] 开放式动态扩展（如多平台适配器、通知渠道、模型 Provider）是否采用[中心注册表 + `declare module`](./model.md#中心注册表与-declare-module开放式动态扩展) 反转依赖方向，避免中心或业务插件通过直接/可选依赖与具体扩展耦合生命周期？
 - [ ] 在 `init()` 阶段创建的外部资源（定时器、外部监听、Worker 任务）是否均已通过 `this.ctx.effects.defer()` 登记了清理逻辑？
 - [ ] 插件在经历停止或重启后，是否能够干净退出且无悬挂的后台 Promise？

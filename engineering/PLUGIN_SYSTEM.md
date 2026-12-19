@@ -43,7 +43,7 @@ required dependency 只写 constructor，工具链从 root import provenance 生
 
 Part occurrence 有 config/diagnostic path，没有独立 node、override 或 lifecycle。Part 对外只暴露业务 API，不暴露 root owner、Context attribution path 或 service locator。每个具体 Plugin/Part 最多一个 `this.$use.config(ObjectSchema)` field，并用纯类型 `declare static readonly $spec` 声明配置与 Part 类型桥（由 `pluxel lint --fix` 自动同步；可分叉能力独立声明为 `static readonly forkable = true`）；Part schema 按 occurrence path 聚合为同一 Plugin record。
 
-Host 在 root 创建前固定 Context 服务集合，应用显式组合扩展服务。Core 提供 logger、effects、events（`channel`、`group`、`bus`）、配置事实、托管状态、Vault 和受管出站 HTTP，Plugin Context 另有 `ctx.signal` 与 `ctx.caller?: PluginContext`。文件能力由 Host 装配提供。沿 dependency edge 的固定协议使用提供方创建的具名 `EventChannel` 属性，类型声明本身不建立 graph dependency。宿主广播由 `ctx.events.bus.emit(name, ...)` 发布，事件名通过 module augmentation 声明。 [Core 事件](CORE.md#内部组成与事件) · [Host 装配](HOST.md#服务与资源) · [出站 HTTP](OUTBOUND_HTTP.md)
+Host 在 root 创建前固定 Context 服务集合，应用显式组合扩展服务。Core 提供 `ctx.runtime`（`{ target, catalog }`）、`ctx.prebuild(key)`、logger、effects、events（`channel`、`group`、`bus`）、配置事实、托管状态、Vault 和受管出站 HTTP，Plugin Context 另有 `ctx.signal` 与 `ctx.caller?: PluginContext`。文件能力由 Host 装配提供。沿 dependency edge 的固定协议使用提供方创建的具名 `EventChannel` 属性，类型声明本身不建立 graph dependency。宿主广播由 `ctx.events.bus.emit(name, ...)` 发布，事件名通过 module augmentation 声明。 [Core 事件](CORE.md#内部组成与事件) · [Host 装配](HOST.md#服务与资源) · [出站 HTTP](OUTBOUND_HTTP.md)
 
 Workbench 通过可选 `ctx.service(WorkbenchRef)?.publish()` 接入。业务 Plugin 不依赖 UI 是否安装；页面 API 使用 fresh Cap’n Web `RpcTarget`，Attachment 的 API/renderer 由 provider 拥有、placement 由 consumer 拥有。
 

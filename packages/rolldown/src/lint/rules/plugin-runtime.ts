@@ -4,6 +4,7 @@ import {
 	getStaticPropertyName,
 	nodeSpan,
 	readIdentifier,
+	readStaticString,
 	unwrapExpression,
 	type EstreeNode,
 } from '../../compiler/ast.ts'
@@ -505,12 +506,226 @@ const pluginRefContract = createRule(
 	},
 )
 
+const PLUXEL_META_DEFAULTS: Readonly<Record<string, string>> = {
+	target: 'node',
+	catalog: 'open',
+}
+
+const pluginRuntimeMeta = createRule(
+	{
+		type: 'problem',
+		fixable: 'code',
+		docs: {
+			description:
+				"Enforce canonical `(import.meta.pluxel?.target ?? 'node')` and `(import.meta.pluxel?.catalog ?? 'open')` usage for build-time branch pruning and unbundled Node safety",
+		},
+		messages: {
+			bareObject:
+				"Read `import.meta.pluxel` directly through `(import.meta.pluxel?.target ?? 'node')` or `(import.meta.pluxel?.catalog ?? 'open')` so Rolldown can fold and prune dead branches before module resolution.",
+			unknownProperty:
+				"Unknown `import.meta.pluxel` property {{property}}; expected `(import.meta.pluxel?.target ?? 'node')` or `(import.meta.pluxel?.catalog ?? 'open')`.",
+			missingFallback:
+				"Default `import.meta.pluxel?.{{field}}` with `(import.meta.pluxel?.{{field}} ?? '{{expected}}')` so unbundled Node and build-time pruning agree.",
+			nonOptional: "Use optional chaining `import.meta.pluxel?.{{field}} ?? '{{expected}}'`.",
+			wrongFallback:
+				"`import.meta.pluxel?.{{field}}` must fall back to `'{{expected}}'` for unbundled Node execution (`(import.meta.pluxel?.{{field}} ?? '{{expected}}')`).",
+		},
+	},
+	[['import', 'meta', 'pluxel']],
+	(context) => ({
+		MetaProperty(node) {
+			if (
+				readIdentifier(getNodeField(node, 'meta')) !== 'import' ||
+				readIdentifier(getNodeField(node, 'property')) !== 'meta'
+			) {
+				return
+			}
+			const { ancestors } = context
+			let i = ancestors.length - 1
+			while (i >= 0 && ancestors[i]!.type === 'ParenthesizedExpression') i--
+			const pluxelMember = i >= 0 ? ancestors[i]! : undefined
+			if (
+				!pluxelMember ||
+				pluxelMember.type !== 'MemberExpression' ||
+				unwrapExpression(getNodeField(pluxelMember, 'object')) !== node
+			) {
+				return
+			}
+			const rootProp = getStaticPropertyName(pluxelMember.property, Boolean(pluxelMember.computed))
+			if (rootProp !== 'pluxel') return
+
+			let j = i - 1
+			while (
+				j >= 0 &&
+				(ancestors[j]!.type === 'ParenthesizedExpression' ||
+					ancestors[j]!.type === 'ChainExpression')
+			) {
+				j--
+			}
+			const fieldMember = j >= 0 ? ancestors[j]! : undefined
+			if (
+				!fieldMember ||
+				fieldMember.type !== 'MemberExpression' ||
+				unwrapExpression(getNodeField(fieldMember, 'object')) !== pluxelMember
+			) {
+				report(context, pluxelMember, 'bareObject')
+				return
+			}
+
+			let accessExpr: EstreeNode = fieldMember
+			let topIdx = j - 1
+			if (topIdx >= 0 && ancestors[topIdx]!.type === 'ChainExpression') {
+				accessExpr = ancestors[topIdx]!
+				topIdx--
+			}
+
+			const field = getStaticPropertyName(fieldMember.property, Boolean(fieldMember.computed))
+			if (!field || !Object.hasOwn(PLUXEL_META_DEFAULTS, field)) {
+				const propNode = getNodeField(fieldMember, 'property') ?? fieldMember
+				const rawProp = field ?? context.code.slice(...nodeSpan(propNode))
+				report(context, accessExpr, 'unknownProperty', {
+					property: JSON.stringify(rawProp),
+				})
+				return
+			}
+
+			const expected = PLUXEL_META_DEFAULTS[field]!
+			let k = topIdx
+			while (k >= 0 && ancestors[k]!.type === 'ParenthesizedExpression') k--
+			const parent = k >= 0 ? ancestors[k]! : undefined
+
+			if (
+				parent &&
+				((parent.type === 'AssignmentExpression' &&
+					unwrapExpression(getNodeField(parent, 'left')) === fieldMember) ||
+					parent.type === 'UpdateExpression' ||
+					(parent.type === 'UnaryExpression' && parent.operator === 'delete') ||
+					(parent.type === 'CallExpression' &&
+						unwrapExpression(getNodeField(parent, 'callee')) === fieldMember))
+			) {
+				report(context, parent, 'bareObject')
+				return
+			}
+
+			const isCanonicalMember =
+				!pluxelMember.computed &&
+				!pluxelMember.optional &&
+				!fieldMember.computed &&
+				Boolean(fieldMember.optional)
+
+			if (
+				parent &&
+				parent.type === 'LogicalExpression' &&
+				parent.operator === '??' &&
+				unwrapExpression(getNodeField(parent, 'left')) === fieldMember
+			) {
+				const rightNode = getNodeField(parent, 'right')
+				const unwrappedRight = unwrapExpression(rightNode)
+				const rightStr = readStaticString(unwrappedRight)
+				if (rightStr === expected) {
+					if (!isCanonicalMember) {
+						const [aStart, aEnd] = nodeSpan(accessExpr)
+						report(
+							context,
+							accessExpr,
+							'nonOptional',
+							{ field, expected },
+							{
+								edits: [
+									{
+										start: aStart,
+										end: aEnd,
+										text: `import.meta.pluxel?.${field}`,
+									},
+								],
+							},
+						)
+					}
+					return
+				}
+
+				// Precedence pitfall: `import.meta.pluxel?.target ?? 'node' === 'node'` parses as `a ?? ('node' === 'node')`
+				if (unwrappedRight?.type === 'BinaryExpression') {
+					const binLeft = getNodeField(unwrappedRight, 'left')
+					if (binLeft && readStaticString(unwrapExpression(binLeft)) === expected) {
+						const [, aEnd] = nodeSpan(accessExpr)
+						const [binLeftStart, binLeftEnd] = nodeSpan(binLeft)
+						if (!/\?\?\s*\(/.test(context.code.slice(aEnd, binLeftStart))) {
+							const [pStart] = nodeSpan(parent)
+							report(
+								context,
+								parent,
+								'wrongFallback',
+								{ field, expected },
+								{
+									edits: [
+										{
+											start: pStart,
+											end: binLeftEnd,
+											text: `(import.meta.pluxel?.${field} ?? '${expected}')`,
+										},
+									],
+								},
+							)
+							return
+						}
+					}
+				}
+
+				let edits: readonly TextEdit[] | undefined
+				if (rightNode && readStaticString(rightNode) !== undefined) {
+					const [aStart, aEnd] = nodeSpan(accessExpr)
+					const [rStart, rEnd] = nodeSpan(rightNode)
+					const nextEdits: TextEdit[] = []
+					if (!isCanonicalMember) {
+						nextEdits.push({
+							start: aStart,
+							end: aEnd,
+							text: `import.meta.pluxel?.${field}`,
+						})
+					}
+					nextEdits.push({
+						start: rStart,
+						end: rEnd,
+						text: `'${expected}'`,
+					})
+					edits = nextEdits
+				}
+				report(context, parent, 'wrongFallback', { field, expected }, edits ? { edits } : undefined)
+				return
+			}
+
+			const [aStart, aEnd] = nodeSpan(accessExpr)
+			report(
+				context,
+				accessExpr,
+				'missingFallback',
+				{ field, expected },
+				{
+					edits: [
+						{
+							start: aStart,
+							end: aEnd,
+							text: `(import.meta.pluxel?.${field} ?? '${expected}')`,
+						},
+					],
+				},
+			)
+		},
+	}),
+)
+
 export const pluginRuntimeRules: Record<
-	'plugin-config-usage' | 'plugin-di-contract' | 'plugin-init-contract' | 'plugin-ref-contract',
+	| 'plugin-config-usage'
+	| 'plugin-di-contract'
+	| 'plugin-init-contract'
+	| 'plugin-ref-contract'
+	| 'plugin-runtime-meta',
 	SourceLintRule
 > = {
 	'plugin-config-usage': pluginConfigUsage,
 	'plugin-di-contract': pluginDiContract,
 	'plugin-init-contract': pluginInitContract,
 	'plugin-ref-contract': pluginRefContract,
+	'plugin-runtime-meta': pluginRuntimeMeta,
 }

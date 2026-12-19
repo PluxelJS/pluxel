@@ -27,7 +27,7 @@ it('loads root, /pluxel, /manifest, /mcp, /argv and /typebox without importing c
 })
 
 it('enforces runtime entry isolation for published builds (no capnweb outside /capnweb; no @pluxel/core runtime in /capnweb, /manifest, /mcp)', () => {
-	const noCapnwebEntries = ['', '/pluxel', '/manifest', '/mcp', '/argv', '/typebox']
+	const noCapnwebEntries = ['', '/pluxel', '/prebuild', '/manifest', '/mcp', '/argv', '/typebox']
 	for (const entry of noCapnwebEntries) {
 		const source = [
 			"import { registerHooks } from 'node:module'",
@@ -75,7 +75,7 @@ it('enforces runtime entry isolation for published builds (no capnweb outside /c
 })
 
 it('loads published entries and shares ForbiddenError with the Core peer', () => {
-	const entries = ['', '/argv', '/typebox', '/capnweb', '/mcp', '/manifest', '/pluxel']
+	const entries = ['', '/argv', '/typebox', '/capnweb', '/mcp', '/manifest', '/pluxel', '/prebuild']
 	const source = [
 		"import assert from 'node:assert/strict'",
 		"import { createRequire } from 'node:module'",

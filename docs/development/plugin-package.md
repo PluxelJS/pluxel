@@ -91,6 +91,32 @@ vp exec pluxel lint --fix
 
 文件与状态持久性、Vault 和独立 Node Worker 制品由宿主装配提供。用相应 Pluxel API 申请能力，并处理宿主返回的失败。[跨平台持久能力](../host/runtime-portability.md#重开后还要保留什么)
 
+<span id="构建期分支剪枝"></span>
+
+### 构建期分支剪枝（`import.meta.pluxel`）
+
+编写跨平台插件时统一遵循单一规范决策表，不自行发明 `serverless` 开关，也不为局部平台差异拆分多份条件文件：
+
+| 场景                                                           | 标准做法                                                                                                                    |
+| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| 纯跨平台逻辑（Web API、`ctx.fetch`、`ctx.state`、`ctx.vault`） | 省略 `pluxel.targets`，同一产物直接运行在 `node`、`embedded` 与 `cloudflare`                                                |
+| 同一插件在 Node 启用原生增强、在其他平台退化为 Web 实现        | 省略 `pluxel.targets`，在单文件内用 `(import.meta.pluxel?.target ?? 'node') === 'node'` 包裹动态 `await import('node:...')` |
+| 重型可选渲染视图或纯只读契约（如服务端卡片模板、命令契约）     | 导出独立公开子路径（如 `./cards`、`./commands`），按需引入而不拆多余 npm 包                                                 |
+| 本质绑定特定运行模型（原生 addon、本地子进程、本地文件系统）   | 在 `package.json` 声明 `"pluxel": { "targets": ["node"] }`（`pluxel lint --fix` 可自动写入推断值）                          |
+
+```ts
+export async function resolveHostAddresses(hostname: string) {
+	if ((import.meta.pluxel?.target ?? 'node') === 'node') {
+		const { lookup } = await import('node:dns/promises')
+		return lookup(hostname, { all: true, verbatim: true })
+	}
+	return undefined
+}
+```
+
+- **编译器规则强制与自动修复（`plugin-runtime-meta`）**：`import.meta.pluxel` 仅允许通过 `(import.meta.pluxel?.target ?? 'node')` 或 `(import.meta.pluxel?.catalog ?? 'open')` 直接读取属性（不要解构或赋给中间对象，否则打包器无法在模块解析前折叠）。漏写可选链、漏写默认回退或漏加 `??` 外层括号时，`pluxel lint --fix` 与编辑器快速修复会自动补齐规范写法，确保未打包原生 Node（`node start.mjs` / Vitest 中 `import.meta.pluxel` 为 `undefined`）与打包构建行为严格一致。
+- **平台中立打包与下游零体积剪枝**：插件自身的 `vp pack`（`pluginPackage()`）保留该表达式并按各目标模拟常量折叠审计可达导入；下游应用构建（`pluxelVite`、`pluxelApplication`）及 `vite dev` 通过原生 OXC 在 `resolveId` 前彻底删除死分支与分支内的 `import('node:...')`（开放/固定目录专属代码如 HMR 清理同样可用 `(import.meta.pluxel?.catalog ?? 'open')` 剪枝）。注意顶层静态 `import ... from 'node:...'` 不会被分支剪枝消除，跨平台文件中的平台专属内置模块须使用分支内的动态 `import()`。
+
 ## 插件控制声明
 
 `vp pack`（配合 `pluginPackage()`）使用 `pack.tsconfig` 选定的配置生成 `dist/control/`。独立插件模板已声明默认的制品目录、`./control` 导出和 `pluxel.control` 标记。已有包调整输出目录或发布能力后，按构建报告更新清单及 `publishConfig.exports`。构建环境须安装公开声明引用的类型包。例如使用 Elysia 时，作者可在 `devDependencies` 安装匹配的 `@types/bun`。消费者从 `./control` 导入描述符。消费生成入口和升级旧材料见[插件控制](./plugin-control.md)。

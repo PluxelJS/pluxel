@@ -114,6 +114,7 @@ export async function startWorkerHost(
 			snapshotWorkerCoreFacilitiesConfig,
 			env,
 			() => starting,
+			'cloudflare',
 		)
 		return workerDriver(application, undefined, {
 			env,
@@ -196,6 +197,8 @@ function workerDriver(
 					application,
 					(input) => snapshotWorkerCoreFacilitiesConfig(input, documents),
 					env,
+					undefined,
+					'cloudflare',
 				),
 			),
 		}

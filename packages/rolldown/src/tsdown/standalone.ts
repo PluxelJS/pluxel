@@ -14,9 +14,15 @@ import { dirname, isAbsolute, relative, resolve } from 'pathe'
 import type { OutputBundle, OutputChunk, Plugin } from 'rolldown'
 import type { UserConfig } from 'vite-plus/pack'
 import { createDistributionManifest } from '../distribution'
+import { isPathInside } from '../internal/fs-utils'
 import { resolveLintGroups } from '../lint/manifest'
 import { resolveWithOxc } from '../resolver/oxc'
 import { deployEnvPlugin } from '../compiler/deploy-env/plugin'
+import {
+	createPrebuildPlugin,
+	validatePrebuildContributors,
+	type PluxelPrebuildContributor,
+} from '../prebuild'
 import { runWorkbenchOutputTransaction } from '../workbench/build-scheduler'
 import {
 	assembleWorkbenchDeploymentArtifacts,
@@ -52,6 +58,7 @@ export type StaticApplicationBuildOptions = {
 	/** Keep mappings and source paths without embedding full source text. @default false */
 	sourcemapExcludeSources?: boolean
 	lint?: PluginBuildPipelineOptions['lint']
+	prebuild?: readonly PluxelPrebuildContributor[]
 	/** @internal */
 	tsconfigDecorators?: PluginBuildPipelineOptions['tsconfigDecorators']
 }
@@ -106,6 +113,10 @@ export function createStaticApplicationConfig(
 	if (target !== 'node')
 		throw new Error('[static-application] only the node target is currently supported')
 	const residualDependencies = resolveResidualDependencies(options.residualDependencies)
+	const prebuildContributors = validatePrebuildContributors(
+		options.prebuild,
+		'[static-application] prebuild',
+	)
 	const state: StaticApplicationBuildState = {
 		environmentExample: renderStaticApplicationEnvironmentExample(),
 		environmentExampleOwned: false,
@@ -138,6 +149,7 @@ export function createStaticApplicationConfig(
 		{
 			root: cwd,
 			lint,
+			runtime: { target: 'node', catalog: 'fixed' },
 			tsconfigDecorators: options.tsconfigDecorators,
 			artifactBuildDir: buildDir,
 			workbench: variant === 'workbench' ? { buildDir, minify: options.minify ?? true } : false,
@@ -235,6 +247,20 @@ export function createStaticApplicationConfig(
 				entry,
 				variant,
 			}),
+			...(prebuildContributors
+				? [
+						createPrebuildPlugin({
+							getRoot: () => cwd,
+							target: 'node',
+							contributors: prebuildContributors,
+							getPlugins: () =>
+								sourcePipeline.semantics
+									.definitions()
+									.filter((d) => d.kind === 'plugin')
+									.map((d) => d.definition),
+						}) as Plugin,
+					]
+				: []),
 			staticApplicationAssemblyPlugin({
 				cwd,
 				outDir,
@@ -353,7 +379,11 @@ function nf3ExternalsPlugin(options: {
 							for (const rawFile of result.fileList) {
 								const file = isAbsolute(rawFile) ? rawFile : resolve(traceBase, rawFile)
 								for (const declaredPackage of declaredWorkspacePackages.values()) {
-									if (!isPathInside(declaredPackage.root, file)) continue
+									if (
+										!isPathInside(declaredPackage.root, file) ||
+										resolve(declaredPackage.root) === resolve(file)
+									)
+										continue
 									let files = workspaceFiles.get(declaredPackage.name)
 									if (!files) {
 										files = new Set()
@@ -434,11 +464,6 @@ function findFilesystemRoot(path: string): string {
 	let root = resolve(path)
 	while (dirname(root) !== root) root = dirname(root)
 	return root
-}
-
-function isPathInside(root: string, file: string): boolean {
-	const child = relative(root, file)
-	return child !== '' && child !== '..' && !child.startsWith('../') && !isAbsolute(child)
 }
 
 async function listPackageFiles(root: string): Promise<string[]> {

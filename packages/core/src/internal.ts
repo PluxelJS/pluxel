@@ -16,6 +16,16 @@ export {
 	type CallContextValue,
 } from './internal/call-context'
 export {
+	assertPrebuildId,
+	createPrebuildReader,
+	isPrebuildKey,
+	snapshotPrebuildEntries,
+	snapshotRawPrebuildRecord,
+	__bindApplicationPrebuild,
+	__readApplicationPrebuild,
+} from './internal/prebuild'
+export { DEFAULT_HOST_RUNTIME, parseHostRuntime } from './plugin-targets'
+export {
 	CorePluginGraphVerificationError,
 	PluginService,
 	type CommittedPluginDependencyAdjacency,
@@ -50,7 +60,7 @@ export {
 } from './internal/storage'
 export { observeFile } from './fs/observe'
 export type { CoreDocumentStorage, CoreStorage } from './storage/documents'
-export { pluginNodePhysicalKey } from './internal/plugin-address'
+export { pluginNodePhysicalKey, sha256Hex } from './internal/plugin-address'
 export {
 	installOwnerViewService,
 	installRootService,

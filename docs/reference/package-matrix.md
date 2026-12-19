@@ -38,8 +38,10 @@ description: 区分公开包、仅供仓库内部使用的能力和不可直接�
 
 为了保持打包体积最小化，部分复杂能力包采用了按需子路径导出：
 
-- **`@pluxel/services`**：
+- **`@pluxel/commands`**：
   - `@pluxel/commands/pluxel` 提供 Host 命令目录，按插件定义与成员名登记和执行。[发布业务命令](../plugin-development/commands.md#在-host-发布业务命令)
+  - `@pluxel/commands/prebuild` 提供构建期 AOT 预分词贡献器 `commandsPrebuild()`，自动扫描打包闭包内的 `definePluginCommands()` 与 `#i18n` 语言集。
+- **`@pluxel/services`**：
   - `@pluxel/services/permissions` 提供独立于命令层的 Host 权限决策服务（`permissions()`、`Perm`、`PermissionEngine`、`permContext`）。[权限体系](../plugins/permissions.md)
   - `@pluxel/services/elysia`：HTTP 路由与服务装配；
   - `@pluxel/services/pg` 提供 PostgreSQL schema 定义、`Pg` 服务与 `pg(driver)` 安装器。
@@ -53,7 +55,10 @@ description: 区分公开包、仅供仓库内部使用的能力和不可直接�
   - `@pluxel/core/fs`：文件系统抽象与存储后端；
   - `@pluxel/core/better-result`：标准类型化 Result 错误处理库与 `ForbiddenError`；
   - `@pluxel/core/logging`：日志捕获与流式游标查询；
-  - `@pluxel/core/plugin-targets`：插件目标平台（`node` / `embedded` / `cloudflare`）契约与校验。
+  - `@pluxel/core/plugin-targets`：宿主运行环境（`HostRuntime` / `PluxelImportMeta`：`target` 与 `catalog`）与插件目标平台契约校验（根入口同步导出 `definePrebuild`）。
+- **`@pluxel/rolldown`**：
+  - `@pluxel/rolldown/config`、`@pluxel/rolldown/vite`：插件 `pluginPackage()`、应用 `pluxelApplication()` 与多环境 `pluxelVite()` 构建预设；
+  - `@pluxel/rolldown/prebuild`：构建期 AOT 预构建贡献器契约（`PluxelPrebuildContributor`、`PluxelPrebuildContext`）。
 
 <span id="workspace-only-能力"></span>
 

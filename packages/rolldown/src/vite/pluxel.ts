@@ -4,9 +4,20 @@ import { dirname, resolve } from 'pathe'
 import picomatch from 'picomatch'
 import PreprocessorDirectives from 'unplugin-preprocessor-directives/vite'
 import { perEnvironmentPlugin, type Plugin } from 'vite'
-import { parsePluginTargets, type HostTarget } from '@pluxel/core/plugin-targets'
+import {
+	HOST_CATALOG_MODES,
+	parsePluginTargets,
+	type HostCatalogMode,
+	type HostRuntime,
+	type HostTarget,
+} from '@pluxel/core/plugin-targets'
 import { createParaglideViteIntegration, type ParaglideViteUpdates } from '../i18n/vite-plugin.ts'
 import { targetResolvePlugin } from '../targets/resolve-plugin.ts'
+import {
+	createPluxelMetaDefine,
+	PLUXEL_IMPORT_META_HINT,
+	pruneJsForDevRuntime,
+} from '../targets/runtime-meta.ts'
 import { normalizePatterns } from '../compiler/ast.ts'
 import { sourceLintPlugin } from '../compiler/source-lint.ts'
 import { mayUseConfigs } from '../compiler/config-declarations.ts'
@@ -22,6 +33,18 @@ import { type PluxelLintGroups } from '../lint/lint-groups.ts'
 import { resolveTsconfigEmitDecoratorMetadata } from '../typescript/tsconfig.ts'
 import { findNearestPackageJson } from '../workspace/manifest.ts'
 import { isBrowserConsumerEnvironment } from './environment.ts'
+import {
+	createPrebuildPlugin,
+	validatePrebuildContributors,
+	type PluxelPrebuildContributor,
+} from '../prebuild/index.ts'
+
+export type {
+	PluxelExtractCallsOptions,
+	PluxelPrebuildContext,
+	PluxelPrebuildContributor,
+	PluxelPrebuildModule,
+} from '../prebuild/index.ts'
 
 export type PluxelViteOptions = Readonly<{
 	/** Source root relative to Vite's root. Defaults to the manifest's directory or Vite's root. */
@@ -34,6 +57,10 @@ export type PluxelViteOptions = Readonly<{
 	environments?: readonly string[]
 	/** Check declarations of packages reached by each selected environment. */
 	target?: HostTarget
+	/** Override compile-time `import.meta.pluxel.catalog` mode for production builds. */
+	catalog?: HostCatalogMode
+	/** Build-time AOT prebuild contributors executed during production builds (`vite build`). */
+	prebuild?: readonly PluxelPrebuildContributor[]
 	/** Source files to transform. Defaults to the compiler's supported source extensions. */
 	include?: string | string[]
 	/** Source files to exclude from transforms and Node import diagnostics. */
@@ -102,10 +129,56 @@ export function createHostVitePipeline(
 	})
 }
 
+function resolveViteEnvironmentRuntime(options: {
+	readonly environmentName: string
+	readonly consumer?: string
+	readonly conditions?: readonly string[]
+	readonly command: 'build' | 'serve'
+	readonly explicitTarget?: HostTarget
+	readonly explicitCatalog?: HostCatalogMode
+	readonly host?: HostSourceOptions
+}): HostRuntime | undefined {
+	const { environmentName, consumer, conditions, command, explicitTarget, explicitCatalog, host } =
+		options
+	if (host) {
+		if (environmentName === host.environment) {
+			return { target: 'node', catalog: 'open' }
+		}
+		if (environmentName !== 'ssr' && consumer !== 'server') {
+			return {
+				target: 'embedded',
+				catalog: command === 'serve' ? 'open' : 'fixed',
+			}
+		}
+		return undefined
+	}
+	const resolvedTarget: HostTarget | undefined =
+		explicitTarget ??
+		(conditions?.includes('workerd')
+			? 'cloudflare'
+			: environmentName !== 'ssr' && consumer !== 'server'
+				? 'embedded'
+				: undefined)
+	if (!resolvedTarget) return undefined
+	const resolvedCatalog: HostCatalogMode =
+		explicitCatalog ?? (command === 'serve' ? 'open' : resolvedTarget === 'node' ? 'open' : 'fixed')
+	return {
+		target: resolvedTarget,
+		catalog: resolvedCatalog,
+	}
+}
+
 function createSourcePipeline(options: PluxelViteOptions, host?: HostSourceOptions) {
 	const explicitLint = resolveLintGroups({ lint: options.lint })
 	const target =
 		options.target === undefined ? undefined : parsePluginTargets([options.target])?.[0]
+	if (options.catalog !== undefined && !HOST_CATALOG_MODES.includes(options.catalog)) {
+		throw new TypeError(
+			`[pluxel] catalog must be fixed or open; received ${JSON.stringify(options.catalog)}`,
+		)
+	}
+	const catalog = options.catalog
+	const prebuildContributors = validatePrebuildContributors(options.prebuild, '[pluxel] prebuild')
 	const names = options.environments
 	if (names !== undefined && (!Array.isArray(names) || names.length === 0)) {
 		throw new TypeError('[pluxel] environments must contain at least one Vite environment name')
@@ -164,6 +237,32 @@ function createSourcePipeline(options: PluxelViteOptions, host?: HostSourceOptio
 				...(config.server?.watch === null
 					? {}
 					: { server: { watch: { ignored: ['**/.pluxel/**'] } } }),
+			}
+		},
+		configEnvironment(name, envConfig, env) {
+			if (!host && !matches(name)) return undefined
+			const runtime = resolveViteEnvironmentRuntime({
+				environmentName: name,
+				consumer: envConfig.consumer,
+				conditions: envConfig.resolve?.conditions,
+				command: env.command,
+				explicitTarget: target,
+				explicitCatalog: catalog,
+				host,
+			})
+			if (!runtime) return undefined
+			const define = createPluxelMetaDefine(runtime)
+			return {
+				optimizeDeps: {
+					rolldownOptions: {
+						transform: { define },
+					},
+				},
+				build: {
+					rolldownOptions: {
+						transform: { define },
+					},
+				},
 			}
 		},
 		async configResolved(config) {
@@ -253,6 +352,7 @@ function createSourcePipeline(options: PluxelViteOptions, host?: HostSourceOptio
 			return resolved
 		},
 	}
+	let latestSemantics: PluginSemanticsCollector | undefined
 	const compiler = perEnvironmentPlugin('pluxel:compiler', async (environment) => {
 		if (!matches(environment.name)) return false
 
@@ -265,6 +365,7 @@ function createSourcePipeline(options: PluxelViteOptions, host?: HostSourceOptio
 			include,
 			exclude,
 		})
+		latestSemantics = semantics
 		host?.onCollector(semantics)
 		const plugins: Plugin[] = [sourceLintPlugin({ include, exclude, lint }) as Plugin]
 		if (target) plugins.unshift(targetResolvePlugin(target) as Plugin)
@@ -305,8 +406,88 @@ function createSourcePipeline(options: PluxelViteOptions, host?: HostSourceOptio
 		return plugins
 	})
 	compiler.enforce = 'pre'
+	const runtimeMetaDevPlugin: Plugin = {
+		name: 'pluxel:runtime-meta-dev',
+		apply: 'serve',
+		applyToEnvironment(environment) {
+			return matches(environment.name) || Boolean(host && isBrowserConsumerEnvironment(environment))
+		},
+		transform: {
+			filter: {
+				id: {
+					include: [/\.[cm]?[jt]sx?(?:\?.*)?$/],
+					exclude: [/\.d\.[cm]?ts(?:\?.*)?$/],
+				},
+				code: PLUXEL_IMPORT_META_HINT,
+			},
+			handler(code) {
+				const env = this.environment
+				const runtime = resolveViteEnvironmentRuntime({
+					environmentName: env.name,
+					consumer: env.config.consumer,
+					conditions: env.config.resolve?.conditions,
+					command: env.config.command,
+					explicitTarget: target,
+					explicitCatalog: catalog,
+					host,
+				})
+				if (!runtime) return null
+				return pruneJsForDevRuntime(code, runtime)
+			},
+		},
+	}
+	const prebuildPlugins: Plugin[] =
+		!host && prebuildContributors
+			? [
+					{
+						...(createPrebuildPlugin({
+							getRoot: () => root,
+							target: (hookCtx) => {
+								if (target) return target
+								const env = (
+									hookCtx as {
+										environment?: {
+											name: string
+											config: {
+												consumer?: string
+												command: 'build' | 'serve'
+												resolve?: { conditions?: readonly string[] }
+											}
+										}
+									}
+								).environment
+								if (!env) return undefined
+								return resolveViteEnvironmentRuntime({
+									environmentName: env.name,
+									consumer: env.config.consumer,
+									conditions: env.config.resolve?.conditions,
+									command: env.config.command,
+									explicitTarget: target,
+									explicitCatalog: catalog,
+									host,
+								})?.target
+							},
+							contributors: prebuildContributors,
+							getPlugins: () =>
+								(latestSemantics?.definitions() ?? [])
+									.filter((d) => d.kind === 'plugin')
+									.map((d) => d.definition),
+						}) as Plugin),
+						apply: 'build',
+						applyToEnvironment: (environment) => matches(environment.name),
+					},
+				]
+			: []
 	return {
-		plugins: [configPlugin, ...preprocessors, translations.plugin, browserImports, compiler],
+		plugins: [
+			configPlugin,
+			...preprocessors,
+			translations.plugin,
+			browserImports,
+			compiler,
+			runtimeMetaDevPlugin,
+			...prebuildPlugins,
+		],
 		paraglide: translations.updates,
 	}
 }

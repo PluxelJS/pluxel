@@ -16,7 +16,6 @@ export {
 	type PrecompileManifestSearchOptions,
 } from './adapters/catalog'
 export type {
-	CommandSearchMode,
 	CommandTokenizer,
 	PrecompiledCommandSearch,
 	PrecompiledDocRecord,

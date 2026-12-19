@@ -1,3 +1,4 @@
+import type { HostRuntime } from '@pluxel/core/plugin-targets'
 import type { OutputChunk, Plugin } from 'rolldown'
 import Macros from 'unplugin-macros/rolldown'
 import PreprocessorDirectives from 'unplugin-preprocessor-directives/rollup'
@@ -20,6 +21,8 @@ import {
 export type PluginBuildPipelineOptions = {
 	root: string
 	lint?: PluxelLintGroups
+	/** @internal Compile-time `import.meta.pluxel` facts injected for application bundles (omitted for target-neutral plugin packages). */
+	runtime?: HostRuntime
 	/** @internal Resolved tsconfig decorator facts used to inherit metadata emission and silence redundant conflict logs. */
 	tsconfigDecorators?: TsconfigDecoratorOptions
 	artifactBuildDir?: string
@@ -111,6 +114,7 @@ export function createPipeline(
 		inputOptions: {
 			transform: createPluginTransformOptions({
 				emitDecoratorMetadata: options.tsconfigDecorators?.emitDecoratorMetadata,
+				runtime: options.runtime,
 			}),
 		},
 	}

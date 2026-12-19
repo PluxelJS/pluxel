@@ -59,6 +59,7 @@ export const ruleCategories = {
 	'plugin-di-contract': 'correctness',
 	'plugin-init-contract': 'correctness',
 	'plugin-ref-contract': 'correctness',
+	'plugin-runtime-meta': 'correctness',
 	'app-assembly-contract': 'correctness',
 	'app-external-plugins': 'correctness',
 	'log-no-rendered-error': 'logging',

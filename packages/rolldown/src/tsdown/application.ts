@@ -1,5 +1,6 @@
 import type { TsdownPlugin, UserConfig } from 'vite-plus/pack'
 import type { PluxelLintGroups } from '../lint/lint-groups'
+import type { PluxelPrebuildContributor } from '../prebuild/types'
 import { resolveTsconfigDecoratorOptions } from '../typescript/tsconfig'
 import { applyCompilerInputOptions } from './input-options'
 import { createModulesApplicationConfig } from './modules'
@@ -14,11 +15,13 @@ export type PluxelApplicationOptions =
 			variant?: 'headless' | 'workbench'
 			residualDependencies?: StaticApplicationResidualDependencies
 			lint?: PluxelLintGroups
+			prebuild?: readonly PluxelPrebuildContributor[]
 	  }>
 	| Readonly<{
 			delivery: 'modules'
 			variant?: 'headless' | 'workbench'
 			lint?: PluxelLintGroups
+			prebuild?: readonly PluxelPrebuildContributor[]
 			residualDependencies?: never
 	  }>
 

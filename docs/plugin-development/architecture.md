@@ -46,7 +46,7 @@ description: 按契约稳定性、扩展拓扑、生命周期隔离、运行时�
 1. **伴生工具包的值导入泄漏**：如果 `setup.attachTo(Hub, (hub) => ...)` 回调内不得不顶层值导入底座的伴生构造库（例如 `import { defineChatCommand } from '@acme/hub-commands'`），即便 `@acme/hub` 标为 `optional: true`，伴生库仍会进入插件的运行时 `dependencies`。
    - **消费方取舍**：若伴生包本身极小、纯逻辑、零原生依赖且契约稳定，在同生态内保留这份轻依赖，通常远比额外拆分并维护一个桥接包划算；仅当核心包需要作为完全零生态依赖的通用插件公开发布，或伴生包引入了重型/平台受限依赖时，才值得拆出独立适配包。
    - **底座作者优化**：稳定底座可以通过在自身实例 Facade 上直接提供构造或投影方法，彻底消除消费方的伴生值导入（见[设计零侵入的可选接入底座](#设计零侵入的可选接入底座)）。
-2. **跨目标平台污染（`pluxel.targets`）**：如果把依赖原生库或 Node 专有 API 的可选能力（如本地渲染模板、DNS 校验、文件索引）与纯逻辑核心混在同一个根入口，会把整个包的[插件目标平台](../development/plugin-package.md#插件目标平台)收窄为 `["node"]`。将纯契约与重型可选视图放入独立子路径导出（如 `./commands`、`./permissions`、`./cards`），通常比拆多个 npm 包更轻量。
+2. **跨目标平台污染（`pluxel.targets`）**：如果把未受保护的顶层静态 Node 导入或重型原生渲染库与纯逻辑核心混在同一个根入口，会把整个包的[插件目标平台](../development/plugin-package.md#插件目标平台)收窄为 `["node"]`。局部的按平台增强（如仅在 Node 启用 `node:dns/promises`）直接在单文件内用 `(import.meta.pluxel?.target ?? 'node') === 'node'` 包裹动态 `await import('node:...')` 交由构建期剪枝；纯契约与重型可选视图则放入独立公开子路径（如 `./commands`、`./permissions`、`./cards`），无需拆成多个 npm 包。
 
 ### 5. 多消费面与能力归属
 
@@ -183,5 +183,5 @@ export class BillingPlugin extends BasePlugin {
 1. **稳定性方向**：协作双方谁的接口更稳定？依赖或 `attachTo` 的方向是否严格从易变侧指向稳定侧？
 2. **拓扑是否真实**：这是 1 对 1 封闭能力、1 对 1 可替换后端，还是已有明确多实现需求的 1 对 N 开放扩展？有没有为假想的扩展提前拆包？
 3. **热隔离选择**：可选协作使用的是 `setup.attachTo` 还是 `setup.optional`？提供方热更时，当前插件的内存缓存、连接与下游是否真的需要整代重启？
-4. **依赖与目标边界**：`package.json` 中的可选插件是否只通过 `import type` 与 `optional: true` 声明？是否有不必要的伴生值导入或 Node 专有代码污染了核心入口的 `pluxel.targets`？
+4. **依赖与目标边界**：`package.json` 中的可选插件是否只通过 `import type` 与 `optional: true` 声明？平台专属逻辑是否已通过 [`(import.meta.pluxel?.target ?? 'node')`](../development/plugin-package.md#构建期分支剪枝) 或独立子路径隔离，避免意外污染核心入口的 `pluxel.targets`？
 5. **多消费面与演进退路**：纯客户端与核心领域逻辑是否独立于特定交互渠道（聊天/HTTP）封装，并保留通过 `Commands` 复用的路径？未来如果触发拆包信号，能否低成本拆出而不重写核心？

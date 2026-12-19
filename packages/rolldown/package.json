@@ -80,6 +80,10 @@
 			"@pluxel/source": "./src/workspace/internal-entry.ts",
 			"default": "./dist/internal/workspace.mjs"
 		},
+		"./prebuild": {
+			"@pluxel/source": "./src/prebuild/index.ts",
+			"default": "./dist/prebuild.mjs"
+		},
 		"./resolver/oxc": {
 			"@pluxel/source": "./src/resolver/oxc.ts",
 			"default": "./dist/resolver/oxc.mjs"
@@ -116,6 +120,7 @@
 			"./internal/vite": "./dist/internal/vite.mjs",
 			"./internal/workbench-ui": "./dist/internal/workbench-ui.mjs",
 			"./internal/workspace": "./dist/internal/workspace.mjs",
+			"./prebuild": "./dist/prebuild.mjs",
 			"./resolver/oxc": "./dist/resolver/oxc.mjs",
 			"./scripts": "./dist/scripts.mjs",
 			"./vite": "./dist/vite.mjs",
@@ -156,12 +161,12 @@
 		"oxc-resolver": "catalog:prod",
 		"picomatch": "catalog:prod",
 		"rolldown": "catalog:build",
-		"semver": "catalog:prod",
 		"typescript": "catalog:dev",
 		"unplugin-macros": "catalog:build",
 		"unplugin-preprocessor-directives": "catalog:build",
 		"valibot": "catalog:validation",
 		"valibot-form": "workspace:^",
+		"verkit": "catalog:prod",
 		"vite-plus": "catalog:build",
 		"yaml": "catalog:prod"
 	},
@@ -176,8 +181,6 @@
 		"@pluxel/workbench": "workspace:*",
 		"@types/mdast": "catalog:types",
 		"@types/picomatch": "catalog:types",
-		"@types/semver": "catalog:types",
-		"fdir": "catalog:dev",
 		"fs-fixture": "catalog:dev",
 		"pathe": "catalog:node",
 		"tsx": "catalog:dev",
@@ -198,7 +201,6 @@
 		}
 	},
 	"inlinedDependencies": {
-		"fdir": "6.5.0",
 		"pathe": "2.0.3"
 	}
 }

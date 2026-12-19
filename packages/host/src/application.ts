@@ -45,6 +45,15 @@ export {
 } from './services'
 export { HostApplicationStartupError, type HostApplicationStartup } from './application-start'
 export type { HostEnvironmentVariables } from './environment'
+export {
+	definePrebuild,
+	type DefinePrebuildOptions,
+	type HostCatalogMode,
+	type HostRuntime,
+	type HostTarget,
+	type PrebuildEntry,
+	type PrebuildKey,
+} from '@pluxel/core'
 
 export {
 	fromEnv,

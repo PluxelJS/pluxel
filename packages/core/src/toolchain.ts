@@ -31,3 +31,5 @@ export {
 	type ServiceDefinitionLoweringPayload,
 	type ServiceRefLoweringPayload,
 } from './services/definition'
+
+export { __bindApplicationPrebuild, __readApplicationPrebuild } from './internal/prebuild'

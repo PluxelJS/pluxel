@@ -1,5 +1,6 @@
-import type { PluginConstructor } from '@pluxel/core'
+import type { HostRuntime, PluginConstructor } from '@pluxel/core'
 import { snapshotCoreFacilitiesConfig } from '@pluxel/core/host'
+import { __readApplicationPrebuild } from '@pluxel/core/internal'
 import {
 	recordLoadedApplicationPlugins,
 	readLoadedPluginModule,
@@ -209,6 +210,9 @@ export async function resolveHostApplication(
 	return evaluateHostApplication(factory, snapshotStartup(input))
 }
 
+const NODE_FIXED_RUNTIME: HostRuntime = Object.freeze({ target: 'node', catalog: 'fixed' })
+const NODE_OPEN_RUNTIME: HostRuntime = Object.freeze({ target: 'node', catalog: 'open' })
+
 async function evaluateHostApplication(
 	factory: HostApplicationFactory,
 	startup: HostStartupContext,
@@ -217,7 +221,6 @@ async function evaluateHostApplication(
 	const application = await factory(startup)
 	assertApplicationShape(application, driver)
 	const { options, bindings } = snapshotHostDeclarations(application)
-	const resolved = { ...options, coreConfig: snapshotCoreFacilitiesConfig(application.coreConfig) }
 	const sources = Object.freeze(
 		application.sources === undefined
 			? []
@@ -227,6 +230,15 @@ async function evaluateHostApplication(
 		throw new TypeError(
 			'[host] Standalone application requires a fixed catalog; omit sources or use []',
 		)
+	const rawPrebuild = __readApplicationPrebuild(factory)
+	const runtime =
+		startup.deployment?.delivery === 'standalone' ? NODE_FIXED_RUNTIME : NODE_OPEN_RUNTIME
+	const resolved = {
+		...options,
+		runtime,
+		...(rawPrebuild ? { rawPrebuild } : {}),
+		coreConfig: snapshotCoreFacilitiesConfig(application.coreConfig),
+	}
 	recordLoadedApplicationPlugins(factory, resolved.plugins)
 	const { prepare, acceptStartup, launch } = application
 	const unverifiedVault: UnverifiedVaultInput[] | undefined = startup.validateOnly ? [] : undefined

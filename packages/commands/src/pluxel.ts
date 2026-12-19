@@ -10,16 +10,8 @@ import {
 	type CommandInvocationEvent,
 	type InvocationObserver,
 } from './pluxel/service'
-import {
-	CommandDirectory,
-	validateCommandDirectorySearchConfig,
-	type CommandDirectorySearchConfig,
-} from './pluxel/directory'
-import type {
-	CommandSearchMode,
-	CommandTokenizer,
-	PrecompiledCommandSearch,
-} from './internal/search'
+import { CommandDirectory, CommandSearchPrebuild } from './pluxel/directory'
+import type { CommandTokenizer } from './internal/search'
 
 export { Result, type AnyTaggedError } from 'better-result'
 export { resolveText } from './compile'
@@ -75,11 +67,11 @@ export { defineCallContext, type CallContextKey, type CallContextEntry } from '@
 export type { HostCommandCallOptions, HostCommandContext } from './pluxel/context'
 export { precompileManifestSearch, type PrecompileManifestSearchOptions } from './adapters/catalog'
 export {
+	CommandSearchPrebuild,
 	precompilePluginCommandsSearch,
 	type PrecompilePluginCommandsSearchOptions,
 } from './pluxel/directory'
 export type {
-	CommandSearchMode,
 	CommandTokenizer,
 	PrecompiledCommandSearch,
 	PrecompiledDocRecord,
@@ -118,14 +110,9 @@ export interface CommandsOptions {
 	/** Observes admitted calls. Delivery does not block command completion. */
 	readonly onInvoke?: (event: CommandInvocationEvent) => void | Promise<void>
 	/**
-	 * Search indexing execution profile:
-	 * - `'serverful'` (default): reuses matching `precompiledSearch` entries and dynamically tokenizes new or HMR-updated commands.
-	 * - `'serverless'`: requires every searched command/locale to resolve from `precompiledSearch` with zero runtime document tokenization.
+	 * Optional runtime word segmenter (e.g. `@node-rs/jieba` on Node).
+	 * On fixed-catalog Hosts with `CommandSearchPrebuild` attached, search hydrates directly from the prebuilt artifact.
 	 */
-	readonly searchMode?: CommandSearchMode
-	/** AOT precompiled search corpus produced by `precompilePluginCommandsSearch()`. */
-	readonly precompiledSearch?: PrecompiledCommandSearch
-	/** Custom word segmenter (e.g. `@node-rs/jieba`) used for `'serverful'` dynamic tokenization. */
 	readonly tokenizer?: CommandTokenizer
 }
 
@@ -161,11 +148,11 @@ function createInvocationObserver(
 	}
 }
 
-const commandsOptionKeys = new Set(['onInvoke', 'searchMode', 'precompiledSearch', 'tokenizer'])
+const commandsOptionKeys = new Set(['onInvoke', 'tokenizer'])
 
 function readCommandsOptions(options: CommandsOptions | undefined): {
 	readonly onInvoke?: CommandsOptions['onInvoke']
-	readonly searchConfig?: CommandDirectorySearchConfig
+	readonly tokenizer?: CommandTokenizer
 } {
 	if (options === undefined) return {}
 	if (
@@ -185,31 +172,16 @@ function readCommandsOptions(options: CommandsOptions | undefined): {
 			throw new TypeError(`commands() option ${key} must be an enumerable data property`)
 		}
 	}
-	const { onInvoke, searchMode, precompiledSearch, tokenizer } = options
+	const { onInvoke, tokenizer } = options
 	if (onInvoke !== undefined && typeof onInvoke !== 'function') {
 		throw new TypeError('Expected a command invocation observer')
-	}
-	if (searchMode !== undefined && searchMode !== 'serverful' && searchMode !== 'serverless') {
-		throw new TypeError('Expected commands() searchMode to be "serverful" or "serverless"')
 	}
 	if (tokenizer !== undefined && typeof tokenizer !== 'function') {
 		throw new TypeError('Expected commands() tokenizer to be a function')
 	}
-	const searchConfig: CommandDirectorySearchConfig | undefined =
-		searchMode !== undefined || precompiledSearch !== undefined || tokenizer !== undefined
-			? {
-					...(searchMode !== undefined ? { mode: searchMode } : {}),
-					...(precompiledSearch !== undefined ? { precompiled: precompiledSearch } : {}),
-					...(tokenizer !== undefined ? { tokenizer } : {}),
-				}
-			: undefined
-	// Validate eagerly so misconfigured serverless / malformed precompiledSearch fails at service install time.
-	if (searchConfig) {
-		validateCommandDirectorySearchConfig(searchConfig)
-	}
 	return {
 		...(onInvoke ? { onInvoke } : {}),
-		...(searchConfig ? { searchConfig } : {}),
+		...(tokenizer ? { tokenizer } : {}),
 	}
 }
 
@@ -220,17 +192,26 @@ export function commands(options?: CommandsOptions): Readonly<{
 	lifecycle(root: RootContext): CorePluginLifecycleHooks
 }> {
 	const directories = new WeakMap<RootContext, CommandDirectory>()
-	const { onInvoke, searchConfig } = readCommandsOptions(options)
+	const { onInvoke, tokenizer } = readCommandsOptions(options)
 	const observe = onInvoke && createInvocationObserver(onInvoke)
 	function directoryFor(root: RootContext): CommandDirectory {
 		let directory = directories.get(root)
-		if (!directory)
+		if (!directory) {
+			const precompiled = root.prebuild(CommandSearchPrebuild)
 			directories.set(
 				root,
-				(directory = new CommandDirectory((error) => {
-					root.logger.error('Command directory subscriber failed', { error })
-				}, searchConfig)),
+				(directory = new CommandDirectory(
+					(error) => {
+						root.logger.error('Command directory subscriber failed', { error })
+					},
+					{
+						catalog: root.runtime.catalog,
+						...(precompiled ? { precompiled } : {}),
+						...(tokenizer ? { tokenizer } : {}),
+					},
+				)),
 			)
+		}
 		return directory
 	}
 	return Object.freeze({

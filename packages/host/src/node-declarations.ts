@@ -7,6 +7,7 @@ import {
 	pluginDefinitionIndexKey,
 	pluginNodeIndexKey,
 	type CoreFacilitiesConfig,
+	type HostRuntime,
 	type PluginConstructor,
 	type PluginDefaultNodeTarget,
 	type PluginDefinitionAddress,
@@ -16,6 +17,7 @@ import {
 	type PluginForkNodeTarget,
 	type PluginNodeAddress,
 	type PluginNodeTarget,
+	type PrebuildEntry,
 } from '@pluxel/core'
 import {
 	assertStartTimeoutMs,
@@ -23,6 +25,7 @@ import {
 	isPluginFork,
 	resolveDefinitionTarget,
 	resolveNodeTarget,
+	snapshotPrebuildEntries,
 	type IsErasedPluginConstructor,
 	type PluginSpecConfigInput,
 	type PreparedCoreFacilities,
@@ -161,6 +164,7 @@ export type HostDeclarations<AllowFile extends boolean = boolean> = Readonly<{
 	plugins?: readonly HostPluginEntry<AllowFile>[]
 	externalPlugins?: readonly HostExternalPluginEntry<AllowFile>[]
 	services?: readonly HostService[]
+	prebuild?: readonly PrebuildEntry[]
 	coreConfig?: CoreFacilitiesConfig
 	policy?: HostPolicyOptions
 	config?: HostConfigOptions
@@ -175,11 +179,14 @@ export type SnapshotCoreFacilities = (input?: CoreFacilitiesConfig) => PreparedC
 
 export type ResolvedHostOptions = Readonly<{
 	name?: string
+	runtime?: HostRuntime
 	document?: 'session' | HostDocumentOptions
 	vaultInventory?: readonly VaultMetadataScope[]
 	plugins: readonly PluginConstructor[]
 	declaredNodes: readonly PluginNodeAddress[]
 	services?: readonly HostService[]
+	prebuild?: readonly PrebuildEntry[]
+	rawPrebuild?: Readonly<Record<string, unknown>>
 	coreConfig: PreparedCoreFacilities
 	policy: ResolvedHostPolicy
 	config: ResolvedHostConfigOptions
@@ -193,6 +200,7 @@ export const HOST_DECLARATION_FIELDS = [
 	'externalPlugins',
 	'vaultInventory',
 	'services',
+	'prebuild',
 	'coreConfig',
 	'policy',
 	'config',
@@ -425,6 +433,7 @@ export function snapshotHostDeclarations(input: HostDeclarations): {
 			declaredNodes: Object.freeze(declaredNodes),
 			services:
 				input.services === undefined ? undefined : snapshotPolicyArray(input.services, 'services'),
+			prebuild: snapshotPrebuildEntries(input.prebuild, '[host] prebuild'),
 			config: snapshotHostConfig(input.config, records),
 			policy: snapshotHostPolicy(
 				input.policy,

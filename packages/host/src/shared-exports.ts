@@ -90,6 +90,15 @@ export type { HostVaultInventory, HostVaultInventoryStatus } from './vault-inven
 export type { HostInputMode } from './input-mode'
 export type { HostPersistenceResult, HostPersistenceRetention } from './persistence'
 export type { HostDocumentProvider, HostDocumentStorage } from '@pluxel/core/host'
+export {
+	definePrebuild,
+	type DefinePrebuildOptions,
+	type HostCatalogMode,
+	type HostRuntime,
+	type HostTarget,
+	type PrebuildEntry,
+	type PrebuildKey,
+} from '@pluxel/core'
 export { DeploymentRevisionConflict, type HostDocumentOptions } from './document-storage'
 export { DeploymentDocumentError, type DeploymentObservation } from './deployment-document'
 export type {

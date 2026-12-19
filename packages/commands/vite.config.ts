@@ -20,6 +20,7 @@ export default defineConfig({
 		entry: {
 			index: './src/index.ts',
 			pluxel: './src/pluxel.ts',
+			prebuild: './src/prebuild.ts',
 			argv: './src/argv.ts',
 			manifest: './src/manifest.ts',
 			capnweb: './src/capnweb.ts',

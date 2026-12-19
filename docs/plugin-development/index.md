@@ -7,7 +7,7 @@ description: 掌握 Pluxel 插件的核心模型、依赖注入、生命周期�
 
 ## 核心机制
 
-插件通过 Context 使用框架内建能力。移植插件时，先核对目标宿主提供的网络、存储和日志后端。 [跨平台宿主契约](../host/runtime-portability.md)
+插件通过 Context 使用框架内建能力。跨平台插件通过 `ctx.runtime` 读取宿主运行拓扑，或用 `(import.meta.pluxel?.target ?? 'node')` 在构建期裁剪平台专属分支；移植前先核对目标宿主提供的网络、存储和日志后端。 [跨平台宿主契约](../host/runtime-portability.md) · [构建期分支剪枝](../development/plugin-package.md#构建期分支剪枝)
 
 - **[依赖与拓扑](./model.md)**：通过构造函数注入必需依赖、在 `init(setup: PluginInit)` 中用 `setup.optional` 读取初始化所需的可选依赖、用 `setup.attachTo` 登记独立回收的资源，并按生命周期耦合度在抽象令牌、桥接插件与中心注册表（`declare module`）等协作模式间选型。
 - **[生命周期与清理](./lifecycle.md)**：通过 `init(setup: PluginInit)` 钩子启动后台任务，结合 `setup.signal` / `ctx.signal` 与 `ctx.effects` 登记资源释放回调，确保热重载与退出时无泄漏。

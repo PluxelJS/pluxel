@@ -1,8 +1,10 @@
 import {
 	DetachedPluginTargetError,
 	isForkablePlugin,
+	type HostRuntime,
 	type PluginConstructor,
 	type PluginRef,
+	type PrebuildEntry,
 } from '@pluxel/core'
 import { Result } from '@pluxel/core/better-result'
 import { createCoreContextHost } from '@pluxel/core/host'
@@ -24,6 +26,7 @@ import {
 import { getTokenizedDoc, singularizeNoun } from '../src/internal/search'
 import {
 	CommandConfigError,
+	CommandSearchPrebuild,
 	Commands,
 	commands,
 	createCommandGateway,
@@ -92,7 +95,13 @@ function localRef<T extends BasePlugin>(
 	})
 }
 
-function createCommandsHost(options?: CommandsOptions) {
+function createCommandsHost(
+	options?: CommandsOptions,
+	hostConfig?: {
+		readonly runtime?: HostRuntime
+		readonly prebuild?: readonly PrebuildEntry[]
+	},
+) {
 	const commandService = commands(options)
 	return createCoreInternalTestHost(
 		{},
@@ -100,6 +109,8 @@ function createCommandsHost(options?: CommandsOptions) {
 			createRootContext: (config) =>
 				createCoreContextHost({
 					...config,
+					...(hostConfig?.runtime ? { runtime: hostConfig.runtime } : {}),
+					...(hostConfig?.prebuild ? { prebuild: hostConfig.prebuild } : {}),
 					services: commandService.provides,
 					createLifecycleHooks: commandService.lifecycle,
 				}).createRoot(),
@@ -776,9 +787,11 @@ describe('Dynamic Host commands.search(), commands.present(), and HMR revision t
 
 		// 2. #i18n textIdentity prevents spurious HMR revision bumps when translations are unchanged
 		const TEXT_IDENTITY = Symbol.for('pluxel.i18n.textIdentity')
+		const TEXT_LOCALES = Symbol.for('pluxel.i18n.textLocales')
 		const taggedText = (en: string, zh: string): Text => {
 			const fn = (locale?: string) => (locale?.toLowerCase().startsWith('zh') ? zh : en)
 			Object.defineProperty(fn, TEXT_IDENTITY, { value: `en\0${en}\0zh-CN\0${zh}` })
+			Object.defineProperty(fn, TEXT_LOCALES, { value: Object.freeze(['en', 'zh-CN']) })
 			return fn
 		}
 
@@ -902,27 +915,26 @@ describe('Dynamic Host commands.search(), commands.present(), and HMR revision t
 			}),
 		})
 
-		// Build-time AOT precompilation across ['en', 'zh-CN'] produces pure JSON
+		// Build-time AOT precompilation auto-discovers ['en', 'zh-CN'] from #i18n textLocales and produces pure JSON
 		const artifactJson = JSON.stringify(
 			precompilePluginCommandsSearch([mediaDefs, chartDefs], {
-				locales: ['en', 'zh-CN'],
 				tokenizer: customJiebaTokenizer,
 			}),
 		)
 		expect(buildTokenizerCalls.length).toBeGreaterThan(0)
 		const precompiledSearch = JSON.parse(artifactJson)
 
-		// Runtime Serverless Host: NO custom tokenizer installed, 0 runtime document tokenization!
-		await using serverlessHost = createCommandsHost({
-			searchMode: 'serverless',
-			precompiledSearch,
+		// Runtime Fixed-Catalog Host (e.g. Cloudflare Worker / standalone): NO custom tokenizer installed, 0 runtime document tokenization!
+		await using fixedHost = createCommandsHost(undefined, {
+			runtime: { target: 'cloudflare', catalog: 'fixed' },
+			prebuild: [CommandSearchPrebuild.entry(precompiledSearch)],
 		})
-		const serverlessDir = serverlessHost.ctx.service(Commands)
-		await serverlessHost.start(MediaMatcherPlugin)
-		await serverlessHost.start(InsightsChartPlugin)
+		const fixedDir = fixedHost.ctx.service(Commands)
+		await fixedHost.start(MediaMatcherPlugin)
+		await fixedHost.start(InsightsChartPlugin)
 
 		// Corpus-lexicon longest-match aligns runtime Worker queries with build-time Jieba compound terms!
-		const xhsHit = serverlessDir.search({ query: '小红书解析', locale: 'zh-CN' })
+		const xhsHit = fixedDir.search({ query: '小红书解析', locale: 'zh-CN' })
 		expect(xhsHit.items.map((d) => d.name)).toEqual(['resolve'])
 		expect(xhsHit.topMatch).toEqual({
 			exactId: false,
@@ -930,39 +942,18 @@ describe('Dynamic Host commands.search(), commands.present(), and HMR revision t
 			matchedTerms: 2,
 			runnerUpTerms: 0,
 		})
-		expect(serverlessDir.search({ query: 'social post' }).items.map((d) => d.name)).toEqual([
-			'resolve',
-		])
+		expect(fixedDir.search({ query: 'social post' }).items.map((d) => d.name)).toEqual(['resolve'])
 
-		// Fixed-catalog plugin disable/enable (`remove` / `start`) works cleanly in serverless mode
-		await serverlessHost.remove(InsightsChartPlugin).commit()
-		expect(serverlessDir.search({ query: '热力图', locale: 'zh-CN' }).items).toEqual([])
-		expect(serverlessDir.search({ query: '小红书', locale: 'zh-CN' }).items[0]?.name).toBe(
-			'resolve',
-		)
-		await serverlessHost.start(InsightsChartPlugin)
-		expect(serverlessDir.search({ query: '热力图', locale: 'zh-CN' }).items[0]?.name).toBe(
-			'heatmap',
-		)
+		// Fixed-catalog plugin disable/enable (`remove` / `start`) works cleanly under catalog: 'fixed'
+		await fixedHost.remove(InsightsChartPlugin).commit()
+		expect(fixedDir.search({ query: '热力图', locale: 'zh-CN' }).items).toEqual([])
+		expect(fixedDir.search({ query: '小红书', locale: 'zh-CN' }).items[0]?.name).toBe('resolve')
+		await fixedHost.start(InsightsChartPlugin)
+		expect(fixedDir.search({ query: '热力图', locale: 'zh-CN' }).items[0]?.name).toBe('heatmap')
 
-		// Querying an un-prebuilt locale or registering an un-prebuilt plugin fails fast in serverless mode
-		expect(() => serverlessDir.search({ query: 'heatmap', locale: 'fr' })).toThrow(
-			CommandConfigError,
-		)
-
-		// Serverful Hybrid Host: reuses precompiled artifact for built-ins (0 calls to runtimeTokenizer)
-		// and dynamically tokenizes newly loaded plugins on demand!
-		const runtimeSpy = vi.fn(customJiebaTokenizer)
-		await using serverfulHost = createCommandsHost({
-			searchMode: 'serverful',
-			precompiledSearch,
-			tokenizer: runtimeSpy,
-		})
-		const serverfulDir = serverfulHost.ctx.service(Commands)
-		await serverfulHost.start(MediaMatcherPlugin)
-		expect(serverfulDir.search({ query: '小红书', locale: 'zh-CN' }).items[0]?.name).toBe('resolve')
-		// Precompiled document ('小红书图文解析') was hydrated with 0 document tokenization; only the user query ('小红书') ran through runtimeSpy!
-		expect(runtimeSpy).toHaveBeenCalledExactlyOnceWith('小红书', 'zh-cn')
+		// Querying an un-prebuilt locale (including empty query) or registering an un-prebuilt plugin fails fast on fixed catalog + prebuild
+		expect(() => fixedDir.search({ query: 'heatmap', locale: 'fr' })).toThrow(CommandConfigError)
+		expect(() => fixedDir.search({ locale: 'fr' })).toThrow(CommandConfigError)
 
 		@Plugin()
 		class DynamicCreatorPlugin extends BasePlugin {
@@ -981,19 +972,40 @@ describe('Dynamic Host commands.search(), commands.present(), and HMR revision t
 				annotations: { effect: 'read' },
 			}),
 		})
-		await serverfulHost.start(DynamicCreatorPlugin)
-		expect(serverfulDir.search({ query: 'creator command' }).items[0]?.name).toBe('custom')
 
-		// Gateway Manifest AOT precompilation also works in serverless mode
+		await fixedHost.start(DynamicCreatorPlugin)
+		expect(() => fixedDir.search({ query: 'creator' })).toThrow(CommandConfigError)
+		await fixedHost.remove(DynamicCreatorPlugin).commit()
+
+		// Open-Catalog Hybrid Host (e.g. Node modules / HMR): reuses precompiled artifact for built-ins (0 calls to runtimeTokenizer)
+		// and dynamically tokenizes newly loaded plugins on demand!
+		const runtimeSpy = vi.fn(customJiebaTokenizer)
+		await using openHost = createCommandsHost(
+			{ tokenizer: runtimeSpy },
+			{
+				runtime: { target: 'node', catalog: 'open' },
+				prebuild: [CommandSearchPrebuild.entry(precompiledSearch)],
+			},
+		)
+		const openDir = openHost.ctx.service(Commands)
+		await openHost.start(MediaMatcherPlugin)
+		expect(openDir.search({ query: '小红书', locale: 'zh-CN' }).items[0]?.name).toBe('resolve')
+		// Precompiled document ('小红书图文解析') was hydrated with 0 document tokenization; only the user query ('小红书') ran through runtimeSpy!
+		expect(runtimeSpy).toHaveBeenCalledExactlyOnceWith('小红书', 'zh-cn')
+
+		await openHost.start(DynamicCreatorPlugin)
+		expect(openDir.search({ query: 'creator command' }).items[0]?.name).toBe('custom')
+
+		// Gateway Manifest AOT precompilation also defaults to fixed catalog when precompiled is supplied
 		const gatewayBase = await createCommandGateway(
 			defineCommandApi({ media: mediaDefs, charts: chartDefs }),
 		)
 		const manifestPrecompiled = precompileManifestSearch(gatewayBase.manifest)
-		const serverlessGateway = await createCommandGateway(
+		const fixedGateway = await createCommandGateway(
 			defineCommandApi({ media: mediaDefs, charts: chartDefs }),
-			{ catalog: { mode: 'serverless', precompiled: manifestPrecompiled } },
+			{ catalog: { precompiled: manifestPrecompiled } },
 		)
-		expect(serverlessGateway.catalog.search({ query: 'social post' }).items[0]?.path).toBe(
+		expect(fixedGateway.catalog.search({ query: 'social post' }).items[0]?.path).toBe(
 			'media.resolve',
 		)
 	})

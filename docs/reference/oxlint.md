@@ -10,12 +10,12 @@ vp exec pluxel lint
 vp exec pluxel lint --rules
 ```
 
-包检查、构建、Host 的 Vite 源码加载和 Vitest 默认执行全部 14 条规则。编译阶段检查实际进入编译范围的源码。诊断包含规则 ID 和源码位置，解析入口先报告语法错误。
+包检查、构建、Host 的 Vite 源码加载和 Vitest 默认执行全部 15 条规则。编译阶段检查实际进入编译范围的源码。诊断包含规则 ID 和源码位置，解析入口先报告语法错误。
 
-| 规则组        | 执行策略                   | 检查范围                                                                                                                                                                                                                    |
-| ------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `correctness` | 11 条，始终强制            | `@Plugin()` 与 `forkable` 声明、`this.$use.{config,part}` 与 Part 图、CallerView 成员约束、`process.exit`、`$spec` 同步、配置读取与默认值、构造 DI、`init(setup)` 静态契约、`definePluginRef`/`defineServiceRef` 与应用装配 |
-| `logging`     | 3 条，默认开启，可按组关闭 | 渲染错误信息、结构化错误字段、LogTape 的 `getLogger` 来源                                                                                                                                                                   |
+| 规则组        | 执行策略                   | 检查范围                                                                                                                                                                                                                                          |
+| ------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `correctness` | 12 条，始终强制            | `@Plugin()` 与 `forkable` 声明、`this.$use.{config,part}` 与 Part 图、CallerView 成员约束、`process.exit`、`$spec` 同步、配置读取与默认值、构造 DI、`init(setup)` 静态契约、`definePluginRef`/`defineServiceRef`、`import.meta.pluxel` 与应用装配 |
+| `logging`     | 3 条，默认开启，可按组关闭 | 渲染错误信息、结构化错误字段、LogTape 的 `getLogger` 来源                                                                                                                                                                                         |
 
 | 规则 ID                    | 组            | 自动修复 | 说明                                                                                               |
 | -------------------------- | ------------- | -------- | -------------------------------------------------------------------------------------------------- |
@@ -28,6 +28,7 @@ vp exec pluxel lint --rules
 | `plugin-di-contract`       | `correctness` | —        | 校验 Plugin / `PluginPart` 构造函数依赖的值导入、去重与合法目标形态                                |
 | `plugin-init-contract`     | `correctness` | —        | 校验 `init(setup: PluginInit)` 中 `setup.optional()` / `setup.attachTo()` 的静态顶层用法与参数逃逸 |
 | `plugin-ref-contract`      | `correctness` | 是       | 校验顶层未导出 `definePluginRef<T>()` 与 `defineServiceRef<T>()` 的类型导入与形态                  |
+| `plugin-runtime-meta`      | `correctness` | 是       | 校验并修复 `(import.meta.pluxel?.target ?? 'node')` 与 `(import.meta.pluxel?.catalog ?? 'open')`   |
 | `app-assembly-contract`    | `correctness` | —        | 校验默认节点、重复目标、静态 fork ID、同模块插件的 `forkable` 声明和 `deploy` 选项                 |
 | `app-external-plugins`     | `correctness` | —        | 拦截 `externalPlugins` 中未在 `plugins` 注册的动态插件值导入                                       |
 | `log-no-rendered-error`    | `logging`     | —        | 禁止在错误日志消息中渲染、插值或字符串化错误对象                                                   |

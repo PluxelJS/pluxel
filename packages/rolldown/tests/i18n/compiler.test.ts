@@ -292,6 +292,8 @@ describe('package Paraglide compiler', () => {
 					a.title('en'),
 					getLocaleA(),
 					getLocaleB(),
+					a.title[Symbol.for('pluxel.i18n.textLocales')],
+					b.color[Symbol.for('pluxel.i18n.textLocales')],
 				]
 				console.log(JSON.stringify(results))`,
 			),
@@ -309,6 +311,8 @@ describe('package Paraglide compiler', () => {
 			'Remove entry',
 			'zh-CN',
 			'en',
+			['zh-CN', 'en'],
+			['en', 'en-GB'],
 		])
 
 		execFileSync(

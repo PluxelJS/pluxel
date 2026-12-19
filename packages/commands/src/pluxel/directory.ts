@@ -1,12 +1,15 @@
 import {
 	DetachedPluginTargetError,
 	comparePluginDefinitionAddress,
+	definePrebuild,
 	formatPluginDefinitionReference,
 	pluginDefinitionIndexKey,
 	resolvePluginDefinitionAddress,
 	type Context,
+	type HostCatalogMode,
 	type PluginDefinitionAddress,
 	type PluginDefinitionTarget,
+	type PrebuildKey,
 } from '@pluxel/core'
 import {
 	coreContextScope,
@@ -24,7 +27,6 @@ import {
 	precompileSearchSources,
 	rankSearchIndex,
 	validatePrecompiledCommandSearch,
-	type CommandSearchMode,
 	type CommandTokenizer,
 	type PrecompiledCommandSearch,
 	type SearchBuildConfig,
@@ -84,23 +86,34 @@ export interface HostCommandSearchResult {
 }
 
 export interface CommandDirectorySearchConfig {
-	readonly mode?: CommandSearchMode
+	readonly catalog?: HostCatalogMode
 	readonly precompiled?: PrecompiledCommandSearch
 	readonly tokenizer?: CommandTokenizer
 }
 
 export interface PrecompilePluginCommandsSearchOptions {
-	/** Locales to pre-tokenize alongside canonical `'en'` (e.g. `['en', 'zh-CN']`). */
+	/**
+	 * Locales to pre-tokenize alongside canonical `'en'` (e.g. `['en', 'zh-CN']`).
+	 * When omitted, locales declared by `#i18n` `text(m.key)` resolvers are discovered automatically.
+	 */
 	readonly locales?: readonly string[]
 	/** Build-time word segmenter (e.g. `@node-rs/jieba`). Defaults to `Intl.Segmenter`. */
 	readonly tokenizer?: CommandTokenizer
 }
+
+/** Pluxel AOT prebuild artifact key read by `commands()` via `ctx.prebuild(CommandSearchPrebuild)`. */
+export const CommandSearchPrebuild: PrebuildKey<PrecompiledCommandSearch> =
+	definePrebuild<PrecompiledCommandSearch>({
+		id: '@pluxel/commands/search',
+		parse: (raw) => validatePrecompiledCommandSearch(raw, '@pluxel/commands/search'),
+	})
 
 const DEFAULT_HOST_SEARCH_LIMIT = 8
 const MAX_HOST_SEARCH_LIMIT = 50
 const MAX_HOST_QUERY_LENGTH = 256
 const MAX_CACHED_LOCALES = 8
 const TEXT_IDENTITY = Symbol.for('pluxel.i18n.textIdentity')
+const TEXT_LOCALES = Symbol.for('pluxel.i18n.textLocales')
 const hostSearchOptionKeys = new Set(['query', 'locale', 'limit', 'filter'])
 
 function compareHostDescriptors(left: HostCommandDescriptor, right: HostCommandDescriptor): number {
@@ -228,6 +241,19 @@ export function precompilePluginCommandsSearch(
 			const norm = normalizeSearchLocale(raw)
 			if (!targetLocales.has(norm)) targetLocales.set(norm, raw.trim())
 		}
+	} else {
+		for (const meta of collected) {
+			for (const candidate of [meta.spec.title, meta.spec.description]) {
+				if (typeof candidate !== 'function') continue
+				const declared = Reflect.get(candidate, TEXT_LOCALES)
+				if (!Array.isArray(declared)) continue
+				for (const raw of declared) {
+					if (typeof raw !== 'string' || !raw.trim()) continue
+					const norm = normalizeSearchLocale(raw)
+					if (!targetLocales.has(norm)) targetLocales.set(norm, raw.trim())
+				}
+			}
+		}
 	}
 
 	const sourcesByLocale: Record<string, SearchDocumentSource[]> = {}
@@ -352,19 +378,13 @@ function publication(member: Member): CommandPublication {
 export function validateCommandDirectorySearchConfig(
 	searchConfig?: CommandDirectorySearchConfig,
 ): SearchBuildConfig {
-	const mode = searchConfig?.mode ?? 'serverful'
+	const catalog = searchConfig?.catalog ?? 'open'
 	const precompiled =
 		searchConfig?.precompiled === undefined
 			? undefined
-			: validatePrecompiledCommandSearch(searchConfig.precompiled, 'commands.precompiledSearch')
-	if (mode === 'serverless' && !precompiled) {
-		throw new CommandConfigError({
-			message: 'commands() searchMode "serverless" requires precompiledSearch',
-			details: { field: 'precompiledSearch' },
-		})
-	}
+			: validatePrecompiledCommandSearch(searchConfig.precompiled, '@pluxel/commands/search')
 	return {
-		mode,
+		catalog,
 		...(precompiled ? { precompiled } : {}),
 		...(searchConfig?.tokenizer ? { tokenizer: searchConfig.tokenizer } : {}),
 	}
@@ -491,8 +511,8 @@ export class CommandDirectory {
 		const { query, locale, limit, filter } = parseHostSearchOptions(options)
 		const snapshot = this.snapshot()
 		if (!query) {
-			if (this.#searchConfig.mode === 'serverless') {
-				// Validate precompiled coverage eagerly even on empty overview queries in serverless mode.
+			if (this.#searchConfig.catalog === 'fixed' && this.#searchConfig.precompiled) {
+				// Validate prebuilt coverage eagerly even on empty overview queries on fixed-catalog Hosts.
 				this.#getSearchIndex(snapshot, locale)
 			}
 			const items: HostCommandDescriptor[] = []
@@ -640,6 +660,7 @@ function readTextIdentity(value: unknown): string | undefined {
 
 function sameSpecText(leftSpec: object, rightSpec: object): boolean {
 	if (leftSpec === rightSpec) return true
+	if ((import.meta.pluxel?.catalog ?? 'open') === 'fixed') return false
 	const left = leftSpec as { readonly title?: unknown; readonly description?: unknown }
 	const right = rightSpec as { readonly title?: unknown; readonly description?: unknown }
 	const leftDesc = readTextIdentity(left.description)

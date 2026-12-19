@@ -7,6 +7,21 @@ export type {
 } from './context/Context'
 export type { CoreExecutionConfig } from './context/plugin-execution'
 export {
+	HOST_CATALOG_MODES,
+	HOST_TARGETS,
+	type HostCatalogMode,
+	type HostRuntime,
+	type HostTarget,
+	type PluxelImportMeta,
+} from './plugin-targets'
+export {
+	definePrebuild,
+	type DefinePrebuildOptions,
+	type PrebuildEntry,
+	type PrebuildKey,
+	type PrebuildReader,
+} from './internal/prebuild'
+export {
 	defineCallContext,
 	type CallContextKey,
 	type CallContextEntry,

@@ -1,12 +1,27 @@
 import type { TsdownPlugin, TsdownPluginOption } from 'vite-plus/pack'
 import { validateExplicitLintGroups, type PluxelLintGroups } from '../lint/lint-groups'
+import { validatePrebuildContributors } from '../prebuild/validate'
+import type {
+	PluxelExtractCallsOptions,
+	PluxelPrebuildContext,
+	PluxelPrebuildContributor,
+	PluxelPrebuildModule,
+} from '../prebuild/types'
 import type { PluxelApplicationOptions } from '../tsdown/application'
 import type { PluginPackageOptions } from '../tsdown/package'
 import { flattenPlugins, replacePlugin } from '../tsdown/plugins'
 import { resolveResidualDependencies } from '../tsdown/residual-deps'
 import { loadPackRuntime } from './runtime'
 
-export type { PluxelApplicationOptions, PluginPackageOptions, PluxelLintGroups }
+export type {
+	PluxelApplicationOptions,
+	PluxelExtractCallsOptions,
+	PluxelLintGroups,
+	PluxelPrebuildContext,
+	PluxelPrebuildContributor,
+	PluxelPrebuildModule,
+	PluginPackageOptions,
+}
 
 export const PACKAGE_PLUGIN_NAME = 'pluxel:plugin-package'
 export const APPLICATION_PLUGIN_NAME = 'pluxel:application'
@@ -45,7 +60,7 @@ export function pluxelApplication(options: PluxelApplicationOptions): TsdownPlug
 		throw new TypeError('[pluxel:application] options must be an object with explicit delivery')
 	}
 	for (const key of Object.keys(options)) {
-		if (!['delivery', 'variant', 'residualDependencies', 'lint'].includes(key)) {
+		if (!['delivery', 'variant', 'residualDependencies', 'lint', 'prebuild'].includes(key)) {
 			throw new TypeError(`[pluxel:application] unsupported ${key}`)
 		}
 	}
@@ -67,17 +82,20 @@ export function pluxelApplication(options: PluxelApplicationOptions): TsdownPlug
 		)
 	}
 	const lint = validateExplicitLintGroups(options.lint, 'lint')
+	const prebuild = validatePrebuildContributors(options.prebuild, '[pluxel:application] prebuild')
 	const validated: PluxelApplicationOptions =
 		options.delivery === 'modules'
 			? Object.freeze({
 					delivery: 'modules',
 					...(options.variant !== undefined ? { variant: options.variant } : {}),
 					lint,
+					...(prebuild ? { prebuild } : {}),
 				})
 			: Object.freeze({
 					delivery: 'standalone',
 					...(options.variant !== undefined ? { variant: options.variant } : {}),
 					lint,
+					...(prebuild ? { prebuild } : {}),
 					...(options.residualDependencies !== undefined
 						? {
 								residualDependencies: Object.freeze(

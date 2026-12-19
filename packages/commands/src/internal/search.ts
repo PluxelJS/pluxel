@@ -86,13 +86,6 @@ const CJK_STOP_WORDS: ReadonlySet<string> = new Set([
 /** Pluggable word segmenter (for example `@node-rs/jieba` `cutForSearch` in Node or AOT builds). */
 export type CommandTokenizer = (text: string, locale?: string) => Iterable<string>
 
-/**
- * Execution profile for command search indexing:
- * - `'serverful'`: reuses matching `precompiled` entries and dynamically tokenizes new or HMR-updated commands.
- * - `'serverless'`: requires every indexed command/locale to resolve from `precompiled` with zero runtime document tokenization.
- */
-export type CommandSearchMode = 'serverful' | 'serverless'
-
 export interface PrecompiledDocRecord {
 	readonly path: readonly number[]
 	readonly meta: readonly number[]
@@ -110,7 +103,8 @@ export interface PrecompiledCommandSearch {
 
 export interface SearchBuildConfig {
 	readonly locale?: string
-	readonly mode?: CommandSearchMode
+	/** Host catalog topology (`'fixed'` closed-world vs `'open'` dynamic/HMR). @defaultValue 'open' */
+	readonly catalog?: 'fixed' | 'open'
 	readonly precompiled?: PrecompiledCommandSearch
 	readonly tokenizer?: CommandTokenizer
 }
@@ -483,7 +477,7 @@ function hydratePrecompiledDoc(
 			if (typeof term !== 'string') {
 				throw new CommandConfigError({
 					message: `Precompiled search term index ${String(id)} is out of bounds`,
-					details: { field: 'precompiledSearch' },
+					details: { field: 'prebuild' },
 				})
 			}
 			out.push(term)
@@ -668,7 +662,7 @@ export function getTokenizedDoc(
 	config?: SearchBuildConfig,
 ): TokenizedDoc {
 	const locale = normalizeSearchLocale(config?.locale)
-	const mode = config?.mode ?? 'serverful'
+	const catalog = config?.catalog ?? 'open'
 	const precompiled = config?.precompiled
 	const tokenizer = config?.tokenizer
 
@@ -684,17 +678,12 @@ export function getTokenizedDoc(
 		const record = bucket?.[fingerprint]
 		if (record) {
 			doc = hydratePrecompiledDoc(source, record, precompiled.terms)
-		} else if (mode === 'serverless') {
+		} else if (catalog === 'fixed') {
 			throw new CommandConfigError({
-				message: `Command "${source.lowerPath}" (locale "${locale}") is missing from precompiled search index in serverless mode`,
-				details: { field: 'precompiledSearch' },
+				message: `Command "${source.lowerPath}" (locale "${locale}") is missing from prebuilt search artifact on a fixed-catalog Host`,
+				details: { field: 'prebuild' },
 			})
 		}
-	} else if (mode === 'serverless') {
-		throw new CommandConfigError({
-			message: 'Serverless command search mode requires a precompiled search artifact',
-			details: { field: 'precompiledSearch' },
-		})
 	}
 
 	doc ??= tokenizeDocument(source, locale, tokenizer)

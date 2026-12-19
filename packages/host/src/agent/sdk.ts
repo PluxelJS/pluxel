@@ -363,6 +363,14 @@ export function createScriptScope(
 				assertContextOpen(owner)
 				return borrow(owner, scriptEffects())
 			},
+			get runtime() {
+				assertContextOpen(owner)
+				return owner.runtime
+			},
+			prebuild: <V>(key: Parameters<Context['prebuild']>[0]): V | undefined => {
+				assertContextOpen(owner)
+				return owner.prebuild(key) as V | undefined
+			},
 			[Symbol.toStringTag]: 'PluxelContext',
 			service: (target: ServiceDefinition<unknown> | ServiceRef<unknown>): unknown => {
 				assertContextOpen(owner)
