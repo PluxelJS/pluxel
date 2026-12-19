@@ -118,6 +118,14 @@ export function createServiceTestDriverScope<TTarget extends PluginTestTarget>(
 			gate.assertAccepting('commands.snapshot')
 			return requireCommands().snapshot()
 		},
+		search(searchOptions) {
+			gate.assertAccepting('commands.search')
+			return requireCommands().search(searchOptions)
+		},
+		present(targets, locale) {
+			gate.assertAccepting('commands.present')
+			return requireCommands().present(targets, locale)
+		},
 	})
 
 	let scope!: ServiceTestDriverScope<TTarget>

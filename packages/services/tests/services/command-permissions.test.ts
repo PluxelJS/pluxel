@@ -111,6 +111,7 @@ it('admits each call against a live policy and generation, preserving CLI source
 			description: 'Read the project',
 			input,
 			output,
+			annotations: { effect: 'read' },
 			context: { caller: permContext },
 		}),
 	})
@@ -339,7 +340,12 @@ it('keeps static command registration with the declaring plugin', async () => {
 	@Plugin()
 	class Issuer extends BasePlugin {}
 	const issued = definePluginCommands(lowerTestPluginRef(Issuer), {
-		read: defineCommandSpec({ description: 'Read', input, output }),
+		read: defineCommandSpec({
+			description: 'Read',
+			input,
+			output,
+			annotations: { effect: 'read' },
+		}),
 	})
 	await host.start(Issuer)
 	@Plugin()
@@ -412,6 +418,7 @@ it('shares a scoped business method and its domain errors across direct and comm
 			description: 'Read report with two scopes',
 			input: multiInput,
 			output,
+			annotations: { effect: 'read' },
 			context: { caller: permContext },
 			errors: [ProjectNotFound],
 		}),

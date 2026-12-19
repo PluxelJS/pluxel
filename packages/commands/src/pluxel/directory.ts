@@ -16,8 +16,15 @@ import {
 import type { CorePluginLifecycleHooks } from '@pluxel/core/host'
 import { Result, type AnyTaggedError } from 'better-result'
 import { CommandConfigError, CommandNotFoundError, PublicationGoneError } from '../failures'
+import { compareStrings } from '../internal/compare'
 import { sameJsonFact } from '../internal/json'
-import type { PublishedCommandDescriptor } from '../types'
+import {
+	buildSearchIndex,
+	rankSearchIndex,
+	type SearchDocumentSource,
+	type SearchIndex,
+} from '../internal/search'
+import type { CommandPresentation, PublishedCommandDescriptor } from '../types'
 import type { HostCommandCallOptions } from './context'
 import {
 	readCommandDefinition,
@@ -48,6 +55,112 @@ export interface CommandCatalogSnapshot {
 	readonly descriptors: readonly HostCommandDescriptor[]
 }
 
+export interface HostCommandSearchOptions {
+	readonly query?: string
+	readonly limit?: number
+	readonly filter?: (entry: HostCommandDescriptor) => boolean
+}
+
+export interface HostCommandSearchResult {
+	readonly items: readonly HostCommandDescriptor[]
+	readonly hasMore: boolean
+	/** Present and `true` when `items[0]` is the sole match, a unique exact identifier match, or strictly leads `items[1]` in query content-word coverage. */
+	readonly unambiguousTop?: true
+}
+
+const DEFAULT_HOST_SEARCH_LIMIT = 8
+const MAX_HOST_SEARCH_LIMIT = 50
+const MAX_HOST_QUERY_LENGTH = 256
+const hostSearchOptionKeys = new Set(['query', 'limit', 'filter'])
+
+function compareHostDescriptors(left: HostCommandDescriptor, right: HostCommandDescriptor): number {
+	return (
+		comparePluginDefinitionAddress(left.definition, right.definition) ||
+		compareStrings(left.name, right.name)
+	)
+}
+
+function dynamicSourceSegments(definition: PluginDefinitionAddress): string[] {
+	const segments: string[] = []
+	if (definition.exportName) segments.push(definition.exportName)
+	const { entry } = definition
+	if (entry.kind === 'package-root' || entry.kind === 'package-subpath') {
+		const pkgTail = entry.packageName.includes('/')
+			? entry.packageName.slice(entry.packageName.lastIndexOf('/') + 1)
+			: entry.packageName
+		if (pkgTail) segments.push(pkgTail)
+		if (entry.kind === 'package-subpath' && entry.subpath) {
+			const subTail = entry.subpath.replace(/^\.\//, '')
+			if (subTail) segments.push(subTail)
+		}
+	} else {
+		const base = entry.path.split('/').at(-1) ?? entry.path
+		const stem = base.replace(/\.[cm]?[jt]sx?$/i, '')
+		if (stem) segments.push(stem)
+	}
+	return segments
+}
+
+function dynamicSearchSource(descriptor: HostCommandDescriptor): SearchDocumentSource {
+	const nameSegments = descriptor.name.split('.')
+	return {
+		key: descriptor,
+		lowerPath: descriptor.name.toLowerCase(),
+		lastSegment: nameSegments.at(-1)!.toLowerCase(),
+		pathSegments: [...dynamicSourceSegments(descriptor.definition), ...nameSegments],
+		...(descriptor.title !== undefined ? { title: descriptor.title } : {}),
+		...(descriptor.keywords !== undefined ? { keywords: descriptor.keywords } : {}),
+		description: descriptor.description,
+		inputSchema: descriptor.inputSchema,
+	}
+}
+
+function parseHostSearchOptions(rawOptions: HostCommandSearchOptions | undefined): {
+	readonly query: string
+	readonly limit: number
+	readonly filter?: (entry: HostCommandDescriptor) => boolean
+} {
+	if (rawOptions !== undefined) {
+		if (typeof rawOptions !== 'object' || rawOptions === null || Array.isArray(rawOptions)) {
+			throw new TypeError('Expected an options object for commands.search')
+		}
+		for (const key of Reflect.ownKeys(rawOptions)) {
+			if (typeof key !== 'string' || !hostSearchOptionKeys.has(key)) {
+				throw new TypeError(`Unknown option ${String(key)} in commands.search`)
+			}
+		}
+	}
+	const rawQuery = rawOptions?.query
+	if (
+		rawQuery !== undefined &&
+		(typeof rawQuery !== 'string' || rawQuery.length > MAX_HOST_QUERY_LENGTH)
+	) {
+		throw new TypeError(
+			`commands.search query must be a string of at most ${MAX_HOST_QUERY_LENGTH} characters`,
+		)
+	}
+	const limit = rawOptions?.limit === undefined ? DEFAULT_HOST_SEARCH_LIMIT : rawOptions.limit
+	if (
+		typeof limit !== 'number' ||
+		!Number.isSafeInteger(limit) ||
+		limit < 1 ||
+		limit > MAX_HOST_SEARCH_LIMIT
+	) {
+		throw new TypeError(
+			`commands.search limit must be an integer between 1 and ${MAX_HOST_SEARCH_LIMIT}`,
+		)
+	}
+	const filter = rawOptions?.filter
+	if (filter !== undefined && typeof filter !== 'function') {
+		throw new TypeError('commands.search filter must be a function')
+	}
+	return {
+		query: rawQuery?.trim() ?? '',
+		limit,
+		...(filter !== undefined ? { filter } : {}),
+	}
+}
+
 /** A local reference to exactly one committed registration, without holding an invocation lease. */
 export interface CommandPublication {
 	readonly descriptor: HostCommandDescriptor
@@ -73,6 +186,8 @@ function readAddress(target: CommandLookupTarget): CommandAddress | undefined {
 type Binding = {
 	readonly descriptor: HostCommandDescriptor
 	readonly spec: object
+	readonly present: (locale?: string) => CommandPresentation
+	readonly hasDynamicText: boolean
 	execute(
 		input: unknown,
 		context?: HostCommandCallOptions,
@@ -109,6 +224,7 @@ export class CommandDirectory {
 	readonly #listeners = new Set<(revision: number) => void | Promise<void>>()
 	#notifyPending = false
 	#snapshot?: CommandCatalogSnapshot
+	#searchIndex?: { readonly revision: number; readonly index: SearchIndex<HostCommandDescriptor> }
 	#revision = 0
 
 	constructor(private readonly onSubscriberError: (error: unknown) => void) {}
@@ -151,16 +267,71 @@ export class CommandDirectory {
 		const descriptors = Array.from(this.#published.values()).flatMap((members) =>
 			Array.from(members.values(), (member) => member.descriptor),
 		)
-		descriptors.sort(
-			(a, b) =>
-				comparePluginDefinitionAddress(a.definition, b.definition) ||
-				(a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
-		)
+		descriptors.sort(compareHostDescriptors)
 		this.#snapshot = Object.freeze({
 			revision: this.#revision,
 			descriptors: Object.freeze(descriptors),
 		})
 		return this.#snapshot
+	}
+
+	#getSearchIndex(snapshot: CommandCatalogSnapshot): SearchIndex<HostCommandDescriptor> {
+		if (this.#searchIndex && this.#searchIndex.revision === snapshot.revision) {
+			return this.#searchIndex.index
+		}
+		const index = buildSearchIndex(snapshot.descriptors, dynamicSearchSource)
+		this.#searchIndex = { revision: snapshot.revision, index }
+		return index
+	}
+
+	search(options?: HostCommandSearchOptions): HostCommandSearchResult {
+		const { query, limit, filter } = parseHostSearchOptions(options)
+		const snapshot = this.snapshot()
+		if (!query) {
+			const items: HostCommandDescriptor[] = []
+			let hasMore = false
+			for (const descriptor of snapshot.descriptors) {
+				if (filter && !filter(descriptor)) continue
+				if (items.length === limit) {
+					hasMore = true
+					break
+				}
+				items.push(descriptor)
+			}
+			return Object.freeze({ items: Object.freeze(items), hasMore })
+		}
+		const index = this.#getSearchIndex(snapshot)
+		const { items: ranked, unambiguousTop } = rankSearchIndex(index, {
+			query,
+			limit: limit + 1,
+			compareOrder: compareHostDescriptors,
+			...(filter !== undefined ? { filter } : {}),
+		})
+		const hasMore = ranked.length > limit
+		const items = hasMore ? ranked.slice(0, limit) : ranked
+		return Object.freeze({
+			items: Object.freeze(items),
+			hasMore,
+			...(items.length > 0 && unambiguousTop ? { unambiguousTop: true as const } : {}),
+		})
+	}
+
+	present(
+		targets: readonly CommandLookupTarget[],
+		locale?: string,
+	): readonly (CommandPresentation | null)[] {
+		if (!Array.isArray(targets)) {
+			throw new TypeError('Expected an array of command targets')
+		}
+		if (locale !== undefined && typeof locale !== 'string') {
+			throw new TypeError('Expected locale to be a string')
+		}
+		const results: (CommandPresentation | null)[] = []
+		for (const target of targets) {
+			const resolved = this.#resolve(target)
+			results.push(resolved.isOk() ? resolved.value.present(locale) : null)
+		}
+		return Object.freeze(results)
 	}
 
 	#resolve(
@@ -254,8 +425,16 @@ export class CommandDirectory {
 function sameMembers(left: Members | undefined, right: Members | undefined): boolean {
 	if (left === right) return true
 	if (!left || !right || left.size !== right.size) return false
-	for (const [name, member] of left) {
-		if (!sameJsonFact(member.descriptor, right.get(name)?.descriptor)) return false
+	for (const [name, leftMember] of left) {
+		const rightMember = right.get(name)
+		if (!rightMember) return false
+		if (!sameJsonFact(leftMember.descriptor, rightMember.descriptor)) return false
+		if (
+			(leftMember.hasDynamicText || rightMember.hasDynamicText) &&
+			leftMember.spec !== rightMember.spec
+		) {
+			return false
+		}
 	}
 	return true
 }

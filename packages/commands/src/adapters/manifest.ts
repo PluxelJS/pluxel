@@ -1,4 +1,5 @@
 import type { PublishedCommandDescriptor } from '../types'
+import { assertCommandKeywords } from '../compile'
 import { assertErrorReasons } from '../failures'
 import { commandApiMembers, type CommandApi } from '../internal/command-api'
 import { assertCommandPath, splitCommandPath } from '../internal/path'
@@ -19,7 +20,7 @@ export type CommandManifestMember = CommandManifestEntry & {
 	readonly contractHash: string
 }
 
-const manifestSchemaVersion = 5
+const manifestSchemaVersion = 6
 
 export type CommandManifest = {
 	readonly schemaVersion: typeof manifestSchemaVersion
@@ -70,6 +71,7 @@ async function commandManifestFromEntries(
 					entry.path,
 					schemaFingerprint(entry.inputSchema),
 					schemaFingerprint(entry.outputSchema),
+					entry.annotations.effect,
 					entry.requiredContexts ?? null,
 					entry.errorReasons ?? null,
 				]),
@@ -94,7 +96,9 @@ export function checkCommandEntries(entries: readonly CommandManifestEntry[]): v
 	for (const entry of entries) {
 		checkFields('manifest', 'member', entry, [
 			'path',
+			'title',
 			'description',
+			'keywords',
 			'inputSchema',
 			'outputSchema',
 			'cli',
@@ -103,16 +107,21 @@ export function checkCommandEntries(entries: readonly CommandManifestEntry[]): v
 			'errorReasons',
 			'contractHash',
 		])
-		const { path, description } = entry
+		const { path, title, description, keywords } = entry
 		assertCommandPath(path)
 		if (paths.has(path)) throw new TypeError('Duplicate command member ' + JSON.stringify(path))
 		paths.add(path)
+		if (title !== undefined && (typeof title !== 'string' || !title.trim() || title.length > 256))
+			throw new TypeError('Invalid command title at ' + path)
 		if (typeof description !== 'string' || !description.trim() || description.length > 4000)
 			throw new TypeError('Invalid command description at ' + path)
+		assertCommandKeywords(keywords, path)
 		assertCommandRpcSchemas(entry.inputSchema, entry.outputSchema, path)
 		assertRequiredContexts(entry.requiredContexts, path)
 		assertErrorReasons(entry.errorReasons, path)
-		if (entry.annotations !== undefined) commandAnnotations(entry.annotations)
+		if (entry.annotations === undefined)
+			throw new TypeError('Missing command annotations at ' + path)
+		commandAnnotations(entry.annotations, true)
 	}
 	for (const { path } of entries) {
 		const segments = path.split('.')

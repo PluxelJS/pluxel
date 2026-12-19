@@ -70,6 +70,7 @@ const reportCommands = definePluginCommands(reportsRef, {
 			label: Type.Optional(Type.String()),
 		}),
 		output: Type.Object({ text: Type.String() }),
+		annotations: { effect: 'read' },
 		context: { reader: reportReader },
 		errors: [ProjectNotFound],
 	}),
@@ -77,16 +78,19 @@ const reportCommands = definePluginCommands(reportsRef, {
 		description: 'Measure report text',
 		input: Type.Object({ text: Type.String() }),
 		output: Type.Integer(),
+		annotations: { effect: 'read' },
 	}),
 	erase: defineCommandSpec({
 		description: 'Delete a report',
 		input: Type.Object({}),
 		output: Type.Null(),
+		annotations: { effect: 'destructive' },
 	}),
 	ping: defineCommandSpec({
 		description: 'Measure report text at root',
 		input: Type.Object({ text: Type.String() }),
 		output: Type.Integer(),
+		annotations: { effect: 'read' },
 	}),
 })
 
@@ -120,7 +124,7 @@ function createCommandsHost() {
 it('compiles before starting the Host and pipelines contextual calls through single-invoke gateway sessions', async () => {
 	const gateway = await createCommandGateway(appApi, { catalog: true })
 	expect(gateway.manifest).toEqual(await createCommandManifest(appApi))
-	expect(gateway.manifest.schemaVersion).toBe(5)
+	expect(gateway.manifest.schemaVersion).toBe(6)
 	expect(gateway.manifest.commands.find(({ path }) => path === 'admin.reports.read')).toMatchObject(
 		{
 			path: 'admin.reports.read',
@@ -258,7 +262,12 @@ it('validates the static publication without a running Host, rejecting invalid s
 it('validates a pure spec before binding a Plugin and derives sorted unique errorReasons', () => {
 	const input = Type.Object({})
 	const output = Type.Null()
-	const options = { description: 'Valid command', input, output }
+	const options = {
+		description: 'Valid command',
+		input,
+		output,
+		annotations: { effect: 'read' as const },
+	}
 	class ReservedInput extends TaggedError('InputValidationError')<{ message: string }> {}
 	class ReservedRejected extends TaggedError('CommandRejectedError')<{ message: string }> {}
 	for (const error of [ReservedInput, ReservedRejected]) {
@@ -274,12 +283,23 @@ it('validates a pure spec before binding a Plugin and derives sorted unique erro
 		'derived from TaggedError',
 	)
 	expect(() => defineCommandSpec({ ...options, description: '  ' })).toThrow('Command description')
-	expect(() => defineCommandSpec({ description: 'Missing input', output } as never)).toThrow(
-		'explicit input schema',
-	)
-	expect(() => defineCommandSpec({ description: 'Missing output', input } as never)).toThrow(
-		'explicit output schema',
-	)
+	expect(() =>
+		defineCommandSpec({
+			description: 'Missing input',
+			output,
+			annotations: { effect: 'read' },
+		} as never),
+	).toThrow('explicit input schema')
+	expect(() =>
+		defineCommandSpec({
+			description: 'Missing output',
+			input,
+			annotations: { effect: 'read' },
+		} as never),
+	).toThrow('explicit output schema')
+	expect(() =>
+		defineCommandSpec({ description: 'Missing effect', input, output } as never),
+	).toThrow('annotations')
 	expect(() =>
 		defineCommandSpec({ ...options, context: { signal: reportReader } } as never),
 	).toThrow('Invalid command context property signal')

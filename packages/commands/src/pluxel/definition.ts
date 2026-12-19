@@ -3,16 +3,18 @@ import { isPluginRef } from '@pluxel/core/internal'
 import { Hint, Kind, OptionalKind, ReadonlyKind, TransformKind } from '@sinclair/typebox'
 import type { AnyTaggedError } from 'better-result'
 import { captureDomainErrors, CommandConfigError, type CommandErrorClass } from '../failures'
-import { commandDescription, commandMetadata } from '../compile'
+import { commandKeywords, commandMetadata, validateStaticCommandText } from '../compile'
 import { deepFreeze } from '../internal/freeze'
 import { preparePublishedCommand } from '../define'
 import { assertCommandSegment } from '../internal/path'
 import type {
+	CommandPresentation,
+	PublishedCommandAnnotations,
 	PublishedCommandDescriptor,
-	CommandAnnotations,
 	CommandObjectSchema,
 	CommandSchema,
 	CommandWire,
+	Text,
 } from '../types'
 import type { ArgvBinding } from '../argv/types'
 import {
@@ -32,11 +34,13 @@ interface CommandSpecOptions<
 	C extends ContextSpec,
 	E extends AnyTaggedError,
 > {
-	readonly description: string
+	readonly title?: Text
+	readonly description: Text
+	readonly keywords?: readonly string[]
 	readonly input: I
 	readonly output: O
 	readonly cli?: ArgvBinding<CommandWire<NoInfer<I>>>
-	readonly annotations?: CommandAnnotations
+	readonly annotations: PublishedCommandAnnotations
 	readonly context?: ContextFields<C>
 	readonly errors?: readonly CommandErrorClass<E>[]
 }
@@ -97,7 +101,9 @@ interface DefinitionMetadata {
 }
 
 const allowedSpecFields = new Set([
+	'title',
 	'description',
+	'keywords',
 	'input',
 	'output',
 	'cli',
@@ -181,7 +187,13 @@ export function defineCommandSpec<
 			})
 	}
 	const { context, errors, ...contract } = Object.fromEntries(entries) as typeof options
-	const description = commandDescription(contract.description)
+	const description = validateStaticCommandText(contract.description, 'description', 4_000)
+	const title =
+		contract.title === undefined
+			? undefined
+			: validateStaticCommandText(contract.title, 'title', 256)
+	const keywords =
+		contract.keywords === undefined ? undefined : deepFreeze(commandKeywords(contract.keywords))
 	for (const key of ['input', 'output'] as const) {
 		if (!Object.hasOwn(contract, key) || !contract[key] || typeof contract[key] !== 'object')
 			throw new CommandConfigError({
@@ -192,10 +204,12 @@ export function defineCommandSpec<
 	const fields = compileContextFields(context)
 	const errorClasses = captureDomainErrors(errors)?.classes
 	const spec = Object.freeze({
+		...(title !== undefined && { title }),
 		description,
+		...(keywords !== undefined && { keywords }),
 		input: snapshotSchema(contract.input, 'input'),
 		output: snapshotSchema(contract.output, 'output'),
-		...deepFreeze(commandMetadata(contract)),
+		...deepFreeze(commandMetadata(contract, true)),
 		...(context !== undefined && { context: Object.freeze(Object.fromEntries(fields)) }),
 		...(errorClasses !== undefined && { errors: errorClasses }),
 	}) as unknown as CommandSpec<I, O, C, InstanceType<Errors[number]>>
@@ -286,6 +300,13 @@ export function describeCommand(definition: AnyCommandDef): PublishedCommandDesc
 	const metadata = readCommandDefinition(definition)
 	if (!metadata) throw new CommandConfigError({ message: 'Expected a static command definition' })
 	return metadata.plan().descriptor
+}
+
+/** Resolve localized presentation text for a static command definition without acquiring a provider. */
+export function presentCommand(definition: AnyCommandDef, locale?: string): CommandPresentation {
+	const metadata = readCommandDefinition(definition)
+	if (!metadata) throw new CommandConfigError({ message: 'Expected a static command definition' })
+	return metadata.plan().present(locale)
 }
 
 export function readCommandDefinition(definition: unknown): DefinitionMetadata | undefined {

@@ -64,26 +64,40 @@ export type CommandJsonValue =
 			readonly [key: string]: CommandJsonValue
 	  }
 
-/** Descriptive hints for callers. Authorization and idempotency remain application contracts. */
-export type CommandAnnotations = {
-	readonly readOnly?: boolean
-	readonly destructive?: boolean
-	readonly idempotent?: boolean
-	readonly deprecated?: boolean
+export type Text = string | ((locale?: string) => string)
+
+export type CommandPresentation = {
 	readonly title?: string
-	readonly tags?: readonly string[]
+	readonly description: string
 }
+
+export type CommandEffect = 'read' | 'write' | 'destructive'
+
+type EffectAnnotations<Required extends boolean> =
+	| { readonly effect: 'read'; readonly idempotent?: never }
+	| { readonly effect: 'write' | 'destructive'; readonly idempotent?: boolean }
+	| (Required extends true ? never : { readonly effect?: undefined; readonly idempotent?: boolean })
+
+/** Descriptive hints for callers. Authorization and idempotency remain application contracts. */
+export type CommandAnnotations<RequiredEffect extends boolean = false> = {
+	readonly deprecated?: boolean
+} & EffectAnnotations<RequiredEffect>
+
+export type PublishedCommandAnnotations = CommandAnnotations<true>
 
 export type CommandDescriptor = {
 	readonly name: string
+	readonly title?: string
 	readonly description: string
+	readonly keywords?: readonly string[]
 	readonly inputSchema: Readonly<Record<string, unknown>>
 	readonly cli?: ArgvBinding<any>
 	readonly annotations?: CommandAnnotations
 }
 
-export type PublishedCommandDescriptor = CommandDescriptor & {
+export type PublishedCommandDescriptor = Omit<CommandDescriptor, 'annotations'> & {
 	readonly outputSchema: Readonly<Record<string, unknown>>
+	readonly annotations: PublishedCommandAnnotations
 	/** Canonical names of the trusted contexts required by the server. */
 	readonly requiredContexts?: readonly string[]
 	/** Canonical snake_case tags of declared domain failures. */
@@ -103,8 +117,12 @@ export type PublishedCommandConfig<
 	SOut extends CommandSchema,
 	Ctx extends CommandContext = CommandContext,
 	E extends AnyTaggedError = never,
-> = DefineCommandConfig<SIn, ReadonlyWire<CommandWire<NoInfer<SOut>>>, Ctx, NoInfer<E>> & {
+> = Omit<
+	DefineCommandConfig<SIn, ReadonlyWire<CommandWire<NoInfer<SOut>>>, Ctx, NoInfer<E>>,
+	'annotations'
+> & {
 	readonly output: SOut
+	readonly annotations: PublishedCommandAnnotations
 	readonly requiredContexts?: readonly string[]
 	readonly errors?: readonly CommandErrorClass<E>[]
 }
@@ -116,7 +134,9 @@ export type DefineCommandConfig<
 	E extends AnyTaggedError = never,
 > = {
 	readonly name: string
-	readonly description: string
+	readonly title?: Text
+	readonly description: Text
+	readonly keywords?: readonly string[]
 	readonly input: SIn
 	readonly cli?: ArgvBinding<CommandWire<NoInfer<SIn>>>
 	readonly annotations?: CommandAnnotations

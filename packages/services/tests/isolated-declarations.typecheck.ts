@@ -170,6 +170,7 @@ export const pingSpec: CommandSpec<typeof pingInput, typeof pingOutput> = define
 	description: 'Ping target',
 	input: pingInput,
 	output: pingOutput,
+	annotations: { effect: 'read' },
 })
 
 export const demoCommands: CommandGroup<{

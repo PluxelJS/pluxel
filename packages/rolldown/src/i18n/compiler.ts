@@ -48,7 +48,8 @@ export const pluxelParaglideCompilerOptions: Pick<
 
 const MESSAGE_FORMAT_KEY = 'plugin.inlang.messageFormat'
 const LOCALE_PLACEHOLDER = /\{(?:locale|languageTag)\}/g
-const I18N_CACHE_VERSION = 2
+const I18N_CACHE_VERSION = 3
+const MAX_REPORTED_MISSING_ENGLISH_KEYS = 20
 
 type CachedParaglidePayload = Readonly<{
 	inputsFingerprint: string
@@ -426,6 +427,7 @@ async function compilePackage(packageRoot: string): Promise<PreparedPackage | un
 				`An inlang module must load the message files declared in ${MESSAGE_FORMAT_KEY}.pathPattern; add @inlang/plugin-message-format to modules`,
 			)
 		}
+		assertEnglishTranslationsComplete(catalog.bundles)
 
 		const { compileCatalog } = await import('@inlang/paraglide-js')
 		const input = { settings: catalog.settings, bundles: [...catalog.bundles] }
@@ -516,6 +518,7 @@ async function readProjectConfiguration(
 		}
 		const normalized = new Set(locales.map((locale) => locale.toLowerCase().replaceAll('_', '-')))
 		if (normalized.size !== locales.length) throw new Error('Expected distinct locale tags')
+		if (!locales.includes('en')) throw new Error('Expected locales to include "en"')
 		if (!isStringArray(modules) || modules.length === 0) {
 			throw new Error('Expected modules to include @inlang/plugin-message-format')
 		}
@@ -666,6 +669,27 @@ function createSnapshotFileSystem(
 	return { ...fs, promises: { ...files, readFile: readFile as typeof files.readFile } }
 }
 
+function assertEnglishTranslationsComplete(
+	bundles: readonly CatalogInput['bundles'][number][],
+): void {
+	const missing = bundles
+		.filter(
+			(bundle) =>
+				!bundle.messages.some((message) => message.locale === 'en' && message.variants.length > 0),
+		)
+		.map((bundle) => bundle.id)
+		.sort()
+	if (missing.length === 0) return
+	const preview = missing.slice(0, MAX_REPORTED_MISSING_ENGLISH_KEYS).join(', ')
+	const remainder =
+		missing.length > MAX_REPORTED_MISSING_ENGLISH_KEYS
+			? ` (+${missing.length - MAX_REPORTED_MISSING_ENGLISH_KEYS} more)`
+			: ''
+	throw new Error(
+		`Missing "en" translations for ${missing.length} message key(s): ${preview}${remainder}`,
+	)
+}
+
 function isWithin(directory: string, file: string): boolean {
 	const path = relative(directory, file)
 	return path !== '..' && !path.startsWith('../') && !isAbsolute(path)
@@ -772,13 +796,22 @@ export function resolveLocale(requested) {
 	}
 	return baseLocale
 }
+
+export function text(message) {
+	return (locale) => message({}, { locale: resolveLocale(locale) })
+}
 `
 
-const indexDeclaration = `import type { Locale } from './runtime.js'
+const indexDeclaration = `import type { Locale, LocalizedString } from './runtime.js'
 
 export { baseLocale, isLocale, locales } from './runtime.js'
 export type { Locale }
 
 /** Finds the closest supported locale, using the project base locale as the fallback. */
 export declare function resolveLocale(requested?: string | null): Locale
+
+/** Wraps a zero-argument Paraglide message function as a locale-aware text resolver. */
+export declare function text(
+	message: (inputs?: Record<string, never>, options?: { locale?: Locale }) => LocalizedString,
+): (locale?: string) => string
 `

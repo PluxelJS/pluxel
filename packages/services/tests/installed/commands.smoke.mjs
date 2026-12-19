@@ -89,7 +89,7 @@ const weatherRef = __definePluginRef({ abiVersion: ${PLUGIN_LOWERING_ABI_VERSION
 const weatherCommands = definePluginCommands(weatherRef, {
 	forecast: defineCommandSpec({
 		description: 'Forecast a city.', input: Type.Object({ city: Type.String() }), output: Type.Number(),
-		cli: { positionals: ['city'] }, context: { caller: permContext },
+		cli: { positionals: ['city'] }, annotations: { effect: 'read' }, context: { caller: permContext },
 	}),
 })`,
 )

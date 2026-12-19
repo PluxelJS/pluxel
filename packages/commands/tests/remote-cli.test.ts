@@ -17,6 +17,7 @@ const weather: CommandManifestEntry = {
 	inputSchema: { type: 'object', properties: { city: { type: 'string' } }, required: ['city'] },
 	outputSchema: { type: 'string' },
 	cli: { routes: ['local-only'], positionals: ['city'] },
+	annotations: { effect: 'read' },
 }
 const billing: CommandManifestEntry = {
 	...weather,

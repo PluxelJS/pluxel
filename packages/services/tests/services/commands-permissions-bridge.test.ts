@@ -42,6 +42,7 @@ describe('Commands + Permissions permContext bridge', () => {
 					description: 'Hold an admitted call until its permission context is cancelled.',
 					input: Type.Object({}),
 					output: Type.Null(),
+					annotations: { effect: 'read' },
 					context: { caller: permContext },
 				}),
 			},

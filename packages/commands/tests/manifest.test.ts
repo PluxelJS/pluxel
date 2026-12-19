@@ -26,21 +26,23 @@ const descriptor = {
 		},
 	},
 	outputSchema: { type: 'string' },
-	annotations: { readOnly: true },
+	annotations: { effect: 'read' as const },
 }
 
-it('distinguishes metadata edits, addition and breaking method changes', async () => {
+it('distinguishes metadata edits, addition and breaking method changes (including effect changes)', async () => {
 	const baseline = await manifestOf({ notes: { 'read-one': descriptor } })
 	const metadata = await manifestOf({
 		notes: {
 			'read-one': {
 				...descriptor,
+				title: 'Read One',
+				keywords: ['fetch note'],
 				inputSchema: { ...descriptor.inputSchema, description: 'Edited annotation.' },
 			},
 			'read-another': descriptor,
 		},
 	})
-	expect(baseline.schemaVersion).toBe(5)
+	expect(baseline.schemaVersion).toBe(6)
 	expect(diffCommandManifests(baseline, metadata)).toMatchObject({
 		compatible: true,
 		changes: [
@@ -49,6 +51,8 @@ it('distinguishes metadata edits, addition and breaking method changes', async (
 		],
 	})
 	expect(await readCommandManifest(JSON.parse(JSON.stringify(baseline)))).toEqual(baseline)
+	expect(await readCommandManifest(JSON.parse(JSON.stringify(metadata)))).toEqual(metadata)
+
 	const changed = await manifestOf({
 		notes: { 'read-one': { ...descriptor, outputSchema: { type: 'number' } } },
 	})
@@ -59,9 +63,33 @@ it('distinguishes metadata edits, addition and breaking method changes', async (
 	await expect(readCommandManifest({ ...changed, digest: baseline.digest })).rejects.toThrow(
 		'digest',
 	)
+
+	// Changing annotations.effect (read -> write -> destructive) changes contractHash and manifest.digest.
+	const writeManifest = await manifestOf({
+		notes: { 'read-one': { ...descriptor, annotations: { effect: 'write', idempotent: true } } },
+	})
+	const destructiveManifest = await manifestOf({
+		notes: {
+			'read-one': { ...descriptor, annotations: { effect: 'destructive', idempotent: true } },
+		},
+	})
+	expect(writeManifest.commands[0]?.contractHash).not.toBe(baseline.commands[0]?.contractHash)
+	expect(destructiveManifest.commands[0]?.contractHash).not.toBe(
+		writeManifest.commands[0]?.contractHash,
+	)
+	expect(writeManifest.digest).not.toBe(baseline.digest)
+	expect(destructiveManifest.digest).not.toBe(writeManifest.digest)
+	expect(diffCommandManifests(baseline, writeManifest)).toMatchObject({
+		compatible: false,
+		changes: [{ path: 'notes.read-one', kind: 'contract-changed' }],
+	})
+	expect(diffCommandManifests(baseline, destructiveManifest)).toMatchObject({
+		compatible: false,
+		changes: [{ path: 'notes.read-one', kind: 'contract-changed' }],
+	})
 })
 
-it('pins requiredContexts and errorReasons to contractHash in manifest v5 and validates canonical metadata', async () => {
+it('pins requiredContexts and errorReasons to contractHash in manifest v6 and validates canonical metadata', async () => {
 	const manifest = (requiredContexts?: readonly string[], errorReasons?: readonly string[]) =>
 		manifestOf({
 			notes: {
@@ -87,7 +115,7 @@ it('pins requiredContexts and errorReasons to contractHash in manifest v5 and va
 	)
 	const withoutErrors = await manifest(['account.session', 'request.origin'])
 
-	expect(first.schemaVersion).toBe(5)
+	expect(first.schemaVersion).toBe(6)
 	expect(first.commands[0]).toMatchObject({
 		path: 'notes.read',
 		requiredContexts: ['account.session', 'request.origin'],
@@ -109,7 +137,44 @@ it('pins requiredContexts and errorReasons to contractHash in manifest v5 and va
 	expect(withoutErrors.commands[0]?.contractHash).not.toBe(first.commands[0]?.contractHash)
 
 	expect(await readCommandManifest(JSON.parse(JSON.stringify(first)))).toEqual(first)
-	await expect(readCommandManifest({ ...first, schemaVersion: 4 })).rejects.toThrow('version 5')
+	await expect(readCommandManifest({ ...first, schemaVersion: 5 })).rejects.toThrow('version 6')
+	const { annotations: _omittedAnnotations, ...withoutAnnotations } = first.commands[0]!
+	await expect(
+		readCommandManifest({
+			...first,
+			commands: [withoutAnnotations],
+		}),
+	).rejects.toThrow('Missing command annotations')
+	await expect(
+		readCommandManifest({
+			...first,
+			commands: [{ ...first.commands[0], annotations: { readOnly: true } }],
+		}),
+	).rejects.toThrow('Invalid command annotation "readOnly"')
+	await expect(
+		readCommandManifest({
+			...first,
+			commands: [{ ...first.commands[0], annotations: { effect: 'read', idempotent: true } }],
+		}),
+	).rejects.toThrow('Read commands cannot declare annotations.idempotent')
+	await expect(
+		readCommandManifest({
+			...first,
+			commands: [{ ...first.commands[0], title: '  ' }],
+		}),
+	).rejects.toThrow('Invalid command title')
+	await expect(
+		readCommandManifest({
+			...first,
+			commands: [{ ...first.commands[0], keywords: [] }],
+		}),
+	).rejects.toThrow('keywords')
+	await expect(
+		readCommandManifest({
+			...first,
+			commands: [{ ...first.commands[0], keywords: ['dup', 'DUP'] }],
+		}),
+	).rejects.toThrow('normalized unique keywords')
 	await expect(
 		readCommandManifest({
 			...first,
@@ -157,12 +222,13 @@ it('pins requiredContexts and errorReasons to contractHash in manifest v5 and va
 	).rejects.toThrow('digest or method hashes')
 })
 
-it('rewrites named references for MCP object tools, propagates errorReasons, and detects normalization conflicts', async () => {
+it('rewrites named references for MCP object tools, projects tool.title and effect hints, propagates errorReasons, and detects normalization conflicts', async () => {
 	const manifest = await manifestOf({
 		notes: {
 			all: {
 				read_one: {
 					...descriptor,
+					title: 'Read One Note',
 					requiredContexts: ['account.session'],
 					errorReasons: ['missing_note'],
 				},
@@ -177,6 +243,7 @@ it('rewrites named references for MCP object tools, propagates errorReasons, and
 		errorReasons: ['missing_note'],
 		tool: {
 			name: 'notes_all_read_one',
+			title: 'Read One Note',
 			annotations: { readOnlyHint: true },
 			inputSchema: {
 				type: 'object',
@@ -188,7 +255,41 @@ it('rewrites named references for MCP object tools, propagates errorReasons, and
 			},
 		},
 	})
+	expect(projected?.tool.annotations).toEqual({ readOnlyHint: true })
+	expect('title' in (projected?.tool.annotations ?? {})).toBe(false)
+	expect('destructiveHint' in (projected?.tool.annotations ?? {})).toBe(false)
+	expect('idempotentHint' in (projected?.tool.annotations ?? {})).toBe(false)
 	expect(JSON.stringify(projected)).not.toContain('"$id"')
+
+	const effectsManifest = await manifestOf({
+		ops: {
+			read: { ...descriptor, annotations: { effect: 'read' } },
+			writePlain: { ...descriptor, annotations: { effect: 'write' } },
+			writeIdem: { ...descriptor, annotations: { effect: 'write', idempotent: true } },
+			destroyPlain: { ...descriptor, annotations: { effect: 'destructive' } },
+			destroyNonIdem: { ...descriptor, annotations: { effect: 'destructive', idempotent: false } },
+		},
+	})
+	const byPath = new Map(projectCommandTools(effectsManifest).map((t) => [t.path, t.tool]))
+	expect(byPath.get('ops.read')?.annotations).toEqual({ readOnlyHint: true })
+	expect(byPath.get('ops.writePlain')?.annotations).toEqual({
+		readOnlyHint: false,
+		destructiveHint: false,
+	})
+	expect(byPath.get('ops.writeIdem')?.annotations).toEqual({
+		readOnlyHint: false,
+		destructiveHint: false,
+		idempotentHint: true,
+	})
+	expect(byPath.get('ops.destroyPlain')?.annotations).toEqual({
+		readOnlyHint: false,
+		destructiveHint: true,
+	})
+	expect(byPath.get('ops.destroyNonIdem')?.annotations).toEqual({
+		readOnlyHint: false,
+		destructiveHint: true,
+		idempotentHint: false,
+	})
 
 	const plain = await manifestOf({
 		notes: {

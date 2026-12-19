@@ -45,6 +45,7 @@ const read = defineCommandSpec({
 	}),
 	output: Type.Array(Type.String()),
 	cli: { positionals: ['project'] },
+	annotations: { effect: 'read' },
 	context: { caller: permContext, client: clientContext },
 	errors: [MissingProject],
 })
@@ -55,6 +56,7 @@ const specs = {
 		description: 'Get the version.',
 		input: Type.Object({}),
 		output: Type.Number(),
+		annotations: { effect: 'read' },
 	}),
 }
 const defs = definePluginCommands(reportsRef, specs)
@@ -139,6 +141,7 @@ async function probe(commands: Commands, caller: Perm.Context) {
 		description: 'Invalid mapping',
 		input: Type.Object({}),
 		output: Type.Null(),
+		annotations: { effect: 'read' },
 		// @ts-expect-error Invocation fields are reserved.
 		context: { get: clientContext },
 	})
@@ -146,13 +149,35 @@ async function probe(commands: Commands, caller: Perm.Context) {
 		description: 'Invalid CLI',
 		input: Type.Object({ name: Type.String() }),
 		output: Type.Null(),
+		annotations: { effect: 'read' },
 		// @ts-expect-error CLI fields must belong to the wire input.
 		cli: { positionals: ['project'] },
 	})
+	defineCommandSpec({
+		description: 'Invalid read idempotent',
+		input: Type.Object({}),
+		output: Type.Null(),
+		// @ts-expect-error Read commands cannot declare idempotent.
+		annotations: { effect: 'read', idempotent: true },
+	})
+	// @ts-expect-error Published commands require annotations.effect.
+	defineCommandSpec({
+		description: 'Missing effect',
+		input: Type.Object({}),
+		output: Type.Null(),
+	})
 	// @ts-expect-error No argument still requires an explicit schema.
-	defineCommandSpec({ description: 'Missing input', output: Type.Null() })
+	defineCommandSpec({
+		description: 'Missing input',
+		output: Type.Null(),
+		annotations: { effect: 'read' },
+	})
 	// @ts-expect-error No return value still requires an explicit schema.
-	defineCommandSpec({ description: 'Missing output', input: Type.Object({}) })
+	defineCommandSpec({
+		description: 'Missing output',
+		input: Type.Object({}),
+		annotations: { effect: 'read' },
+	})
 	registration[Symbol.dispose]()
 	nested[Symbol.dispose]()
 }

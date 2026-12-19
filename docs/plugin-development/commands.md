@@ -7,11 +7,11 @@ description: 用 PluginRef 声明、绑定与调用插件业务命令，通过�
 
 ## 在 Host 发布业务命令
 
-用 `defineCommandSpec(...)` 声明说明、输入、输出、可选默认 `cli` 布局、领域错误类与可信上下文，再用 `definePluginRef<MyPlugin>()` 和 `definePluginCommands(Ref, tree)` 归属到 Plugin 定义。树可任意嵌套，键使用字母、数字、下划线或连字符。命令 ID 由路径分段用点拼接，例如 `admin.notes.read`。Plugin 或 Part 在 `init()` 中登记实现。应用为每个 Plugin 定义发布一个命令命名空间，登记由默认节点完成。
+用 `defineCommandSpec(...)` 声明说明（`description`，以及可选 `title`、`keywords`）、输入、输出、必填行为分级（`annotations: { effect }`）、可选默认 `cli` 布局、领域错误类与可信上下文，再用 `definePluginRef<MyPlugin>()` 和 `definePluginCommands(Ref, tree)` 归属到 Plugin 定义。树可任意嵌套，键使用字母、数字、下划线或连字符。命令 ID 由路径分段用点拼接，例如 `admin.notes.read`。Plugin 或 Part 在 `init()` 中登记实现。应用为每个 Plugin 定义发布一个命令命名空间，登记由默认节点完成。
 
 命令树可以写在本地 Plugin 类前或类后。跨插件共享时，按需[拆出契约入口](./contracts.md#只导入插件契约)。
 
-`defineCommandSpec` 在声明时复制并冻结输入、输出 schema、CLI 布局、注解和领域错误类列表。CLI 布局和注解须为 JSON 数据，注解字段也在声明时校验。修改原始数据不会影响已声明的命令。编解码函数、上下文键和错误类保留原有身份。首次描述或登记时才编译校验器和 CLI 布局。命令叶子的 `definition` 给出插件地址，分组的键都留给命令路径。
+`defineCommandSpec` 在声明时复制并冻结输入、输出 schema、`keywords`、CLI 布局、注解和领域错误类列表，同时保留函数型 `Text`（`string | ((locale?: string) => string)`）引用待编译或本地展示时求值。CLI 布局、关键词和注解须为 JSON 数据，并在声明时校验（发布命令必须声明 `annotations.effect` 为 `'read' | 'write' | 'destructive'`，且 `'read'` 命令不能声明 `idempotent`）。修改原始数据不会影响已声明的命令。编解码函数、上下文键和错误类保留原有身份。首次描述或登记时才以 `'en'` 求值文案并编译校验器与 CLI 布局。命令叶子的 `definition` 给出插件地址，分组的键都留给命令路径。
 
 ```ts no-twoslash
 import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
@@ -31,15 +31,19 @@ const NotesRef = definePluginRef<Notes>()
 
 export const noteCommands = definePluginCommands(NotesRef, {
 	read: defineCommandSpec({
-		description: '读取共享笔记',
+		title: 'Read shared note',
+		description: 'Read a shared note by ID.',
+		keywords: ['fetch note'],
 		input: Type.Object({ id: Type.String() }),
 		output: Type.Object({ text: Type.String() }),
+		annotations: { effect: 'read' },
 		errors: [NoteNotFound],
 	}),
 	size: defineCommandSpec({
-		description: '计算笔记长度',
+		description: 'Count characters in a note.',
 		input: Type.Object({ text: Type.String() }),
 		output: Type.Integer(),
+		annotations: { effect: 'read' },
 	}),
 })
 
@@ -81,9 +85,11 @@ const PackageManagerRef = definePluginRef<PackageManagerPlugin>()
 
 export const packageManagerCommands = definePluginCommands(PackageManagerRef, {
 	confirm: defineCommandSpec({
-		description: '确认并发布已预检的插件安装计划',
+		title: 'Confirm package plan',
+		description: 'Confirm and publish a prepared plugin installation plan.',
 		input: Type.Object({ planId: Type.String() }),
 		output: Type.Object({ planId: Type.String(), applied: Type.Boolean() }),
+		annotations: { effect: 'write' },
 	}),
 })
 ```
@@ -114,7 +120,7 @@ console.log(res.value.text)
 
 发布 npm 包并公开静态定义时，把 `@sinclair/typebox` 声明为直接依赖，让生成的声明和调用方引用同一份 schema 类型。
 
-`directory.snapshot()` 返回已提交的 `revision` 和 `descriptors`。`directory.subscribe(listener)` 返回取消订阅函数。`annotations` 可提供读写、幂等与弃用提示。配置控制命令集合时，在 `setup.onConfigUpdate` 中返回 `{ restartRequired: true }`。重启后按新配置登记，目录随整个代提交。
+`directory.snapshot()` 返回已提交的 `revision` 和 `descriptors`。`directory.search({ query, limit, filter })` 使用与静态网关相同的四字段 BM25F 内核在当前快照中检索命令（支持去停用词、保守英文名词单数化及顶层参数名召回），`directory.present(targets, locale?)` 按输入顺序对活跃注册的 `Text` 求值返回本地化 `{ title?, description }`（已撤回或换代返回 `null`）。`directory.subscribe(listener)` 返回取消订阅函数，函数型 `Text` 热更重挂时也会推进 `revision` 通知视图刷新。`annotations` 声明行为分级 `effect`（`'read' | 'write' | 'destructive'`）、写操作可选 `idempotent` 与可选 `deprecated`。配置控制命令集合时，在 `setup.onConfigUpdate` 中返回 `{ restartRequired: true }`。重启后按新配置登记，目录随整个代提交。
 
 ### 延后执行选中的命令
 
@@ -152,9 +158,10 @@ import { Type } from '@pluxel/commands/typebox'
 
 export const healthSpecs = {
 	ping: defineCommandSpec({
-		description: '检查服务状态',
+		description: 'Check whether the service responds.',
 		input: Type.Object({}),
 		output: Type.String(),
+		annotations: { effect: 'read' },
 	}),
 }
 
@@ -318,7 +325,7 @@ try {
 | 需要 TypeScript 类型 | `catalog.declarations({ paths })` 返回端点的 `digest` 和声明源码，省略参数取得整个端点的声明                                            |
 | 需要离线清单         | `catalog.manifest()` 导出完整清单                                                                                                       |
 
-搜索会匹配路径、说明、`annotations.title` 和 `annotations.tags`。匹配词数相同时，依次优先完整路径、末段、完整标题或单个完整标签。标题和标签匹配忽略大小写并合并连续空白。给不同语言的用户提供常用说法时，把每个短语作为独立标签。例如给卸载命令加 `tags: ['卸载插件', 'uninstall']`。标签只影响发现，调用仍使用返回的 `path`。
+搜索使用四字段 BM25F 内核匹配路径、`title` 与 `keywords`、`description` 及 `inputSchema` 顶层属性名，自动剔除英文查询停用词并支持保守英文名词单数化。依次优先唯一精确标识命中、实词覆盖数、精确短语级别（完整路径 > 末段 > 完整 `title` 或单条完整 `keyword` 短语）、BM25F 相关性得分、汉字单字回退与稳定路径顺序。给命令补充英文同义词或惯用短语时写在顶层 `keywords`（例如 `keywords: ['delete term', 'uninstall']`）。关键词只影响发现，调用仍使用返回的 `path`。
 
 一个 HTTP batch 会话只发一批请求。独立操作在第一次等待前一起发起。下面在补取已知路径的同时搜索其他命令。需要根据结果选择下一步时，用新会话发送下一批。
 
@@ -359,7 +366,7 @@ const { digest, declarations } = await rpc.catalog.declarations({
 
 `maxResponseBytes` 默认 256 KiB，按搜索或精确查询结果的 UTF-8 JSON 大小、声明源码的 UTF-8 大小计算。搜索会省略放不下的详情或缩短结果页。精确查询保留每个路径的状态。连首条摘要或所有状态都放不下，或声明过大时，返回 `response_too_large`。完整清单导出不受该预算限制。
 
-离线清单 `commands.json`（v5）包含点分 `path`、输入输出 schema、说明、CLI 布局、必需上下文名、`errorReasons` 与 `contractHash`。可从 `@pluxel/commands/manifest` 用 `createCommandManifest`、`readCommandManifest`、`diffCommandManifests` 与 `renderCommandDeclarations` 校验、比较或离线渲染声明。
+离线清单 `commands.json`（v6）包含点分 `path`、可选 `title`、`description`、可选 `keywords`、输入输出 schema、CLI 布局、必填 `annotations`（含纳入契约哈希的 `effect`）、必需上下文名、`errorReasons` 与 `contractHash`。可从 `@pluxel/commands/manifest` 用 `createCommandManifest`、`readCommandManifest`、`diffCommandManifests` 与 `renderCommandDeclarations` 校验、比较或离线渲染声明。
 
 程序化远程 CLI 可使用 `@pluxel/commands/capnweb` 的 `createRemoteCommandCli(manifest.commands, options)` 与 `discoverCommandManifest(connection)`，用 `match.invoke(connection)` 经 `rpc.invoke(path, candidate)` 调用。
 

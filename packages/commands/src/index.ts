@@ -1,4 +1,5 @@
 export { Result, type AnyTaggedError } from 'better-result'
+export { resolveText } from './compile'
 export { compileCommandInput, defineCommand, snapshotCommandInput } from './define'
 export {
 	AbortedError,
@@ -26,12 +27,17 @@ export type {
 	CommandContext,
 	CommandContextArgs,
 	CommandDescriptor,
+	CommandEffect,
 	CommandJsonValue,
+	CommandPresentation,
 	DefineCommandConfig,
 	CommandInfer,
 	CommandObjectSchema,
 	CommandSchema,
 	CommandValidationIssue,
 	CommandWire,
+	PublishedCommandAnnotations,
+	PublishedCommandDescriptor,
 	ReadonlyWire,
+	Text,
 } from './types'

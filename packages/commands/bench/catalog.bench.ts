@@ -8,6 +8,7 @@ function fixture(size: number): CommandManifest {
 	const common = {
 		inputSchema: { type: 'object', properties: {}, additionalProperties: false },
 		outputSchema: { type: 'string' },
+		annotations: { effect: 'read' as const },
 		contractHash: 'a'.repeat(64),
 	}
 	const commands = Array.from({ length: size }, (_, i) => ({
@@ -15,7 +16,7 @@ function fixture(size: number): CommandManifest {
 		path: `project${String(Math.floor(i / 20)).padStart(3, '0')}.readReport${String(i % 20).padStart(2, '0')}`,
 		description: i % 20 === 0 ? '查询本周报表 Weekly report' : 'Read a project report',
 	}))
-	return { schemaVersion: 5, commands, digest: 'b'.repeat(64) }
+	return { schemaVersion: 6, commands, digest: 'b'.repeat(64) }
 }
 
 for (const size of [100, 1_000, 10_000]) {

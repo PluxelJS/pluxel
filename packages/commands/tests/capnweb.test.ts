@@ -147,17 +147,20 @@ const demoCommands = definePluginCommands(demoRef, {
 			description: 'Read a note by id.',
 			input: Type.Object({ id: Type.String({ minLength: 1 }) }),
 			output: Type.Object({ text: Type.String() }),
+			annotations: { effect: 'read' },
 			errors: [MissingNote],
 		}),
 		count: defineCommandSpec({
 			description: 'Count characters in note text.',
 			input: Type.Object({ text: Type.String() }),
 			output: Type.Integer(),
+			annotations: { effect: 'read' },
 		}),
 		raw: defineCommandSpec({
 			description: 'Return raw JSON payload.',
 			input: Type.Object({ mode: Type.String() }),
 			output: Type.Unknown(),
+			annotations: { effect: 'read' },
 		}),
 	},
 	users: {
@@ -165,33 +168,39 @@ const demoCommands = definePluginCommands(demoRef, {
 			description: 'List active users.',
 			input: Type.Object({}),
 			output: Type.Array(Type.Object({ id: Type.String(), name: Type.String() })),
+			annotations: { effect: 'read' },
 		}),
 		profile: defineCommandSpec({
 			description: 'Load profile badge for a user.',
 			input: Type.Object({ id: Type.String() }),
 			output: Type.Object({ id: Type.String(), badge: Type.String() }),
+			annotations: { effect: 'read' },
 		}),
 	},
 	catalog: defineCommandSpec({
 		description: 'Command deliberately named catalog.',
 		input: Type.Object({ key: Type.String() }),
 		output: Type.Object({ echoed: Type.String() }),
+		annotations: { effect: 'read' },
 	}),
 	ops: {
 		map: defineCommandSpec({
 			description: 'Command segment named map.',
 			input: Type.Object({ value: Type.String() }),
 			output: Type.Object({ mapped: Type.String() }),
+			annotations: { effect: 'read' },
 		}),
 		dup: defineCommandSpec({
 			description: 'Command segment named dup.',
 			input: Type.Object({ value: Type.String() }),
 			output: Type.Object({ duped: Type.String() }),
+			annotations: { effect: 'read' },
 		}),
 		'read-note': defineCommandSpec({
 			description: 'Hyphenated command segment.',
 			input: Type.Object({ id: Type.String() }),
 			output: Type.Object({ id: Type.String(), ok: Type.Boolean() }),
+			annotations: { effect: 'read' },
 		}),
 	},
 })
@@ -507,6 +516,7 @@ describe('Cap’n Web single-invoke gateway', () => {
 			input: Type.Object({}),
 			// oxlint-disable-next-line unicorn/no-thenable -- intentionally tests rejection of reserved `then` output field
 			output: Type.Object({ then: Type.String() }),
+			annotations: { effect: 'read' },
 		})
 		const badDefs = definePluginCommands(demoRef, { bad: badSpec })
 		await expect(createCommandGateway(defineCommandApi({ bad: badDefs.bad }))).rejects.toThrow(

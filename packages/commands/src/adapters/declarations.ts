@@ -226,7 +226,7 @@ export function renderCommandDeclarations(
 			: 'never'
 
 		const docs = [member.description]
-		if (member.annotations?.deprecated) docs.push('@deprecated')
+		if (member.annotations.deprecated) docs.push('@deprecated')
 		if (member.requiredContexts?.length) {
 			docs.push(`Requires context: ${member.requiredContexts.join(', ')}`)
 		}

@@ -13,7 +13,7 @@ import { deepFreeze } from '../internal/freeze'
 import { cloneJsonValue } from '../internal/json'
 import { assertCommandPath, splitCommandPath } from '../internal/path'
 import { InputValidationError } from '../failures'
-import type { CommandAnnotations } from '../types'
+import type { PublishedCommandAnnotations } from '../types'
 import { compileWireSchema } from '../schema'
 import type { CommandGatewayCatalogRpc, CommandGatewayRpc } from './capnweb'
 import { rejected } from './failure'
@@ -167,7 +167,7 @@ export type RemoteCommandCli = {
 		readonly path: string
 		readonly route: string
 		readonly descriptor: ArgvCommandDescriptor
-		readonly annotations?: CommandAnnotations
+		readonly annotations: PublishedCommandAnnotations
 		readonly candidate: unknown
 		invoke(connection: CommandConnection): Promise<unknown>
 	}
@@ -254,7 +254,7 @@ export function createRemoteCommandCli(
 				path,
 				route,
 				descriptor: hit.layout.descriptor,
-				...(hit.member.annotations ? { annotations: hit.member.annotations } : {}),
+				annotations: hit.member.annotations,
 				candidate,
 				invoke(connection: CommandConnection) {
 					return useTransport<CommandGatewayRpc, unknown>(connection, (api) =>

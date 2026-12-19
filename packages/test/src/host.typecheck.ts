@@ -186,6 +186,7 @@ const probeCommands = definePluginCommands(firstRef, {
 		description: 'Read a probe report.',
 		input: probeInput,
 		output: probeOutput,
+		annotations: { effect: 'read' },
 		context: { caller: permContext },
 		errors: [ProbeMissing],
 	}),
@@ -193,6 +194,7 @@ const probeCommands = definePluginCommands(firstRef, {
 		description: 'Ping without required context.',
 		input: Type.Object({}),
 		output: Type.Number(),
+		annotations: { effect: 'read' },
 	}),
 })
 const callerContext = [permContext.of(createPermContext('user:reader'))] as const

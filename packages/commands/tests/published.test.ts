@@ -42,6 +42,7 @@ describe('published command wire contract', () => {
 			input: Type.Object({ city: Type.String() }),
 			output: Type.Object({ cities: Type.Array(Type.String()) }),
 			cli: { positionals: ['city'] },
+			annotations: { effect: 'read' },
 			execute: () => Result.ok({ cities: stored }),
 		})
 		const result = await command.execute({ city: '上海' })
@@ -65,6 +66,7 @@ describe('published command wire contract', () => {
 			description: 'References.',
 			input,
 			output: Type.String(),
+			annotations: { effect: 'read' },
 			execute: ({ pointed }) => Result.ok(String(pointed)),
 		})
 		const valid = await command.execute({ named: 'a', referenced: 'b', pointed: 'c' })
@@ -78,6 +80,7 @@ describe('published command wire contract', () => {
 			description: 'Enum.',
 			input: Type.Object({ kind: Type.String({ enum: ['first', 'second'] }) }),
 			output: Type.String({ const: 'first' }),
+			annotations: { effect: 'read' },
 			execute: ({ kind }) => Result.ok(kind),
 		})
 		const rejected = await command.execute({ kind: 'other' })
@@ -114,6 +117,7 @@ describe('published command wire contract', () => {
 				description: 'Cycle.',
 				input: Type.Object({}),
 				output: Type.Ref('#'),
+				annotations: { effect: 'read' },
 				execute: () => Result.ok(null),
 			}),
 		).toThrow(
@@ -129,6 +133,7 @@ describe('published command wire contract', () => {
 			description: 'Tree.',
 			input: Type.Object({}),
 			output,
+			annotations: { effect: 'read' },
 			execute: () => Result.ok({ child: [{ child: 'leaf' }] }),
 		})
 		const result = await operation.execute({})
@@ -141,6 +146,7 @@ describe('published command wire contract', () => {
 			description: 'Write.',
 			input: Type.Object({}),
 			output: Type.Object({ count: Type.Number() }),
+			annotations: { effect: 'write' },
 			// @ts-expect-error output schema fixes the handler result.
 			execute: () => Result.ok({ count: 'one' }),
 		})
@@ -167,6 +173,7 @@ describe('published command wire contract', () => {
 				description: 'Write.',
 				input: Type.Object({}),
 				output: UpstreamType.Tuple([Type.String()]),
+				annotations: { effect: 'write' },
 				execute: () => Result.ok(['a'] as const),
 			}),
 		).toThrow(expect.objectContaining({ _tag: 'CommandConfigError' }))
@@ -180,6 +187,7 @@ it('executes imported object inputs and reuses recursive schemas with one embedd
 		description: 'Echo imported text.',
 		input: imported,
 		output: Type.String(),
+		annotations: { effect: 'read' },
 		execute: ({ text }) => Result.ok(text),
 	})
 	const echoed = await echo.execute({ text: 'imported' })
@@ -197,6 +205,7 @@ it('executes imported object inputs and reuses recursive schemas with one embedd
 		description: 'Compare trees.',
 		input,
 		output: Type.Boolean(),
+		annotations: { effect: 'read' },
 		execute: ({ before, after }) => Result.ok(before.text === after.child?.text),
 	})
 	const evaluated = await command.execute({
@@ -229,6 +238,7 @@ it('preserves declared domain failures and carries ordinary rejection details', 
 		description: 'Return details when rejected.',
 		input: Type.Object({ missing: Type.Boolean() }),
 		output: Type.Null(),
+		annotations: { effect: 'read' },
 		errors: [ProjectNotFound],
 		execute: (input) => Result.err(input.missing ? missing : refused),
 	})
@@ -241,6 +251,7 @@ it('preserves declared domain failures and carries ordinary rejection details', 
 		description: 'Return an undeclared domain failure.',
 		input: Type.Object({}),
 		output: Type.Null(),
+		annotations: { effect: 'read' },
 		// @ts-expect-error Domain failures must be declared.
 		execute: () => Result.err(missing),
 	})
@@ -258,6 +269,7 @@ it('validates dictionary values using a normalized additionalProperties schema',
 			Type.Object({ ready: Type.Boolean() }),
 		]),
 		output: dictionary,
+		annotations: { effect: 'read' },
 		execute: ({ counts }) => Result.ok(counts),
 	})
 	expect(operation.descriptor.outputSchema).toEqual({

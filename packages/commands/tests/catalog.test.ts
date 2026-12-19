@@ -92,20 +92,22 @@ const treeNodeSchema = Type.Recursive(
 const catalogCommands = definePluginCommands(catalogRef, {
 	notes: {
 		'read-note': defineCommandSpec({
+			title: 'Read Note',
 			description: 'Read a single markdown note by identifier.',
+			keywords: ['docs', 'markdown'],
 			input: Type.Object({
 				/** Unique note identifier. */
 				id: Type.String(),
 			}),
 			output: Type.Object({ id: Type.String(), text: Type.String() }),
-			annotations: { readOnly: true, title: 'Read Note', tags: ['docs', 'markdown'] },
+			annotations: { effect: 'read' },
 			errors: [QuotaExceeded, NoteNotFound],
 		}),
 		count: defineCommandSpec({
 			description: 'Count characters in note text.',
 			input: Type.Object({ text: Type.String() }),
 			output: Type.Integer(),
-			annotations: { readOnly: true },
+			annotations: { effect: 'read' },
 		}),
 	},
 	notes_archive: {
@@ -113,6 +115,7 @@ const catalogCommands = definePluginCommands(catalogRef, {
 			description: 'List archived notes.',
 			input: Type.Object({}),
 			output: Type.Array(Type.String()),
+			annotations: { effect: 'read' },
 		}),
 	},
 	users: {
@@ -120,6 +123,7 @@ const catalogCommands = definePluginCommands(catalogRef, {
 			description: 'List active workspace users.',
 			input: Type.Object({}),
 			output: Type.Array(Type.Object({ id: Type.String(), name: Type.String() })),
+			annotations: { effect: 'read' },
 		}),
 		fetchUserProfile: defineCommandSpec({
 			description: 'Fetch detailed profile information for one member.',
@@ -129,6 +133,7 @@ const catalogCommands = definePluginCommands(catalogRef, {
 				displayName: Type.String(),
 				verified: Type.Boolean(),
 			}),
+			annotations: { effect: 'read' },
 		}),
 	},
 	billing: {
@@ -136,19 +141,23 @@ const catalogCommands = definePluginCommands(catalogRef, {
 			description: 'Create a customer invoice.',
 			input: Type.Object({ amount: Type.Number() }),
 			output: Type.Object({ invoiceId: Type.String() }),
+			annotations: { effect: 'write' },
 		}),
 	},
 	weather: {
 		forecast: defineCommandSpec({
+			title: '天气预报',
 			description: '查询城市天气预报与实时气温。',
+			keywords: ['气象'],
 			input: Type.Object({ city: Type.String() }),
 			output: Type.Object({ city: Type.String(), summary: Type.String() }),
-			annotations: { title: '天气预报', tags: ['气象'] },
+			annotations: { effect: 'read' },
 		}),
 		advisory: defineCommandSpec({
 			description: '获取极端灾害警报信息。',
 			input: Type.Object({}),
 			output: Type.Object({ text: Type.String() }),
+			annotations: { effect: 'read' },
 		}),
 	},
 	tree: {
@@ -156,6 +165,7 @@ const catalogCommands = definePluginCommands(catalogRef, {
 			description: 'Inspect a recursive node tree.',
 			input: Type.Object({ root: treeNodeSchema }),
 			output: treeNodeSchema,
+			annotations: { effect: 'read' },
 		}),
 	},
 })
@@ -222,7 +232,10 @@ describe('CommandGateway catalog and declarations', () => {
 		expect(camelHit.items[0]?.command).toBeUndefined()
 
 		// Delimiter splitting: hyphenated read-note & underscored create_invoice
-		expect(catalog.search({ query: 'read note' }).items[0]?.path).toBe('notes.read-note')
+		const readNoteHit = catalog.search({ query: 'read note' })
+		expect(readNoteHit.items[0]?.path).toBe('notes.read-note')
+		expect(readNoteHit.items[0]?.title).toBe('Read Note')
+		expect(readNoteHit.items[0]?.annotations).toEqual({ effect: 'read' })
 		expect(catalog.search({ query: 'invoice' }).items[0]?.path).toBe('billing.create_invoice')
 
 		// CJK bigram match: 天气预报 -> 天气 / 预报
@@ -303,13 +316,15 @@ describe('CommandGateway catalog and declarations', () => {
 		})
 	})
 
-	it('distinguishes whole titles and individual tags from shared words and longer phrases', async () => {
-		const spec = (title: string, tags: string[]) =>
+	it('distinguishes whole titles and individual keywords from shared words and longer phrases', async () => {
+		const spec = (title: string, keywords: string[]) =>
 			defineCommandSpec({
+				title,
 				description: 'Manage a plugin package',
+				keywords,
 				input: Type.Object({}),
 				output: Type.Null(),
-				annotations: { title, tags },
+				annotations: { effect: 'write' },
 			})
 		const defs = definePluginCommands(catalogRef, {
 			confirm: spec('确认安装插件', ['Add', 'Package', 'ops.install', 'install']),
@@ -342,6 +357,7 @@ describe('CommandGateway catalog and declarations', () => {
 							description: i === 39 ? 'Inspect reports 查看周报' : 'Inspect a record',
 							input: Type.Object({}),
 							output: Type.Null(),
+							annotations: { effect: 'read' },
 						}),
 					] as const,
 			),
@@ -435,11 +451,11 @@ describe('CommandGateway catalog and declarations', () => {
 		)
 	})
 
-	it('catalog.manifest returns v5 with sorted errorReasons included in contractHash', async () => {
+	it('catalog.manifest returns v6 with sorted errorReasons included in contractHash', async () => {
 		const gateway = await createCommandGateway(catalogApi, { catalog: true })
 		const manifest = gateway.catalog.manifest()
 		expect(manifest).toBe(gateway.manifest)
-		expect(manifest.schemaVersion).toBe(5)
+		expect(manifest.schemaVersion).toBe(6)
 		const readEntry = manifest.commands.find((c) => c.path === 'notes.read-note')!
 		expect(readEntry.errorReasons).toEqual(['note_not_found', 'quota_exceeded'])
 
@@ -676,11 +692,13 @@ describe('CommandGateway catalog and declarations', () => {
 						},
 						{ additionalProperties: Type.Record(Type.String(), Type.String()) },
 					),
+					annotations: { effect: 'read' },
 				}),
 				recursive: defineCommandSpec({
 					description: 'Unnamed recursive schema.',
 					input: Type.Object({ head: unnamedRecursive }),
 					output: unnamedRecursive,
+					annotations: { effect: 'read' },
 				}),
 			},
 		})
@@ -772,6 +790,7 @@ describe('CommandGateway catalog and declarations', () => {
 					description: 'Read a note',
 					input: Type.Object({}),
 					output: Type.Null(),
+					annotations: { effect: 'read' },
 				}),
 			},
 			misc: {
@@ -779,6 +798,7 @@ describe('CommandGateway catalog and declarations', () => {
 					description: '记录一笔 read-only 日志',
 					input: Type.Object({}),
 					output: Type.Null(),
+					annotations: { effect: 'write' },
 				}),
 			},
 			i18n: {
@@ -786,6 +806,7 @@ describe('CommandGateway catalog and declarations', () => {
 					description: 'ノートを読む (café 노트)',
 					input: Type.Object({}),
 					output: Type.Null(),
+					annotations: { effect: 'read' },
 				}),
 			},
 		})

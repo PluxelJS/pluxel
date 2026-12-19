@@ -18,6 +18,7 @@ const reportSpecs = {
 		description: 'Read a report.',
 		input: Type.Object({ id: Type.String(), label: Type.Optional(Type.String()) }),
 		output: Type.Object({ text: Type.String() }),
+		annotations: { effect: 'read' },
 	}),
 }
 const commands = definePluginCommands(reportsRef, {
@@ -26,6 +27,7 @@ const commands = definePluginCommands(reportsRef, {
 		description: 'Check report service availability.',
 		input: Type.Object({ id: Type.String() }),
 		output: Type.Object({ ok: Type.Boolean() }),
+		annotations: { effect: 'read' },
 	}),
 })
 const api = defineCommandApi({

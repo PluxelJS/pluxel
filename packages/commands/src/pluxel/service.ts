@@ -18,6 +18,7 @@ import {
 import type {
 	CommandInfer,
 	CommandObjectSchema,
+	CommandPresentation,
 	ReadonlyWire,
 	CommandSchema,
 	CommandWire,
@@ -30,6 +31,8 @@ import type {
 	CommandPublication,
 	CommandTarget,
 	HostCommandDescriptor,
+	HostCommandSearchOptions,
+	HostCommandSearchResult,
 } from './directory'
 import {
 	contextGetter,
@@ -138,6 +141,11 @@ export abstract class Commands {
 	): Disposable
 
 	abstract snapshot(): CommandCatalogSnapshot
+	abstract search(options?: HostCommandSearchOptions): HostCommandSearchResult
+	abstract present(
+		targets: readonly (CommandTarget | AnyCommandDef)[],
+		locale?: string,
+	): readonly (CommandPresentation | null)[]
 	abstract subscribe(listener: (revision: number) => void | Promise<void>): () => void
 
 	/** Resolve the current registration. Deferred calls must not follow a replacement. */
@@ -361,6 +369,8 @@ class CommandsView extends Commands {
 		const registration = this.#directory.register(owner, {
 			descriptor,
 			spec,
+			present: plan.present,
+			hasDynamicText: typeof spec.description === 'function' || typeof spec.title === 'function',
 			execute: invoke,
 		})
 		return registration.dispose
@@ -368,6 +378,15 @@ class CommandsView extends Commands {
 
 	override snapshot(): CommandCatalogSnapshot {
 		return this.#directory.snapshot()
+	}
+	override search(options?: HostCommandSearchOptions): HostCommandSearchResult {
+		return this.#directory.search(options)
+	}
+	override present(
+		targets: readonly (CommandTarget | AnyCommandDef)[],
+		locale?: string,
+	): readonly (CommandPresentation | null)[] {
+		return this.#directory.present(targets, locale)
 	}
 	override subscribe(listener: (revision: number) => void | Promise<void>): () => void {
 		return this.#directory.subscribe(listener)

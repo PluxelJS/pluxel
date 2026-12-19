@@ -30,4 +30,7 @@ export interface ServiceHttpTestDriver {
 	fetch(input: Request | URL | string, init?: RequestInit): Promise<Response>
 }
 
-export type ServiceCommandsTestDriver = Pick<Commands, 'execute' | 'capture' | 'snapshot'>
+export type ServiceCommandsTestDriver = Pick<
+	Commands,
+	'execute' | 'capture' | 'snapshot' | 'search' | 'present'
+>

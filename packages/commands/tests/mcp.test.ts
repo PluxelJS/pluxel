@@ -66,17 +66,19 @@ const mcpRef = definePluginRef<McpDemoPlugin>()
 const mcpCommands = definePluginCommands(mcpRef, {
 	docs: {
 		read: defineCommandSpec({
+			title: 'Read Doc',
 			description: 'Read a document by id.',
 			input: Type.Object({ docId: Type.String({ minLength: 1 }) }),
 			output: Type.Object({ docId: Type.String(), text: Type.String() }),
 			context: { caller: callerKey },
-			annotations: { readOnly: true, title: 'Read Doc' },
+			annotations: { effect: 'read' },
 			errors: [DocumentMissing],
 		}),
 		count: defineCommandSpec({
 			description: 'Return character count of text.',
 			input: Type.Object({ text: Type.String() }),
 			output: Type.Integer(),
+			annotations: { effect: 'read' },
 		}),
 	},
 })
@@ -119,9 +121,13 @@ describe('createMcpCommandHandler', () => {
 			errorReasons: ['document_missing'],
 			tool: {
 				name: 'docs_read',
-				annotations: { readOnlyHint: true, title: 'Read Doc' },
+				title: 'Read Doc',
+				annotations: { readOnlyHint: true },
 			},
 		})
+		expect(readTool.tool.annotations).toEqual({ readOnlyHint: true })
+		expect(countTool.tool.title).toBeUndefined()
+		expect(countTool.tool.annotations).toEqual({ readOnlyHint: true })
 		expect(countTool).toMatchObject({
 			path: 'docs.count',
 			wrapOutput: true,

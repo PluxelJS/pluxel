@@ -1,6 +1,7 @@
 import type { CommandManifest } from './adapters/manifest'
 import type { CommandGateway, CommandGatewayCallOptions } from './internal/gateway'
 import type { CommandPublicFailure } from './internal/result'
+import type { PublishedCommandAnnotations } from './types'
 import { cloneJsonValue } from './internal/json'
 import { deepFreeze } from './internal/freeze'
 import { schemaPointer, schemaReferences, visitSchema, type JsonSchema } from './schema-references'
@@ -44,12 +45,12 @@ export interface McpCommandTool {
 	readonly errorReasons?: readonly string[]
 	readonly tool: {
 		readonly name: string
+		readonly title?: string
 		readonly description: string
 		readonly inputSchema: ObjectToolSchema
 		readonly outputSchema: ObjectToolSchema
-		readonly annotations?: {
-			readonly title?: string
-			readonly readOnlyHint?: boolean
+		readonly annotations: {
+			readonly readOnlyHint: boolean
 			readonly destructiveHint?: boolean
 			readonly idempotentHint?: boolean
 		}
@@ -75,12 +76,25 @@ export interface McpCommandHandler<ContextEntry = unknown> {
 	): Promise<McpCommandCallResult>
 }
 
+function projectMcpAnnotations(
+	annotations: PublishedCommandAnnotations,
+): McpCommandTool['tool']['annotations'] {
+	if (annotations.effect === 'read') {
+		return { readOnlyHint: true }
+	}
+	return {
+		readOnlyHint: false,
+		destructiveHint: annotations.effect === 'destructive',
+		...(annotations.idempotent === undefined ? {} : { idempotentHint: annotations.idempotent }),
+	}
+}
+
 /** Project a compiled command manifest to MCP tool definitions. */
 export function projectCommandTools(manifest: CommandManifest): readonly McpCommandTool[] {
 	const names = new Set<string>()
 	return deepFreeze(
 		manifest.commands.map((member) => {
-			const { path, description, annotations, requiredContexts, errorReasons } = member
+			const { path, title, description, annotations, requiredContexts, errorReasons } = member
 			const name = path
 				.replaceAll('.', '_')
 				.replaceAll(/[^a-zA-Z0-9_-]/g, '_')
@@ -96,25 +110,11 @@ export function projectCommandTools(manifest: CommandManifest): readonly McpComm
 				...(errorReasons ? { errorReasons: [...errorReasons] } : {}),
 				tool: {
 					name,
+					...(title === undefined ? {} : { title }),
 					description,
 					inputSchema: objectToolSchema(member.inputSchema),
 					outputSchema: objectToolSchema(member.outputSchema),
-					...(annotations
-						? {
-								annotations: {
-									...(annotations.title === undefined ? {} : { title: annotations.title }),
-									...(annotations.readOnly === undefined
-										? {}
-										: { readOnlyHint: annotations.readOnly }),
-									...(annotations.destructive === undefined
-										? {}
-										: { destructiveHint: annotations.destructive }),
-									...(annotations.idempotent === undefined
-										? {}
-										: { idempotentHint: annotations.idempotent }),
-								},
-							}
-						: {}),
+					annotations: projectMcpAnnotations(annotations),
 				},
 			}
 		}),

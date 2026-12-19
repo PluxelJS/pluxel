@@ -26,9 +26,12 @@ const packageManifest = JSON.stringify({
 	},
 })
 
-function settings(pathPattern: unknown, options: { locales?: string[]; modules?: string[] } = {}) {
+function settings(
+	pathPattern: unknown,
+	options: { baseLocale?: string; locales?: string[]; modules?: string[] } = {},
+) {
 	return JSON.stringify({
-		baseLocale: 'en',
+		baseLocale: options.baseLocale ?? 'en',
 		locales: options.locales ?? ['en', 'zh', 'zh-Hant', 'zh-Hant-HK', 'zh-CN'],
 		modules: options.modules ?? [messageFormat],
 		'plugin.inlang.messageFormat': { pathPattern },
@@ -213,6 +216,245 @@ describe('package Paraglide compiler', () => {
 		})
 	})
 
+	it('generates type-safe text() resolvers with independent per-package locale fallback', async () => {
+		await using fixture = await createFixture({
+			'package.json': JSON.stringify({ type: 'module' }),
+			'pkg-a/package.json': packageManifest,
+			[`pkg-a/${PLUXEL_PARAGLIDE_SETTINGS}`]: settings('./messages/{locale}.json', {
+				baseLocale: 'zh-CN',
+				locales: ['zh-CN', 'en'],
+			}),
+			'pkg-a/messages/en.json': JSON.stringify({
+				title: 'Remove entry',
+				nested: { label: 'Confirm' },
+				hello: 'Hello {name}',
+			}),
+			'pkg-a/messages/zh-CN.json': JSON.stringify({
+				title: '删除条目',
+				nested: { label: '确认' },
+				hello: '你好 {name}',
+			}),
+			'pkg-a/types.ts': [
+				"import { text } from '#i18n'",
+				"import { m } from '#i18n/messages'",
+				'type Text = string | ((locale?: string) => string)',
+				'const title: (locale?: string) => string = text(m.title)',
+				"const nested: Text = text(m['nested.label'])",
+				"void title('en')",
+				'void nested',
+				'// @ts-expect-error interpolated messages cannot be wrapped with text()',
+				'text(m.hello)',
+				'// @ts-expect-error plain functions are not Paraglide message functions',
+				"text(() => 'plain')",
+			].join('\n'),
+			'pkg-a/exports.js': [
+				"import { text } from '#i18n'",
+				"import { m } from '#i18n/messages'",
+				'export const title = text(m.title)',
+				"export const nested = text(m['nested.label'])",
+			].join('\n'),
+			'pkg-b/package.json': packageManifest,
+			[`pkg-b/${PLUXEL_PARAGLIDE_SETTINGS}`]: settings('./messages/{locale}.json', {
+				baseLocale: 'en',
+				locales: ['en', 'en-GB'],
+			}),
+			'pkg-b/messages/en.json': JSON.stringify({ color: 'Color' }),
+			'pkg-b/messages/en-GB.json': JSON.stringify({ color: 'Colour' }),
+			'pkg-b/exports.js': [
+				"import { text } from '#i18n'",
+				"import { m } from '#i18n/messages'",
+				'export const color = text(m.color)',
+			].join('\n'),
+		})
+
+		const pkgARoot = resolve(fixture.path, 'pkg-a')
+		const pkgBRoot = resolve(fixture.path, 'pkg-b')
+		await Promise.all([compilePluxelParaglide(pkgARoot), compilePluxelParaglide(pkgBRoot)])
+
+		expect(
+			runModule(
+				fixture.path,
+				`import * as a from './pkg-a/exports.js'
+				import * as b from './pkg-b/exports.js'
+				import { getLocale as getLocaleA } from './pkg-a/.pluxel/i18n/runtime.js'
+				import { getLocale as getLocaleB } from './pkg-b/.pluxel/i18n/runtime.js'
+				const results = [
+					a.title('zh-CN'),
+					a.title('en'),
+					a.title('en-GB'),
+					a.title(undefined),
+					a.title('es-MX'),
+					a.nested('en'),
+					a.nested('zh-CN'),
+					b.color('en-GB'),
+					b.color('en'),
+					b.color(undefined),
+					a.title('en'),
+					getLocaleA(),
+					getLocaleB(),
+				]
+				console.log(JSON.stringify(results))`,
+			),
+		).toEqual([
+			'删除条目',
+			'Remove entry',
+			'Remove entry',
+			'删除条目',
+			'删除条目',
+			'Confirm',
+			'确认',
+			'Colour',
+			'Color',
+			'Color',
+			'Remove entry',
+			'zh-CN',
+			'en',
+		])
+
+		execFileSync(
+			process.execPath,
+			[
+				tsc,
+				'--noEmit',
+				'--strict',
+				'--skipLibCheck',
+				'--module',
+				'ESNext',
+				'--moduleResolution',
+				'Bundler',
+				'types.ts',
+			],
+			{ cwd: pkgARoot, stdio: 'pipe' },
+		)
+	})
+
+	it.each([
+		{ baseLocale: 'zh-CN', locales: ['zh-CN'] },
+		{ baseLocale: 'zh-CN', locales: ['zh-CN', 'en-US'] },
+		{ baseLocale: 'EN', locales: ['EN', 'zh-CN'] },
+	])('rejects settings whose locales %j omit canonical "en"', async ({ baseLocale, locales }) => {
+		await using fixture = await createFixture({
+			'package.json': packageManifest,
+			[PLUXEL_PARAGLIDE_SETTINGS]: settings('./messages/{locale}.json', { baseLocale, locales }),
+			'messages/zh-CN.json': JSON.stringify({ hello: '你好' }),
+		})
+		await expect(compilePluxelParaglide(fixture.path)).rejects.toThrow(
+			'Expected locales to include "en"',
+		)
+		await expect(stat(resolve(fixture.path, PLUXEL_PARAGLIDE_OUTDIR))).rejects.toMatchObject({
+			code: 'ENOENT',
+		})
+	})
+
+	it('rejects catalogs with keys missing from en.json and compiles once completed', async () => {
+		await using fixture = await createFixture({
+			'package.json': packageManifest,
+			[PLUXEL_PARAGLIDE_SETTINGS]: settings('./messages/{locale}.json', {
+				baseLocale: 'zh-CN',
+				locales: ['zh-CN', 'en'],
+			}),
+			'messages/en.json': JSON.stringify({ present: 'Present', extra_en_only: 'English only' }),
+			'messages/zh-CN.json': JSON.stringify({
+				present: '已存在',
+				missing_top: '缺失顶层',
+				groups: { missing_nested: '缺失嵌套' },
+			}),
+		})
+
+		await expect(compilePluxelParaglide(fixture.path)).rejects.toThrow(
+			'Missing "en" translations for 2 message key(s): groups.missing_nested, missing_top',
+		)
+		await expect(stat(resolve(fixture.path, PLUXEL_PARAGLIDE_OUTDIR))).rejects.toMatchObject({
+			code: 'ENOENT',
+		})
+
+		await writeFile(
+			resolve(fixture.path, 'messages/en.json'),
+			JSON.stringify({
+				present: 'Present',
+				extra_en_only: 'English only',
+				missing_top: 'Top',
+				groups: { missing_nested: 'Nested' },
+			}),
+		)
+		const compiled = await compilePluxelParaglide(fixture.path)
+		expect(compiled).toBeDefined()
+		expect(
+			runModule(
+				fixture.path,
+				`import { text } from '#i18n'
+				import { m } from '#i18n/messages'
+				console.log(JSON.stringify([
+					text(m.missing_top)('en'),
+					text(m.missing_top)('zh-CN'),
+					text(m['groups.missing_nested'])('en'),
+					text(m.extra_en_only)('en'),
+				]))`,
+			),
+		).toEqual(['Top', '缺失顶层', 'Nested', 'English only'])
+	})
+
+	it('rejects a catalog when messages/en.json is absent but another locale defines keys', async () => {
+		await using fixture = await createFixture({
+			'package.json': packageManifest,
+			[PLUXEL_PARAGLIDE_SETTINGS]: settings('./messages/{locale}.json', {
+				baseLocale: 'zh-CN',
+				locales: ['zh-CN', 'en'],
+			}),
+			'messages/zh-CN.json': JSON.stringify({ only_zh: '仅中文' }),
+		})
+		await expect(compilePluxelParaglide(fixture.path)).rejects.toThrow(
+			'Missing "en" translations for 1 message key(s): only_zh',
+		)
+	})
+
+	it('tree-shakes unused messages in Rolldown when using text(m.used)', async () => {
+		await using fixture = await createFixture({
+			'package.json': packageManifest,
+			[PLUXEL_PARAGLIDE_SETTINGS]: settings('./messages/{locale}.json', {
+				locales: ['en', 'de'],
+			}),
+			'messages/en.json': JSON.stringify({
+				used: 'Remove entry',
+				unused_only: 'UNUSED_TEXT_EN',
+			}),
+			'messages/de.json': JSON.stringify({
+				used: 'Eintrag entfernen',
+				unused_only: 'UNUSED_TEXT_DE',
+			}),
+			'entry.ts': [
+				"import { text } from '#i18n'",
+				"import { m } from '#i18n/messages'",
+				'export const title = text(m.used)',
+			].join('\n'),
+		})
+		const bundle = await rolldown({
+			input: resolve(fixture.path, 'entry.ts'),
+			platform: 'neutral',
+			plugins: [i18nRolldownPlugin(fixture.path)],
+		})
+		try {
+			const {
+				output: [entry],
+			} = await bundle.generate({ format: 'esm', minify: false })
+			expect(entry?.code).toContain('Remove entry')
+			expect(entry?.code).toContain('Eintrag entfernen')
+			expect(entry?.code).not.toMatch(/unused_text|unused_?only|node:async_hooks/i)
+			expect(entry?.moduleIds).toContain(
+				resolve(fixture.path, PLUXEL_PARAGLIDE_OUTDIR, 'messages/used.js'),
+			)
+			const mod = await import(
+				'data:text/javascript;base64,' + Buffer.from(entry!.code).toString('base64')
+			)
+			expect(mod.title('en')).toBe('Remove entry')
+			expect(mod.title('en-GB')).toBe('Remove entry')
+			expect(mod.title('de')).toBe('Eintrag entfernen')
+			expect(mod.title()).toBe('Remove entry')
+		} finally {
+			await bundle.close()
+		}
+	})
+
 	it.each([false, true])(
 		'bundles individual messages in Rolldown and keeps the locale files usable by Node (minify=%s)',
 		async (minify) => {
@@ -332,7 +574,7 @@ describe('ensureParaglideForImport', () => {
 		expect(cache.size).toBe(1)
 		expect(
 			runModule(fixture.path, 'console.log(JSON.stringify(Object.keys(await import("#i18n"))))'),
-		).toEqual(['baseLocale', 'isLocale', 'locales', 'resolveLocale'])
+		).toEqual(['baseLocale', 'isLocale', 'locales', 'resolveLocale', 'text'])
 		const file = resolve(fixture.path, 'package.json')
 		expect(first?.watchFiles).not.toContain(file)
 		expect(first?.matchesSource(file)).toBe(false)

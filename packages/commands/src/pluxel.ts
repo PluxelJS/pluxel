@@ -13,6 +13,7 @@ import {
 import { CommandDirectory } from './pluxel/directory'
 
 export { Result, type AnyTaggedError } from 'better-result'
+export { resolveText } from './compile'
 export {
 	Commands,
 	type CommandInvocationEvent,
@@ -21,7 +22,10 @@ export {
 export {
 	defineCommandSpec,
 	describeCommand,
+	presentCommand,
 	definePluginCommands,
+	type AnyCommandDef,
+	type AnyCommandSpec,
 	type CommandDef,
 	type CommandGroup,
 	type CommandSpec,
@@ -50,7 +54,14 @@ export type {
 	CommandManifestEntry,
 	CommandManifestMember,
 } from './adapters/manifest'
-export type { PublishedCommandDescriptor } from './types'
+export type {
+	CommandAnnotations,
+	CommandEffect,
+	CommandPresentation,
+	PublishedCommandAnnotations,
+	PublishedCommandDescriptor,
+	Text,
+} from './types'
 export { defineCallContext, type CallContextKey, type CallContextEntry } from '@pluxel/core'
 export type { HostCommandCallOptions, HostCommandContext } from './pluxel/context'
 export type {
@@ -58,6 +69,8 @@ export type {
 	CommandPublication,
 	CommandTarget,
 	HostCommandDescriptor,
+	HostCommandSearchOptions,
+	HostCommandSearchResult,
 	CommandCatalogSnapshot,
 } from './pluxel/directory'
 export {

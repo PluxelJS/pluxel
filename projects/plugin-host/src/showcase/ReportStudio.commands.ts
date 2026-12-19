@@ -8,6 +8,7 @@ const ReportStudioRef = definePluginRef<ReportStudioPlugin>()
 
 export const reportStudioCommands = definePluginCommands(ReportStudioRef, {
 	generate: defineCommandSpec({
+		title: 'Generate Report Preview',
 		description: 'Render, cache and publish one Report Studio preview.',
 		input: Type.Object({
 			title: Type.String({ minLength: 1, maxLength: MAX_TITLE_LENGTH }),
@@ -20,10 +21,13 @@ export const reportStudioCommands = definePluginCommands(ReportStudioRef, {
 			objectKey: Type.String(),
 			cacheHit: Type.Boolean(),
 		}),
+		annotations: { effect: 'write' },
 	}),
 	clearCache: defineCommandSpec({
+		title: 'Clear Report Cache',
 		description: 'Clear the Report Studio caller-owned preview cache.',
 		input: Type.Object({}),
 		output: Type.Null(),
+		annotations: { effect: 'destructive', idempotent: true },
 	}),
 })

@@ -1,7 +1,13 @@
 import { CommandConfigError, CommandNotFoundError, CommandRejectedError } from '../failures'
-import { comparePaths, compareStrings } from '../internal/compare'
+import { comparePaths } from '../internal/compare'
 import { assertCommandPath } from '../internal/path'
-import type { CommandAnnotations } from '../types'
+import {
+	buildSearchIndex,
+	searchIndex,
+	type SearchDocumentSource,
+	type SearchIndexEntry,
+} from '../internal/search'
+import type { PublishedCommandAnnotations } from '../types'
 import { renderCommandDeclarations } from './declarations'
 import type { CommandManifest, CommandManifestMember } from './manifest'
 
@@ -27,8 +33,9 @@ export interface CommandCatalogSearchOptions {
 
 export interface CommandCatalogSearchItem {
 	readonly path: string
+	readonly title?: string
 	readonly description: string
-	readonly annotations?: CommandAnnotations
+	readonly annotations: PublishedCommandAnnotations
 	readonly contractHash: string
 	readonly command?: CommandManifestMember
 }
@@ -150,173 +157,48 @@ function readQueryPath(value: unknown): string {
 	}
 }
 
-interface Token {
-	readonly text: string
-	readonly kind: 'word' | 'cjk-bigram' | 'cjk-unigram'
-}
-
-/**
- * Tokenize Unicode words (including ASCII camelCase/delimiters, Latin diacritics, Kana, Hangul)
- * and CJK Han runs (adjacent bigrams + unigram fallback).
- */
-function tokenize(input: string): Token[] {
-	const seen = new Map<string, Token['kind']>()
-	const add = (text: string, kind: Token['kind']) => {
-		if (!text) return
-		const existing = seen.get(text)
-		// Prefer stronger token kinds when the same token appears twice.
-		if (!existing || (existing === 'cjk-unigram' && kind !== 'cjk-unigram')) {
-			seen.set(text, kind)
-		}
-	}
-
-	const runs = input.match(/[\p{L}\p{N}]+/gu)
-	if (runs) {
-		for (const run of runs) {
-			const segments = run.match(
-				/\p{Script=Han}+|\p{Script=Katakana}+|\p{Script=Hiragana}+|[^\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}]+/gu,
-			)
-			if (!segments) continue
-			for (const segment of segments) {
-				if (/^\p{Script=Han}/u.test(segment)) {
-					const chars = Array.from(segment)
-					for (let i = 0; i < chars.length; i++) {
-						add(chars[i]!, 'cjk-unigram')
-						if (i + 1 < chars.length) {
-							add(chars[i]! + chars[i + 1]!, 'cjk-bigram')
-						}
-					}
-				} else {
-					add(segment.toLowerCase(), 'word')
-					const camelParts = segment
-						.replaceAll(/([a-z0-9])([A-Z])/g, '$1 $2')
-						.replaceAll(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
-						.split(' ')
-					if (camelParts.length > 1) {
-						for (const part of camelParts) add(part.toLowerCase(), 'word')
-					}
-				}
-			}
-		}
-	} else {
-		// Keep a symbol-only label searchable without scanning the entire catalog.
-		add(normalizePhrase(input), 'word')
-	}
-
-	return [...seen.entries()].map(([text, kind]) => ({ text, kind }))
-}
-
-function normalizePhrase(value: string): string {
-	return value.trim().replaceAll(/\s+/gu, ' ').toLowerCase()
-}
-
 interface IndexedEntry {
 	readonly member: CommandManifestMember
-	readonly lowerPath: string
-	readonly lastSegment: string
-	readonly segmentTokens: ReadonlySet<string>
-	readonly lastSegmentTokens: ReadonlySet<string>
-	readonly textTokens: ReadonlySet<string>
-	readonly labels?: readonly string[]
 	readonly memberBytes: number
 	readonly fallbackBytes: number
 	readonly summaryBytes: number
 	readonly detailedItemBytes: number
 }
 
-interface Match {
-	readonly entry: IndexedEntry
-	readonly primaryHits: number
-	readonly exact: number
-	readonly fallbackHits: number
-	readonly score: number
+function compareIndexedEntries(left: IndexedEntry, right: IndexedEntry): number {
+	return comparePaths(left.member.path, right.member.path)
 }
 
-function compareMatches(a: Match, b: Match): number {
-	return (
-		b.primaryHits - a.primaryHits ||
-		b.exact - a.exact ||
-		b.score - a.score ||
-		b.fallbackHits - a.fallbackHits ||
-		compareStrings(a.entry.member.path, b.entry.member.path)
-	)
+function staticSearchSource(entry: IndexedEntry): SearchDocumentSource {
+	const { member } = entry
+	const segments = member.path.split('.')
+	return {
+		key: member,
+		lowerPath: member.path.toLowerCase(),
+		lastSegment: segments.at(-1)!.toLowerCase(),
+		pathSegments: segments,
+		...(member.title !== undefined ? { title: member.title } : {}),
+		...(member.keywords !== undefined ? { keywords: member.keywords } : {}),
+		description: member.description,
+		inputSchema: member.inputSchema,
+	}
 }
 
 // The manifest uses segment order, so a whole group can be read from one contiguous range.
-function* groupEntries(entries: readonly IndexedEntry[], prefix: string) {
+function* groupEntries(entries: readonly SearchIndexEntry<IndexedEntry>[], prefix: string) {
 	let low = 0
 	let high = entries.length
 	while (low < high) {
 		const mid = Math.floor((low + high) / 2)
-		if (comparePaths(entries[mid]!.member.path, prefix) < 0) low = mid + 1
+		if (comparePaths(entries[mid]!.item.member.path, prefix) < 0) low = mid + 1
 		else high = mid
 	}
 	const group = prefix + '.'
 	for (let i = low; i < entries.length; i++) {
 		const entry = entries[i]!
-		if (entry.member.path !== prefix && !entry.member.path.startsWith(group)) break
+		if (entry.item.member.path !== prefix && !entry.item.member.path.startsWith(group)) break
 		yield entry
 	}
-}
-
-function rank(
-	candidates: Iterable<IndexedEntry>,
-	lowerQuery: string,
-	tokens: readonly Token[],
-	count: number,
-): IndexedEntry[] {
-	const primaryTokens = tokens.filter((t) => t.kind !== 'cjk-unigram')
-	const fallbackTokens = tokens.filter((t) => t.kind === 'cjk-unigram')
-	const coveredHanChars = new Set<string>()
-	const best: Match[] = []
-	let cutoff: Match | undefined
-	for (const entry of candidates) {
-		let primaryHits = 0
-		let fallbackHits = 0
-		let score = 0
-		if (coveredHanChars.size > 0) coveredHanChars.clear()
-
-		// Keep exact matches ahead of partial matches with the same token coverage.
-		let exact = 0
-		if (entry.lowerPath === lowerQuery) exact = 3
-		else if (entry.lastSegment === lowerQuery) exact = 2
-		else if (entry.labels?.includes(lowerQuery)) exact = 1
-		else if (entry.lowerPath.startsWith(lowerQuery)) score += 250
-		else if (entry.lowerPath.includes(lowerQuery)) score += 120
-
-		for (const token of primaryTokens) {
-			const inPath = entry.segmentTokens.has(token.text)
-			const inText = entry.textTokens.has(token.text)
-			if (!inPath && !inText) continue
-			if (inPath) score += entry.lastSegmentTokens.has(token.text) ? 80 : 50
-			if (inText) score += token.kind === 'cjk-bigram' ? 35 : 30
-			primaryHits++
-			if (token.kind === 'cjk-bigram') {
-				for (const ch of token.text) coveredHanChars.add(ch)
-			}
-		}
-		// Han characters can occur only in descriptions, titles and tags, never in ASCII paths.
-		for (const token of fallbackTokens) {
-			if (!coveredHanChars.has(token.text) && entry.textTokens.has(token.text)) {
-				score += 8
-				fallbackHits++
-			}
-		}
-		if (!score && !exact) continue
-		const hit = { entry, primaryHits, fallbackHits, exact, score }
-		if (cutoff && compareMatches(hit, cutoff) >= 0) continue
-		best.push(hit)
-		// Trim in batches to bound sorting space without inserting into a sorted array per hit.
-		if (best.length === 2 * count) {
-			best.sort(compareMatches)
-			best.length = count
-			cutoff = best[count - 1]
-		}
-	}
-	return best
-		.sort(compareMatches)
-		.slice(0, count)
-		.map((hit) => hit.entry)
 }
 
 /** Build an immutable in-memory search, exact lookup and declaration index for a compiled manifest. */
@@ -358,41 +240,19 @@ export function createCommandCatalog(
 
 	const byPath = new Map<string, IndexedEntry>()
 	const entries: IndexedEntry[] = []
-	const inverted = new Map<string, IndexedEntry[]>()
 
 	for (const member of manifest.commands) {
-		const lowerPath = member.path.toLowerCase()
-		const segments = member.path.split('.')
-		const last = segments.pop()!
-		const lastSegmentTokens = new Set(tokenize(last).map((t) => t.text))
-		const segmentTokens = new Set(lastSegmentTokens)
-		for (const segment of segments) {
-			for (const token of tokenize(segment)) segmentTokens.add(token.text)
-		}
-
-		const { title, tags } = member.annotations ?? {}
-		const labels = title ? [title, ...(tags ?? [])] : tags
-		const textTokens = new Set<string>()
-		for (const text of [member.description, ...(labels ?? [])]) {
-			for (const token of tokenize(text)) textTokens.add(token.text)
-		}
-
 		const summary = {
 			path: member.path,
+			...(member.title !== undefined ? { title: member.title } : {}),
 			description: member.description,
-			...(member.annotations ? { annotations: member.annotations } : {}),
+			annotations: member.annotations,
 			contractHash: member.contractHash,
 		}
 		const memberBytes = utf8Bytes(JSON.stringify(member))
 		const summaryBytes = utf8Bytes(JSON.stringify(summary))
 		const entry: IndexedEntry = {
 			member,
-			lowerPath,
-			lastSegment: last.toLowerCase(),
-			segmentTokens,
-			lastSegmentTokens,
-			textTokens,
-			labels: labels?.map(normalizePhrase),
 			memberBytes,
 			fallbackBytes: JSON.stringify({
 				status: 'too_large',
@@ -405,12 +265,9 @@ export function createCommandCatalog(
 		}
 		entries.push(entry)
 		byPath.set(member.path, entry)
-		for (const token of new Set([...segmentTokens, ...textTokens])) {
-			let posting = inverted.get(token)
-			if (!posting) inverted.set(token, (posting = []))
-			posting.push(entry)
-		}
 	}
+
+	const index = buildSearchIndex(entries, staticSearchSource)
 
 	function tooLarge(label: string, bytes: number, hint: string) {
 		return new CommandRejectedError({
@@ -420,37 +277,23 @@ export function createCommandCatalog(
 		})
 	}
 
-	function candidates(lowerQuery: string, tokens: readonly Token[]): Iterable<IndexedEntry> {
-		const matches = new Set<IndexedEntry>()
-		for (const token of tokens) {
-			const posting = inverted.get(token.text)
-			if (!posting) continue
-			if (posting.length === entries.length) return entries
-			for (const entry of posting) matches.add(entry)
-		}
-		// Only a path-shaped query can add substring hits beyond the token index.
-		if (/^[a-z0-9_.-]+$/.test(lowerQuery)) {
-			for (const entry of entries) {
-				if (entry.lowerPath.includes(lowerQuery)) matches.add(entry)
-			}
-		}
-		return matches
-	}
-
 	function find(query: string, prefix: string | undefined, count: number): IndexedEntry[] {
-		const group = prefix ? groupEntries(entries, prefix) : undefined
+		const group = prefix ? groupEntries(index.entries, prefix) : undefined
 		if (!query) {
 			if (!group) return entries.slice(0, count)
 			const page: IndexedEntry[] = []
 			for (const entry of group) {
-				page.push(entry)
+				page.push(entry.item)
 				if (page.length === count) break
 			}
 			return page
 		}
-		const lowerQuery = normalizePhrase(query)
-		const tokens = tokenize(query)
-		return rank(group ?? candidates(lowerQuery, tokens), lowerQuery, tokens, count)
+		return searchIndex(index, {
+			query,
+			limit: count,
+			compareOrder: compareIndexedEntries,
+			...(group !== undefined ? { scopedEntries: group } : {}),
+		})
 	}
 
 	function search(rawOptions?: CommandCatalogSearchOptions): CommandCatalogSearchResult {
@@ -526,8 +369,9 @@ export function createCommandCatalog(
 			items.push(
 				Object.freeze({
 					path: member.path,
+					...(member.title !== undefined ? { title: member.title } : {}),
 					description: member.description,
-					...(member.annotations ? { annotations: member.annotations } : {}),
+					annotations: member.annotations,
 					contractHash: member.contractHash,
 					...(attachDetail ? { command: member } : {}),
 				}),

@@ -51,6 +51,7 @@ const valueSpec = defineCommandSpec({
 	description: 'Read the value owned by the active plugin generation.',
 	input: Type.Object({}),
 	output: Type.Object({ value: Type.String() }),
+	annotations: { effect: 'read' },
 })
 
 function lowerLocalPlugin(Target: PluginConstructor, id = Target.name): PluginConstructor {
@@ -130,24 +131,37 @@ describe('Commands Pluxel lifecycle', () => {
 		const input = Type.Object({ id })
 		const output = Type.String({ maxLength: 3 })
 		const cli = { routes: ['read'] }
-		const annotations = { tags: ['original'] }
-		const spec = defineCommandSpec({ description: 'Read', input, output, cli, annotations })
+		const keywords = ['original']
+		const annotations = { effect: 'read' as const }
+		const spec = defineCommandSpec({
+			title: 'Read Item',
+			description: 'Read',
+			keywords,
+			input,
+			output,
+			cli,
+			annotations,
+		})
 		id.minLength = 1
 		output.maxLength = 1
 		cli.routes[0] = 'other'
-		annotations.tags.push('later')
+		keywords.push('later')
+		;(annotations as { effect: string }).effect = 'write'
 		const { read } = definePluginCommands(localPluginRef(SnapshotOwner), { read: spec })
 		expect(read.input.properties.id).not.toBe(id)
 		expect(Object.isFrozen(read.input.properties.id)).toBe(true)
 		expect(Object.isFrozen(read.output)).toBe(true)
 		expect(Object.isFrozen(read.cli?.routes)).toBe(true)
-		expect(Object.isFrozen(read.annotations?.tags)).toBe(true)
+		expect(Object.isFrozen(read.keywords)).toBe(true)
+		expect(Object.isFrozen(read.annotations)).toBe(true)
 		expect(Object.isFrozen(decode)).toBe(false)
 		expect(describeCommand(read)).toMatchObject({
+			title: 'Read Item',
+			keywords: ['original'],
 			inputSchema: { properties: { id: { minLength: 2 } } },
 			outputSchema: { maxLength: 3 },
 			cli: { routes: ['read'] },
-			annotations: { tags: ['original'] },
+			annotations: { effect: 'read' },
 		})
 		id.minLength = 3
 		expect(read.input.properties.id.minLength).toBe(2)
@@ -162,12 +176,21 @@ describe('Commands Pluxel lifecycle', () => {
 	it('rejects hidden or computed spec data without executing it', () => {
 		const get = vi.fn()
 		const input = Type.Object({ id: Type.String() })
-		const spec = { description: 'Read', input, output: Type.String() }
+		const spec = {
+			description: 'Read',
+			input,
+			output: Type.String(),
+			annotations: { effect: 'read' as const },
+		}
 		Object.defineProperty(input.properties.id, 'minLength', { enumerable: true, get })
 		expect(() => defineCommandSpec(spec)).toThrow(/input.properties.id.minLength/)
 		const valid = { ...spec, input: Type.Object({}) }
-		const tags = Object.defineProperty(['tag'], '0', { get })
-		expect(() => defineCommandSpec({ ...valid, annotations: { tags } })).toThrow(/tags/)
+		const keywords = Object.defineProperty(['tag'], '0', { get })
+		expect(() => defineCommandSpec({ ...valid, keywords })).toThrow(/keywords/)
+		const annotations = Object.defineProperty({}, 'effect', { enumerable: true, get })
+		expect(() => defineCommandSpec({ ...valid, annotations: annotations as never })).toThrow(
+			/annotations/,
+		)
 		const errors = Object.defineProperty([Error], '0', { get })
 		expect(() => defineCommandSpec({ ...valid, errors: errors as never })).toThrow(/errors/)
 		expect(() =>
@@ -179,15 +202,26 @@ describe('Commands Pluxel lifecycle', () => {
 		expect(get).not.toHaveBeenCalled()
 	})
 
-	it('checks JSON and annotation fields at declaration time', () => {
-		const options = { description: 'Read', input: Type.Object({}), output: Type.String() }
+	it('checks JSON, keyword, and annotation fields at declaration time', () => {
+		const options = {
+			description: 'Read',
+			input: Type.Object({}),
+			output: Type.String(),
+			annotations: { effect: 'read' as const },
+		}
 		for (const [field, value] of [
-			['annotations', { tags: [' '] }],
+			['title', '  '],
+			['keywords', []],
+			['keywords', [' ']],
+			['annotations', { readOnly: true }],
+			['annotations', { tags: ['a'] }],
+			['annotations', { effect: 'read', idempotent: true }],
+			['annotations', {}],
 			['cli', { routes: [() => 'read'] }],
 			['errors', Array(1)],
 			['errors', Object.assign([], { extra: true })],
 		] as const) {
-			expect(() => defineCommandSpec({ ...options, [field]: value })).toThrow(
+			expect(() => defineCommandSpec({ ...options, [field]: value } as never)).toThrow(
 				expect.objectContaining({
 					_tag: 'CommandConfigError',
 					details: expect.objectContaining({ field }),
@@ -323,6 +357,7 @@ describe('Commands Pluxel lifecycle', () => {
 					description: 'Identify the reader',
 					input: Type.Object({ mode: Type.String() }),
 					output: Type.String(),
+					annotations: { effect: 'read' },
 					context: { reader: readerKey },
 				}),
 			},
@@ -405,6 +440,7 @@ describe('Commands Pluxel lifecycle', () => {
 						description: 'Run until the owner stops.',
 						input: Type.Object({}),
 						output: Type.Null(),
+						annotations: { effect: 'write' },
 					}),
 				},
 			},
@@ -650,6 +686,7 @@ describe('Commands Pluxel lifecycle', () => {
 							description: valueSpec.description,
 							input: valueSpec.input,
 							output: valueSpec.output,
+							annotations: valueSpec.annotations,
 						}),
 					},
 				},
@@ -750,6 +787,7 @@ describe('Commands Pluxel lifecycle', () => {
 			description: 'Read a protected item.',
 			input: Type.Object({ id: Type.String() }),
 			output: Type.Object({ text: Type.String() }),
+			annotations: { effect: 'read' },
 			context: { actor: actorKey },
 			errors: [ResourceLocked],
 		})
@@ -757,6 +795,7 @@ describe('Commands Pluxel lifecycle', () => {
 			description: 'Read a protected item.',
 			input: Type.Object({ id: Type.String() }),
 			output: Type.Object({ text: Type.String() }),
+			annotations: { effect: 'read' },
 			context: { actor: actorKey },
 			errors: [ResourceLocked],
 		})
@@ -764,6 +803,7 @@ describe('Commands Pluxel lifecycle', () => {
 			description: 'Ephemeral probe.',
 			input: Type.Object({}),
 			output: Type.String(),
+			annotations: { effect: 'read' },
 		})
 
 		let disposeEphemeral!: () => void
@@ -911,6 +951,7 @@ describe('Commands Pluxel lifecycle', () => {
 						description: 'Run until its manual registration is disposed.',
 						input: Type.Object({}),
 						output: Type.Object({ completed: Type.Boolean() }),
+						annotations: { effect: 'write' },
 					}),
 					sibling: valueSpec,
 				},
@@ -985,6 +1026,7 @@ describe('Commands Pluxel lifecycle', () => {
 				description: 'Invalid forecast.',
 				input: Type.Object({}),
 				output: Type.Object({ city: Type.String({ customKeyword: true }) }),
+				annotations: { effect: 'read' },
 			}),
 		})
 		host.add(Broken)
@@ -1067,6 +1109,7 @@ describe('Commands Pluxel lifecycle', () => {
 				description: 'Increment a count.',
 				input: Type.Object({ count: Type.Integer() }),
 				output: Type.Integer(),
+				annotations: { effect: 'read' },
 			}),
 			other: valueSpec,
 		})

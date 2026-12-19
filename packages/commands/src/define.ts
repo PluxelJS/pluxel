@@ -2,7 +2,7 @@ import { Result, type AnyTaggedError, type Result as BetterResult } from 'better
 import { compileCommand, compileCommandSchema } from './compile'
 import { deepFreeze } from './internal/freeze'
 import { jsonValueIssue, type CompiledSchema, type JsonValidator } from './schema'
-import { cloneJsonValue } from './internal/json'
+import { cloneJsonValue, markStrictJsonSnapshot } from './internal/json'
 import { normalizeRequiredContexts } from './internal/required-contexts'
 import { isCommandFailureData, isCommandResult } from './internal/result'
 import { abortSignalFailure, isSignalAborted, isSignalError } from './internal/signal'
@@ -20,7 +20,9 @@ import {
 	type CommandContext,
 	type CommandContextArgs,
 	type CommandDescriptor,
+	type CommandPresentation,
 	type CommandSchema,
+	type PublishedCommandAnnotations,
 	type PublishedCommandConfig,
 	type DefineCommandConfig,
 	type CommandInfer,
@@ -91,11 +93,13 @@ export function compileCommandInput<S extends CommandObjectSchema>(
 ): {
 	readonly descriptor: CommandDescriptor
 	readonly decode: (candidate: unknown) => BetterResult<CommandInfer<S>, InputValidationError>
+	readonly present: (locale?: string) => CommandPresentation
 } {
-	const { descriptor, input } = compileCommand(config)
+	const { descriptor, input, present } = compileCommand(config)
 	return Object.freeze({
 		descriptor,
 		decode: (candidate: unknown) => decodeInput(input, candidate),
+		present,
 	})
 }
 
@@ -120,6 +124,7 @@ export function preparePublishedCommand<
 	config: Omit<PublishedCommandConfig<SIn, SOut, Ctx, E>, 'execute'>,
 ): {
 	descriptor: PublishedCommandDescriptor
+	present: (locale?: string) => CommandPresentation
 	invoke: (
 		candidate: CommandWire<SIn>,
 		context: Ctx,
@@ -136,14 +141,18 @@ export function preparePublishedCommand<
 	const plan = compileCommandSchema(output, config.name, 'output', true)
 	const contexts = normalizeRequiredContexts(requiredContexts, config.name)
 	const domain = captureDomainErrors(errors)
-	const descriptor = deepFreeze({
-		...compiled.descriptor,
-		outputSchema: plan.jsonSchema,
-		...(contexts ? { requiredContexts: contexts } : {}),
-		...(domain?.reasons && { errorReasons: domain.reasons }),
-	})
+	const descriptor = markStrictJsonSnapshot(
+		deepFreeze({
+			...compiled.descriptor,
+			annotations: compiled.descriptor.annotations as PublishedCommandAnnotations,
+			outputSchema: plan.jsonSchema,
+			...(contexts ? { requiredContexts: contexts } : {}),
+			...(domain?.reasons && { errorReasons: domain.reasons }),
+		}),
+	)
 	return {
 		descriptor,
+		present: compiled.present,
 		invoke: compileExecution<SIn, CommandWire<SOut>, Ctx, E>(
 			descriptor.name,
 			compiled.input,

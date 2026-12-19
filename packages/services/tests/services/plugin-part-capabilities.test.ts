@@ -50,11 +50,13 @@ const partSpecs = {
 		description: 'Read a value registered by a reusable PluginPart.',
 		input: Type.Object({}),
 		output: Type.Object({ value: Type.String() }),
+		annotations: { effect: 'read' },
 	}),
 	dispose: defineCommandSpec({
 		description: 'Use an ordinary command whose name is dispose.',
 		input: Type.Object({}),
 		output: Type.Null(),
+		annotations: { effect: 'read' },
 	}),
 }
 const capabilityOwnerRef = definePluginRef<CapabilityOwner>()
@@ -66,6 +68,7 @@ const capabilityCommands = definePluginCommands(capabilityOwnerRef, {
 				description: 'Read a value from a Plugin-owned subtree.',
 				input: Type.Object({}),
 				output: Type.String(),
+				annotations: { effect: 'read' },
 			}),
 		},
 	},
