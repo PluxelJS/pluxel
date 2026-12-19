@@ -243,11 +243,10 @@ export class PermissionDirectory {
 		readonly owners: Set<Owner>
 	}
 	#prepared?: Prepared
+	private readonly inMemory: InMemoryDecision | undefined
 
-	constructor(
-		private readonly inMemory: InMemoryDecision | undefined,
-		rootScopes: readonly Perm.Scope<any>[],
-	) {
+	constructor(inMemory: InMemoryDecision | undefined, rootScopes: readonly Perm.Scope<any>[]) {
+		this.inMemory = inMemory
 		for (const definition of rootScopes) {
 			validateDefaultTexts(definition, `permission scope ${definition.scopeId}`)
 			this.#scopes.set(definition.scopeId, {

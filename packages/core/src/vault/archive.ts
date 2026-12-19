@@ -1,3 +1,4 @@
+import { base64ToBytes, bytesToBase64 } from '../internal/base64'
 import { resolvePluginNodeAddress } from '../internal/plugin-target'
 import { formatPluginNodeReference, parsePluginNodeReference } from '../plugins/runtime/identity'
 import { VaultError } from './error'
@@ -19,14 +20,11 @@ export function emptyNamespace(): NamespaceState {
 }
 
 export function encodeBytes(bytes: Uint8Array): string {
-	let str = ''
-	for (let i = 0; i < bytes.length; i += 8192)
-		str += String.fromCharCode(...bytes.subarray(i, i + 8192))
-	return btoa(str)
+	return bytesToBase64(bytes)
 }
 
-export function decodeBytes(base64: string): Uint8Array {
-	return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
+export function decodeBytes(base64: string): Uint8Array<ArrayBuffer> {
+	return base64ToBytes(base64)
 }
 
 function invalid(): never {

@@ -171,16 +171,20 @@ export const emptyScopeValues: ScopeValues = /* @__PURE__ */ new ScopeValues(
 class NativeContext implements Perm.Context {
 	declare readonly [contextBrand]: true
 	readonly #values: ScopeValues
+	readonly subjectKey: string
+	readonly signal: AbortSignal | undefined
 
 	constructor(
 		issuer: symbol,
-		readonly subjectKey: string,
+		subjectKey: string,
 		values: ScopeValues,
-		readonly signal: AbortSignal | undefined,
+		signal: AbortSignal | undefined,
 	) {
 		if (issuer !== contextIssuer) {
 			throw new TypeError('Use createPermContext to create a permission context')
 		}
+		this.subjectKey = subjectKey
+		this.signal = signal
 		this.#values = values
 		Object.freeze(this)
 	}

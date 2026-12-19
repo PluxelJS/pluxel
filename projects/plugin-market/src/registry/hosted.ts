@@ -1,5 +1,5 @@
 import { and, asc, eq } from 'drizzle-orm'
-import { validRange } from 'semver'
+import { isValidRange } from 'verkit'
 import type { Database } from '../db/d1'
 import {
 	authorizeGitHubPublisher,
@@ -47,7 +47,7 @@ function publishInput(input: unknown, name: string) {
 		manifest.version !== version ||
 		typeof tag !== 'string' ||
 		!/^[a-z][a-z0-9._-]{0,63}$/.test(tag) ||
-		validRange(tag) !== null ||
+		isValidRange(tag) ||
 		target !== version ||
 		!object(attachment) ||
 		typeof attachment.data !== 'string'
@@ -219,9 +219,7 @@ export class HostedRegistry {
 			archiveIntegrity(bytes),
 			crypto.subtle.digest('SHA-1', bytes),
 		])
-		const shasum = Array.from(new Uint8Array(sha1), (byte) =>
-			byte.toString(16).padStart(2, '0'),
-		).join('')
+		const shasum = new Uint8Array(sha1).toHex()
 		const manifest = Object.fromEntries(
 			Object.entries(facts.manifest).filter(
 				([key]) => key !== 'dist' && key !== 'publishConfig' && !key.startsWith('_'),

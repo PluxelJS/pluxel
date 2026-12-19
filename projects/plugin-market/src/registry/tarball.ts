@@ -1,5 +1,5 @@
 import { createTarDecoder } from 'modern-tar'
-import semver from 'semver'
+import { isValidRange } from 'verkit'
 import {
 	MarketError,
 	object,
@@ -15,7 +15,7 @@ const maxFiles = 2048
 
 export async function archiveIntegrity(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
 	const hash = new Uint8Array(await crypto.subtle.digest('SHA-512', bytes))
-	return `sha512-${btoa(String.fromCharCode(...hash))}`
+	return `sha512-${hash.toBase64()}`
 }
 
 function stringMap(value: unknown, label: string): Record<string, string> {
@@ -27,7 +27,7 @@ function stringMap(value: unknown, label: string): Record<string, string> {
 			!packageName(name) ||
 			typeof range !== 'string' ||
 			range.length > 256 ||
-			semver.validRange(range) === null
+			!isValidRange(range)
 		) {
 			throw new MarketError(
 				'invalid_package',

@@ -91,7 +91,7 @@ describe('static Vite runtime', () => {
 		)
 
 		await expect(
-			execFileAsync(process.execPath, ['--import', 'tsx', runner], {
+			execFileAsync(process.execPath, [runner], {
 				cwd: resolve(workspaceRoot, 'packages/services'),
 				env: {
 					...process.env,

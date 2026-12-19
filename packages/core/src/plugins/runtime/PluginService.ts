@@ -3,7 +3,7 @@ import { pinOwnerContext } from '../../context/owner-view'
 import { createGenerationContext } from '../../context/context-factory'
 import type { ResolvedCoreExecutionConfig } from '../../context/plugin-execution'
 import type { GraphBuildError } from '../../internal/di'
-import { createErr, createOk } from 'option-t/plain_result'
+import { createErr, createOk } from '../../internal/plain-result'
 import { requireConfigService } from '../../internal/config-service'
 import {
 	assignValidatedPluginConfig,

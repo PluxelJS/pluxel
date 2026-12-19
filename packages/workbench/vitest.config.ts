@@ -1,9 +1,8 @@
-import { availableParallelism } from 'node:os'
 import { resolve } from 'pathe'
 import { i18nVitePlugin } from '@pluxel/rolldown/internal/i18n'
 import { pluxelVite } from '@pluxel/rolldown/vite'
 import { PLUXEL_UI_DEDUPE_PACKAGES } from './shell/ui-vite-config'
-import { definePluxelVitestConfig } from '@pluxel/test/vitest'
+import { definePluxelVitestConfig, resolvePluxelVitestMaxWorkers } from '@pluxel/test/vitest'
 import { configDefaults, defineConfig, type ViteUserConfig } from 'vitest/config'
 
 const PACKAGE_ROOT = import.meta.dirname
@@ -11,14 +10,6 @@ const WORKSPACE_ROOT = resolve(PACKAGE_ROOT, '../..')
 const SHELL_ROOT = resolve(PACKAGE_ROOT, 'shell')
 const SHELL_CONDITIONS = ['development', '@pluxel/source', 'node', 'import', 'module', 'default']
 const SHELL_INLINE_DEPS = ['@pluxel/workbench', '@material/material-color-utilities']
-
-function resolveMaxWorkers(): number {
-	const explicit = Number.parseInt(process.env.PLUXEL_TEST_MAX_WORKERS ?? '', 10)
-	if (Number.isInteger(explicit) && explicit > 0) return explicit
-	const cores = availableParallelism()
-	if (process.env.CI) return Math.max(1, Math.min(2, cores))
-	return Math.max(2, Math.min(4, cores))
-}
 
 function createShellProject(options: {
 	name: string
@@ -72,7 +63,7 @@ const { maxWorkers: _packageMaxWorkers, ...packageTest } = packageConfig.test ??
 
 export default defineConfig({
 	test: {
-		maxWorkers: resolveMaxWorkers(),
+		maxWorkers: resolvePluxelVitestMaxWorkers(),
 		passWithNoTests: false,
 		projects: [
 			{

@@ -1,4 +1,5 @@
 import * as nativeFs from 'node:fs'
+import { resolve } from 'node:path'
 import { definePluginRef } from '@pluxel/core'
 import { defineHostApplication, plugin, type HostApplication } from '@pluxel/host'
 import { resolveHostEnv } from '@pluxel/host/environment'
@@ -9,7 +10,6 @@ import { libsql } from '@pluxel/services/sqlite/libsql'
 import { listenElysia } from '@pluxel/services/elysia/node'
 import { Passthrough } from '@pluxel/core/fs'
 import { defineProduct } from '@pluxel/services/management/product'
-import { resolve } from 'pathe'
 import {
 	BotWorkspacePlugin,
 	type BotWorkspacePlugin as BotWorkspacePluginType,

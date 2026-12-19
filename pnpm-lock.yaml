@@ -432,9 +432,6 @@ catalogs:
     '@cloudflare/workers-types':
       specifier: 5.20261117.1
       version: 5.20261117.1
-    '@inlang/plugin-m-function-matcher':
-      specifier: 2.4.3
-      version: 2.4.3
     '@inlang/plugin-message-format':
       specifier: 4.6.3
       version: 4.6.3
@@ -456,12 +453,6 @@ catalogs:
     capnweb:
       specifier: 0.13.1
       version: 0.13.1
-    cross-env:
-      specifier: ^10.1.0
-      version: 10.1.0
-    dts-bundle-generator:
-      specifier: ^10.0.0
-      version: 10.0.0
     electron:
       specifier: 44.7.1
       version: 44.7.1
@@ -471,9 +462,6 @@ catalogs:
     eventemitter3:
       specifier: ^5.0.4
       version: 5.0.4
-    fdir:
-      specifier: ^6.5.0
-      version: 6.5.0
     fs-fixture:
       specifier: ^2.16.0
       version: 2.16.0
@@ -722,9 +710,6 @@ catalogs:
     pathe:
       specifier: ^2.0.3
       version: 2.0.3
-    pkg-types:
-      specifier: ^2.4.0
-      version: 2.4.0
   peer:
     '@tanstack/react-router':
       specifier: 1.170.46
@@ -733,9 +718,6 @@ catalogs:
       specifier: 0.11.1
       version: 0.11.1
   prod:
-    '@antfu/utils':
-      specifier: ^9.3.0
-      version: 9.3.0
     '@chenglou/pretext':
       specifier: ^1.0.0
       version: 1.0.0
@@ -898,9 +880,6 @@ catalogs:
     age-encryption:
       specifier: ^0.3.1
       version: 0.3.1
-    ansis:
-      specifier: ^4.5.0
-      version: 4.5.0
     better-result:
       specifier: ^3.0.1
       version: 3.0.1
@@ -913,18 +892,9 @@ catalogs:
     capnweb:
       specifier: 0.13.1
       version: 0.13.1
-    cnfast:
-      specifier: ^0.2.0
-      version: 0.2.0
     crossws:
       specifier: ^0.4.17
       version: 0.4.17
-    deepmerge:
-      specifier: ^4.3.1
-      version: 4.3.1
-    detect-indent:
-      specifier: ^7.0.2
-      version: 7.0.2
     diff:
       specifier: ^9.0.0
       version: 9.0.0
@@ -937,24 +907,15 @@ catalogs:
     exact-mirror:
       specifier: ^1.2.8
       version: 1.2.8
-    find-up:
-      specifier: ^8.0.0
-      version: 8.0.0
     fumapress:
       specifier: ^2.2.0
       version: 2.2.0
-    get-npm-meta:
-      specifier: ^0.3.0
-      version: 0.3.0
     gunshi:
       specifier: ^0.37.3
       version: 0.37.3
     ignore:
       specifier: 7.0.14
       version: 7.0.14
-    jiti:
-      specifier: ^2.7.0
-      version: 2.7.0
     jose:
       specifier: ^6.2.18
       version: 6.2.18
@@ -997,9 +958,6 @@ catalogs:
     nf3:
       specifier: ^0.4.2
       version: 0.4.2
-    ohash:
-      specifier: ^2.0.12
-      version: 2.0.12
     oxc-parser:
       specifier: ^0.157.0
       version: 0.157.0
@@ -1030,9 +988,6 @@ catalogs:
     satteri:
       specifier: ^0.11.6
       version: 0.11.6
-    semver:
-      specifier: ^7.8.6
-      version: 7.8.6
     srvx:
       specifier: ^1.0.8
       version: 1.0.8
@@ -1042,18 +997,6 @@ catalogs:
     takumi-js:
       specifier: 2.23.2
       version: 2.23.2
-    tildify:
-      specifier: ^3.0.0
-      version: 3.0.0
-    tinyexec:
-      specifier: ^1.3.1
-      version: 1.3.1
-    tinyglobby:
-      specifier: ^0.2.17
-      version: 0.2.17
-    unconfig:
-      specifier: ^7.5.0
-      version: 7.5.0
     validate-npm-package-name:
       specifier: ^8.0.0
       version: 8.0.0
@@ -1135,9 +1078,6 @@ catalogs:
     '@types/react-dom':
       specifier: ^19.3.0
       version: 19.3.0
-    '@types/semver':
-      specifier: ^7.8.0
-      version: 7.8.0
     '@types/subset-font':
       specifier: ^2.3.0
       version: 2.3.0
@@ -1151,9 +1091,6 @@ catalogs:
     '@valibot/to-json-schema':
       specifier: ^1.8.0
       version: 1.8.0
-    option-t:
-      specifier: ^56.1.2
-      version: 56.1.2
     valibot:
       specifier: ^1.5.0
       version: 1.5.0
@@ -1168,7 +1105,6 @@ overrides:
   react-server-dom-webpack: ^19.3.1
   fumadocs-ui: npm:@fumadocs/base-ui@^17.0.1
   waku: 1.0.0-rc.7
-  dts-bundle-generator>typescript: 6.0.3
   typebox: 1.4.4
 
 patchedDependencies:
@@ -1196,9 +1132,6 @@ importers:
       typescript:
         specifier: catalog:dev
         version: 7.0.2
-      unplugin-preprocessor-directives:
-        specifier: catalog:build
-        version: 1.2.0(@voidzero-dev/vite-plus-core@1.4.0(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(sass-embedded@1.107.1)(sass@1.107.1)(sugarss@5.0.2(postcss@8.5.32))(terser@5.50.0)(tsx@4.23.15)(typescript@7.0.2)(unrun@0.3.1)(yaml@2.9.1))(esbuild@0.28.2)(webpack@5.109.2(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.32))
       vite:
         specifier: catalog:build
         version: '@voidzero-dev/vite-plus-core@1.4.0(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(sass-embedded@1.107.1)(sass@1.107.1)(sugarss@5.0.2(postcss@8.5.32))(terser@5.50.0)(tsx@4.23.15)(typescript@7.0.2)(unrun@0.3.1)(yaml@2.9.1)'
@@ -1229,22 +1162,16 @@ importers:
       capnweb:
         specifier: catalog:prod
         version: 0.13.1
-      crossws:
-        specifier: catalog:prod
-        version: 0.4.17(srvx@1.0.8)
       gunshi:
         specifier: catalog:prod
         version: 0.37.3
-      semver:
+      verkit:
         specifier: catalog:prod
-        version: 7.8.6
+        version: 0.5.0
     devDependencies:
       '@types/node':
         specifier: catalog:types
         version: 26.6.6
-      '@types/semver':
-        specifier: catalog:types
-        version: 7.8.0
       vite-plus:
         specifier: catalog:build
         version: 1.4.0(@opentelemetry/api@1.10.0)(@types/node@26.6.6)(@vitest/ui@5.0.5)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.3(@noble/hashes@2.4.0))(playwright@1.64.1)(sass-embedded@1.107.1)(sass@1.107.1)(sugarss@5.0.2(postcss@8.5.32))(svelte@5.60.2)(terser@5.50.0)(tsx@4.23.15)(typescript@7.0.2)(unrun@0.3.1)(yaml@2.9.1)
@@ -1269,21 +1196,15 @@ importers:
       modern-tar:
         specifier: catalog:prod
         version: 0.8.6
-      package-manager-detector:
-        specifier: catalog:prod
-        version: 1.9.0
       pathe:
         specifier: catalog:node
         version: 2.0.3
       picomatch:
         specifier: catalog:prod
         version: 4.0.7
-      pkg-types:
-        specifier: catalog:node
-        version: 2.4.0
-      semver:
+      verkit:
         specifier: catalog:prod
-        version: 7.8.6
+        version: 0.5.0
       yaml:
         specifier: catalog:prod
         version: 2.9.1
@@ -1306,9 +1227,6 @@ importers:
       '@types/picomatch':
         specifier: catalog:types
         version: 4.0.3
-      '@types/semver':
-        specifier: catalog:types
-        version: 7.8.0
       tsx:
         specifier: catalog:dev
         version: 4.23.15
@@ -1361,9 +1279,6 @@ importers:
       tinybench:
         specifier: catalog:dev
         version: 6.2.5
-      tsx:
-        specifier: catalog:dev
-        version: 4.23.15
       vite-plus:
         specifier: catalog:build
         version: 1.4.0(@opentelemetry/api@1.10.0)(@types/node@26.6.6)(@vitest/ui@5.0.5)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.3(@noble/hashes@2.4.0))(playwright@1.64.1)(sass-embedded@1.107.1)(sass@1.107.1)(sugarss@5.0.2(postcss@8.5.32))(svelte@5.60.2)(terser@5.50.0)(tsx@4.23.15)(typescript@7.0.2)(unrun@0.3.1)(yaml@2.9.1)
@@ -1446,9 +1361,6 @@ importers:
       kerium:
         specifier: catalog:prod
         version: 1.5.0
-      option-t:
-        specifier: catalog:validation
-        version: 56.1.2
       playwright-core:
         specifier: catalog:prod
         version: 1.64.1
@@ -1506,21 +1418,18 @@ importers:
       js-yaml:
         specifier: catalog:prod
         version: 5.5.0
-      ohash:
-        specifier: catalog:prod
-        version: 2.0.12
       picomatch:
         specifier: catalog:prod
         version: 4.0.7
-      semver:
-        specifier: catalog:prod
-        version: 7.8.6
       std-env:
         specifier: catalog:prod
         version: 4.3.0
       valibot-form:
         specifier: workspace:^
         version: link:../valibot-form
+      verkit:
+        specifier: catalog:prod
+        version: 0.5.0
       yaml:
         specifier: catalog:prod
         version: 2.9.1
@@ -1543,9 +1452,6 @@ importers:
       '@types/picomatch':
         specifier: catalog:types
         version: 4.0.3
-      '@types/semver':
-        specifier: catalog:types
-        version: 7.8.0
       capnweb:
         specifier: catalog:prod
         version: 0.13.1
@@ -1706,9 +1612,6 @@ importers:
       rolldown:
         specifier: catalog:build
         version: 1.2.16
-      semver:
-        specifier: catalog:prod
-        version: 7.8.6
       typescript:
         specifier: catalog:dev
         version: 7.0.2
@@ -1724,6 +1627,9 @@ importers:
       valibot-form:
         specifier: workspace:^
         version: link:../valibot-form
+      verkit:
+        specifier: catalog:prod
+        version: 0.5.0
       vite:
         specifier: npm:@voidzero-dev/vite-plus-core@1.4.0
         version: '@voidzero-dev/vite-plus-core@1.4.0(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(sass-embedded@1.107.1)(sass@1.107.1)(sugarss@5.0.2(postcss@8.5.32))(terser@5.50.0)(tsx@4.23.15)(typescript@7.0.2)(unrun@0.3.1)(yaml@2.9.1)'
@@ -1764,12 +1670,6 @@ importers:
       '@types/picomatch':
         specifier: catalog:types
         version: 4.0.3
-      '@types/semver':
-        specifier: catalog:types
-        version: 7.8.0
-      fdir:
-        specifier: catalog:dev
-        version: 6.5.0(picomatch@4.0.7)
       fs-fixture:
         specifier: catalog:dev
         version: 2.16.0
@@ -1797,9 +1697,6 @@ importers:
       drizzle-orm:
         specifier: catalog:backend
         version: 0.45.4(@cloudflare/workers-types@5.20261117.1)(@electric-sql/pglite@0.6.0)(@libsql/client@0.18.0)(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(bun-types@1.4.5)(kysely@0.28.19)(pg@8.23.1)
-      pathe:
-        specifier: catalog:node
-        version: 2.0.3
       srvx:
         specifier: catalog:prod
         version: 1.0.8
@@ -1852,9 +1749,6 @@ importers:
       '@pluxel/workbench':
         specifier: workspace:*
         version: link:../workbench
-      '@tabler/icons-react':
-        specifier: catalog:icons
-        version: 3.50.0(react@19.3.1)
       '@types/bun':
         specifier: catalog:types
         version: 1.4.5
@@ -1900,6 +1794,9 @@ importers:
       vite-plus:
         specifier: catalog:build
         version: 1.4.0(@opentelemetry/api@1.10.0)(@types/node@26.6.6)(@vitest/ui@5.0.5)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.3(@noble/hashes@2.4.0))(playwright@1.64.1)(sass-embedded@1.107.1)(sass@1.107.1)(sugarss@5.0.2(postcss@8.5.32))(svelte@5.60.2)(terser@5.50.0)(tsx@4.23.15)(typescript@7.0.2)(unrun@0.3.1)(yaml@2.9.1)
+      ws:
+        specifier: catalog:test
+        version: 8.23.0
 
   packages/test:
     dependencies:
@@ -2140,6 +2037,9 @@ importers:
       flexlayout-react:
         specifier: catalog:frontend
         version: 0.11.1(patch_hash=035fdfbd510815624b5adbff94c1abe6a50b7a51cd1feb8b280a8e4267516155)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      jsdom:
+        specifier: catalog:dev
+        version: 30.1.3(@noble/hashes@2.4.0)
       postcss:
         specifier: catalog:dev
         version: 8.5.32
@@ -2323,9 +2223,6 @@ importers:
 
   plugins/cache:
     dependencies:
-      '@noble/hashes':
-        specifier: catalog:prod
-        version: 2.4.0
       '@pluxel/kit':
         specifier: workspace:^
         version: link:../../packages/kit
@@ -2475,9 +2372,6 @@ importers:
       resolve-pkg-maps:
         specifier: catalog:prod
         version: 1.0.0
-      semver:
-        specifier: catalog:prod
-        version: 7.8.6
       shiki:
         specifier: catalog:frontend
         version: 4.6.1
@@ -2487,6 +2381,9 @@ importers:
       valibot-form:
         specifier: workspace:^
         version: link:../../packages/valibot-form
+      verkit:
+        specifier: catalog:prod
+        version: 0.5.0
       yaml:
         specifier: catalog:prod
         version: 2.9.1
@@ -2533,9 +2430,6 @@ importers:
       '@types/react-dom':
         specifier: catalog:types
         version: 19.3.0(@types/react@19.3.0)
-      '@types/semver':
-        specifier: catalog:types
-        version: 7.8.0
       capnweb:
         specifier: catalog:prod
         version: 0.13.1
@@ -2548,9 +2442,6 @@ importers:
       react-dom:
         specifier: catalog:frontend
         version: 19.3.1(react@19.3.1)
-      tsx:
-        specifier: catalog:dev
-        version: 4.23.15
       typescript:
         specifier: catalog:dev
         version: 7.0.2
@@ -2576,9 +2467,6 @@ importers:
         specifier: catalog:validation
         version: 1.5.0(typescript@7.0.2)
     devDependencies:
-      '@inlang/plugin-m-function-matcher':
-        specifier: catalog:dev
-        version: 2.4.3
       '@inlang/plugin-message-format':
         specifier: catalog:dev
         version: 4.6.3
@@ -2639,9 +2527,6 @@ importers:
       react-dom:
         specifier: catalog:frontend
         version: 19.3.1(react@19.3.1)
-      tsx:
-        specifier: catalog:dev
-        version: 4.23.15
       typescript:
         specifier: catalog:dev
         version: 7.0.2
@@ -2826,9 +2711,6 @@ importers:
       '@pluxel/workbench':
         specifier: workspace:*
         version: link:../../../packages/workbench
-      tsx:
-        specifier: catalog:dev
-        version: 4.23.15
       typescript:
         specifier: catalog:dev
         version: 7.0.2
@@ -3009,9 +2891,6 @@ importers:
       '@pluxel/workbench':
         specifier: workspace:*
         version: link:../../../packages/workbench
-      tsx:
-        specifier: catalog:dev
-        version: 4.23.15
       typescript:
         specifier: catalog:dev
         version: 7.0.2
@@ -3157,9 +3036,6 @@ importers:
       react-dom:
         specifier: catalog:frontend
         version: 19.3.1(react@19.3.1)
-      tsx:
-        specifier: catalog:dev
-        version: 4.23.15
       typescript:
         specifier: catalog:dev
         version: 7.0.2
@@ -3266,9 +3142,6 @@ importers:
       '@tanstack/react-form':
         specifier: catalog:frontend
         version: 1.33.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      cnfast:
-        specifier: catalog:prod
-        version: 0.2.0
       fumadocs-core:
         specifier: catalog:docs
         version: 17.0.1(008355f5d29687b74e06a3f07434d0e0)
@@ -3396,15 +3269,9 @@ importers:
       capnweb:
         specifier: catalog:prod
         version: 0.13.1
-      cross-env:
-        specifier: catalog:dev
-        version: 10.1.0
       drizzle-orm:
         specifier: catalog:backend
         version: 0.45.4(@cloudflare/workers-types@5.20261117.1)(@electric-sql/pglite@0.6.0)(@libsql/client@0.18.0)(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(bun-types@1.4.5)(kysely@0.28.19)(pg@8.23.1)
-      dts-bundle-generator:
-        specifier: catalog:dev
-        version: 10.0.0
       elysia:
         specifier: catalog:prod
         version: 2.0.0-rc.5(@types/bun@1.4.5)(exact-mirror@1.2.8(typebox@1.4.4))(openapi-types@12.1.3)(typebox@1.4.4)(typescript@7.0.2)
@@ -3795,9 +3662,6 @@ importers:
       '@types/react-dom':
         specifier: catalog:types
         version: 19.3.0(@types/react@19.3.0)
-      pathe:
-        specifier: catalog:node
-        version: 2.0.3
       playwright:
         specifier: catalog:dev
         version: 1.64.1
@@ -3840,15 +3704,15 @@ importers:
       modern-tar:
         specifier: catalog:prod
         version: 0.8.6
-      semver:
-        specifier: catalog:prod
-        version: 7.8.6
       valibot:
         specifier: catalog:validation
         version: 1.5.0(typescript@7.0.2)
       validate-npm-package-name:
         specifier: catalog:prod
         version: 8.0.0
+      verkit:
+        specifier: catalog:prod
+        version: 0.5.0
     devDependencies:
       '@cloudflare/vite-plugin':
         specifier: catalog:build
@@ -3868,9 +3732,6 @@ importers:
       '@pnpm/pnpr':
         specifier: catalog:dev
         version: 0.1.0-alpha.17
-      '@types/jsdom':
-        specifier: catalog:types
-        version: 30.0.0
       '@types/node':
         specifier: catalog:types
         version: 26.6.6
@@ -3880,18 +3741,12 @@ importers:
       '@types/react-dom':
         specifier: catalog:types
         version: 19.3.0(@types/react@19.3.0)
-      '@types/semver':
-        specifier: catalog:types
-        version: 7.8.0
       '@types/validate-npm-package-name':
         specifier: catalog:types
         version: 4.0.2
       drizzle-kit:
         specifier: catalog:backend
         version: 0.31.11
-      esbuild:
-        specifier: catalog:build
-        version: 0.28.2
       jsdom:
         specifier: catalog:dev
         version: 30.1.3(@noble/hashes@2.4.0)
@@ -3904,6 +3759,9 @@ importers:
       react-dom:
         specifier: catalog:frontend
         version: 19.3.1(react@19.3.1)
+      rolldown:
+        specifier: catalog:build
+        version: 1.2.16
       typescript:
         specifier: catalog:dev
         version: 7.0.2
@@ -4015,36 +3873,15 @@ importers:
 
   vendor/pncat:
     dependencies:
-      '@antfu/utils':
-        specifier: catalog:prod
-        version: 9.3.0
       '@clack/prompts':
         specifier: catalog:prod
         version: 1.8.1
-      ansis:
-        specifier: catalog:prod
-        version: 4.5.0
       cac:
         specifier: catalog:prod
         version: 7.1.0
-      deepmerge:
-        specifier: catalog:prod
-        version: 4.3.1
-      detect-indent:
-        specifier: catalog:prod
-        version: 7.0.2
       diff:
         specifier: catalog:prod
         version: 9.0.0
-      find-up:
-        specifier: catalog:prod
-        version: 8.0.0
-      get-npm-meta:
-        specifier: catalog:prod
-        version: 0.3.0
-      jiti:
-        specifier: catalog:prod
-        version: 2.7.0
       package-manager-detector:
         specifier: catalog:prod
         version: 1.9.0
@@ -4054,31 +3891,16 @@ importers:
       pnpm-workspace-yaml:
         specifier: catalog:prod
         version: 1.9.1
-      tildify:
-        specifier: catalog:prod
-        version: 3.0.0
-      tinyexec:
-        specifier: catalog:prod
-        version: 1.3.1
-      tinyglobby:
-        specifier: catalog:prod
-        version: 0.2.17
-      tsx:
-        specifier: catalog:dev
-        version: 4.23.15
-      unconfig:
-        specifier: catalog:prod
-        version: 7.5.0
       verkit:
         specifier: catalog:prod
         version: 0.5.0
-      yaml:
-        specifier: catalog:prod
-        version: 2.9.1
     devDependencies:
       '@types/node':
         specifier: catalog:types
         version: 26.6.6
+      tsx:
+        specifier: catalog:dev
+        version: 4.23.15
       typescript:
         specifier: catalog:dev
         version: 7.0.2
@@ -4088,6 +3910,9 @@ importers:
       vitest:
         specifier: catalog:test
         version: 5.0.5(@opentelemetry/api@1.10.0)(@types/node@26.6.6)(@vitest/browser-preview@5.0.5)(@vitest/ui@5.0.5)(@voidzero-dev/vite-plus-core@1.4.0(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(sass-embedded@1.107.1)(sass@1.107.1)(sugarss@5.0.2(postcss@8.5.32))(terser@5.50.0)(tsx@4.23.15)(typescript@7.0.2)(unrun@0.3.1)(yaml@2.9.1))(jsdom@30.1.3(@noble/hashes@2.4.0))
+      yaml:
+        specifier: catalog:prod
+        version: 2.9.1
 
   vendor/split-like-vscode/packages/demo:
     dependencies:
@@ -4265,9 +4090,6 @@ packages:
 
   '@aklinker1/zero-zip@1.0.1':
     resolution: {integrity: sha512-07a596Bd1QO0bi3tIyt2xruq6vKk7hCUt9enHBwggvipB0iiycoJ9/CqzN6UFawaKbOi6NBfMlUxUXzIOZ7Dsg==}
-
-  '@antfu/utils@9.3.0':
-    resolution: {integrity: sha512-9hFT4RauhcUzqOE4f1+frMKLZrgNog5b06I7VmZQV1BkvwvqrbC8EBZf3L1eEL2AKb6rNKjER0sEvJiSP1FXEA==}
 
   '@asamuzakjp/css-color@7.1.3':
     resolution: {integrity: sha512-1t1U8Cm3RBl9vh3RAZhjkPaduzLSvQJRToRrxpGR/eDRW99mOREleuu+mWfiFa795bUzjwht7NgphCKTs2ianQ==}
@@ -4710,9 +4532,6 @@ packages:
 
   '@emnapi/wasi-threads@1.2.2':
     resolution: {integrity: sha512-c95qOXkHdydNKhscBTebqEC1CVAZpyqOfVfBzQ1qgzyl3gfeldUjIggDbIZgDKsHLgnsM+igH7TJ/eAasaVuMA==}
-
-  '@epic-web/invariant@1.0.0':
-    resolution: {integrity: sha512-lrTPqgvfFQtR/eY/qkIzp98OGdNJu0m5ji3q/nJI8v3SXkRKEnWiOxMmbvcSoAIzv/cGiuvRy57k4suKQSAdwA==}
 
   '@esbuild-kit/core-utils@3.3.2':
     resolution: {integrity: sha512-sPRAnw9CdSsRmEtnsl2WXWdyquogVpB3yZ3dgwJfe8zrOzTsV7cJvmwrKVa+0ma5BoiGJ+BoqkMvawbayKUsqQ==}
@@ -5428,18 +5247,11 @@ packages:
       vite:
         optional: true
 
-  '@inlang/plugin-m-function-matcher@2.4.3':
-    resolution: {integrity: sha512-0jlW4nZ1RDCFqLRZ1FO/dwvV7uhyuHLEzr7vudmCHqt3Qil5/mfCO5i5cvvls120lpoybmdbpwWy/Dvu5SMMGQ==}
-
   '@inlang/plugin-message-format@4.6.3':
     resolution: {integrity: sha512-u0a2x8MhSyEEcejltcgANhKWVfiH/vJG7YtIMxhucKBEGhTfmfl4xw4WTffOovBEItQE7MK6FihPsnYDix3qxQ==}
 
   '@inlang/recommend-sherlock@0.2.1':
     resolution: {integrity: sha512-ckv8HvHy/iTqaVAEKrr+gnl+p3XFNwe5D2+6w6wJk2ORV2XkcRkKOJ/XsTUJbPSiyi4PI+p+T3bqbmNx/rDUlg==}
-
-  '@inlang/sdk@4.2.0':
-    resolution: {integrity: sha512-Cmaqvn34wsxiF27318Zw2rg+017HHNJWV5MH8rfyVKVANZNpzlztxzRbFienE/gASMLD8oluYHHolIb/p6Egrw==}
-    engines: {node: '>=20.0.0'}
 
   '@inlang/sdk@4.3.1':
     resolution: {integrity: sha512-l44ZFnTrPXUbrjBKwuFdXtjhm15LarlvDtWG7sHaCkgiAT7Mx3IPbwgPtD+ULFg05nRTbRrfMPyg9UuKbPW11Q==}
@@ -7085,9 +6897,6 @@ packages:
   '@protobufjs/utf8@1.1.2':
     resolution: {integrity: sha512-b1UQwcEZ4yCnMCD8DAL1VlbvBJE9/IX4FTIp7BG1xYpf29SLazLSrqUkj4w7Y5y7cCVP6E5tcqqcI0xemPkHug==}
 
-  '@quansync/fs@1.1.0':
-    resolution: {integrity: sha512-qAPG/t3HqML1TlN7sY/pTbEjzFVAKsMjNNMGheyDosro+kT4iw2KCUoHcVdmliwWjorm4elZbgNQyU2eD97eDg==}
-
   '@r4ai/typst-ast-node@0.3.0':
     resolution: {integrity: sha512-a9DHTz0JpbRDYXPreEqRZyeuUW9vwjZplwEjD2tOn/8E570dbXwZTw/w3QcJ3ch81TDAGNt/sdhH66oQFjdANA==}
 
@@ -8109,9 +7918,6 @@ packages:
   '@types/react@19.3.0':
     resolution: {integrity: sha512-N0rFCuH9YoxG9/m61l9MfpJKfmLOVU0em7ipIz6TRgSSkvReLB9vL85GB+yr8Bs5leqpvg96JSwF4ZS1s4viQg==}
 
-  '@types/semver@7.8.0':
-    resolution: {integrity: sha512-1mAINjtQCXXeLkJ9ehXkwOcBpqtLxiVtKhpUf83DdRNdQKV0iXZpaHYqRr7nj+wvxuJzoAmAwXI+sCNMv1CzLQ==}
-
   '@types/subset-font@2.3.0':
     resolution: {integrity: sha512-+u2CzLEE7ZReuBP0Mfz0tBydVZvWESmZpBbL7sc+J+qB9ImNp1QmOptMe28uXj2aRPDoQhQF3dubXMgwo56gIg==}
 
@@ -8982,11 +8788,6 @@ packages:
     engines: {node: '>=22'}
     hasBin: true
 
-  cnfast@0.2.0:
-    resolution: {integrity: sha512-US4gOKGIylQWC7Nm+wNj+rOej6hJKyY4HwZYgtfRrduejEIFNNxcGKIWzCcQZxzgx6wKCZCCysWjnzsffiyhrw==}
-    engines: {node: '>=22'}
-    hasBin: true
-
   collapse-white-space@2.1.0:
     resolution: {integrity: sha512-loKTxY1zCOuG4j9f6EPnuyyYkf58RnhhWTvRoZEokgB+WbdXehfjFviyOVYkqzEWz1Q5kRiZdBYS5SwxbQYwzw==}
 
@@ -9009,10 +8810,6 @@ packages:
 
   commander@15.0.0:
     resolution: {integrity: sha512-z67u4ZhzCL/Tydu1lJARtEZYWbWaN7oYLHbsuzocr6y4N6WZAagG3RQ4FW61V1/0+jImpj293XfrcYnd1qxtPg==}
-    engines: {node: '>=22.12.0'}
-
-  commander@15.1.0:
-    resolution: {integrity: sha512-cgnQ88TRrWcC7pVq46RzJVRMktu3W2RcbnoidnfBsl1bmDCBwJS/udcIZpKoCrbAYYaCqsz1yZCVIgbIaU3ddQ==}
     engines: {node: '>=22.12.0'}
 
   commander@2.20.3:
@@ -9058,11 +8855,6 @@ packages:
 
   crelt@1.0.7:
     resolution: {integrity: sha512-aK6BbWfhf4U/wCcLHKPJl/xa6VkVstRaPywWtMKGwuOLc/wZTyQYuoxgvZnNsBvv7Kg3YTBQYYBCggcviQczuA==}
-
-  cross-env@10.1.0:
-    resolution: {integrity: sha512-GsYosgnACZTADcmEyJctkJIoqAhHjttw7RsFrVoJNXbsWWqaq6Ym+7kZjq6mS45O0jij6vtiReppKQEtqWy6Dw==}
-    engines: {node: '>=20'}
-    hasBin: true
 
   cross-spawn@7.0.6:
     resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
@@ -9119,10 +8911,6 @@ packages:
   decode-named-character-reference@1.3.0:
     resolution: {integrity: sha512-GtpQYB283KrPp6nRw50q3U9/VfOutZOe103qlN7BPP6Ad27xYnOIWv4lPzo8HCAL+mMZofJ9KEy30fq6MfaK6Q==}
 
-  deepmerge@4.3.1:
-    resolution: {integrity: sha512-3sUqbMEc77XqpdNO7FRyRog+eW3ph+GYCbj+rK+uYyRMuwsVy0rMiVtPn+QJlKFvWP/1PYpapqYn0Me2knFn+A==}
-    engines: {node: '>=0.10.0'}
-
   define-lazy-prop@2.0.0:
     resolution: {integrity: sha512-Ds09qNh8yw3khSjiJjiUInaGX9xlqZDY7JVryGxdxV7NPeuqQfplOpQ66yJFZut3jLa5zOwkXw1g9EI2uKh4Og==}
     engines: {node: '>=8'}
@@ -9136,10 +8924,6 @@ packages:
 
   destr@2.0.5:
     resolution: {integrity: sha512-ugFTXCtDZunbzasqBxrK93Ik/DRYsO6S/fedkWEMKqt04xZ4csmnmwGDBAb07QWNaGMAmnTIemsYZCksjATwsA==}
-
-  detect-indent@7.0.2:
-    resolution: {integrity: sha512-y+8xyqdGLL+6sh0tVeHcfP/QDd8gUgbasolJJpY7NgeQGSZ739bDtSiaiDgtoicy+mtYB81dKLxO9xRhCyIB3A==}
-    engines: {node: '>=12.20'}
 
   detect-libc@2.0.2:
     resolution: {integrity: sha512-UX6sGumvvqSaXgdKGUsgZWqcUyIXZ/vZTrlRT/iobiKhGL0zL4d3osHj3uqllWJK+i+sixDS/3COVEOFbupFyw==}
@@ -9317,11 +9101,6 @@ packages:
       sqlite3:
         optional: true
 
-  dts-bundle-generator@10.0.0:
-    resolution: {integrity: sha512-1K3NXbPWfAEVPqnNFprwsomTRK4BcL3hkjh4XosuUiPKq8Hf0oVmBVHtMeS303UsooDfD3q3//K5+OmhbxRqhg==}
-    engines: {node: '>=24.0.0'}
-    hasBin: true
-
   echarts@6.1.0:
     resolution: {integrity: sha512-q0yaFPggC9FUdsWH4blavRWFmxdrIodbkoKNAjJudAI6CA9gNPxHtV2RcZNEepZVlk4yvBYkOkbk6HIVpIyHZA==}
 
@@ -9350,10 +9129,6 @@ packages:
 
   emoji-regex@8.0.0:
     resolution: {integrity: sha512-MSjYzcWNOA0ewAHpz0MxpYFvwg6yjy1NG3xteoqz644VCo/RPgnr1/GGt+ic3iJTzQ8Eu3TdM14SawnVUmGE6A==}
-
-  empathic@2.1.0:
-    resolution: {integrity: sha512-AnfC1ATldl49/cvZdLPDjBfrRNwbDO05aibiOtzQu3qtlbJtomNLhF30HEtn/7iBz50dlMECqATo3fG0LrdEgw==}
-    engines: {node: '>=14'}
 
   enhanced-resolve@5.26.0:
     resolution: {integrity: sha512-9vhedylFonb2YGogzUKX6+Ja72gOJbN1QHAqdrvqLwhdl/QWbKopzoUC9EbQNVsAns/bx/4uyqalrQAoy1IByw==}
@@ -9518,10 +9293,6 @@ packages:
     resolution: {integrity: sha512-yKEpcFuRPu/pTQL2VB8YKE2yFldrLlIsoWtJeBnAdqEhvu21OgkFT0C8njf/xYc2LSZGEr3K9JGjthHJxnVLvQ==}
     engines: {node: '>=6.0.0'}
 
-  fast-npm-meta@2.2.0:
-    resolution: {integrity: sha512-99jPl8JkCSCa4VlboNU1XuL98ijm74Pm9CGo6H4BoMVoVh1uhguQcvwLgXDT8Vkl2qj/UEQ0J9gD8beHjTFk1w==}
-    hasBin: true
-
   fast-string-truncated-width@3.0.3:
     resolution: {integrity: sha512-0jjjIEL6+0jag3l2XWWizO64/aZVtpiGE3t0Zgqxv0DPuxiMjvB3M24fCyhZUO4KomJQPj3LTSUnDP3GpdwC0g==}
 
@@ -9549,10 +9320,6 @@ packages:
   filesize@11.0.35:
     resolution: {integrity: sha512-nYIrQN/m4a0VYYoUeENvFf8mCDaB9PNbKETinw4DRdBcX5yB2nY3YtFz9iMfg/YDQWyYPOn/THVtsqLN/IH0Ag==}
     engines: {node: '>= 10.8.0'}
-
-  find-up@8.0.0:
-    resolution: {integrity: sha512-JGG8pvDi2C+JxidYdIwQDyS/CgcrIdh18cvgxcBge3wSHRQOrooMD3GlFBcmMJAN9M42SAZjDp5zv1dglJjwww==}
-    engines: {node: '>=20'}
 
   flatted@3.4.4:
     resolution: {integrity: sha512-5+ybhBZANEJxaH3X5evAFatUxLfEHSr7n6kYJ+1Qd0mUqr4eu9gIf6GDbWHf8RJijHrjjO8G+la14SlL2SeS1Q==}
@@ -9769,9 +9536,6 @@ packages:
   get-nonce@1.0.1:
     resolution: {integrity: sha512-FJhYRoDaiatfEkUK8HKlicmu/3SGFD51q3itKDGoSTysQJBnfOcxU5GxnhE1E6soB76MbT0MBtnKJuXyAx+96Q==}
     engines: {node: '>=6'}
-
-  get-npm-meta@0.3.0:
-    resolution: {integrity: sha512-E6qOjUyfVkrJgpFFhr8lUlaoxSnNhiH6V9E4lwQDUh2ZblNe5kKndjfq0JjCT8b6g9MV3Lc6nhXK+01A26HOvQ==}
 
   get-tsconfig@4.14.3:
     resolution: {integrity: sha512-++QEw4DIY7WGoukz+/+A/8dGYPT9l9yIadnmSgZ8Rjr3YVSVDipQSO9CdnJo9ePqFqUUqh+wk9uIaoiAwsiPkA==}
@@ -10156,10 +9920,6 @@ packages:
 
   locate-character@3.0.0:
     resolution: {integrity: sha512-SW13ws7BjaeJ6p7Q6CO2nchbYEc3X3J6WrmTTDto7yMPqVSZTUyY5Tjbid+Ab8gLnATtygYtiDIJGQRRn2ZOiA==}
-
-  locate-path@8.0.0:
-    resolution: {integrity: sha512-XT9ewWAC43tiAV7xDAPflMkG0qOPn2QjHqlgX8FOqmWa/rxnyYDulF9T0F7tRy1u+TVTmK/M//6VIOye+2zDXg==}
-    engines: {node: '>=20'}
 
   lodash.camelcase@4.3.0:
     resolution: {integrity: sha512-TwuEnCnxbc3rAvhf/LbG7tJUDzhqXyFnv3dtzLOPgCG/hODL7WFnsbwktkD7yUV0RrreP/l1PALq/YSg6VvjlA==}
@@ -10648,10 +10408,6 @@ packages:
   openapi-types@12.1.3:
     resolution: {integrity: sha512-N4YtSYJqghVu4iek2ZUvcN/0aqH1kRDuNqzcycDxhOUpg7GdvLa2F3DgS6yBNhInhv2r/6I0Flkn7CqL8+nIcw==}
 
-  option-t@56.1.2:
-    resolution: {integrity: sha512-FEEXXhblMiDmQbXC/mBUT9VTHKt2V7nIWXEgPPsBP8bZXq4w3sejmWGPdZ+zoKL6GzQLRyYUeV6ZQ1zWH8GIUw==}
-    engines: {node: '>=24.5.0'}
-
   orderedmap@2.1.1:
     resolution: {integrity: sha512-TvAWxi0nDe1j/rtMcWcIj94+Ffe6n7zhow33h40SKxmsmozs6dz/e+EajymfoFcHd7sxNn8yHM8839uixMOV6g==}
 
@@ -10703,17 +10459,9 @@ packages:
     resolution: {integrity: sha512-TYOanM3wGwNGsZN2cVTYPArw454xnXj5qmWF1bEoAc4+cU/ol7GVh7odevjp1FNHduHc3KZMcFduxU5Xc6uJRQ==}
     engines: {node: '>=10'}
 
-  p-limit@4.0.0:
-    resolution: {integrity: sha512-5b0R4txpzjPWVw/cXXUResoD4hb6U/x9BH08L7nw+GN1sezDzPdxeRvpc9c433fZhBan/wusjbCsqwqm4EIBIQ==}
-    engines: {node: ^12.20.0 || ^14.13.1 || >=16.0.0}
-
   p-limit@7.3.3:
     resolution: {integrity: sha512-SKgVvDU5TNIxQ4r30U75BNLC6a+6GOEjngrk/ysM5+Zu3oJuk1SC5ApzIzY/7PjCEjoVPMWJ0zho/4QUiEB7TQ==}
     engines: {node: '>=20'}
-
-  p-locate@6.0.0:
-    resolution: {integrity: sha512-wPrq66Llhl7/4AGC6I+cqxT07LhXvWL08LNXz1fENOw0Ap4sRZZ/gZpTTJ5jpurzzzfS2W/Ge9BY3LgLjCShcw==}
-    engines: {node: ^12.20.0 || ^14.13.1 || >=16.0.0}
 
   p-map@7.1.1:
     resolution: {integrity: sha512-6Lh3jQPLthYujSrlw6ccWXBGZTkoTCz27Hd92g79LH/kjAbgoEu0t442cCCNbegPSJsA0lwDX8z0bcKtkpA32g==}
@@ -10983,9 +10731,6 @@ packages:
 
   quansync@0.2.11:
     resolution: {integrity: sha512-AifT7QEbW9Nri4tAwR5M/uzpBuqfZf+zwaEM/QkzEjj7NBuFD2rBuy0K3dE+8wltbezDV7JMA0WfnCPYRSYbXA==}
-
-  quansync@1.0.0:
-    resolution: {integrity: sha512-5xZacEEufv3HSTPQuchrvV6soaiACMFnq1H8wkVioctoH3TRha9Sz66lOxRwPK/qZj7HPiSveih9yAyh98gvqA==}
 
   rangi@2.2.0:
     resolution: {integrity: sha512-zMXLNs+3ejB2dg5kjJdNbllNq6FrdtEbHA9f3POxbSIHb0CyslALbY8qSDCE2r+/6Ku7xaVHKtnC5qHbF2SgNg==}
@@ -11383,10 +11128,6 @@ packages:
     resolution: {integrity: sha512-94hK0Hh8rPqQl2xXc3HsaBoOXKV20MToPkcXvwbISWLEs+64sBq5kFgn2kJDHb1Pry9yrP0dxrCI9RRci7RXKg==}
     engines: {node: '>= 6.0.0', npm: '>= 3.0.0'}
 
-  smol-toml@1.9.1:
-    resolution: {integrity: sha512-j7WyPdf0CJoutMzMoPLF/bVXHtKZIT9Rb4eGeEbWw8X2t5oirjPgpL+OpaENZrILYaXqYwnVH+qgUwVbl+pUJQ==}
-    engines: {node: '>= 18'}
-
   socks-proxy-agent@10.1.0:
     resolution: {integrity: sha512-WlMj/67cEJ6MDI1OcsnjuYKDNDoyPCCYZ249kuuXPiMDw9F8PXkVaQ7YWu3siTydfQ/4BEZcvGzu+aYvz7dDCQ==}
     engines: {node: '>= 20'}
@@ -11574,10 +11315,6 @@ packages:
     resolution: {integrity: sha512-nt6AMGKW1p/70DF/hGBdJB57B8Tspmbp5gfJ8ilhLnt7kkr2ye7hzD6NVG8GGErk2HWF34igrL2CXmNIkzKqKw==}
     engines: {node: '>=18'}
 
-  tildify@3.0.0:
-    resolution: {integrity: sha512-9ZLMl75qnTLr7oSEmWJbKemFS/fP4TMBiF6PFwGwLpgobebU1ehXoGbadJ+7jT8fjaz2G82JgN9G4taz+o1j1w==}
-    engines: {node: ^12.20.0 || ^14.13.1 || >=16.0.0}
-
   tiny-open@1.3.0:
     resolution: {integrity: sha512-GUFS8yjJZq0oWqCKCJVHcBgMpmi2WEGXY1le3E5ncR0DsgTII5uUyxtfk8/vGyDDGBE42UYHR6Ocvlk8mkXSRg==}
 
@@ -11687,12 +11424,6 @@ packages:
   uhyphen@0.2.0:
     resolution: {integrity: sha512-qz3o9CHXmJJPGBdqzab7qAYuW8kQGKNEuoHFYrBwV6hWIMcpAmxDLXojcHfFr9US1Pe6zUswEIJIbLI610fuqA==}
 
-  unconfig-core@7.5.0:
-    resolution: {integrity: sha512-Su3FauozOGP44ZmKdHy2oE6LPjk51M/TRRjHv2HNCWiDvfvCoxC2lno6jevMA91MYAdCdwP05QnWdWpSbncX/w==}
-
-  unconfig@7.5.0:
-    resolution: {integrity: sha512-oi8Qy2JV4D3UQ0PsopR28CzdQ3S/5A1zwsUwp/rosSbfhJ5z7b90bIyTwi/F7hCLD4SGcZVjDzd4XoUQcEanvA==}
-
   undici-types@7.24.6:
     resolution: {integrity: sha512-WRNW+sJgj5OBN4/0JpHFqtqzhpbnV0GuB+OozA9gCL7a993SmU+1JBZCzLNxYsbMfIeDL+lTsphD5jN5N+n0zg==}
 
@@ -11712,10 +11443,6 @@ packages:
 
   unenv@2.0.0-rc.24:
     resolution: {integrity: sha512-i7qRCmY42zmCwnYlh9H2SvLEypEFGye5iRmEMKjcGi7zk9UquigRjFtTLz0TYqr0ZGLZhaMHl/foy1bZR+Cwlw==}
-
-  unicorn-magic@0.3.0:
-    resolution: {integrity: sha512-+QBBXBCvifc56fsbuxZQ6Sic3wqqc3WWaqxs58gvJrcOuN83HGTCwz3oS5phzU9LthRNE9VrJCFCLUgHeeFnfA==}
-    engines: {node: '>=18'}
 
   unified@11.0.5:
     resolution: {integrity: sha512-xKvGhPWw3k84Qjh8bI3ZeJjqnyadK+GEFtazSfZv/rKeTkTjOJho6mFqh2SM96iIcZokxiOpg78GazTSg8+KHA==}
@@ -11905,10 +11632,6 @@ packages:
 
   varint@6.0.0:
     resolution: {integrity: sha512-cXEIW6cfr15lFv563k4GuVuW/fiwjknytD37jIOLSdSWuOI6WnO/oKwmP2FQTU2l01LP8/M5TSAJpzUaGe3uWg==}
-
-  verkit@0.3.2:
-    resolution: {integrity: sha512-zj/ob3UsvJGN0whEAKFp53REA5X66hvffVqoCtVQAakJKnKlH+/PcOfMoFwIG/o4rElqLv/ycAFlx8ZlXUorCg==}
-    engines: {node: '>=18.12.0'}
 
   verkit@0.5.0:
     resolution: {integrity: sha512-u4J1hr6Y+C/hit34GwL3eIcUf3wngT8TlYUjK7tk0jxydKLAq3sYvifjdTDA6U3KCKRcQCQDGf/srjxfZF3l7g==}
@@ -12326,8 +12049,6 @@ snapshots:
       yargs: 17.7.3
 
   '@aklinker1/zero-zip@1.0.1': {}
-
-  '@antfu/utils@9.3.0': {}
 
   '@asamuzakjp/css-color@7.1.3':
     dependencies:
@@ -12800,8 +12521,6 @@ snapshots:
     dependencies:
       tslib: 2.9.1
     optional: true
-
-  '@epic-web/invariant@1.0.0': {}
 
   '@esbuild-kit/core-utils@3.3.2':
     dependencies:
@@ -13345,14 +13064,6 @@ snapshots:
     transitivePeerDependencies:
       - typescript
 
-  '@inlang/plugin-m-function-matcher@2.4.3':
-    dependencies:
-      '@babel/parser': 7.29.12
-      '@inlang/sdk': 4.2.0
-      svelte: 5.60.2
-    transitivePeerDependencies:
-      - '@typescript-eslint/types'
-
   '@inlang/plugin-message-format@4.6.3':
     dependencies:
       '@inlang/sdk': 4.3.1
@@ -13361,13 +13072,6 @@ snapshots:
   '@inlang/recommend-sherlock@0.2.1':
     dependencies:
       comment-json: 4.6.2
-
-  '@inlang/sdk@4.2.0':
-    dependencies:
-      '@lix-js/sdk': 0.20.1
-      '@sinclair/typebox': 0.31.30
-      kysely: 0.28.19
-      uuid: 14.0.3
 
   '@inlang/sdk@4.3.1':
     dependencies:
@@ -14643,10 +14347,6 @@ snapshots:
 
   '@protobufjs/utf8@1.1.2': {}
 
-  '@quansync/fs@1.1.0':
-    dependencies:
-      quansync: 1.0.0
-
   '@r4ai/typst-ast-node@0.3.0': {}
 
   '@r4ai/typst-ast-web@0.3.0': {}
@@ -14961,6 +14661,7 @@ snapshots:
   '@sveltejs/acorn-typescript@1.0.13(acorn@8.19.0)':
     dependencies:
       acorn: 8.19.0
+    optional: true
 
   '@swc/helpers@0.5.23':
     dependencies:
@@ -15577,8 +15278,6 @@ snapshots:
     dependencies:
       csstype: 3.2.3
 
-  '@types/semver@7.8.0': {}
-
   '@types/subset-font@2.3.0':
     dependencies:
       '@types/node': 26.6.6
@@ -16121,7 +15820,8 @@ snapshots:
     dependencies:
       dequal: 2.0.3
 
-  aria-query@5.3.1: {}
+  aria-query@5.3.1:
+    optional: true
 
   array-timsort@1.0.3: {}
 
@@ -16129,7 +15829,8 @@ snapshots:
 
   astring@1.9.0: {}
 
-  axobject-query@4.1.0: {}
+  axobject-query@4.1.0:
+    optional: true
 
   babel-dead-code-elimination@1.0.12(supports-color@10.2.2):
     dependencies:
@@ -16264,8 +15965,6 @@ snapshots:
 
   cn@0.5.2: {}
 
-  cnfast@0.2.0: {}
-
   collapse-white-space@2.1.0: {}
 
   color-convert@2.0.1:
@@ -16281,8 +15980,6 @@ snapshots:
   commander@11.1.0: {}
 
   commander@15.0.0: {}
-
-  commander@15.1.0: {}
 
   commander@2.20.3: {}
 
@@ -16312,11 +16009,6 @@ snapshots:
   cookie@1.1.1: {}
 
   crelt@1.0.7: {}
-
-  cross-env@10.1.0:
-    dependencies:
-      '@epic-web/invariant': 1.0.0
-      cross-spawn: 7.0.6
 
   cross-spawn@7.0.6:
     dependencies:
@@ -16368,8 +16060,6 @@ snapshots:
     dependencies:
       character-entities: 2.0.2
 
-  deepmerge@4.3.1: {}
-
   define-lazy-prop@2.0.0: {}
 
   defu@6.1.7: {}
@@ -16377,8 +16067,6 @@ snapshots:
   dequal@2.0.3: {}
 
   destr@2.0.5: {}
-
-  detect-indent@7.0.2: {}
 
   detect-libc@2.0.2: {}
 
@@ -16388,7 +16076,8 @@ snapshots:
 
   deuri@3.0.1: {}
 
-  devalue@6.0.4: {}
+  devalue@6.0.4:
+    optional: true
 
   devlop@1.1.0:
     dependencies:
@@ -16467,11 +16156,6 @@ snapshots:
       kysely: 0.28.19
       pg: 8.23.1
 
-  dts-bundle-generator@10.0.0:
-    dependencies:
-      commander: 15.1.0
-      typescript: 6.0.3
-
   echarts@6.1.0:
     dependencies:
       tslib: 2.3.0
@@ -16499,8 +16183,6 @@ snapshots:
       typescript: 7.0.2
 
   emoji-regex@8.0.0: {}
-
-  empathic@2.1.0: {}
 
   enhanced-resolve@5.26.0:
     dependencies:
@@ -16606,13 +16288,15 @@ snapshots:
       esrecurse: 4.3.0
       estraverse: 4.3.0
 
-  esm-env@1.2.2: {}
+  esm-env@1.2.2:
+    optional: true
 
   esprima@4.0.1: {}
 
   esrap@2.4.2:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
+    optional: true
 
   esrecurse@4.3.0:
     dependencies:
@@ -16685,10 +16369,6 @@ snapshots:
 
   fast-equals@5.4.5: {}
 
-  fast-npm-meta@2.2.0:
-    dependencies:
-      cac: 7.1.0
-
   fast-string-truncated-width@3.0.3: {}
 
   fast-string-width@3.0.2:
@@ -16708,11 +16388,6 @@ snapshots:
   fflate@0.8.3: {}
 
   filesize@11.0.35: {}
-
-  find-up@8.0.0:
-    dependencies:
-      locate-path: 8.0.0
-      unicorn-magic: 0.3.0
 
   flatted@3.4.4: {}
 
@@ -16911,15 +16586,6 @@ snapshots:
   get-caller-file@2.0.5: {}
 
   get-nonce@1.0.1: {}
-
-  get-npm-meta@0.3.0:
-    dependencies:
-      empathic: 2.1.0
-      fast-npm-meta: 2.2.0
-      package-manager-detector: 1.9.0
-      smol-toml: 1.9.1
-      verkit: 0.3.2
-      yaml: 2.9.1
 
   get-tsconfig@4.14.3:
     dependencies:
@@ -17133,6 +16799,7 @@ snapshots:
   is-reference@3.0.3:
     dependencies:
       '@types/estree': 1.0.10
+    optional: true
 
   is-wsl@2.2.0:
     dependencies:
@@ -17311,11 +16978,8 @@ snapshots:
       pkg-types: 2.4.0
       quansync: 0.2.11
 
-  locate-character@3.0.0: {}
-
-  locate-path@8.0.0:
-    dependencies:
-      p-locate: 6.0.0
+  locate-character@3.0.0:
+    optional: true
 
   lodash.camelcase@4.3.0: {}
 
@@ -18098,8 +17762,6 @@ snapshots:
 
   openapi-types@12.1.3: {}
 
-  option-t@56.1.2: {}
-
   orderedmap@2.1.1: {}
 
   oxc-minify@0.136.0:
@@ -18234,17 +17896,9 @@ snapshots:
     dependencies:
       yocto-queue: 0.1.0
 
-  p-limit@4.0.0:
-    dependencies:
-      yocto-queue: 1.2.2
-
   p-limit@7.3.3:
     dependencies:
       yocto-queue: 1.2.2
-
-  p-locate@6.0.0:
-    dependencies:
-      p-limit: 4.0.0
 
   p-map@7.1.1: {}
 
@@ -18556,8 +18210,6 @@ snapshots:
   punycode@2.3.1: {}
 
   quansync@0.2.11: {}
-
-  quansync@1.0.0: {}
 
   rangi@2.2.0: {}
 
@@ -19052,8 +18704,6 @@ snapshots:
 
   smart-buffer@4.2.0: {}
 
-  smol-toml@1.9.1: {}
-
   socks-proxy-agent@10.1.0(supports-color@10.2.2):
     dependencies:
       agent-base: 9.0.0
@@ -19187,6 +18837,7 @@ snapshots:
       zimmerframe: 1.1.5
     transitivePeerDependencies:
       - '@typescript-eslint/types'
+    optional: true
 
   swr@2.5.1(react@19.3.1):
     dependencies:
@@ -19253,8 +18904,6 @@ snapshots:
       source-map-support: 0.5.21
 
   throttleit@2.1.0: {}
-
-  tildify@3.0.0: {}
 
   tiny-open@1.3.0: {}
 
@@ -19378,19 +19027,6 @@ snapshots:
 
   uhyphen@0.2.0: {}
 
-  unconfig-core@7.5.0:
-    dependencies:
-      '@quansync/fs': 1.1.0
-      quansync: 1.0.0
-
-  unconfig@7.5.0:
-    dependencies:
-      '@quansync/fs': 1.1.0
-      defu: 6.1.7
-      jiti: 2.7.0
-      quansync: 1.0.0
-      unconfig-core: 7.5.0
-
   undici-types@7.24.6: {}
 
   undici-types@8.12.3: {}
@@ -19404,8 +19040,6 @@ snapshots:
   unenv@2.0.0-rc.24:
     dependencies:
       pathe: 2.0.3
-
-  unicorn-magic@0.3.0: {}
 
   unified@11.0.5:
     dependencies:
@@ -19581,8 +19215,6 @@ snapshots:
   validate-npm-package-name@8.0.0: {}
 
   varint@6.0.0: {}
-
-  verkit@0.3.2: {}
 
   verkit@0.5.0: {}
 
@@ -19991,7 +19623,8 @@ snapshots:
 
   zbsearch@4.0.4: {}
 
-  zimmerframe@1.1.5: {}
+  zimmerframe@1.1.5:
+    optional: true
 
   zod@4.6.7: {}
 

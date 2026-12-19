@@ -1,5 +1,5 @@
 import { GraphBuildError, type GraphBuildIssue } from './errors'
-import { createErr, createOk, type Result } from 'option-t/plain_result'
+import { createErr, createOk, type Result } from '../plain-result'
 
 export type NodeKey = string | symbol | object
 export type Token = NodeKey

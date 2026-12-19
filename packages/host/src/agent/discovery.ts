@@ -5,8 +5,7 @@ import {
 	type PluginDefinitionAddress,
 	type PluginDefinitionTarget,
 } from '@pluxel/core'
-import { resolveDefinitionTarget } from '@pluxel/core/internal'
-import { hash } from 'ohash'
+import { resolveDefinitionTarget, sha256Hex } from '@pluxel/core/internal'
 import {
 	captureHostPluginCatalogIdentity,
 	hostPluginCatalogEntriesFromView,
@@ -82,13 +81,15 @@ export function scriptPluginList(
 			policyRevision: view.graphPolicy.revision,
 			queryKey,
 			entries,
-			signature: hash([
-				state.id,
-				queryKey,
-				view.catalog.revision,
-				view.graphPolicy.revision,
-				entries.map((entry) => pluginNodeIndexKey(entry.address)),
-			]),
+			signature: sha256Hex(
+				JSON.stringify([
+					state.id,
+					queryKey,
+					view.catalog.revision,
+					view.graphPolicy.revision,
+					entries.map((entry) => pluginNodeIndexKey(entry.address)),
+				]),
+			),
 		}
 		state.inventory = inventory
 	}

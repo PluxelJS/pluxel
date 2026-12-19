@@ -56,11 +56,9 @@
 		"gunshi": "catalog:prod",
 		"jsonc-parser": "catalog:prod",
 		"modern-tar": "catalog:prod",
-		"package-manager-detector": "catalog:prod",
 		"pathe": "catalog:node",
 		"picomatch": "catalog:prod",
-		"pkg-types": "catalog:node",
-		"semver": "catalog:prod",
+		"verkit": "catalog:prod",
 		"yaml": "catalog:prod"
 	},
 	"devDependencies": {
@@ -70,7 +68,6 @@
 		"@pluxel/services": "workspace:*",
 		"@pluxel/test": "workspace:*",
 		"@types/picomatch": "catalog:types",
-		"@types/semver": "catalog:types",
 		"tsx": "catalog:dev",
 		"typescript": "catalog:dev",
 		"vite-plus": "catalog:build"

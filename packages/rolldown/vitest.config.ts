@@ -1,4 +1,4 @@
-import { availableParallelism } from 'node:os'
+import { resolvePluxelVitestMaxWorkers } from '@pluxel/test/vitest'
 import { defineConfig } from 'vitest/config'
 
 const SHARED_CONDITIONS = ['development', '@pluxel/source', 'node', 'import', 'module', 'default']
@@ -34,34 +34,6 @@ const INTEGRATION_CORE_TESTS = [
 
 const INTEGRATION_TESTS = [...INTEGRATION_CORE_TESTS, ...INTEGRATION_WORKBENCH_TESTS]
 
-function selectedProjects(argv = process.argv): string[] {
-	const selected: string[] = []
-	for (let index = 0; index < argv.length; index++) {
-		const arg = argv[index]!
-		if (arg === '--project' && argv[index + 1]) selected.push(argv[++index]!)
-		else if (arg.startsWith('--project=')) selected.push(arg.slice('--project='.length))
-	}
-	return selected
-}
-
-function resolveMaxWorkers(): number {
-	const explicit = Number.parseInt(process.env.PLUXEL_TEST_MAX_WORKERS ?? '', 10)
-	if (Number.isInteger(explicit) && explicit > 0) return explicit
-	const cores = availableParallelism()
-	const selected = selectedProjects()
-	if (selected.length > 0 && selected.every((name) => name === 'unit')) {
-		return Math.max(1, Math.min(4, cores))
-	}
-	if (
-		process.env.CI ||
-		(selected.length > 0 &&
-			selected.every((name) => name === 'integration-core' || name === 'integration-workbench'))
-	) {
-		return Math.max(1, Math.min(2, cores))
-	}
-	return 1
-}
-
 export default defineConfig({
 	resolve: {
 		conditions: SHARED_CONDITIONS,
@@ -74,7 +46,10 @@ export default defineConfig({
 	test: {
 		// Child processes strictly isolate process.chdir, vi.stubEnv, and MF build globals.
 		pool: 'forks',
-		maxWorkers: resolveMaxWorkers(),
+		maxWorkers: resolvePluxelVitestMaxWorkers({
+			unitProjects: ['unit'],
+			integrationProjects: ['integration-core', 'integration-workbench'],
+		}),
 		// Integration tests build real MF artifacts; upstream otherwise skips its Vite plugin.
 		env: { MFE_VITE_NO_TEST_ENV_CHECK: 'true' },
 		passWithNoTests: false,

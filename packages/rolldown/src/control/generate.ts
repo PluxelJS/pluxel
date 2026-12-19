@@ -32,6 +32,7 @@ import type { InspectedSemanticOwner } from '../compiler/semantics.ts'
 import type { ConfigDeclarationFact } from '../compiler/config-schema.ts'
 import { parseStandaloneWithLang } from '../compiler/ast.ts'
 import { createJsonArtifactStore, isArtifactCacheDisabled } from '../cache/artifact-store.ts'
+import { isPathInside } from '../internal/fs-utils.ts'
 import type {
 	ControlCatalogEntry,
 	PluginControlDependencies,
@@ -287,11 +288,6 @@ function listAmbientDeclarationFiles(projectDir: string): string[] | undefined {
 	}
 }
 
-function isWithinDirectory(parentDir: string, candidate: string): boolean {
-	const rel = relative(parentDir, candidate)
-	return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
-}
-
 function shouldTrackMissingPath(
 	candidate: string,
 	root: string,
@@ -301,7 +297,7 @@ function shouldTrackMissingPath(
 	if (candidate.startsWith(temporary + sep) || candidate.includes(NODE_MODULES_SEGMENT)) {
 		return false
 	}
-	const inScope = isWithinDirectory(root, candidate) || isWithinDirectory(projectDir, candidate)
+	const inScope = isPathInside(root, candidate) || isPathInside(projectDir, candidate)
 	if (!inScope) return false
 	const segments = candidate.split(sep)
 	return !segments.includes('.pluxel') && !segments.includes('dist')

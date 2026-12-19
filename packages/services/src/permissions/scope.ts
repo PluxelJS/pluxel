@@ -51,10 +51,13 @@ function requireScopeResourceFields(input: unknown): void {
 }
 
 class ResolvedCell implements PermissionEngine.ResolvedScopeValue {
-	constructor(
-		readonly ordinal: number,
-		readonly value: Perm.ScopeValue,
-	) {}
+	readonly ordinal: number
+	readonly value: Perm.ScopeValue
+
+	constructor(ordinal: number, value: Perm.ScopeValue) {
+		this.ordinal = ordinal
+		this.value = value
+	}
 }
 
 class OrdinalScopeValues implements PermissionEngine.ScopeContextValues {

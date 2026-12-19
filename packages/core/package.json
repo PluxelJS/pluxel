@@ -139,11 +139,11 @@
 		"test:installed-result": "node tests/installed-result.smoke.mjs",
 		"build": "vp run compile",
 		"typecheck": "vp run check-types",
-		"bench:dist": "vp run build && node --experimental-strip-types bench/pluginLifecycle.bench.ts",
-		"bench:caller-view": "vp run build && node --experimental-strip-types bench/pluginCallerView.bench.ts",
-		"bench:events": "vp run build && node --experimental-strip-types bench/events.bench.ts",
-		"bench:fork-cost": "vp run build && node --expose-gc --experimental-strip-types bench/pluginForkCost.bench.ts",
-		"bench:di": "vp pack bench/vendor/diod/src/index.ts --no-config --no-dts --format esm --out-dir bench/vendor/diod/dist --minify && vp pack src/internal/di/index.ts --no-config --no-dts --format esm --out-dir dist/bench --minify && node --experimental-strip-types bench/compare-diod.bench.ts",
+		"bench:dist": "vp run build && node bench/pluginLifecycle.bench.ts",
+		"bench:caller-view": "vp run build && node bench/pluginCallerView.bench.ts",
+		"bench:events": "vp run build && node bench/events.bench.ts",
+		"bench:fork-cost": "vp run build && node --expose-gc bench/pluginForkCost.bench.ts",
+		"bench:di": "vp pack bench/vendor/diod/src/index.ts --no-config --no-dts --format esm --out-dir bench/vendor/diod/dist --minify && vp pack src/internal/di/index.ts --no-config --no-dts --format esm --out-dir dist/bench --minify && node bench/compare-diod.bench.ts",
 		"test:zenfs-browser": "vp run check-zenfs-browser",
 		"bench:logger": "vp test bench bench/logger.bench.ts"
 	},
@@ -175,7 +175,6 @@
 		"buffer": "catalog:prod",
 		"eventure": "workspace:*",
 		"kerium": "catalog:prod",
-		"option-t": "catalog:validation",
 		"playwright-core": "catalog:prod",
 		"rolldown": "catalog:build",
 		"tinybench": "catalog:dev",
@@ -198,7 +197,6 @@
 		"ieee754": "1.2.1",
 		"kerium": "1.5.0",
 		"memium": "1.1.1",
-		"option-t": "56.1.2",
 		"utilium": "3.10.0"
 	}
 }

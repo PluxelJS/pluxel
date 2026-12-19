@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { lstat, readdir, readlink, realpath } from 'node:fs/promises'
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { dirname, resolve } from 'node:path'
+import { isPathInside } from '../internal/fs-utils'
 
 import type { DistributionDifference, DistributionEntry } from './types'
 
@@ -191,13 +192,6 @@ export function assertExactFields(
 
 export function compareUtf8(left: string, right: string): number {
 	return Buffer.compare(Buffer.from(left), Buffer.from(right))
-}
-
-export function isPathInside(rootInput: string, candidateInput: string): boolean {
-	const root = resolve(rootInput)
-	const candidate = resolve(candidateInput)
-	const child = relative(root, candidate)
-	return child === '' || (child !== '..' && !child.startsWith(`..${sep}`) && !isAbsolute(child))
 }
 
 async function sha256File(path: string): Promise<string> {

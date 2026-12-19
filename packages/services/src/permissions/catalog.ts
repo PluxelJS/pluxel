@@ -59,11 +59,12 @@ export class PermissionCatalog implements PermissionEngine.Catalog {
 	>()
 	readonly #resolvedTargets = new WeakMap<object, PermissionEngine.Action | null>()
 
-	constructor(
-		readonly catalogRevision: number,
-		readonly scopes: PermissionEngine.ScopeCatalog,
-		index: ActionIndex,
-	) {
+	readonly catalogRevision: number
+	readonly scopes: PermissionEngine.ScopeCatalog
+
+	constructor(catalogRevision: number, scopes: PermissionEngine.ScopeCatalog, index: ActionIndex) {
+		this.catalogRevision = catalogRevision
+		this.scopes = scopes
 		this.#index = index
 		Object.freeze(this)
 	}

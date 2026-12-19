@@ -1,9 +1,7 @@
-import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, realpathSync, statSync, type Stats } from 'node:fs'
-import { readdir, readFile } from 'node:fs/promises'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
-import { fdir } from 'fdir'
+import { dirname, isAbsolute, relative, resolve } from 'node:path'
 import { parseSync } from 'oxc-parser'
 import picomatch from 'picomatch'
 import type { Plugin } from 'rolldown'
@@ -11,6 +9,19 @@ import type { ResolvedConfig, UserConfig } from 'vite-plus/pack'
 import { createJsonArtifactStore, isArtifactCacheDisabled } from '../cache/artifact-store'
 import { readLiteralString, walkAst } from '../compiler/ast'
 import { isParaglideGeneratedFile } from '../i18n/compiler'
+import {
+	collectAmbientTypesFingerprint,
+	collectLockfileFingerprint,
+	isInsideNodeModules,
+} from '../internal/fingerprint'
+import {
+	isDirectoryPath,
+	isPathInside,
+	isRegularFile,
+	sha256,
+	toPosix,
+	walkFiles,
+} from '../internal/fs-utils'
 import {
 	loadEffectiveTsconfig,
 	resolveTsconfigPath,
@@ -25,13 +36,6 @@ const DTS_FILE_RE = /\.d\.[cm]?ts(?:\.map)?$/
 const TS_SOURCE_EXT_RE = /\.(?:[cm]?tsx?|[cm]?jsx?|json)$/i
 const TS_CODE_TARGET_RE = /\.[cm]?tsx?$/i
 const REFERENCE_PATH_RE = /\/\/\/\s*<reference\s+path\s*=\s*["']([^"']+)["']\s*\/>/g
-const LOCKFILE_NAMES = [
-	'pnpm-lock.yaml',
-	'package-lock.json',
-	'yarn.lock',
-	'bun.lock',
-	'bun.lockb',
-] as const
 
 interface CachedDtsPayload {
 	extraInputs: Record<string, string>
@@ -57,10 +61,6 @@ export interface PrepareDtsCacheOptions {
 	rawDeps?: UserConfig['deps']
 }
 
-const cachedLockfileHashes = new Map<
-	string,
-	{ mtimeMs: number; ctimeMs: number; size: number; ino: number; digest: string }
->()
 const cachedToolVersionByRoot = new Map<string, string>()
 
 function findNearestPackageVersion(entryPath: string): string {
@@ -111,36 +111,8 @@ function toolVersionsFingerprint(packageJsonPath: string): string {
 	return fingerprint
 }
 
-function sha256(content: string | Uint8Array): string {
-	return createHash('sha256').update(content).digest('hex')
-}
-
-function toPosix(path: string): string {
-	return path.split(sep).join('/')
-}
-
-function isWithinDir(parentDir: string, candidate: string): boolean {
-	const rel = relative(parentDir, candidate)
-	return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
-}
-
 function isStrictAncestor(ancestorDir: string, childDir: string): boolean {
-	const rel = relative(ancestorDir, childDir)
-	return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
-}
-
-function isInsideNodeModules(targetPath: string, referenceRoot: string): boolean {
-	const targetParts = toPosix(resolve(targetPath)).split('/')
-	const refParts = toPosix(resolve(referenceRoot)).split('/')
-	let common = 0
-	while (
-		common < targetParts.length &&
-		common < refParts.length &&
-		targetParts[common] === refParts[common]
-	) {
-		common++
-	}
-	return targetParts.slice(common).includes('node_modules')
+	return resolve(ancestorDir) !== resolve(childDir) && isPathInside(ancestorDir, childDir)
 }
 
 function isPlainSerializable(value: unknown, seen = new WeakSet<object>()): boolean {
@@ -175,22 +147,6 @@ function stableSerialize(value: unknown): unknown {
 		return out
 	}
 	return value
-}
-
-function isDirectoryPath(target: string): boolean {
-	try {
-		return statSync(target).isDirectory()
-	} catch {
-		return false
-	}
-}
-
-function isRegularFile(target: string): boolean {
-	try {
-		return statSync(target).isFile()
-	} catch {
-		return false
-	}
 }
 
 function mergeDtsCompilerOptions(
@@ -296,13 +252,14 @@ async function collectInitialSourceFiles(
 		if (!compiled) return undefined
 		if (compiled.kind === 'prefix') {
 			const { targetPath } = compiled
-			excludeMatchers.push((absPath) => isWithinDir(targetPath, absPath))
+			excludeMatchers.push((absPath) => isPathInside(targetPath, absPath))
 		} else if (compiled.kind === 'glob') {
 			const { anchorDir, tail } = compiled
 			const matcher = picomatch([tail, `${tail}/**`], { dot: true })
 			excludeMatchers.push((absPath) => {
+				if (!isPathInside(anchorDir, absPath)) return false
 				const rel = toPosix(relative(anchorDir, absPath))
-				return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) && matcher(rel)
+				return rel !== '' && matcher(rel)
 			})
 		}
 	}
@@ -348,22 +305,20 @@ async function collectInitialSourceFiles(
 	const resolvedOutDir = resolve(outDir)
 	for (const [anchorDir, matchers] of crawlGroups) {
 		if (!isDirectoryPath(anchorDir)) continue
-		const rawFiles = await new fdir()
-			.withFullPaths()
-			.exclude((dirName, dirPath) => {
+		const rawFiles = await walkFiles(anchorDir, {
+			excludeDir: (dirName, dirPath) => {
 				if (dirName === 'node_modules' || dirName === '.git' || dirName === '.pluxel') return true
 				const absDir = resolve(dirPath)
-				if (isWithinDir(resolvedOutDir, absDir)) return true
+				if (isPathInside(resolvedOutDir, absDir)) return true
 				return isExcluded(absDir)
-			})
-			.crawl(anchorDir)
-			.withPromise()
+			},
+		})
 		for (const filePath of rawFiles) {
 			const abs = resolve(filePath)
 			if (!TS_SOURCE_EXT_RE.test(abs)) continue
-			if (isWithinDir(resolvedOutDir, abs) || isExcluded(abs)) continue
+			if (isPathInside(resolvedOutDir, abs) || isExcluded(abs)) continue
+			if (!isPathInside(anchorDir, abs)) continue
 			const rel = toPosix(relative(anchorDir, abs))
-			if (rel.startsWith('..') || isAbsolute(rel)) continue
 			if (matchers.some((match) => match(rel))) matched.add(abs)
 		}
 	}
@@ -382,7 +337,7 @@ async function collectInitialSourceFiles(
 
 	const generatedI18nDir = resolve(resolvedRoot, '.pluxel/i18n')
 	if (isDirectoryPath(generatedI18nDir)) {
-		const i18nFiles = await new fdir().withFullPaths().crawl(generatedI18nDir).withPromise()
+		const i18nFiles = await walkFiles(generatedI18nDir)
 		for (const filePath of i18nFiles) {
 			const abs = resolve(filePath)
 			if (DTS_FILE_RE.test(abs) && !abs.endsWith('.map')) matched.add(abs)
@@ -641,7 +596,7 @@ async function hashSourceClosure(
 				}
 				for (const target of targets) {
 					if (visited.has(target)) continue
-					if (isInsideNodeModules(target, resolvedRoot) || isWithinDir(resolvedOutDir, target)) {
+					if (isInsideNodeModules(target, resolvedRoot) || isPathInside(resolvedOutDir, target)) {
 						continue
 					}
 					visited.add(target)
@@ -859,20 +814,16 @@ async function hashWorkspacePackageTypes(
 	const scanDir = async (subDir: string, mode: 'dts' | 'source'): Promise<boolean> => {
 		const targetDir = resolve(depDir, subDir)
 		if (!isDirectoryPath(targetDir)) return true
-		const files = await new fdir()
-			.withFullPaths()
-			.exclude(
-				(dirName) =>
-					dirName === 'node_modules' ||
-					dirName === '.git' ||
-					dirName === '.pluxel' ||
-					dirName === 'public' ||
-					dirName === 'workbench' ||
-					dirName === '@mf-types' ||
-					dirName === 'assets',
-			)
-			.crawl(targetDir)
-			.withPromise()
+		const files = await walkFiles(targetDir, {
+			excludeDir: (dirName) =>
+				dirName === 'node_modules' ||
+				dirName === '.git' ||
+				dirName === '.pluxel' ||
+				dirName === 'public' ||
+				dirName === 'workbench' ||
+				dirName === '@mf-types' ||
+				dirName === 'assets',
+		})
 		const filter =
 			mode === 'source'
 				? (file: string) => TS_SOURCE_EXT_RE.test(file)
@@ -990,134 +941,6 @@ function collectDeclaredDependencyNames(
 		}
 	}
 	return [...names].sort()
-}
-
-async function collectLockfileFingerprint(root: string): Promise<Array<[string, string]>> {
-	let current = resolve(root)
-	for (let depth = 0; depth < 12; depth++) {
-		const found: Array<{ file: string; info: Stats }> = []
-		for (const name of LOCKFILE_NAMES) {
-			const file = resolve(current, name)
-			try {
-				const info = statSync(file)
-				if (info.isFile()) found.push({ file, info })
-			} catch {
-				// Not present at this ancestor level.
-			}
-		}
-		if (found.length > 0) {
-			const out: Array<[string, string]> = []
-			for (const { file, info } of found) {
-				const cached = cachedLockfileHashes.get(file)
-				let digest: string
-				if (
-					cached &&
-					cached.mtimeMs === info.mtimeMs &&
-					cached.ctimeMs === info.ctimeMs &&
-					cached.size === info.size &&
-					cached.ino === info.ino
-				) {
-					digest = cached.digest
-				} else {
-					const content = await readFile(file)
-					digest = sha256(content)
-					cachedLockfileHashes.set(file, {
-						mtimeMs: info.mtimeMs,
-						ctimeMs: info.ctimeMs,
-						size: info.size,
-						ino: info.ino,
-						digest,
-					})
-				}
-				out.push([toPosix(relative(root, file)), digest])
-			}
-			return out
-		}
-		const parent = dirname(current)
-		if (parent === current) break
-		current = parent
-	}
-	return []
-}
-
-async function collectAmbientTypesFingerprint(
-	root: string,
-	tsconfig: EffectiveTsconfig,
-): Promise<Array<unknown>> {
-	const explicitTypes = Array.isArray(tsconfig.compilerOptions.types)
-		? new Set(
-				tsconfig.compilerOptions.types.filter((item): item is string => typeof item === 'string'),
-			)
-		: undefined
-	if (explicitTypes && explicitTypes.size === 0) return []
-
-	const roots: string[] = []
-	if (tsconfig.typeRoots) {
-		for (const dir of tsconfig.typeRoots) {
-			if (isDirectoryPath(dir)) roots.push(dir)
-		}
-	} else {
-		let current = tsconfig.configDir
-		for (let depth = 0; depth < 12; depth++) {
-			const candidate = resolve(current, 'node_modules', '@types')
-			if (isDirectoryPath(candidate)) roots.push(candidate)
-			const parent = dirname(current)
-			if (parent === current) break
-			current = parent
-		}
-	}
-
-	const entries: Array<unknown> = []
-	for (const typeRoot of roots) {
-		const dirents = await readdir(typeRoot, { withFileTypes: true }).catch((): never[] => [])
-		const names = dirents
-			.filter(
-				(entry) =>
-					!entry.name.startsWith('.') &&
-					(entry.isDirectory() || entry.isSymbolicLink()) &&
-					(!explicitTypes || explicitTypes.has(entry.name)),
-			)
-			.map((entry) => entry.name)
-			.sort()
-		const inspected = await Promise.all(
-			names.map(async (name) => {
-				const entryDir = resolve(typeRoot, name)
-				let realDir = entryDir
-				try {
-					realDir = realpathSync(entryDir)
-				} catch {
-					return [name, 'missing'] as const
-				}
-				const pkgPath = resolve(realDir, 'package.json')
-				const pkgRaw = await readFile(pkgPath).catch((): undefined => undefined)
-				if (pkgRaw !== undefined && isInsideNodeModules(realDir, root)) {
-					return [name, realDir, sha256(pkgRaw)] as const
-				}
-				if (!isDirectoryPath(realDir)) return [name, realDir, 'non-dir'] as const
-				const crawledFiles = await new fdir()
-					.withFullPaths()
-					.exclude((dirName) => dirName === 'node_modules' || dirName === '.git')
-					.crawl(realDir)
-					.withPromise()
-				const dtsFiles = crawledFiles
-					.map((file) => resolve(file))
-					.filter((file) => DTS_FILE_RE.test(file) && !file.endsWith('.map'))
-					.sort()
-				const digests = await Promise.all(
-					dtsFiles.map(async (file) => {
-						const content = await readFile(file).catch((): undefined => undefined)
-						return [
-							toPosix(relative(realDir, file)),
-							content ? sha256(content) : 'missing',
-						] as const
-					}),
-				)
-				return [name, realDir, pkgRaw ? sha256(pkgRaw) : null, digests] as const
-			}),
-		)
-		entries.push([toPosix(relative(root, typeRoot)), inspected])
-	}
-	return entries
 }
 
 async function collectDependencyFingerprint(

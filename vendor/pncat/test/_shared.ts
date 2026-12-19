@@ -1,8 +1,8 @@
 import type { CatalogOptions, PackageManager } from '@/types'
 import { fileURLToPath } from 'node:url'
-import deepmerge from 'deepmerge'
 import { dirname, join, normalize } from 'pathe'
 import { DEFAULT_CATALOG_OPTIONS } from '@/constants'
+import { mergeDeep } from '@/utils/merge-deep'
 
 const TEST_DIR = dirname(fileURLToPath(import.meta.url))
 const FIXTURES_DIR = join(TEST_DIR, 'fixtures')
@@ -135,5 +135,5 @@ export function createFixtureOptions(
   overrides: Partial<CatalogOptions> = {},
 ): CatalogOptions {
   const fixtureOptions = { cwd: getFixtureCwd(agent), agent }
-  return deepmerge(deepmerge(DEFAULT_CATALOG_OPTIONS, fixtureOptions), overrides)
+  return mergeDeep(mergeDeep(DEFAULT_CATALOG_OPTIONS, fixtureOptions), overrides)
 }

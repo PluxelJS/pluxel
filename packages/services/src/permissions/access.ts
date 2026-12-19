@@ -99,6 +99,9 @@ export class PermissionAccess<A> implements Perm.Access<A> {
 	readonly #inMemory: InMemoryDecision | undefined
 	readonly #signal: AbortSignal | undefined
 	readonly catalogRevision: number
+	readonly subjectKey: string
+	readonly policyRevision: number
+	readonly expiresAt: number | null
 
 	private constructor(
 		state: DirectoryState,
@@ -108,9 +111,9 @@ export class PermissionAccess<A> implements Perm.Access<A> {
 		provider: DirectoryProviderState | undefined,
 		view: PermissionEngine.View | undefined,
 		inMemory: InMemoryDecision | undefined,
-		readonly subjectKey: string,
-		readonly policyRevision: number,
-		readonly expiresAt: number | null,
+		subjectKey: string,
+		policyRevision: number,
+		expiresAt: number | null,
 		signal: AbortSignal | undefined,
 	) {
 		this.#state = state
@@ -122,6 +125,9 @@ export class PermissionAccess<A> implements Perm.Access<A> {
 		this.#inMemory = inMemory
 		this.#signal = signal
 		this.catalogRevision = catalog.catalogRevision
+		this.subjectKey = subjectKey
+		this.policyRevision = policyRevision
+		this.expiresAt = expiresAt
 		Object.freeze(this)
 	}
 

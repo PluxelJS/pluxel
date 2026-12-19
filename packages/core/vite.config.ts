@@ -40,7 +40,6 @@ export default defineConfig({
 	pack: {
 		deps: {
 			onlyBundle: [
-				'option-t',
 				/^@zenfs\//,
 				/^(?:@noble\/hashes|kerium|utilium|memium|eventemitter3|buffer|base64-js|ieee754)(?:\/|$)/,
 			],

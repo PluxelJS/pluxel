@@ -84,7 +84,7 @@ export default defineConfig({
 			],
 			// pncat owns catalog mutation and ships inside both Git and npm CLIs.
 			// Its transitive implementation is bundled; optional Pluxel owners stay external.
-			alwaysBundle: ['semver', /^@pluxel-internal\/pncat(?:\/|$)/],
+			alwaysBundle: ['verkit', /^@pluxel-internal\/pncat(?:\/|$)/],
 			onlyBundle: false,
 		},
 		dts: {
@@ -117,8 +117,6 @@ export default defineConfig({
 		minify: true,
 		treeshake: true,
 		inputOptions: {
-			// jiti supplies a static Babel entry specifically for bundled config loaders.
-			resolve: { alias: { jiti$: 'jiti/static' } },
 			transform: {
 				assumptions: {
 					setPublicClassFields: true,

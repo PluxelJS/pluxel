@@ -1,5 +1,11 @@
-import type { PackageJson } from 'pkg-types'
 import { runCommand, type ExecOptions } from '../utils/exec'
+
+export interface PublishPackageJson {
+	name?: string
+	version?: string
+	private?: boolean
+	publishConfig?: Record<string, unknown>
+}
 
 export const publicNpmRegistry = 'https://registry.npmjs.org'
 
@@ -41,7 +47,7 @@ async function npmConfig(keys: string[], options: ExecOptions): Promise<Record<s
 
 /** Match npm publish's publishConfig overlay, then npm-registry-fetch.pickRegistry. */
 export async function resolvePublishTarget(
-	pkg: PackageJson,
+	pkg: PublishPackageJson,
 	options: ExecOptions & { access?: string },
 ): Promise<{ registry: string; access: string | null }> {
 	const packageScope = pkg.name?.startsWith('@') ? pkg.name.split('/')[0] : undefined

@@ -140,8 +140,8 @@ export async function applyCatalogSync(plan: CatalogSyncPlan): Promise<void> {
   for (const [file, before] of state.snapshots) {
     if ((existsSync(file) ? await readFile(file, 'utf8') : undefined) !== before) throw new Error(`Catalog input changed; plan again: ${file}`)
   }
-  // unconfig disables module caching, so re-evaluating also observes imported
-  // rule helpers that are not exposed in its dependency list.
+  // Config loading cache-busts the entry and local relative imports, so
+  // re-evaluating also observes edits to imported rule helpers.
   const config = await resolveConfig({ cwd: getCwd(state.catalog.options), recursive: true }, true, state.configModule)
   if (fingerprintConfig(config) !== state.configFingerprint) throw new Error('Catalog config input changed; plan again')
   if (state.catalogChanged) await state.catalog.writeWorkspace()

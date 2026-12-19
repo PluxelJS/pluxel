@@ -41,11 +41,11 @@ async function applicationValidator(root: string): Promise<ValidationModule> {
 		dependencies: { '@pluxel/host': string }
 	}
 	const range = dependencies['@pluxel/host']
-	const semver = range.startsWith('workspace:') ? undefined : await import('semver')
+	const verkit = range.startsWith('workspace:') ? undefined : await import('verkit')
 	if (
 		owner.name !== '@pluxel/host' ||
 		typeof owner.version !== 'string' ||
-		(semver && !semver.satisfies(owner.version, range))
+		(verkit && !verkit.satisfies(owner.version, range))
 	) {
 		throw Object.assign(
 			new Error(

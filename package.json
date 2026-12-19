@@ -40,7 +40,6 @@
 		"@types/node": "catalog:types",
 		"tegami": "1.5.1",
 		"typescript": "catalog:dev",
-		"unplugin-preprocessor-directives": "catalog:build",
 		"vite": "catalog:build",
 		"vite-plus": "catalog:build",
 		"vitest": "catalog:test",

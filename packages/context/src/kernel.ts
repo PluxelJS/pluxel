@@ -223,18 +223,21 @@ Object.freeze(ContextImpl.prototype)
 export class ContextServiceMissingError extends Error {
 	override readonly name = 'ContextServiceMissingError'
 	readonly code = 'context_service_missing'
-	constructor(
-		readonly service: string,
-		readonly host: string,
-	) {
+	readonly service: string
+	readonly host: string
+	constructor(service: string, host: string) {
 		super(`[pluxel/context] Context host ${host} does not install ${service}`)
+		this.service = service
+		this.host = host
 	}
 }
 export class ContextServiceAccessError extends Error {
 	override readonly name = 'ContextServiceAccessError'
 	readonly code = 'context_service_access_denied'
-	constructor(readonly service: string) {
+	readonly service: string
+	constructor(service: string) {
 		super(`[pluxel/context] Service ${service} is not available through service() in this Context`)
+		this.service = service
 	}
 }
 

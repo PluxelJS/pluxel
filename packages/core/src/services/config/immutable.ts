@@ -1,3 +1,5 @@
+import { bytesToBase64 } from '../../internal/base64'
+
 type ConfigRecord = Record<string, unknown>
 
 export const MAX_CONFIG_DEPTH = 64
@@ -404,10 +406,7 @@ function configKeyParts(values: readonly unknown[]): string | undefined {
 }
 
 export function configBytesToBase64(bytes: Uint8Array): string {
-	let binary = ''
-	for (let i = 0; i < bytes.length; i += 8192)
-		binary += String.fromCharCode(...bytes.subarray(i, i + 8192))
-	return btoa(binary)
+	return bytesToBase64(bytes)
 }
 
 async function prepareBlob(source: Blob): Promise<void> {

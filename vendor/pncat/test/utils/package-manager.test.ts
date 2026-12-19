@@ -1,14 +1,14 @@
 import type { DetectResult } from 'package-manager-detector'
-import { findUp } from 'find-up'
 import { detect } from 'package-manager-detector'
 import { describe, expect, it, vi } from 'vitest'
 import { detectPackageManager } from '@/utils'
+import { findUp } from '../../src/utils/find-up'
 
 vi.mock('package-manager-detector', () => ({
   detect: vi.fn(),
 }))
 
-vi.mock('find-up', () => ({
+vi.mock('../../src/utils/find-up', () => ({
   findUp: vi.fn(),
 }))
 

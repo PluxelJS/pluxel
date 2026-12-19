@@ -14,12 +14,12 @@ const FRONTEND_PACKAGES: (string | RegExp)[] = [
 	'@tanstack/react-router',
 	'@tanstack/react-virtual',
 ]
-const VALIDATION_PACKAGES: (string | RegExp)[] = ['valibot', 'option-t']
-const NODE_RUNTIME_PACKAGES: (string | RegExp)[] = ['chokidar', 'pathe', 'pkg-types']
+const VALIDATION_PACKAGES: (string | RegExp)[] = ['valibot']
+const NODE_RUNTIME_PACKAGES: (string | RegExp)[] = ['chokidar', 'pathe']
 
 export default defineConfig({
 	// pnpm supports parent>child overrides, but catalog specifiers cannot resolve that selector.
-	exclude: ['@esbuild-kit/core-utils>esbuild', 'dts-bundle-generator>typescript', 'tegami'],
+	exclude: ['@esbuild-kit/core-utils>esbuild', 'tegami'],
 	catalogRules: mergeCatalogRules([
 		{
 			name: 'build',

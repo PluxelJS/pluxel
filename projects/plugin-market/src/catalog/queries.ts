@@ -180,7 +180,7 @@ export async function listPackages(
 		'SHA-256',
 		new TextEncoder().encode(JSON.stringify([registries, filters])),
 	)
-	const scope = btoa(String.fromCharCode(...new Uint8Array(signature)))
+	const scope = new Uint8Array(signature).toBase64()
 	const after = decodeCursor(cursor, scope)
 	let beyondCursor
 	if (after !== null) {

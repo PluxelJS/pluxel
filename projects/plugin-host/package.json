@@ -59,7 +59,6 @@
 		"@types/react": "catalog:types",
 		"@types/react-dom": "catalog:types",
 		"capnweb": "catalog:prod",
-		"pathe": "catalog:node",
 		"playwright": "catalog:dev",
 		"react-dom": "catalog:frontend",
 		"tailwindcss": "catalog:frontend",

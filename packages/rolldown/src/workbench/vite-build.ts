@@ -1,9 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, statSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { copyFile, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { crc32, deflateRawSync } from 'node:zlib'
 import { federation, type ModuleFederationOptions } from '@module-federation/vite'
-import { fdir } from 'fdir'
 import { ResolverFactory } from 'oxc-resolver'
 import picomatch from 'picomatch'
 import { build, type InlineConfig, type Plugin, type PluginOption } from 'vite'
@@ -17,6 +16,7 @@ import { dirname, extname, isAbsolute, relative, resolve } from 'pathe'
 import PreprocessorDirectives from 'unplugin-preprocessor-directives/vite'
 import { compilePluxelParaglide, type CompiledPluxelParaglideProject } from '../i18n/compiler.ts'
 import { i18nVitePlugin } from '../i18n/vite-plugin.ts'
+import { isDirectoryPath, isPathInside, isRegularFile, walkFiles } from '../internal/fs-utils.ts'
 import { emitNativeDeclarations } from '../typescript/emit-declarations.ts'
 import { loadEffectiveTsconfig, type EffectiveTsconfig } from '../typescript/tsconfig.ts'
 import {
@@ -144,7 +144,7 @@ export async function runWorkbenchDtsBuild(
 		.map(([expose, entryPath]) => [expose, resolve(entryPath)] as const)
 		.sort(([left], [right]) => left.localeCompare(right))
 	const customConditions = workbenchCustomConditions(options.packageMode)
-	const externalTypeOptions = isPathInside(stageDir, producerRoot)
+	const externalTypeOptions = isPathInside(producerRoot, stageDir)
 		? undefined
 		: resolveExternalTsconfigTypeOptions(producerRoot, effectiveTsconfig, customConditions)
 	const rootFiles = [
@@ -354,9 +354,8 @@ export async function collectAmbientProjectDtsFiles(
 
 	const includeMatchers = compilePathMatchers(includePatterns, includeBaseDir)
 	if (includeMatchers.length > 0 && isDirectoryPath(resolvedRoot)) {
-		const files = await new fdir()
-			.withFullPaths()
-			.exclude((dirName, dirPath) => {
+		const files = await walkFiles(resolvedRoot, {
+			excludeDir: (dirName, dirPath) => {
 				if (
 					dirName === 'node_modules' ||
 					dirName === '.git' ||
@@ -366,9 +365,8 @@ export async function collectAmbientProjectDtsFiles(
 					return true
 				}
 				return isExcluded(resolve(dirPath))
-			})
-			.crawl(resolvedRoot)
-			.withPromise()
+			},
+		})
 		for (const file of files) {
 			const abs = resolve(file)
 			if (!DTS_FILE_RE.test(abs) || isExcluded(abs)) continue
@@ -387,27 +385,28 @@ function compilePathMatchers(
 		const trimmed = raw.length > 1 ? raw.replace(/\/+$/, '') : raw
 		if (!trimmed || trimmed === '.') {
 			const dir = resolve(baseDir)
-			matchers.push((absPath) => isWithinDir(dir, absPath))
+			matchers.push((absPath) => isPathInside(dir, absPath))
 			continue
 		}
 		if (!/[*?]/.test(trimmed)) {
 			const target = resolve(baseDir, trimmed)
-			matchers.push((absPath) => absPath === target || isWithinDir(target, absPath))
+			matchers.push((absPath) => isPathInside(target, absPath))
 			continue
 		}
 		const matcher = picomatch([trimmed, `${trimmed}/**`], { dot: true })
 		const dir = resolve(baseDir)
 		matchers.push((absPath) => {
+			if (!isPathInside(dir, absPath)) return false
 			const rel = relative(dir, absPath).replaceAll('\\', '/')
-			return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) && matcher(rel)
+			return rel !== '' && matcher(rel)
 		})
 	}
 	return matchers
 }
 
 function isExcludedAmbientPath(absPath: string, root: string): boolean {
+	if (!isPathInside(root, absPath)) return false
 	const rel = relative(root, absPath).replaceAll('\\', '/')
-	if (rel.startsWith('..') || isAbsolute(rel)) return false
 	const segments = rel.split('/')
 	return (
 		segments.includes('node_modules') ||
@@ -807,7 +806,7 @@ function fullSharedSurfaceAnalysisPlugins(
 	const prefix = declaration ? `${declaration}\n` : ''
 	if (!prefix || exposeEntries.size === 0) return [undefined, undefined]
 	const exposeIdPatterns = [...exposeEntries].map(
-		(entry) => new RegExp(`^${escapeRegExp(entry)}(?:[?#]|$)`, 'u'),
+		(entry) => new RegExp(`^${RegExp.escape(entry)}(?:[?#]|$)`, 'u'),
 	)
 	const isExposeEntry = (id: string) => exposeEntries.has(resolve(cleanModuleId(id)))
 	return [
@@ -858,23 +857,9 @@ function rejectHostOwnedMantineStyles(): Plugin {
 	}
 }
 
-function escapeRegExp(value: string): string {
-	return value.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-
 function cleanModuleId(id: string): string {
 	const suffix = id.search(/[?#]/u)
 	return suffix < 0 ? id : id.slice(0, suffix)
-}
-
-function isWithinDir(parentDir: string, candidate: string): boolean {
-	const rel = relative(parentDir, candidate)
-	return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
-}
-
-function isPathInside(target: string, parent: string): boolean {
-	const rel = relative(parent, target)
-	return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('../'))
 }
 
 function collectAncestorTypeRoots(fromDir: string): string[] {
@@ -945,21 +930,5 @@ function resolveExternalTsconfigTypeOptions(
 		...(typeRoots.length > 0 ? { typeRoots } : {}),
 		types: remainingTypes,
 		extraFiles,
-	}
-}
-
-function isDirectoryPath(target: string): boolean {
-	try {
-		return statSync(target).isDirectory()
-	} catch {
-		return false
-	}
-}
-
-function isRegularFile(target: string): boolean {
-	try {
-		return statSync(target).isFile()
-	} catch {
-		return false
 	}
 }

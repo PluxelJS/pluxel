@@ -1,5 +1,5 @@
 import type { Context, PluginContext } from '../../context/Context'
-import { createErr, createOk, type Result } from 'option-t/plain_result'
+import { createErr, createOk, type Result } from '../../internal/plain-result'
 import {
 	DraftGraph,
 	type ProviderDecl,

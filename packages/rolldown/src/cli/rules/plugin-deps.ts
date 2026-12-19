@@ -1,4 +1,4 @@
-import { validRange } from 'semver'
+import { isValidRange } from 'verkit'
 import type { PluginDependencyMode } from '../../compiler/semantics'
 import type { WorkspacePackageJson } from '../../workspace/package-json'
 import type { ManifestIssue } from '../manifest-issues'
@@ -21,9 +21,9 @@ function publishableRange(value: unknown): value is string {
 	if (/^catalog:[\w.-]*$/.test(value)) return true
 	if (value.startsWith('workspace:')) {
 		const range = value.slice('workspace:'.length)
-		return range === '^' || range === '~' || Boolean(range && validRange(range))
+		return range === '^' || range === '~' || (range.length > 0 && isValidRange(range))
 	}
-	return Boolean(validRange(value))
+	return isValidRange(value)
 }
 
 export function pluginDependencyIssues(

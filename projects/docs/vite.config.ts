@@ -155,7 +155,7 @@ export default defineConfig({
 	run: {
 		tasks: repositoryTasks({
 			compile: {
-				command: 'cross-env DEBUG= DOCS_TWOSLASH_MODE=production fumapress build',
+				command: 'node scripts/run-fumapress.mjs build',
 				dependsOn: ['prepare:docs'],
 				cache: {
 					input: [
@@ -166,6 +166,7 @@ export default defineConfig({
 						'.cache/playground-types/**',
 						'.cache/typst-example/**',
 						'scripts/example-theme-variants.ts',
+						'scripts/run-fumapress.mjs',
 						'package.json',
 						'vite.config.ts',
 						'source.config.ts',
@@ -202,6 +203,7 @@ export default defineConfig({
 						'tsconfig.json',
 						{ pattern: 'packages/valibot-form/src/**', base: 'workspace' },
 						{ pattern: 'packages/valibot-form/package.json', base: 'workspace' },
+						{ pattern: 'packages/valibot-form/tsconfig*.json', base: 'workspace' },
 						{ pattern: 'pnpm-lock.yaml', base: 'workspace' },
 					],
 					output: ['.cache/playground-types/**'],
@@ -240,7 +242,7 @@ export default defineConfig({
 				cache: false,
 			},
 			serve: {
-				command: 'cross-env DEBUG= DOCS_TWOSLASH_MODE=development fumapress dev',
+				command: 'node scripts/run-fumapress.mjs dev',
 				dependsOn: ['prepare:docs'],
 				cache: false,
 			},

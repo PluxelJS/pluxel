@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
+import { parseArgs as parseCliArgs } from 'node:util'
 import { PREPACKED_MANIFEST_FILE, packLocalPackages } from './pack-local-packages.mjs'
 import {
 	isPublishablePackage,
@@ -9,24 +10,24 @@ import {
 } from './repository-packages.mjs'
 
 function parseArgs(argv) {
-	let outDir
-	let concurrency = 4
-	for (let index = 0; index < argv.length; index++) {
-		const arg = argv[index]
-		if (arg === '--out') {
-			outDir = argv[++index]
-		} else if (arg.startsWith('--out=')) {
-			outDir = arg.slice('--out='.length)
-		} else if (arg === '--concurrency') {
-			concurrency = Number.parseInt(argv[++index] ?? '', 10)
-		} else if (arg.startsWith('--concurrency=')) {
-			concurrency = Number.parseInt(arg.slice('--concurrency='.length), 10)
-		} else {
-			throw new Error(
-				`Unknown argument: ${arg}\nUsage: node scripts/pack-release-tarballs.mjs --out <dir> [--concurrency <n>]`,
-			)
-		}
+	let values
+	try {
+		;({ values } = parseCliArgs({
+			args: argv,
+			options: {
+				out: { type: 'string' },
+				concurrency: { type: 'string', default: '4' },
+			},
+			allowPositionals: false,
+		}))
+	} catch (error) {
+		throw new Error(
+			`${error instanceof Error ? error.message : String(error)}\nUsage: node scripts/pack-release-tarballs.mjs --out <dir> [--concurrency <n>]`,
+			{ cause: error },
+		)
 	}
+	const outDir = values.out
+	const concurrency = Number.parseInt(values.concurrency ?? '', 10)
 	if (!outDir || outDir.trim() === '') {
 		throw new Error(
 			'Missing required --out <dir> argument.\nUsage: node scripts/pack-release-tarballs.mjs --out <dir> [--concurrency <n>]',
