@@ -48,7 +48,7 @@ export const pluxelParaglideCompilerOptions: Pick<
 
 const MESSAGE_FORMAT_KEY = 'plugin.inlang.messageFormat'
 const LOCALE_PLACEHOLDER = /\{(?:locale|languageTag)\}/g
-const I18N_CACHE_VERSION = 3
+const I18N_CACHE_VERSION = 4
 const MAX_REPORTED_MISSING_ENGLISH_KEYS = 20
 
 type CachedParaglidePayload = Readonly<{
@@ -797,8 +797,17 @@ export function resolveLocale(requested) {
 	return baseLocale
 }
 
+const TEXT_IDENTITY = Symbol.for('pluxel.i18n.textIdentity')
+
 export function text(message) {
-	return (locale) => message({}, { locale: resolveLocale(locale) })
+	const resolve = (locale) => message({}, { locale: resolveLocale(locale) })
+	let digest
+	Object.defineProperty(resolve, TEXT_IDENTITY, {
+		get() {
+			return (digest ??= locales.map((locale) => locale + '\\0' + message({}, { locale })).join('\\0'))
+		},
+	})
+	return resolve
 }
 `
 

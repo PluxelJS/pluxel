@@ -20,15 +20,26 @@ import { compareStrings } from '../internal/compare'
 import { sameJsonFact } from '../internal/json'
 import {
 	buildSearchIndex,
+	normalizeSearchLocale,
+	precompileSearchSources,
 	rankSearchIndex,
+	validatePrecompiledCommandSearch,
+	type CommandSearchMode,
+	type CommandTokenizer,
+	type PrecompiledCommandSearch,
+	type SearchBuildConfig,
 	type SearchDocumentSource,
 	type SearchIndex,
+	type SearchTopMatch,
 } from '../internal/search'
 import type { CommandPresentation, PublishedCommandDescriptor } from '../types'
 import type { HostCommandCallOptions } from './context'
 import {
+	dataEntries,
+	isCommandGroup,
 	readCommandDefinition,
 	type AnyCommandDef,
+	type CommandGroup,
 	type commandDefinitionBrand,
 } from './definition'
 
@@ -57,21 +68,40 @@ export interface CommandCatalogSnapshot {
 
 export interface HostCommandSearchOptions {
 	readonly query?: string
+	/** Target UI locale (e.g. `'zh-CN'`). Omit or pass `'en'` for canonical English tool discovery. */
+	readonly locale?: string
 	readonly limit?: number
 	readonly filter?: (entry: HostCommandDescriptor) => boolean
 }
 
+export type HostCommandTopMatch = SearchTopMatch
+
 export interface HostCommandSearchResult {
 	readonly items: readonly HostCommandDescriptor[]
 	readonly hasMore: boolean
-	/** Present and `true` when `items[0]` is the sole match, a unique exact identifier match, or strictly leads `items[1]` in query content-word coverage. */
-	readonly unambiguousTop?: true
+	/** Objective term-coverage and identifier-match facts for `items[0]` when `query` is non-empty. */
+	readonly topMatch?: HostCommandTopMatch
+}
+
+export interface CommandDirectorySearchConfig {
+	readonly mode?: CommandSearchMode
+	readonly precompiled?: PrecompiledCommandSearch
+	readonly tokenizer?: CommandTokenizer
+}
+
+export interface PrecompilePluginCommandsSearchOptions {
+	/** Locales to pre-tokenize alongside canonical `'en'` (e.g. `['en', 'zh-CN']`). */
+	readonly locales?: readonly string[]
+	/** Build-time word segmenter (e.g. `@node-rs/jieba`). Defaults to `Intl.Segmenter`. */
+	readonly tokenizer?: CommandTokenizer
 }
 
 const DEFAULT_HOST_SEARCH_LIMIT = 8
 const MAX_HOST_SEARCH_LIMIT = 50
 const MAX_HOST_QUERY_LENGTH = 256
-const hostSearchOptionKeys = new Set(['query', 'limit', 'filter'])
+const MAX_CACHED_LOCALES = 8
+const TEXT_IDENTITY = Symbol.for('pluxel.i18n.textIdentity')
+const hostSearchOptionKeys = new Set(['query', 'locale', 'limit', 'filter'])
 
 function compareHostDescriptors(left: HostCommandDescriptor, right: HostCommandDescriptor): number {
 	return (
@@ -101,22 +131,119 @@ function dynamicSourceSegments(definition: PluginDefinitionAddress): string[] {
 	return segments
 }
 
-function dynamicSearchSource(descriptor: HostCommandDescriptor): SearchDocumentSource {
+function dynamicSearchSource(
+	descriptor: PublishedCommandDescriptor,
+	definition: PluginDefinitionAddress,
+	presentation?: CommandPresentation,
+	cacheKey: object = descriptor,
+): SearchDocumentSource {
 	const nameSegments = descriptor.name.split('.')
+	const title = presentation ? presentation.title : descriptor.title
+	const description = presentation ? presentation.description : descriptor.description
 	return {
-		key: descriptor,
+		key: cacheKey,
 		lowerPath: descriptor.name.toLowerCase(),
 		lastSegment: nameSegments.at(-1)!.toLowerCase(),
-		pathSegments: [...dynamicSourceSegments(descriptor.definition), ...nameSegments],
-		...(descriptor.title !== undefined ? { title: descriptor.title } : {}),
+		pathSegments: [...dynamicSourceSegments(definition), ...nameSegments],
+		...(title !== undefined ? { title } : {}),
 		...(descriptor.keywords !== undefined ? { keywords: descriptor.keywords } : {}),
-		description: descriptor.description,
+		description,
 		inputSchema: descriptor.inputSchema,
 	}
 }
 
+/**
+ * Pre-tokenize static `definePluginCommands()` trees across one or more locales at build time
+ * into a portable JSON artifact for Serverless Workers or instant Serverful cold starts.
+ */
+export function precompilePluginCommandsSearch(
+	definitions: readonly (CommandGroup | AnyCommandDef)[],
+	options?: PrecompilePluginCommandsSearchOptions,
+): PrecompiledCommandSearch {
+	if (!Array.isArray(definitions)) {
+		throw new CommandConfigError({
+			message:
+				'Expected an array of command groups or definitions for precompilePluginCommandsSearch',
+		})
+	}
+	if (options !== undefined) {
+		if (typeof options !== 'object' || options === null || Array.isArray(options)) {
+			throw new CommandConfigError({
+				message: 'Expected precompilePluginCommandsSearch options to be an object',
+			})
+		}
+		for (const key of Reflect.ownKeys(options)) {
+			if (key !== 'locales' && key !== 'tokenizer') {
+				throw new CommandConfigError({
+					message: `Unknown precompilePluginCommandsSearch option ${String(key)}`,
+					details: { field: String(key) },
+				})
+			}
+		}
+		if (
+			options.locales !== undefined &&
+			(!Array.isArray(options.locales) ||
+				options.locales.some((loc) => typeof loc !== 'string' || !loc.trim()))
+		) {
+			throw new CommandConfigError({
+				message:
+					'Expected precompilePluginCommandsSearch locales to be an array of non-empty locale strings',
+				details: { field: 'locales' },
+			})
+		}
+		if (options.tokenizer !== undefined && typeof options.tokenizer !== 'function') {
+			throw new CommandConfigError({
+				message: 'Expected precompilePluginCommandsSearch tokenizer to be a function',
+				details: { field: 'tokenizer' },
+			})
+		}
+	}
+
+	const collected: NonNullable<ReturnType<typeof readCommandDefinition>>[] = []
+	const visited = new Set<unknown>()
+	const collect = (node: unknown, label: string): void => {
+		const single = readCommandDefinition(node)
+		if (single) {
+			collected.push(single)
+			return
+		}
+		if (!isCommandGroup(node)) {
+			throw new CommandConfigError({
+				message: `Expected a CommandDef or CommandGroup from definePluginCommands() at ${label}`,
+			})
+		}
+		if (visited.has(node)) return
+		visited.add(node)
+		for (const [key, child] of dataEntries(node, label)) {
+			collect(child, `${label}.${key}`)
+		}
+	}
+	for (let i = 0; i < definitions.length; i++) {
+		collect(definitions[i], `definitions[${i}]`)
+	}
+
+	const targetLocales = new Map<string, string>([['en', 'en']])
+	if (options?.locales) {
+		for (const raw of options.locales) {
+			const norm = normalizeSearchLocale(raw)
+			if (!targetLocales.has(norm)) targetLocales.set(norm, raw.trim())
+		}
+	}
+
+	const sourcesByLocale: Record<string, SearchDocumentSource[]> = {}
+	for (const [normLocale, rawLocale] of targetLocales) {
+		sourcesByLocale[normLocale] = collected.map((meta) => {
+			const plan = meta.plan()
+			const presentation = normLocale === 'en' ? undefined : plan.present(rawLocale)
+			return dynamicSearchSource(plan.descriptor, meta.definition, presentation)
+		})
+	}
+	return precompileSearchSources(sourcesByLocale, options?.tokenizer)
+}
+
 function parseHostSearchOptions(rawOptions: HostCommandSearchOptions | undefined): {
 	readonly query: string
+	readonly locale?: string
 	readonly limit: number
 	readonly filter?: (entry: HostCommandDescriptor) => boolean
 } {
@@ -139,6 +266,10 @@ function parseHostSearchOptions(rawOptions: HostCommandSearchOptions | undefined
 			`commands.search query must be a string of at most ${MAX_HOST_QUERY_LENGTH} characters`,
 		)
 	}
+	const rawLocale = rawOptions?.locale
+	if (rawLocale !== undefined && (typeof rawLocale !== 'string' || !rawLocale.trim())) {
+		throw new TypeError('commands.search locale must be a non-empty string')
+	}
 	const limit = rawOptions?.limit === undefined ? DEFAULT_HOST_SEARCH_LIMIT : rawOptions.limit
 	if (
 		typeof limit !== 'number' ||
@@ -156,6 +287,7 @@ function parseHostSearchOptions(rawOptions: HostCommandSearchOptions | undefined
 	}
 	return {
 		query: rawQuery?.trim() ?? '',
+		...(rawLocale !== undefined ? { locale: rawLocale.trim() } : {}),
 		limit,
 		...(filter !== undefined ? { filter } : {}),
 	}
@@ -217,17 +349,47 @@ function publication(member: Member): CommandPublication {
 	})
 }
 
+export function validateCommandDirectorySearchConfig(
+	searchConfig?: CommandDirectorySearchConfig,
+): SearchBuildConfig {
+	const mode = searchConfig?.mode ?? 'serverful'
+	const precompiled =
+		searchConfig?.precompiled === undefined
+			? undefined
+			: validatePrecompiledCommandSearch(searchConfig.precompiled, 'commands.precompiledSearch')
+	if (mode === 'serverless' && !precompiled) {
+		throw new CommandConfigError({
+			message: 'commands() searchMode "serverless" requires precompiledSearch',
+			details: { field: 'precompiledSearch' },
+		})
+	}
+	return {
+		mode,
+		...(precompiled ? { precompiled } : {}),
+		...(searchConfig?.tokenizer ? { tokenizer: searchConfig.tokenizer } : {}),
+	}
+}
+
 /** One committed definition map per Host. A candidate generation and its Parts stage into a private member map. */
 export class CommandDirectory {
 	readonly #generations = new WeakMap<Context, Members>()
 	#published = new Map<string, Members>()
 	readonly #listeners = new Set<(revision: number) => void | Promise<void>>()
+	readonly #searchConfig: SearchBuildConfig
 	#notifyPending = false
 	#snapshot?: CommandCatalogSnapshot
-	#searchIndex?: { readonly revision: number; readonly index: SearchIndex<HostCommandDescriptor> }
+	#searchIndices?: {
+		readonly revision: number
+		readonly byLocale: Map<string, SearchIndex<HostCommandDescriptor>>
+	}
 	#revision = 0
 
-	constructor(private readonly onSubscriberError: (error: unknown) => void) {}
+	constructor(
+		private readonly onSubscriberError: (error: unknown) => void,
+		searchConfig?: CommandDirectorySearchConfig,
+	) {
+		this.#searchConfig = validateCommandDirectorySearchConfig(searchConfig)
+	}
 
 	readonly lifecycle: CorePluginLifecycleHooks = {
 		publishCommit: ({ stopped, started }) => {
@@ -275,19 +437,64 @@ export class CommandDirectory {
 		return this.#snapshot
 	}
 
-	#getSearchIndex(snapshot: CommandCatalogSnapshot): SearchIndex<HostCommandDescriptor> {
-		if (this.#searchIndex && this.#searchIndex.revision === snapshot.revision) {
-			return this.#searchIndex.index
+	#getSearchIndex(
+		snapshot: CommandCatalogSnapshot,
+		rawLocale?: string,
+	): SearchIndex<HostCommandDescriptor> {
+		const normLocale = normalizeSearchLocale(rawLocale)
+		if (!this.#searchIndices || this.#searchIndices.revision !== snapshot.revision) {
+			this.#searchIndices = { revision: snapshot.revision, byLocale: new Map() }
 		}
-		const index = buildSearchIndex(snapshot.descriptors, dynamicSearchSource)
-		this.#searchIndex = { revision: snapshot.revision, index }
+		const existing = this.#searchIndices.byLocale.get(normLocale)
+		if (existing) return existing
+
+		const index =
+			normLocale === 'en'
+				? buildSearchIndex(
+						snapshot.descriptors,
+						(descriptor) => dynamicSearchSource(descriptor, descriptor.definition),
+						{ ...this.#searchConfig, locale: 'en' },
+					)
+				: (() => {
+						const byDescriptor = new Map<HostCommandDescriptor, Member>()
+						for (const members of this.#published.values()) {
+							for (const member of members.values()) {
+								byDescriptor.set(member.descriptor, member)
+							}
+						}
+						const targetLocale = rawLocale ?? normLocale
+						return buildSearchIndex(
+							snapshot.descriptors,
+							(descriptor) => {
+								const member = byDescriptor.get(descriptor)
+								const presentation = member ? member.present(targetLocale) : undefined
+								return dynamicSearchSource(
+									descriptor,
+									descriptor.definition,
+									presentation,
+									descriptor,
+								)
+							},
+							{ ...this.#searchConfig, locale: normLocale },
+						)
+					})()
+
+		if (this.#searchIndices.byLocale.size >= MAX_CACHED_LOCALES) {
+			const oldest = this.#searchIndices.byLocale.keys().next().value
+			if (oldest !== undefined) this.#searchIndices.byLocale.delete(oldest)
+		}
+		this.#searchIndices.byLocale.set(normLocale, index)
 		return index
 	}
 
 	search(options?: HostCommandSearchOptions): HostCommandSearchResult {
-		const { query, limit, filter } = parseHostSearchOptions(options)
+		const { query, locale, limit, filter } = parseHostSearchOptions(options)
 		const snapshot = this.snapshot()
 		if (!query) {
+			if (this.#searchConfig.mode === 'serverless') {
+				// Validate precompiled coverage eagerly even on empty overview queries in serverless mode.
+				this.#getSearchIndex(snapshot, locale)
+			}
 			const items: HostCommandDescriptor[] = []
 			let hasMore = false
 			for (const descriptor of snapshot.descriptors) {
@@ -300,8 +507,8 @@ export class CommandDirectory {
 			}
 			return Object.freeze({ items: Object.freeze(items), hasMore })
 		}
-		const index = this.#getSearchIndex(snapshot)
-		const { items: ranked, unambiguousTop } = rankSearchIndex(index, {
+		const index = this.#getSearchIndex(snapshot, locale)
+		const { items: ranked, topMatch } = rankSearchIndex(index, {
 			query,
 			limit: limit + 1,
 			compareOrder: compareHostDescriptors,
@@ -312,7 +519,7 @@ export class CommandDirectory {
 		return Object.freeze({
 			items: Object.freeze(items),
 			hasMore,
-			...(items.length > 0 && unambiguousTop ? { unambiguousTop: true as const } : {}),
+			...(items.length > 0 && topMatch ? { topMatch } : {}),
 		})
 	}
 
@@ -422,6 +629,28 @@ export class CommandDirectory {
 	}
 }
 
+function readTextIdentity(value: unknown): string | undefined {
+	if (typeof value === 'string') return 's:' + value
+	if (typeof value === 'function') {
+		const id: unknown = Reflect.get(value, TEXT_IDENTITY)
+		if (typeof id === 'string') return 'i:' + id
+	}
+	return undefined
+}
+
+function sameSpecText(leftSpec: object, rightSpec: object): boolean {
+	if (leftSpec === rightSpec) return true
+	const left = leftSpec as { readonly title?: unknown; readonly description?: unknown }
+	const right = rightSpec as { readonly title?: unknown; readonly description?: unknown }
+	const leftDesc = readTextIdentity(left.description)
+	const rightDesc = readTextIdentity(right.description)
+	if (!leftDesc || leftDesc !== rightDesc) return false
+	if (left.title === undefined && right.title === undefined) return true
+	const leftTitle = readTextIdentity(left.title)
+	const rightTitle = readTextIdentity(right.title)
+	return Boolean(leftTitle && leftTitle === rightTitle)
+}
+
 function sameMembers(left: Members | undefined, right: Members | undefined): boolean {
 	if (left === right) return true
 	if (!left || !right || left.size !== right.size) return false
@@ -431,7 +660,7 @@ function sameMembers(left: Members | undefined, right: Members | undefined): boo
 		if (!sameJsonFact(leftMember.descriptor, rightMember.descriptor)) return false
 		if (
 			(leftMember.hasDynamicText || rightMember.hasDynamicText) &&
-			leftMember.spec !== rightMember.spec
+			!sameSpecText(leftMember.spec, rightMember.spec)
 		) {
 			return false
 		}

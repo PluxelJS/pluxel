@@ -120,7 +120,7 @@ console.log(res.value.text)
 
 发布 npm 包并公开静态定义时，把 `@sinclair/typebox` 声明为直接依赖，让生成的声明和调用方引用同一份 schema 类型。
 
-`directory.snapshot()` 返回已提交的 `revision` 和 `descriptors`。`directory.search({ query, limit, filter })` 使用与静态网关相同的四字段 BM25F 内核在当前快照中检索命令（支持去停用词、保守英文名词单数化及顶层参数名召回），`directory.present(targets, locale?)` 按输入顺序对活跃注册的 `Text` 求值返回本地化 `{ title?, description }`（已撤回或换代返回 `null`）。`directory.subscribe(listener)` 返回取消订阅函数，函数型 `Text` 热更重挂时也会推进 `revision` 通知视图刷新。`annotations` 声明行为分级 `effect`（`'read' | 'write' | 'destructive'`）、写操作可选 `idempotent` 与可选 `deprecated`。配置控制命令集合时，在 `setup.onConfigUpdate` 中返回 `{ restartRequired: true }`。重启后按新配置登记，目录随整个代提交。
+`directory.snapshot()` 返回已提交的 `revision` 和 `descriptors`。`directory.search({ query, locale, limit, filter })` 使用与静态网关相同的四字段 BM25F 词典分词内核检索命令（默认查规范 `'en'` 契约并提供客观匹配统计 `topMatch`，传入 `locale` 时按对应语言展示文本懒建或水合索引；默认采用原生 `Intl.Segmenter` 词典分词，Serverful Node 宿主可通过 `commands({ tokenizer })` 注入 `@node-rs/jieba` 等自定义分词器，Serverless / Worker 固定目录宿主可在构建期调用 `precompilePluginCommandsSearch(defs, { locales, tokenizer })` 或 `precompileManifestSearch(manifest, { tokenizer })` 生成纯 JSON 预分词产物，并在运行期配置 `commands({ searchMode: 'serverless', precompiledSearch })` 实现零运行时文档分词与零词典包体积）。`directory.present(targets, locale?)` 按输入顺序对活跃注册的 `Text` 求值返回本地化 `{ title?, description }`（已撤回或换代返回 `null`）。`directory.subscribe(listener)` 返回取消订阅函数，`#i18n` `text(m.key)` 译文热更变化时推进 `revision` 通知视图刷新，未改译文的普通代码热重载不产生多余修订。`annotations` 声明行为分级 `effect`（`'read' | 'write' | 'destructive'`）、写操作可选 `idempotent` 与可选 `deprecated`。配置控制命令集合时，在 `setup.onConfigUpdate` 中返回 `{ restartRequired: true }`。重启后按新配置登记，目录随整个代提交。
 
 ### 延后执行选中的命令
 

@@ -448,6 +448,9 @@ describe('package Paraglide compiler', () => {
 			)
 			expect(mod.title('en')).toBe('Remove entry')
 			expect(mod.title('en-GB')).toBe('Remove entry')
+			expect(mod.title[Symbol.for('pluxel.i18n.textIdentity')]).toBe(
+				'en\0Remove entry\0de\0Eintrag entfernen',
+			)
 			expect(mod.title('de')).toBe('Eintrag entfernen')
 			expect(mod.title()).toBe('Remove entry')
 		} finally {

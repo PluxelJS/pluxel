@@ -21,6 +21,12 @@ export {
 	type CommandFailure,
 } from './failures'
 export type {
+	CommandSearchMode,
+	CommandTokenizer,
+	PrecompiledCommandSearch,
+	PrecompiledDocRecord,
+} from './internal/search'
+export type {
 	AnyCommand,
 	Command,
 	CommandAnnotations,

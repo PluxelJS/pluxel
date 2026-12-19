@@ -23,6 +23,7 @@ import {
 } from '../src/index'
 import { getTokenizedDoc, singularizeNoun } from '../src/internal/search'
 import {
+	CommandConfigError,
 	Commands,
 	commands,
 	createCommandGateway,
@@ -30,7 +31,10 @@ import {
 	defineCommandSpec,
 	definePluginCommands,
 	describeCommand,
+	precompileManifestSearch,
+	precompilePluginCommandsSearch,
 	presentCommand,
+	type CommandsOptions,
 } from '../src/pluxel'
 import { Type } from '../src/typebox'
 
@@ -88,8 +92,8 @@ function localRef<T extends BasePlugin>(
 	})
 }
 
-function createCommandsHost() {
-	const commandService = commands()
+function createCommandsHost(options?: CommandsOptions) {
+	const commandService = commands(options)
 	return createCoreInternalTestHost(
 		{},
 		{
@@ -709,13 +713,288 @@ describe('Dynamic Host commands.search(), commands.present(), and HMR revision t
 				{ title: '删除术语（新）', description: '按 ID 删除一条术语（新）。' },
 			])
 
-			// Search still returns the English contract seamlessly after HMR, with unambiguousTop computed directly.
+			// Search returns the English contract by default and localized text when `locale` is passed, with objective topMatch coverage.
 			const hit = directory.search({ query: 'Remove terms' })
 			expect(hit.items[0]?.name).toBe('remove')
-			expect(hit.unambiguousTop).toBe(true)
-			expect(directory.search({ query: '' }).unambiguousTop).toBeUndefined()
+			expect(hit.topMatch).toEqual({
+				exactId: false,
+				queryTerms: 2,
+				matchedTerms: 2,
+				runnerUpTerms: 0,
+			})
+			expect(directory.search({ query: '' }).topMatch).toBeUndefined()
+
+			// Multi-locale search: `locale: 'zh-CN'` indexes present('zh-CN') so `#i18n` commands are searchable in Chinese!
+			expect(directory.search({ query: '删除术语', locale: 'zh-CN' }).items[0]?.name).toBe('remove')
+			expect(directory.search({ query: '删除术语' }).items).toEqual([])
 		} finally {
 			unsubscribe()
 		}
+	})
+
+	it('avoids cross-word CJK bigram false positives, suppresses spurious HMR revisions via textIdentity, and supports Serverless vs Serverful AOT precompiled search', async () => {
+		// 1. Dictionary CJK segmentation prevents cross-word false positives ("每周报警" != "周报")
+		await using dictHost = createCommandsHost()
+		const dictDir = dictHost.ctx.service(Commands)
+
+		@Plugin()
+		class CjkReportPlugin extends BasePlugin {
+			override init() {
+				this.ctx.service(Commands).register(cjkDefs, {
+					weeklyReport: () => Result.ok(null),
+					weeklyAlert: () => Result.ok(null),
+				})
+			}
+		}
+		const cjkRef = localRef(CjkReportPlugin, { exportName: 'CjkReportPlugin' })
+		const cjkDefs = definePluginCommands(cjkRef, {
+			weeklyReport: defineCommandSpec({
+				description: '导出项目周报数据。',
+				input: Type.Object({}),
+				output: Type.Null(),
+				annotations: { effect: 'read' },
+			}),
+			weeklyAlert: defineCommandSpec({
+				description: '配置每周报警通知。',
+				input: Type.Object({}),
+				output: Type.Null(),
+				annotations: { effect: 'write' },
+			}),
+		})
+		await dictHost.start(CjkReportPlugin)
+		// Only `weeklyReport` contains the true dictionary word "周报"; `weeklyAlert` ("每周" + "报警") must NOT match!
+		expect(dictDir.search({ query: '周报' }).items.map((d) => d.name)).toEqual(['weeklyReport'])
+		// Partial query coverage is reported honestly in topMatch (1 of 2 query terms matched).
+		const partialHit = dictDir.search({ query: '导出 账单' })
+		expect(partialHit.items.map((d) => d.name)).toEqual(['weeklyReport'])
+		expect(partialHit.topMatch).toEqual({
+			exactId: false,
+			queryTerms: 2,
+			matchedTerms: 1,
+			runnerUpTerms: 0,
+		})
+
+		// 2. #i18n textIdentity prevents spurious HMR revision bumps when translations are unchanged
+		const TEXT_IDENTITY = Symbol.for('pluxel.i18n.textIdentity')
+		const taggedText = (en: string, zh: string): Text => {
+			const fn = (locale?: string) => (locale?.toLowerCase().startsWith('zh') ? zh : en)
+			Object.defineProperty(fn, TEXT_IDENTITY, { value: `en\0${en}\0zh-CN\0${zh}` })
+			return fn
+		}
+
+		@Plugin()
+		class I18nHmrV1 extends BasePlugin {
+			override init() {
+				this.ctx.service(Commands).register(hmrDefsV1, { ping: () => Result.ok('v1') })
+			}
+		}
+		const hmrRef1 = localRef(I18nHmrV1, { id: 'i18n-hmr-stable', exportName: 'I18nHmr' })
+		const hmrDefsV1 = definePluginCommands(hmrRef1, {
+			ping: defineCommandSpec({
+				title: taggedText('Ping', '连通性检查'),
+				description: taggedText('Check connectivity.', '检查服务连通性。'),
+				input: Type.Object({}),
+				output: Type.String(),
+				annotations: { effect: 'read' },
+			}),
+		})
+
+		@Plugin()
+		class I18nHmrV2SameText extends BasePlugin {
+			override init() {
+				this.ctx.service(Commands).register(hmrDefsV2, { ping: () => Result.ok('v2') })
+			}
+		}
+		const hmrRef2 = localRef(I18nHmrV2SameText, { id: 'i18n-hmr-stable', exportName: 'I18nHmr' })
+		const hmrDefsV2 = definePluginCommands(hmrRef2, {
+			ping: defineCommandSpec({
+				title: taggedText('Ping', '连通性检查'),
+				description: taggedText('Check connectivity.', '检查服务连通性。'),
+				input: Type.Object({}),
+				output: Type.String(),
+				annotations: { effect: 'read' },
+			}),
+		})
+
+		@Plugin()
+		class I18nHmrV3ChangedZh extends BasePlugin {
+			override init() {
+				this.ctx.service(Commands).register(hmrDefsV3, { ping: () => Result.ok('v3') })
+			}
+		}
+		const hmrRef3 = localRef(I18nHmrV3ChangedZh, { id: 'i18n-hmr-stable', exportName: 'I18nHmr' })
+		const hmrDefsV3 = definePluginCommands(hmrRef3, {
+			ping: defineCommandSpec({
+				title: taggedText('Ping', '服务探活'),
+				description: taggedText('Check connectivity.', '检查服务连通性。'),
+				input: Type.Object({}),
+				output: Type.String(),
+				annotations: { effect: 'read' },
+			}),
+		})
+
+		await dictHost.start(I18nHmrV1)
+		const revV1 = dictDir.snapshot().revision
+		await dictHost.replace(I18nHmrV1, I18nHmrV2SameText).commit()
+		// Identical translations across all locales -> ZERO spurious revision bump!
+		expect(dictDir.snapshot().revision).toBe(revV1)
+		await dictHost.replace(I18nHmrV2SameText, I18nHmrV3ChangedZh).commit()
+		// Changed zh-CN title -> revision bumps immediately and zh-CN search sees new title!
+		expect(dictDir.snapshot().revision).toBe(revV1 + 1)
+		expect(dictDir.search({ query: '服务探活', locale: 'zh-CN' }).items[0]?.name).toBe('ping')
+
+		// 3. Serverless vs Serverful AOT Precompiled Search Protocol (build-time Jieba -> runtime 0-tokenizer Worker)
+		const buildTokenizerCalls: string[] = []
+		const customJiebaTokenizer = (text: string): readonly string[] => {
+			buildTokenizerCalls.push(text)
+			// Simulate Jieba recognizing domain compound words ("小红书", "热力图") as single tokens
+			return text
+				.replaceAll('小红书', ' 小红书 ')
+				.replaceAll('热力图', ' 热力图 ')
+				.replaceAll('图文解析', ' 图文 解析 ')
+				.replaceAll('群聊统计', ' 群聊 统计 ')
+				.trim()
+				.split(/\s+/)
+				.filter(Boolean)
+		}
+
+		@Plugin()
+		class MediaMatcherPlugin extends BasePlugin {
+			override init() {
+				this.ctx.service(Commands).register(mediaDefs, {
+					resolve: () => Result.ok('resolved'),
+				})
+			}
+		}
+		const mediaRef = localRef(MediaMatcherPlugin, {
+			packageName: '@chimel/plugin-media',
+			exportName: 'MediaMatcherPlugin',
+		})
+		const mediaDefs = definePluginCommands(mediaRef, {
+			resolve: defineCommandSpec({
+				title: taggedText('Resolve social post', '小红书图文解析'),
+				description: taggedText('Extract structured post metadata.', '小红书图文解析'),
+				input: Type.Object({ url: Type.String() }),
+				output: Type.String(),
+				annotations: { effect: 'read' },
+			}),
+		})
+
+		@Plugin()
+		class InsightsChartPlugin extends BasePlugin {
+			override init() {
+				this.ctx.service(Commands).register(chartDefs, {
+					heatmap: () => Result.ok('chart'),
+				})
+			}
+		}
+		const chartRef = localRef(InsightsChartPlugin, {
+			packageName: '@chimel/plugin-charts',
+			exportName: 'InsightsChartPlugin',
+		})
+		const chartDefs = definePluginCommands(chartRef, {
+			heatmap: defineCommandSpec({
+				title: taggedText('Activity heatmap', '群聊统计热力图'),
+				description: taggedText('Render group activity heatmap.', '群聊统计热力图'),
+				input: Type.Object({}),
+				output: Type.String(),
+				annotations: { effect: 'read' },
+			}),
+		})
+
+		// Build-time AOT precompilation across ['en', 'zh-CN'] produces pure JSON
+		const artifactJson = JSON.stringify(
+			precompilePluginCommandsSearch([mediaDefs, chartDefs], {
+				locales: ['en', 'zh-CN'],
+				tokenizer: customJiebaTokenizer,
+			}),
+		)
+		expect(buildTokenizerCalls.length).toBeGreaterThan(0)
+		const precompiledSearch = JSON.parse(artifactJson)
+
+		// Runtime Serverless Host: NO custom tokenizer installed, 0 runtime document tokenization!
+		await using serverlessHost = createCommandsHost({
+			searchMode: 'serverless',
+			precompiledSearch,
+		})
+		const serverlessDir = serverlessHost.ctx.service(Commands)
+		await serverlessHost.start(MediaMatcherPlugin)
+		await serverlessHost.start(InsightsChartPlugin)
+
+		// Corpus-lexicon longest-match aligns runtime Worker queries with build-time Jieba compound terms!
+		const xhsHit = serverlessDir.search({ query: '小红书解析', locale: 'zh-CN' })
+		expect(xhsHit.items.map((d) => d.name)).toEqual(['resolve'])
+		expect(xhsHit.topMatch).toEqual({
+			exactId: false,
+			queryTerms: 2,
+			matchedTerms: 2,
+			runnerUpTerms: 0,
+		})
+		expect(serverlessDir.search({ query: 'social post' }).items.map((d) => d.name)).toEqual([
+			'resolve',
+		])
+
+		// Fixed-catalog plugin disable/enable (`remove` / `start`) works cleanly in serverless mode
+		await serverlessHost.remove(InsightsChartPlugin).commit()
+		expect(serverlessDir.search({ query: '热力图', locale: 'zh-CN' }).items).toEqual([])
+		expect(serverlessDir.search({ query: '小红书', locale: 'zh-CN' }).items[0]?.name).toBe(
+			'resolve',
+		)
+		await serverlessHost.start(InsightsChartPlugin)
+		expect(serverlessDir.search({ query: '热力图', locale: 'zh-CN' }).items[0]?.name).toBe(
+			'heatmap',
+		)
+
+		// Querying an un-prebuilt locale or registering an un-prebuilt plugin fails fast in serverless mode
+		expect(() => serverlessDir.search({ query: 'heatmap', locale: 'fr' })).toThrow(
+			CommandConfigError,
+		)
+
+		// Serverful Hybrid Host: reuses precompiled artifact for built-ins (0 calls to runtimeTokenizer)
+		// and dynamically tokenizes newly loaded plugins on demand!
+		const runtimeSpy = vi.fn(customJiebaTokenizer)
+		await using serverfulHost = createCommandsHost({
+			searchMode: 'serverful',
+			precompiledSearch,
+			tokenizer: runtimeSpy,
+		})
+		const serverfulDir = serverfulHost.ctx.service(Commands)
+		await serverfulHost.start(MediaMatcherPlugin)
+		expect(serverfulDir.search({ query: '小红书', locale: 'zh-CN' }).items[0]?.name).toBe('resolve')
+		// Precompiled document ('小红书图文解析') was hydrated with 0 document tokenization; only the user query ('小红书') ran through runtimeSpy!
+		expect(runtimeSpy).toHaveBeenCalledExactlyOnceWith('小红书', 'zh-cn')
+
+		@Plugin()
+		class DynamicCreatorPlugin extends BasePlugin {
+			override init() {
+				this.ctx.service(Commands).register(dynamicDefs, {
+					custom: () => Result.ok('ok'),
+				})
+			}
+		}
+		const dynamicRef = localRef(DynamicCreatorPlugin, { exportName: 'DynamicCreatorPlugin' })
+		const dynamicDefs = definePluginCommands(dynamicRef, {
+			custom: defineCommandSpec({
+				description: 'Dynamically compiled creator command.',
+				input: Type.Object({}),
+				output: Type.String(),
+				annotations: { effect: 'read' },
+			}),
+		})
+		await serverfulHost.start(DynamicCreatorPlugin)
+		expect(serverfulDir.search({ query: 'creator command' }).items[0]?.name).toBe('custom')
+
+		// Gateway Manifest AOT precompilation also works in serverless mode
+		const gatewayBase = await createCommandGateway(
+			defineCommandApi({ media: mediaDefs, charts: chartDefs }),
+		)
+		const manifestPrecompiled = precompileManifestSearch(gatewayBase.manifest)
+		const serverlessGateway = await createCommandGateway(
+			defineCommandApi({ media: mediaDefs, charts: chartDefs }),
+			{ catalog: { mode: 'serverless', precompiled: manifestPrecompiled } },
+		)
+		expect(serverlessGateway.catalog.search({ query: 'social post' }).items[0]?.path).toBe(
+			'media.resolve',
+		)
 	})
 })

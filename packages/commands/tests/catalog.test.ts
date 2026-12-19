@@ -242,13 +242,13 @@ describe('CommandGateway catalog and declarations', () => {
 		const cjkBigram = catalog.search({ query: '天气预报' })
 		expect(cjkBigram.items[0]?.path).toBe('weather.forecast')
 
-		// CJK unigram fallback: single Han char '警' matches advisory ('警报') and '晴' doesn't match descriptions; '报' matches both forecast ('预报') and advisory ('警报')
+		// CJK intra-word match: single Han char '警' matches advisory ('警报'); '报' ranks forecast ('预报' in title + description) above advisory ('警报' in description only)
 		const cjkUnigram = catalog.search({ query: '警' })
 		expect(cjkUnigram.items.map((item) => item.path)).toEqual(['weather.advisory'])
 		const cjkSharedUnigram = catalog.search({ query: '报' })
 		expect(cjkSharedUnigram.items.map((item) => item.path)).toEqual([
-			'weather.advisory',
 			'weather.forecast',
+			'weather.advisory',
 		])
 
 		// Prefix scoping: prefix 'notes' matches notes.* and NOT notes_archive.list
