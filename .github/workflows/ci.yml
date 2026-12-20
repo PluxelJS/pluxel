@@ -88,7 +88,7 @@ jobs:
                 enable_all
                 break
                 ;;
-              hk.pkl|pitchfork.toml|.tegami/*|LICENSE)
+              .vite-hooks/*|pitchfork.toml|.tegami/*|LICENSE)
                 core=true
                 ;;
               packages/context/*|packages/core/*|packages/host/*)
@@ -247,9 +247,7 @@ jobs:
             packages/*/.pluxel/plugin-artifacts
 
       - name: Validate workspace tool configuration
-        run: |
-          hk validate
-          pitchfork daemons --json
+        run: pitchfork daemons --json
 
       - name: Verify Core, CLI & Workbench
         id: run

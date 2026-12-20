@@ -1,9 +1,13 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
-import { installSourceGitHooks } from '../src/source/git-hooks'
+import {
+	ensureWorktreeHookExcluded,
+	installSourceGitHooks,
+	resolveCommitMsgHookPath,
+} from '../src/source/git-hooks'
 
 it('verifies the active index after formatters, including a path-limited commit', () => {
 	const root = mkdtempSync(join(tmpdir(), 'pluxel-git-hooks-'))
@@ -30,6 +34,42 @@ if (git('git', ['show', ':./input']).toString() !== 'valid') process.exitCode = 
 			spawnSync('git', ['commit', '-qm', 'invalid', '--', 'input'], { cwd: root }).status,
 		).toBe(1)
 		expect(git('rev-parse', 'HEAD')).toEqual(head)
+	} finally {
+		rmSync(root, { recursive: true, force: true })
+	}
+})
+
+it('enables Vite+ hooks when .vite-hooks is present and respects local vp.hooks.disabled', () => {
+	const root = mkdtempSync(join(tmpdir(), 'pluxel-vite-hooks-'))
+	const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' })
+	try {
+		git('init', '-q')
+		git('config', 'user.name', 'Test')
+		git('config', 'user.email', 'test@example.org')
+		git('config', 'commit.gpgSign', 'false')
+		mkdirSync(join(root, '.vite-hooks'), { recursive: true })
+		writeFileSync(join(root, '.vite-hooks/pre-commit'), 'exit 0\n', { mode: 0o755 })
+
+		// Respect local `vp hooks disable` preference
+		git('config', '--local', 'vp.hooks.disabled', 'true')
+		installSourceGitHooks(root, () => {})
+		expect(
+			spawnSync('git', ['config', '--local', '--get', 'core.hooksPath'], { cwd: root }).status,
+		).toBe(1)
+
+		// Enable when not disabled
+		git('config', '--local', '--unset', 'vp.hooks.disabled')
+		installSourceGitHooks(root, () => {})
+		expect(git('config', '--local', '--get', 'core.hooksPath').trim()).toBe('.vite-hooks/_')
+
+		// Legacy Git (< 2.54) commit-msg fallback targets .vite-hooks/commit-msg and excludes it locally
+		const options = { cwd: root, encoding: 'utf8' as const }
+		const hookPath = resolveCommitMsgHookPath(root, options)
+		expect(hookPath).toBe(join(realpathSync(root), '.vite-hooks/commit-msg'))
+		writeFileSync(hookPath, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+		ensureWorktreeHookExcluded(hookPath, options)
+		ensureWorktreeHookExcluded(hookPath, options)
+		expect(git('status', '--porcelain', '--', '.vite-hooks/commit-msg').trim()).toBe('')
 	} finally {
 		rmSync(root, { recursive: true, force: true })
 	}

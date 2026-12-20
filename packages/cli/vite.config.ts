@@ -99,7 +99,12 @@ export default defineConfig({
 		},
 		copy: [
 			{
-				from: ['templates/**/*', 'templates/**/.gitignore.tpl', '!templates/**/node_modules/**'],
+				from: [
+					'templates/**/*',
+					'templates/**/.gitignore.tpl',
+					'templates/**/.vite-hooks/**/*',
+					'!templates/**/node_modules/**',
+				],
 				to: 'dist/templates',
 				flatten: false,
 			},

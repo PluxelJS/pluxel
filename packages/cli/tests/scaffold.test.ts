@@ -445,13 +445,13 @@ describe('scaffold template rendering', () => {
 		)
 		expect(manifest.packageManager).toBe(repositoryManifest.packageManager)
 		expect(manifest.scripts.build).toBe('vp run compile')
-		expect(manifest.scripts['hooks:install']).toBe('hk install')
+		expect(manifest.scripts['hooks:install']).toBe('vp hooks enable')
 		for (const name of [
 			'vite.config.ts',
 			'oxlint.config.ts',
 			'oxfmt.config.ts',
 			'mise.toml',
-			'hk.pkl',
+			'.vite-hooks/pre-commit',
 			'pnpm-workspace.yaml',
 			'src/hello-world.ts',
 			'tests/hello-world.test.ts',
@@ -460,6 +460,7 @@ describe('scaffold template rendering', () => {
 		]) {
 			expect(fixture.fs.existsSync(resolve(targetDir, name))).toBe(true)
 		}
+		expect(fixture.fs.existsSync(resolve(targetDir, 'hk.pkl'))).toBe(false)
 		expect(fixture.fs.existsSync(resolve(targetDir, 'tsdown.config.ts'))).toBe(false)
 		const viteConfig = String(fixture.fs.readFileSync(resolve(targetDir, 'vite.config.ts'), 'utf8'))
 		expect(viteConfig).toContain("index: 'src/hello-world.ts'")

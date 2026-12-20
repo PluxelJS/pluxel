@@ -29,7 +29,7 @@ vp run setup
 vp run check-tests tests/{{pluginName}}.test.ts
 ```
 
-For Git source development or archive CI, follow the installation procedure for that source. Archive jobs set `PLUXEL_SOURCE_MODE=archive` before installing. To enable commit hooks in a Git checkout, install hk and run `vp run hooks:install`. [Source workspaces](https://github.com/PluxelJS/pluxel/blob/main/docs/development/source-workspaces.md)
+For Git source development or archive CI, follow the installation procedure for that source. Archive jobs set `PLUXEL_SOURCE_MODE=archive` before installing. To enable commit hooks in a Git checkout, run `vp run hooks:install`. [Source workspaces](https://github.com/PluxelJS/pluxel/blob/main/docs/development/source-workspaces.md)
 
 Export concrete `BasePlugin` classes with `@Plugin()`. The generated control entry uses the same Core peer. For required and optional providers, follow the [dependency example](./docs/pluxel/development/plugin-package.md#声明插件与依赖).
 

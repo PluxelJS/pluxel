@@ -266,6 +266,7 @@ export function createRootTasks(): Record<string, Task> {
 				'plugins/*/LICENSE',
 				'plugins/*/*/LICENSE',
 				'.tegami/**',
+				'.vite-hooks/pre-commit',
 				'pnpm-workspace.yaml',
 				'pnpm-lock.yaml',
 				'mise.toml',

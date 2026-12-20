@@ -29,7 +29,7 @@
 		"check": "vp run lint:plugins && vp check",
 		"fix": "vp run lint:plugins --fix && vp check --fix",
 		"verify": "vp run workspace:verify",
-		"hooks:install": "hk install",
+		"hooks:install": "vp hooks enable",
 		"dev:status": "node packages/cli/bin/pluxel.mjs agent show-dev-status",
 		"dev:logs": "pitchfork logs plugin-host --follow",
 		"dev:stop": "pitchfork stop plugin-host",
