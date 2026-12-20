@@ -460,7 +460,7 @@ it('captures the public directory before requests and keeps reserved paths outsi
 
 it('uses the listener owner’s selected environment snapshot', async () => {
 	const environment = resolveHostEnv({
-		PITCHFORK_URL: 'http://pluxel.localhost:1355',
+		PITCHFORK_URL: 'http://pluxel.localhost:8088',
 		HOST: '127.0.0.1',
 		PORT: '0',
 	})

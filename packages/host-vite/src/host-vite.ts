@@ -996,10 +996,23 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 			if (profile === 'production' && enableScripts)
 				throw new TypeError('[host-vite] scripts is available only in development')
 			const hostEnv = resolveHostEnv(process.env)
+			const rawHostname = hostEnv.publicOrigin ? new URL(hostEnv.publicOrigin).hostname : undefined
+			const publicHostname =
+				rawHostname !== undefined && rawHostname.startsWith('[') && rawHostname.endsWith(']')
+					? rawHostname.slice(1, -1)
+					: rawHostname
+			const existingAllowedHosts = config.server?.allowedHosts
+			const allowedHosts =
+				publicHostname === undefined
+					? undefined
+					: existingAllowedHosts === true
+						? true
+						: Array.from(new Set([...(existingAllowedHosts ?? []), publicHostname]))
 			return {
 				server: {
 					host: hostEnv.hostBind ?? config.server?.host ?? '127.0.0.1',
 					...(hostEnv.hostPort !== undefined ? { port: hostEnv.hostPort, strictPort: true } : {}),
+					...(allowedHosts !== undefined ? { allowedHosts } : {}),
 				},
 			}
 		},

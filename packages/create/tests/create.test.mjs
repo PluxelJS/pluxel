@@ -44,13 +44,19 @@ describe('create-pluxel', () => {
 			await readFile(resolve(packageRoot, '../../package.json'), 'utf8'),
 		)
 		assert.equal(generatedManifest.packageManager, repositoryManifest.packageManager)
-		const { project: managed } = await resolveDevSelection({ root: generated })
-		assert.equal(managed.profile, 'app')
-		assert.equal(managed.pitchfork, 'app')
-		assert.equal(managed.root, resolve(generated, 'host/web'))
-		const { project: foreground } = await resolveDevSelection({ root: generated, profile: 'local' })
-		assert.equal(foreground.root, managed.root)
-		assert.equal(foreground.command, 'vp run @example/host#dev:server')
+		const { project: devProfile } = await resolveDevSelection({ root: generated })
+		assert.deepEqual(devProfile, {
+			workspace: generated,
+			root: resolve(generated, 'host/web'),
+		})
+		assert.equal(generatedManifest.scripts.dev, 'pitchfork start app')
+		assert.equal(generatedManifest.scripts['dev:local'], 'vp run @example/host#dev:server')
+		assert.equal(generatedManifest.scripts['hooks:install'], 'vp hooks enable')
+		assert.match(await readFile(resolve(generated, '.vite-hooks/pre-commit'), 'utf8'), /vp staged/)
+		assert.match(
+			await readFile(resolve(generated, 'pitchfork.toml'), 'utf8'),
+			/vp run @example\/host#dev:server/,
+		)
 		assert.match(result.stdout, /vp install/)
 		assert.match(result.stdout, /vp run test/)
 		assert.match(result.stdout, /vp run @example\/todo-plugin#check-tests tests\/plugin\.test\.ts/)

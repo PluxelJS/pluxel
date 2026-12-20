@@ -221,7 +221,7 @@ vp exec pluxel agent cancel-script --receipt-file ./receipts/scale.receipt --cre
 
 也可将原 receipt token 作为唯一位置参数传入；它与 `--receipt-file` 必须且只能选择一个。文件只包含一个完整 token，可带一个末尾换行，不接受 JSON 包装、额外空白或多行内容；错误文件不会触发连接。
 
-上传与 Vite 项目执行共享 `pluxel-script-v3` receipt。它记录原执行实例、run ID、请求摘要及连接方式：远程保存 endpoint，本地保存 Vite root 和可选 serviceId。所有运行统一用 `agent get-script-result` 或 `agent cancel-script` 查询或取消，本地 receipt 使用原控制台认证，省略 `--credentials-file`；远程权限由重新认证的原主体决定。断线后可查询原运行；receipt 本身不授予权限。接纳响应丢失时先查询原 receipt，避免再次提交产生新任务。执行实例关闭或结果过期会明确报错，CLI 会核对原实例与摘要。
+上传与 Vite 项目执行共享 `pluxel-script-v3` receipt。它记录原执行实例、run ID、请求摘要及连接方式：远程保存 endpoint，本地保存 Vite root。所有运行统一用 `agent get-script-result` 或 `agent cancel-script` 查询或取消，本地 receipt 使用原控制台认证，省略 `--credentials-file`；远程权限由重新认证的原主体决定。断线后可查询原运行；receipt 本身不授予权限。接纳响应丢失时先查询原 receipt，避免再次提交产生新任务。执行实例关闭或结果过期会明确报错，CLI 会核对原实例与摘要。
 
 ## 失败、取消和释放
 

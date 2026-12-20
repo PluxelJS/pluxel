@@ -1,6 +1,6 @@
 ---
 title: 工作区工具链
-description: 使用 Vite+ 安装与验证项目，使用 hk 检查提交、Pitchfork 管理开发服务。
+description: 使用 Vite+ 安装、验证与管理 Git hooks，使用 Pitchfork 管理后台开发服务与日志。
 ---
 
 <span id="准备-checkout"></span>
@@ -89,20 +89,20 @@ VS Code 的 Vitest 扩展按 `.vscode/settings.json` 排除构建产物、临时
 <span id="agent-的日志与排障顺序"></span>
 <span id="日志与问题排查顺序"></span>
 
-## 管理后台开发服务（Pitchfork）
+## 管理后台开发服务与历史日志（Pitchfork）
 
-先用 `pitchfork daemons --json` 查看当前工作区的服务名。源码仓库的插件宿主名为 `plugin-host`。
+先用 `pitchfork daemons --json` 查看当前工作区的服务名。源码仓库的插件宿主名为 `plugin-host`：
 
 ```sh
 pitchfork start plugin-host
 pitchfork status plugin-host
-pitchfork logs plugin-host --since 5min -n 100
+pitchfork logs plugin-host --since 5min -n 100 --no-pager
 ```
 
-`pitchfork.toml` 声明启动命令与就绪条件。反向代理监听 `8088`，开发进程使用分配的 `PORT`。公开地址优先采用 `PLUXEL_PUBLIC_ORIGIN`，其次为 `PITCHFORK_URL`。查询应用就绪、HMR 和插件业务日志见[开发控制台](./dev-console.md)。
+`pitchfork.toml` 直接声明启动命令（如 `vp run @pluxel/plugins-host#dev:server`）、端口与就绪条件，Pluxel CLI 不包装或耦合进程启动。反向代理监听 `8088`，开发进程使用分配的 `PORT`。公开地址优先采用 `PLUXEL_PUBLIC_ORIGIN`，其次为 `PITCHFORK_URL`。需要不经 Pitchfork 的前台调试时运行 `vp run dev:local`。查询应用就绪、HMR 和插件业务日志见[开发控制台](./dev-console.md)。
 
 <span id="修改-hk-与-pkl-配置"></span>
 
-## 配置 Git Hooks 与 hk
+## 配置 Git Hooks（Vite+）
 
-修改 `hk.pkl` 后运行 `hk validate`。用 `hk check --staged` 检查暂存文件，`hk fix --staged` 显式修复。个人规则可写入继承 `./hk.pkl` 的 `hk.local.pkl`。
+提交检查直接由 `vite.config.ts` 的 `staged` 与 `.vite-hooks/pre-commit`（运行 `vp staged`）维护，无需额外二进制工具。在仓库根目录运行 `vp run hooks:install`（即 `vp hooks enable`）启用钩子，`vp hooks status` 查看状态，`vp hooks disable` 停用，或通过 `VP_GIT_HOOKS=0` 临时跳过。

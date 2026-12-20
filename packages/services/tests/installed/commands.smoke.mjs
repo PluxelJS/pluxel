@@ -15,8 +15,6 @@ const root = await mkdtemp(join(tmpdir(), 'pluxel-command-script-'))
 resources.defer(() => rm(root, { recursive: true, force: true }))
 const workspace = resolve(import.meta.dirname, '../../../..')
 const profile = 'commands'
-process.env.PLUXEL_DEV_PROJECT = root
-process.env.PLUXEL_DEV_PROFILE = profile
 // Reuse the reference application's installed service peers, including its native HTTP carrier.
 await symlink(
 	join(workspace, 'projects/plugin-host/node_modules'),
@@ -28,7 +26,7 @@ await writeFile(
 	JSON.stringify({
 		name: '@test/command-app',
 		type: 'module',
-		pluxel: { dev: { default: profile, [profile]: { root: '.', command: 'vite' } } },
+		pluxel: { dev: { default: profile, [profile]: '.' } },
 	}),
 )
 const file = join(root, 'snapshot.ts')

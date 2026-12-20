@@ -4,7 +4,7 @@ The React client calls `/api/example/todos`. `HttpPlugin` requires `TodoPlugin`,
 
 ## Start the application
 
-Install Node.js 26+, the global Vite+ CLI and Pitchfork. For an npm-based checkout, run these commands from the workspace root. [Tool setup](https://github.com/PluxelJS/pluxel/blob/main/docs/development/workspace-toolchain.md)
+Install Node.js 26+, the global Vite+ CLI and Pitchfork (or use `vp run dev:local` to run in the foreground without Pitchfork). For an npm-based checkout, run these commands from the workspace root. [Tool setup](https://github.com/PluxelJS/pluxel/blob/main/docs/development/workspace-toolchain.md)
 
 ```sh
 vp install
@@ -13,7 +13,7 @@ vp run check
 vp run dev
 ```
 
-Open the Application and Workbench URLs printed by `vp run dev`. To install commit hooks in a Git checkout, install hk and run `vp run hooks:install`.
+`vp run dev` starts the background `app` daemon via Pitchfork; run `vp run dev:status` or `vp run dev:logs` to inspect the Application and Workbench URLs (or run `vp run dev:local` in the foreground). To enable commit hooks in a Git checkout, run `vp run hooks:install`.
 
 For a Git source checkout or an archive-based CI job, follow the installation procedure for your source. Archive jobs set `PLUXEL_SOURCE_MODE=archive` before installing. [Source workspaces](https://github.com/PluxelJS/pluxel/blob/main/docs/development/source-workspaces.md)
 
@@ -23,7 +23,7 @@ After setup, `docs/pluxel/` contains the guides for the selected framework versi
 
 Edit [the client](./host/web/src/client/main.tsx) for UI changes, [HttpPlugin](./plugins/http/src/index.ts) for request handling and [TodoPlugin](./plugins/todo/src/index.ts) for storage, configuration and optional auditing. [The application factory](./host/src/app.ts) declares services, startup policy and the initial Todo configuration.
 
-Run `vp exec node dev/inspect.mjs` to inspect the Todo declaration and application bindings. For a running app, use `vp exec pluxel agent show-dev-status` to select its console. `vp run dev:local` runs the foreground profile. It shares data with the Pitchfork service by default. Stop `app` with `pitchfork stop app` before switching, or set distinct `PLUXEL_DATA_ROOT` paths for concurrent runs. [Console and HMR](./docs/pluxel/development/dev-console.md)
+Run `vp exec node dev/inspect.mjs` to inspect the Todo declaration and application bindings. For a running app, use `vp exec pluxel agent show-dev-status` (or `vp run dev:status`) to inspect its console. `vp run dev:local` runs the same Vite host directly in the foreground without Pitchfork. Stop `app` with `vp run dev:stop` (or `pitchfork stop app`) before switching, or set distinct `PLUXEL_DATA_ROOT` paths for concurrent runs. [Console and HMR](./docs/pluxel/development/dev-console.md)
 
 Add dependencies in the package that uses them. For example, to add schema validation to the HTTP plugin, run the following from the workspace root. [Catalog maintenance](./docs/pluxel/development/starter-monorepo.md#添加与管理依赖)
 

@@ -16,7 +16,7 @@
 
 ## 本地环境搭建
 
-准备全局 Vite+、Node.js 26+、hk 与 Pitchfork，安装方式见[工作区工具链](./docs/development/workspace-toolchain.md)。在仓库根目录运行：
+准备全局 Vite+、Node.js 26+ 与 Pitchfork，安装方式见[工作区工具链](./docs/development/workspace-toolchain.md)。在仓库根目录运行：
 
 ```sh
 git clone --recurse-submodules https://github.com/PluxelJS/pluxel.git
@@ -31,9 +31,10 @@ vp run verify
 
 日常开发常用命令：
 
-- 启动示例宿主：`vp run dev`
+- 启动示例宿主：`vp run dev`（不经过 Pitchfork 前台调试用 `vp run dev:local`）
 - 启动本地文档站：`vp run docs`
-- 服务管理（Pitchfork）：`pitchfork list` 或 `pitchfork logs plugin-host`
+- 启动本地插件市场沙箱：`vp run market`
+- 服务与日志管理（Pitchfork）：`pitchfork list` 或 `pitchfork logs plugin-host --since 5min -n 100`
 
 ## 代码与提交规范
 

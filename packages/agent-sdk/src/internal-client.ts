@@ -6,4 +6,4 @@ export {
 	withDevContext,
 	type DevInstance,
 } from './client/dev'
-export { requireDevScripts, resolveDevSelection, type DevProject } from './client/project'
+export { resolveDevSelection, type DevProject } from './client/project'

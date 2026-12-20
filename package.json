@@ -20,9 +20,11 @@
 	},
 	"type": "module",
 	"scripts": {
-		"dev": "node packages/cli/bin/pluxel.mjs dev",
-		"docs": "node packages/cli/bin/pluxel.mjs dev --profile docs",
-		"typst": "node packages/cli/bin/pluxel.mjs dev --profile typst",
+		"dev": "pitchfork start plugin-host",
+		"dev:local": "vp run @pluxel/plugins-host#dev:server",
+		"docs": "pitchfork start docs",
+		"typst": "pitchfork start typst",
+		"market": "pitchfork start market",
 		"build": "vp run workspace:build",
 		"test": "vp run workspace:test",
 		"typecheck": "vp run workspace:typecheck",
@@ -52,22 +54,6 @@
 	"packageManager": "pnpm@11.28.10",
 	"pluxel": {
 		"sourceBuildTask": "source:compile",
-		"dev": {
-			"default": "plugin-host",
-			"plugin-host": {
-				"root": "projects/plugin-host",
-				"pitchfork": "plugin-host"
-			},
-			"docs": {
-				"root": "projects/docs",
-				"pitchfork": "docs",
-				"scripts": false
-			},
-			"typst": {
-				"root": "plugins/render/typst/tests/consumer",
-				"pitchfork": "typst",
-				"scripts": false
-			}
-		}
+		"dev": "projects/plugin-host"
 	}
 }

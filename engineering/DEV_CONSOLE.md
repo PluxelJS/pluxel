@@ -10,11 +10,11 @@ Host-vite 负责在项目模块图中加载脚本、等待源码更新并绑定�
 
 ## 提交与执行
 
-客户端在提交前生成 run ID、请求摘要和 v3 receipt。查询和取消由 `agent get-script-result` 或 `agent cancel-script` 按原 receipt 连接，回执保存 root、instanceId、serviceId 和请求摘要。通用协议、输出与错误见 [Agent Workflow](AGENT_WORKFLOW.md#运行身份失败和预算)。Unix carrier 使用原生 RpcTransport/RpcSession；长度前缀只负责 framing、字节预算、背压和关闭。
+客户端在提交前生成 run ID、请求摘要和 v3 receipt。查询和取消由 `agent get-script-result` 或 `agent cancel-script` 按原 receipt 连接，回执保存 root、instanceId 和请求摘要。通用协议、输出与错误见 [Agent Workflow](AGENT_WORKFLOW.md#运行身份失败和预算)。Unix carrier 使用原生 RpcTransport/RpcSession；长度前缀只负责 framing、字节预算、背压和关闭。
 
-实例描述位于 `.pluxel/dev-console`：目录权限 0700、文件 0600，短 socket 的临时父目录也是 0700。握手验证 protocol、instanceId、nonce 后授予共享控制 target；nonce/socket 不进入 receipt 或公开状态。启动时捕获 project/profile/Pitchfork qualified serviceId，连接时连同 root 和实例核对归属。发现和执行直接使用这些记录。
+实例描述位于 `.pluxel/dev-console`：目录权限 0700、文件 0600，短 socket 的临时父目录也是 0700。握手验证 protocol、instanceId、nonce 后授予共享控制 target；nonce/socket 不进入 receipt 或公开状态。启动时捕获 canonical Vite `root`，连接时核对 `root` 和 `instanceId`。发现和执行直接使用这些记录。
 
-默认发现严格报告坏记录与版本失配，用 root/recordFile/expectedProtocol/actualProtocol 提供可审查诊断，不自动删除。显式 instance 和原 receipt 在验证目录权限后只读取目标记录，仍完整检查文件权限、归属和握手；无关记录不阻断精确目标。
+默认发现严格报告坏记录与版本失配，用 root/recordFile/expectedProtocol/actualProtocol 提供可审查诊断，不自动删除。显式 instance 和原 receipt 在验证目录权限后只读取目标记录，仍完整检查文件权限、root 和握手；无关记录不阻断精确目标。
 
 项目请求包含文件、exportName 和 SHA-256。接纳前验证 realpath、源码预算与摘要；入口须位于 Vite root 内，并排除 node_modules、.git、.pluxel。`ModuleRunner` 合法加载的 workspace 依赖可以在 root 外。类型检查沿用最近的 TypeScript 配置和原生解析规则；starter 的服务端脚本继承 Host 配置，见[脚本布局](../docs/development/dev-console.md#编写可交互的开发脚本)。
 
@@ -50,7 +50,7 @@ Node/Vite 都由 `executeHostScript` 创建、关闭和排空同一 `ScriptScope
 
 - [`packages/host/src/agent/`](../packages/host/src/agent/)：共用 SDK、scope、执行和传输。
 - [`packages/host-vite/src/console/`](../packages/host-vite/src/console/)：attachment/source 的 `ModuleRunner`、摘要、依赖和 epoch；server/discovery 的发现与握手。
-- [`packages/agent-sdk/src/client/`](../packages/agent-sdk/src/client/)：普通 Promise 客户端、归属选择和原 receipt 恢复。
+- [`packages/agent-sdk/src/client/`](../packages/agent-sdk/src/client/)：普通 Promise 客户端、目标选择和原 receipt 恢复。
 - [`packages/host-vite/tests/`](../packages/host-vite/tests/)：server/client/attachment 测试覆盖无 Services Host、fork、stale constructor、原生 Cap’n Web、摘要和权限。
 - [`hmr-control.smoke.mjs`](../packages/host-vite/tests/hmr-control.smoke.mjs) 经真实 watcher 验证同批入口的语法修复、脚本与应用共享 constructor、暂停及 Host replacement。[`initial-source-recovery.smoke.mjs`](../packages/host-vite/tests/initial-source-recovery.smoke.mjs) 验证缺失的导入出现时自动恢复。
 

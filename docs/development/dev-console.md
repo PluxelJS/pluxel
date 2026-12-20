@@ -7,7 +7,7 @@ description: 在当前 Vite 模块图中执行普通 TypeScript，访问真实�
 
 源码定位使用 `@pluxel/agent-sdk` 的普通函数，直接运行 Node；声明、Part、Schema 和应用输入的查询见[源码查询](./inspection.md)。
 
-程序调用从 [`@pluxel/agent-sdk`](./agent-sdk.md#从-node-连接现有-host) 使用 `listHosts`、`runScript`、`controlHmr` 和原 receipt 查询。以下 CLI 命令使用相同实现；服务启动仍由项目配置与 Pitchfork 管理。
+程序调用从 [`@pluxel/agent-sdk`](./agent-sdk.md#从-node-连接现有-host) 使用 `listHosts`、`runScript`、`controlHmr` 和原 receipt 查询。以下 CLI 命令使用相同实现；开发服务的启动与进程托管由 `package.json` scripts 或外部进程管理器（如 `pitchfork.toml`）直接负责。
 
 ## 推荐工作流程
 
@@ -25,7 +25,7 @@ vp exec pluxel agent cancel-script --receipt-file inspect.receipt
 
 `agent run-script` 和 `agent control-hmr` 都可在提交前保存 receipt，文件路径相对终端当前目录。创建、失败与恢复规则统一见[保存和恢复 receipt](./scripts.md#保存和恢复-receipt)。
 
-CLI 与 Vite 通过私有 Unix socket 上的 Cap’n Web 连接。发现目录和 socket 受当前用户文件权限保护；Vite 的公共 HTTP listener 不提供脚本执行。开发实例查询、HMR 控制和本地脚本使用 `pluxel agent` 操作现有实例。启动或复用配置的开发服务使用 `pluxel dev`。
+CLI 与 Vite 通过私有 Unix socket 上的 Cap’n Web 连接。发现目录和 socket 受当前用户文件权限保护；Vite 的公共 HTTP listener 不提供脚本执行。开发实例查询、HMR 控制和本地脚本统一通过 `pluxel agent` 操作正在运行的 Vite 实例；启动开发服务直接运行项目自身的脚本（如 `vp run dev` 或 `vp run dev:local`）。
 
 开发控制台命令的参数缺失、未知选项或多余位置参数会在 stdout 输出单个 `{ ok: false, error: { code: 'invalid_input', message } }`，退出码为 `1`。用 `pluxel agent --help` 查看操作，用 `pluxel agent run-script --help` 查看脚本参数。 [终端命令](./agent-sdk.md#终端命令)
 
@@ -145,7 +145,7 @@ export const increaseLimit = (async ({ plugin }) => {
 
 <span id="项目入口与启动方式"></span>
 
-## 配置 profile 与启动方式
+## 配置目标发现
 
 Vite 配置显式启用项目执行：
 
@@ -161,17 +161,12 @@ export default defineConfig({ plugins: hostVite({ entry: './app.ts', scripts: tr
 ```json
 {
 	"pluxel": {
-		"dev": {
-			"default": "app",
-			"app": { "root": "host/web", "pitchfork": "app" },
-			"local": { "root": "host/web", "command": "vp run @example/host#dev:server" },
-			"docs": { "root": "docs", "pitchfork": "docs", "scripts": false }
-		}
+		"dev": "host/web"
 	}
 }
 ```
 
-`root` 相对声明 package；pitchfork 与 command 二选一。显式 `--profile` 优先于 default，多个 profile 没有默认时必须选择。相同目标匹配多个实例时加 `--instance`；此参数保留 profile 与启动归属检查。无配置的手动 Vite 可以用 `--root` 选择其真实根目录。只有 Pitchfork profile 可以设置 `scripts: false`，用于没有 Pluxel Host 的文档站等服务。
+单应用工作区在 `package.json` 的 `pluxel.dev` 直接写相对 Vite 根目录字符串（如 `"host/web"`）；多应用工作区写扁平映射 `{ "default": "app", "app": "apps/app", "admin": "apps/admin" }`（路径均相对声明 package）。`pluxel agent` 与 `@pluxel/agent-sdk` 在未指定 `--root` 或显式指定 `--profile` 时向上查找最近声明，按此定位 `<root>/.pluxel/dev-console/` 下的运行中控制台；启动开发服务则直接由 `package.json` scripts 或外部进程管理器（如 `pitchfork.toml`）运行 Vite，无需经过 CLI 包装。单独传入 `--root <dir>` 时以该目录为权威目标（仅当该目录自身声明 `pluxel.dev` 时按其解析，不会被祖先目录的 `pluxel.dev` 覆盖）。多应用映射中显式 `--profile` 优先于 `default`，无默认时必须选择；同一 Vite root 下运行多个实例时加 `--instance`。无配置时，`pluxel agent` 默认取最近 package 根目录。
 
 ## 失败、取消与恢复
 

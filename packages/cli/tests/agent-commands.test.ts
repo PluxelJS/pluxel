@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { delimiter, join } from 'node:path'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { afterEach, expect, it } from 'vitest'
@@ -43,30 +43,29 @@ async function project() {
 	const root = await mkdtemp(join(tmpdir(), 'pluxel-agent-commands-'))
 	cleanup.push(() => rm(root, { recursive: true, force: true }))
 	const web = join(root, 'web')
+	const nested = join(root, 'nested')
 	await mkdir(web)
-	await writeFile(
-		join(root, 'package.json'),
-		JSON.stringify({ pluxel: { dev: { app: { root: 'web', command: 'must-not-start' } } } }),
-	)
+	await mkdir(nested)
+	await writeFile(join(root, 'package.json'), JSON.stringify({ pluxel: { dev: { app: 'web' } } }))
 	await writeFile(join(root, 'pnpm-workspace.yaml'), 'packages: []\n')
-	await writeFile(
-		join(web, 'package.json'),
-		JSON.stringify({ pluxel: { dev: { app: { command: 'must-not-start' } } } }),
-	)
-	return { root, web }
+	await writeFile(join(web, 'package.json'), '{}')
+	await writeFile(join(nested, 'package.json'), JSON.stringify({ pluxel: { dev: '.' } }))
+	return { root, web, nested }
 }
 
 it('mounts SDK commands on the executable and preserves nested profile routing, progress and receipts', async () => {
-	const { root, web } = await project()
-	const outer = await createDevFixture({ root: web, metadata: { project: root, profile: 'app' } })
-	const inner = await createDevFixture({ root: web, metadata: { project: web, profile: 'app' } })
+	const { root, web, nested } = await project()
+	const outer = await createDevFixture({ root: web })
+	const inner = await createDevFixture({ root: nested })
 	cleanup.push(
 		() => outer.close(),
 		() => inner.close(),
 	)
 	const file = join(web, 'task.ts')
+	const nestedFile = join(nested, 'task.ts')
 	await writeFile(file, 'export default () => null')
-	const status = await run(web, ['agent', 'show-dev-status', '--root', root, '--profile', 'app'])
+	await writeFile(nestedFile, 'export default () => null')
+	const status = await run(nested, ['agent', 'show-dev-status', '--root', root, '--profile', 'app'])
 	expect(status).toMatchObject({ code: 0, stderr: '' })
 	expect(JSON.parse(status.stdout)).toMatchObject({
 		ok: true,
@@ -82,7 +81,7 @@ it('mounts SDK commands on the executable and preserves nested profile routing, 
 		['agent', 'control-hmr', 'pause'],
 	]) {
 		const receiptFile = `${args[1]}.receipt`
-		const result = await run(web, [
+		const result = await run(nested, [
 			...args,
 			'--root',
 			root,
@@ -106,12 +105,12 @@ it('mounts SDK commands on the executable and preserves nested profile routing, 
 			{ stage: 'prepared', receipt: output.value.receipt },
 			{ stage: 'accepted', receipt: output.value.receipt },
 		])
-		expect(await readFile(join(web, receiptFile), 'utf8')).toBe(output.value.receipt + '\n')
+		expect(await readFile(join(nested, receiptFile), 'utf8')).toBe(output.value.receipt + '\n')
 		const query = args[1] === 'run-script' ? 'get-script-result' : 'cancel-script'
-		const queried = await run(web, ['agent', query, '--receipt-file', receiptFile])
+		const queried = await run(nested, ['agent', query, '--receipt-file', receiptFile])
 		expect({ code: queried.code, stderr: queried.stderr }).toEqual({ code: 0, stderr: '' })
 		expect(JSON.parse(queried.stdout)).toEqual({ ok: true, value: output.value })
-		const invalid = await run(web, ['agent', query, output.value.receipt, '--root', root])
+		const invalid = await run(nested, ['agent', query, output.value.receipt, '--root', root])
 		expect(invalid).toMatchObject({ code: 1, stderr: '' })
 		expect(JSON.parse(invalid.stdout)).toMatchObject({
 			ok: false,
@@ -127,7 +126,7 @@ it('mounts SDK commands on the executable and preserves nested profile routing, 
 	expect(inner.requests.some((request) => !['connect', 'describe'].includes(request.method))).toBe(
 		false,
 	)
-	const nearest = await run(web, ['agent', 'run-script', 'task.ts'])
+	const nearest = await run(nested, ['agent', 'run-script', 'task.ts'])
 	expect(nearest.code).toBe(0)
 	expect(JSON.parse(nearest.stdout).value.run.instanceId).toBe(inner.instance.instanceId)
 }, 30_000)
@@ -165,8 +164,8 @@ it('shows a bare Vite root and reports the incompatible discovery record through
 
 it('reports candidate instances as terminal options and requires explicit selection', async () => {
 	const { root, web } = await project()
-	const outer = await createDevFixture({ root: web, metadata: { project: root, profile: 'app' } })
-	const another = await createDevFixture({ root: web, metadata: { project: root, profile: 'app' } })
+	const outer = await createDevFixture({ root: web })
+	const another = await createDevFixture({ root: web })
 	cleanup.push(
 		() => outer.close(),
 		() => another.close(),
@@ -216,49 +215,13 @@ it('reports candidate instances as terminal options and requires explicit select
 	})
 }, 30_000)
 
-it('keeps service-only status in CLI and rejects SDK operations before calling Pitchfork', async () => {
+it('rejects retired command shapes through the executable', async () => {
 	const { root } = await project()
-	await writeFile(
-		join(root, 'package.json'),
-		JSON.stringify({ pluxel: { dev: { docs: { pitchfork: 'docs', scripts: false } } } }),
-	)
-	const tools = join(root, 'bin')
-	await mkdir(tools)
-	const calls = join(root, 'calls')
-	await writeFile(
-		join(tools, 'pitchfork'),
-		`#!${process.execPath}
-const fs = require('node:fs')
-fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(process.argv.slice(2)) + '\\n')
-console.log(JSON.stringify({id:'fixture/docs',status:'running',url:'http://docs.test/'}))
-`,
-		{ mode: 0o700 },
-	)
-	const env = { PATH: `${tools}${delimiter}${process.env.PATH ?? ''}` }
-	const status = await run(root, ['agent', 'show-dev-status'], env)
-	expect(status.code).toBe(0)
-	expect(JSON.parse(status.stdout)).toMatchObject({
-		ok: true,
-		value: {
-			profile: 'docs',
-			scripts: false,
-			service: { id: 'fixture/docs', status: 'running', url: 'http://docs.test/' },
-		},
-	})
 	for (const args of [
-		['show-dev-status', '--instance', 'no-console'],
-		['control-hmr', 'pause'],
-	]) {
-		const result = await run(root, ['agent', ...args], env)
-		expect(result.code).toBe(1)
-		expect(JSON.parse(result.stdout)).toMatchObject({
-			ok: false,
-			error: { code: 'unsupported_scripts' },
-		})
-	}
-	for (const args of [
+		['dev'],
+		['dev', '--no-reuse'],
 		['dev', 'status'],
-		['dev', '--profile', 'docs', 'hmr', 'pause'],
+		['dev', '--profile', 'app', 'hmr', 'pause'],
 		['dev', '--', 'instances'],
 		['dev', 'sync', '--help'],
 		['plugins', '.'],
@@ -268,16 +231,9 @@ console.log(JSON.stringify({id:'fixture/docs',status:'running',url:'http://docs.
 		['agent', 'list-dev-instances'],
 		['agent', 'validate-config', 'surplus'],
 	]) {
-		const invalid = await run(root, args, env)
+		const invalid = await run(root, args)
 		expect({ args, code: invalid.code }).toEqual({ args, code: 1 })
 	}
-	const recordedCalls = await readFile(calls, 'utf8')
-	expect(
-		recordedCalls
-			.trim()
-			.split('\n')
-			.map((line) => JSON.parse(line)),
-	).toEqual([['status', 'docs', '--json']])
 })
 
 it('discovers plugin files and node addresses from package and directory arguments together', async () => {
@@ -419,7 +375,6 @@ registerHooks({resolve(specifier, context, next) {
 		...[
 			[],
 			['agent', 'find-plugin-sources'],
-			['dev'],
 			['agent', 'sync-control'],
 			['agent', 'run-script'],
 			['agent', 'validate-config'],

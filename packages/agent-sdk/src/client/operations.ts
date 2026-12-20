@@ -24,7 +24,7 @@ import {
 	readBoundedFile,
 	selectDevInstance,
 } from './dev'
-import { connectDevProject, requireDevScripts, resolveDevSelection } from './project'
+import { connectDevProject, resolveDevSelection } from './project'
 import {
 	decodeScriptReceipt,
 	encodeScriptReceipt,
@@ -163,7 +163,6 @@ export async function listHosts(
 		const cancellation = signal(input.signal)
 		checkAbort(cancellation)
 		const selection = await resolveDevSelection(selected)
-		requireDevScripts(selection.project)
 		const live = await liveDevInstances(selection.root, cancellation, selection.instance)
 		checkAbort(cancellation)
 		return {
@@ -254,7 +253,6 @@ async function execute(
 					? {
 							kind: 'local',
 							root: instance.root,
-							...(instance.serviceId ? { serviceId: instance.serviceId } : {}),
 						}
 					: { kind: 'remote', endpoint: selected.endpoint! },
 				instanceId: connection.description.instanceId,
@@ -377,7 +375,6 @@ async function query(
 				const instance = await selectDevInstance({
 					root: location.root,
 					instance: request.instanceId,
-					serviceId: location.serviceId,
 					signal: value,
 				})
 				return connectDevInstance(instance, 5000, value)

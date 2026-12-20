@@ -8,7 +8,7 @@
 
 | 任务                                             | 必读入口                                                                                                                                                                                   |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 工作区工具、提交检查、开发服务                   | [工作区工具链](docs/development/workspace-toolchain.md)；检查涉及的 mise.toml、vite.config.ts、hk.pkl、pitchfork.toml 与已有服务                                                           |
+| 工作区工具、提交检查、开发服务                   | [工作区工具链](docs/development/workspace-toolchain.md)；检查涉及的 mise.toml、vite.config.ts、.vite-hooks、pitchfork.toml 与已有服务                                                      |
 | 跨仓库源码联调、下游 CI 安装                     | [源码工作区指南](docs/development/source-workspaces.md)按上游 Git SHA 或应用归档选择 setup                                                                                                 |
 | 插件业务、配置、日志                             | [插件开发](docs/plugin-development/index.md)选择目标主题                                                                                                                                   |
 | 插件发现、声明与部署文件编辑                     | 单次定位用 `vp run pluxel agent find-plugin-sources <包名或 ./目录>…`。对照源码与配置、按条件批改时，直接写 Node 脚本调用 `findPluginSources`。 [Agent SDK](docs/development/agent-sdk.md) |
@@ -34,7 +34,7 @@
 
 - 依赖与任务使用 `vp`、`vp exec` 和 `vp run`。仓库与模板遵循[统一命令入口](docs/development/workspace-toolchain.md#统一命令入口)。修改模板时同步 README、AGENTS、安装行为与完成提示。
 - 单包声明与 peer 用 `vp run pluxel lint --root ./plugins/<目录>` 检查，加 `--fix` 修复，随后审阅 diff。范围选择见[插件包指南](docs/development/plugin-package.md#检查与修复)。
-- 修改服务前查配置与 Pitchfork 状态，优先用原生进程管理和有界日志。已注册 URL 会唤起服务。并行 worktree 隔离 namespace 与数据目录。
+- 修改服务前查配置与 Pitchfork 状态，优先用原生进程管理和有界日志（`pitchfork logs <service> --since 5min -n 100 --no-pager`）。已注册 URL 会唤起服务。并行 worktree 隔离 namespace 与数据目录。
 - 在线配置、业务方法、Workbench RPC 与日志使用现有 Vite 控制台。先 `agent show-dev-status` 确认目标，脚本结果与取消使用原 receipt。见[开发控制台](docs/development/dev-console.md)、[脚本](docs/development/scripts.md)和[插件控制](docs/development/plugin-control.md)。
 - 连续修改运行中源码前先 `agent control-hmr pause`。检查后在同一实例 apply 并验证报告与行为，失败保持暂停，成功且原模式为 auto 才 resume。详见[HMR 批次控制](docs/development/dev-console.md#hmr-批次控制)。
 

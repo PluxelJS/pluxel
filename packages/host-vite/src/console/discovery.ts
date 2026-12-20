@@ -7,9 +7,6 @@ export type ProjectScriptInstance = Readonly<{
 	nonce: string
 	pid: number
 	root: string
-	serviceId?: string
-	profile?: string
-	project?: string
 	socketPath: string
 	startedAt: string
 }>

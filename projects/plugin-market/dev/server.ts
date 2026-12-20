@@ -148,7 +148,7 @@ try {
 		)
 	const session: Session = {
 		marketUrl: address.origin,
-		publicUrl: process.env.PITCHFORK_URL ?? address.origin,
+		publicUrl: process.env.PLUXEL_PUBLIC_ORIGIN ?? process.env.PITCHFORK_URL ?? address.origin,
 		registryUrl: registryUrl.href,
 		registry,
 		registryToken: login.token,

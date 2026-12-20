@@ -23,7 +23,7 @@ description: 开发、修改或排查 Pluxel 应用与插件；选择源码查�
 
 ## 操作运行中的应用
 
-1. 用 `pluxel agent show-dev-status` 确认 profile、Vite root、实例与 `application.state`，后续操作沿用该目标。多个匹配实例才加 `--instance ID`。确需启动时用项目的 `vp run dev`。进程故障先查 `pitchfork logs <service> --since 5min -n 100 --no-pager`。已注册 URL 可唤起服务，应用 ready 由 Host 报告。
+1. 用 `pluxel agent show-dev-status` 确认 profile、Vite root、实例与 `application.state`，后续操作沿用该目标。多个匹配实例才加 `--instance ID`。确需启动时用项目的 `vp run dev`（或 `pitchfork start`）。进程故障先查 `pitchfork logs <service> --since 5min -n 100 --no-pager`。已注册 URL 可唤起服务，应用 ready 由 Host 报告。
 2. 连续或跨文件修改运行中源码前，在同一实例用 `agent control-hmr pause` 等当前批次结算。检查完成后 `apply`，核对 HMR、应用报告与实际行为。失败保持暂停，修复后再 apply。只有本次暂停前为 auto、更新成功且没有待处理的变化才 `resume`。见 `development/dev-console.md` 的「HMR 批次控制」。
 3. 查询实际采用的配置、Plugin 方法、Workbench RPC 或业务日志，用现有控制台的 `agent run-script`。在目标 Vite root 内写普通 TypeScript 导出函数并使用 `satisfies Script`，从 `@pluxel/agent-sdk/host` 导入类型。用 `sdk.plugin(Plugin.nodeAddress())` 取得 handle，`await plugin.instance()` 借用业务实例。内建能力在 `sdk.ctx`，已安装的根服务用 `sdk.ctx.service(Service)`。检查领域回执和日志。
 4. 提交时用 `--receipt-file FILE` 保存原 receipt。超时后用 `agent get-script-result --receipt-file FILE` 查询，取消用 `agent cancel-script --receipt-file FILE`，始终绑定原实例。控制操作失败抛出保留领域信息的 `ScriptError`，业务方法遵循各自的失败协议。见 `development/scripts.md`。

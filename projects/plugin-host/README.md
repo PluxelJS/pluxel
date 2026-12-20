@@ -21,7 +21,7 @@ Memory is the explicit default for both backend tokens.
 vp run dev
 ```
 
-Pitchfork manages the development service. `prepare-dev` builds the CLI, Services, Workbench and
+Pitchfork manages the development service (`vp run dev`, or `vp run dev:local` for foreground execution). `prepare-dev` builds the CLI, Services, Workbench and
 report card CSS, prepares the Typst native compiler and checks Worksplit. Vite loads workspace
 plugins through their `@pluxel/hmr` source entries. Add a build prerequisite to `prepare-dev` when
 a new plugin needs generated assets or native code during development.

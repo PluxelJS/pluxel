@@ -40,7 +40,7 @@ Host 拥有装配、catalog、运行意图和持久策略，coordinator 调用 C
 
 提交前等待 `onPrepared`，响应丢失仍保留原 receipt，不自动重提。默认等待使用同一 `result` 的 `waitMs`（0–1000 ms），结算即唤醒，到界返回当前快照；target 等待后复核授权。控制引用关闭只终止该连接等待，原 run 继续由 executor 拥有。客户端 signal 中断 IO；取消 Host 工作须调用原 executor。查询固定原位置、实例和请求摘要。材料下载可取消，进入原子安装后等待结算，保留已经发布的结果。
 
-CLI 通过 `/internal/client` 复用项目/profile/实例选择及错误上下文；Pitchfork 子进程仍由 CLI 管理。Agent SDK 的依赖方向为 Host 协议、Rolldown 编译和 Services 认证客户端。
+CLI 通过 `/internal/client` 复用项目/profile/实例选择及错误上下文；Agent SDK 的依赖方向为 Host 协议、Rolldown 编译和 Services 认证客户端。
 
 ## 终端适配与命令挂载
 
@@ -48,7 +48,7 @@ CLI 通过 `/internal/client` 复用项目/profile/实例选择及错误上下�
 
 `@pluxel/cli` 将 SDK 的终端操作统一挂载在 `pluxel agent`。离线查询和预检复用 Node SDK。Host 客户端的参数、receipt、阶段与领域错误由 SDK 终端适配处理。`sync-control` 和 `run-script` 通过目标选项区分本地实例与远端 endpoint。 [SDK 终端适配](../packages/agent-sdk/src/cli/) · [操作与 SDK 对照](../docs/development/agent-sdk.md#终端命令)
 
-帮助路径仅加载 Gunshi 和轻量目录；lazy loader 返回执行回调，实际运行才导入主体及失败依赖。Node 根入口和 `/host` 直接返回值或抛错，CLI 负责终端输出和退出码。`@pluxel/cli` 拥有唯一 executable、总命令树、前台启动与 Pitchfork 管理；`agent show-dev-status` 对 Host 调用 `listHosts`，对 `scripts: false` 服务查询 Pitchfork。
+帮助路径仅加载 Gunshi 和轻量目录；lazy loader 返回执行回调，实际运行才导入主体及失败依赖。Node 根入口和 `/host` 直接返回值或抛错，CLI 负责终端输出和退出码。`@pluxel/cli` 拥有唯一 executable 与总命令树；`agent show-dev-status` 统一调用 `listHosts`。
 
 命令侧 `receipt.ts` 复用客户端的 token 预算与校验，负责提交前保存及有界文件读取，文件用法见[保存和恢复 receipt](../docs/development/scripts.md#保存和恢复-receipt)。SDK 命令主体测试与 CLI executable 的挂载测试分属各自包；独立安装验收由 Services [独立安装 smoke](../packages/services/tests/installed/agent.smoke.mjs) 完成。
 
@@ -84,7 +84,7 @@ Vite 输入是路径、导出名和源码摘要，保留项目的 `ModuleRunner`
 
 脚本控制协议为 4，包含结果有界等待与结构化编译诊断；升级客户端与执行目标时保持版本一致，制品格式与 receipt 版本独立。接纳检查加载方式、摘要、主体和预算，异步 preparation 后复核授权。同主体的相同 run ID/摘要返回原运行，不同内容报 `request_conflict`；其他主体不能查询或取消。结果过期后保留 identity tombstone，旧 ID 不会重新执行。
 
-v3 receipt 在首次发送前保存/输出，固定 instanceId、runId、requestHash 和 local root/serviceId 或 remote endpoint。查询重新认证原实例；无法连接、owner 消失、运行不存在与结果过期分别报告。进程重启后的业务变化由调用方核对。receipt codec 统一校验规范 UTF-8/base64 编码，payload 上限 8 KiB、token 上限 16 KiB，凭据/nonce/socket 不进入回执。
+v3 receipt 在首次发送前保存/输出，固定 instanceId、runId、requestHash 和 local root 或 remote endpoint。查询重新认证原实例；无法连接、owner 消失、运行不存在与结果过期分别报告。进程重启后的业务变化由调用方核对。receipt codec 统一校验规范 UTF-8/base64 编码，payload 上限 8 KiB、token 上限 16 KiB，凭据/nonce/socket 不进入回执。
 
 `run-script`、`get-script-result` 和 `cancel-script` 输出 `{ ok: true, value: { receipt, run } }`；`sync-control` 输出 `{ ok: true, value }`。命令失败为 `{ ok: false, error }` 并保留已准备 receipt，stdout 只写最终 JSON，stderr 写 prepared/accepted 阶段。领域 Err 可以是成功运行的 `run.value`；退出码由终态与等待策略决定。
 
