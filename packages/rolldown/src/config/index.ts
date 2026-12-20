@@ -5,11 +5,15 @@ export {
 	pluxelApplication,
 	pluginPackage,
 	type PluxelApplicationOptions,
-	type PluxelExtractCallsOptions,
+	type PluxelEvaluateDeclarationsOptions,
+	type PluxelEvaluateTransform,
 	type PluxelLintGroups,
+	type PluxelPackagePrebuildContext,
+	type PluxelPackagePrebuildContributor,
 	type PluxelPrebuildContext,
 	type PluxelPrebuildContributor,
-	type PluxelPrebuildModule,
+	type PluxelPrebuildPackage,
+	type PluxelPrebuildPackageFragment,
 	type PluginPackageOptions,
 } from './pack'
 export {

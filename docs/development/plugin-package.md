@@ -127,7 +127,7 @@ export async function resolveHostAddresses(hostname: string) {
 
 ## 构建与发布检查清单
 
-插件包的构建配置统一写在包内 `vite.config.ts` 的原生 Vite+ `pack` 字段中，通过 `@pluxel/rolldown/config` 挂载原生懒加载的 `pluginPackage()`。配置必须显式声明 `entry`（与 `package.json` 的 `@pluxel/hmr` JS/TS 导出保持一致），对外发布 `.d.mts` 声明时显式设置 `dts: true`；`pluginPackage()` 默认关闭 `pack.exports` 自动改写，并在 `vp pack` 期间执行预检、目标审计、内容寻址 DTS 缓存和制品声明核对。需要精细控制自定义 Rolldown 插件的先后顺序时，可在 `pack.plugins` 数组中直接与 `pluginPackage()` 组合，并通过 `lazyPackPlugins(...)` 延迟加载重型构建插件。
+插件包的构建配置统一写在包内 `vite.config.ts` 的原生 Vite+ `pack` 字段中，通过 `@pluxel/rolldown/config` 挂载原生懒加载的 `pluginPackage()`。配置必须显式声明 `entry`（与 `package.json` 的 `@pluxel/hmr` JS/TS 导出保持一致），对外发布 `.d.mts` 声明时显式设置 `dts: true`；`pluginPackage()` 默认关闭 `pack.exports` 自动改写，并在 `vp pack` 期间执行预检、目标审计、可选包级 AOT 预构建片段产出（`prebuild: [...]` → `<outDir>/prebuild/manifest.json`）、内容寻址 DTS 缓存和制品声明核对。需要精细控制自定义 Rolldown 插件的先后顺序时，可在 `pack.plugins` 数组中直接与 `pluginPackage()` 组合，并通过 `lazyPackPlugins(...)` 延迟加载重型构建插件。
 
 如果自定义插件依赖另一个需要编译的工作区包，先把该包声明为开发依赖，并让 `compile` 任务依赖它的编译结果。在 `lazyPackPlugins` 回调内用 `import(import.meta.resolve('@acme/build-tools'))` 加载已构建入口。Vite+ 收集任务时会打包 `import('./helper')` 这类字面量相对路径，此时依赖包可能还没有产物。
 

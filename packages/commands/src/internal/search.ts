@@ -101,6 +101,40 @@ export interface PrecompiledCommandSearch {
 	readonly locales: Readonly<Record<string, Readonly<Record<string, PrecompiledDocRecord>>>>
 }
 
+export interface CommandSearchCorpusLocaleText {
+	readonly title?: string
+	readonly description: string
+}
+
+export interface CommandSearchCorpusEntry {
+	readonly lowerPath: string
+	readonly lastSegment: string
+	readonly pathSegments: readonly string[]
+	readonly keywords?: readonly string[]
+	readonly paramKeys: readonly string[]
+	/** Localized `{ title?, description }` keyed by normalized locale (`'en'`, `'zh-cn'`, ...). */
+	readonly locales: Readonly<Record<string, CommandSearchCorpusLocaleText>>
+}
+
+/**
+ * Pure JSON, tokenizer-independent command metadata IR emitted by package prebuilds (`vp pack`)
+ * or extracted from local source modules and compiled once with the application's tokenizer.
+ */
+export interface CommandSearchCorpus {
+	readonly schemaVersion: 1
+	readonly entries: readonly CommandSearchCorpusEntry[]
+}
+
+export interface CompileCommandSearchCorpusOptions {
+	/**
+	 * Locales to compile alongside canonical `'en'` (e.g. `['en', 'zh-CN']`).
+	 * When omitted, every locale present across the corpus entries is compiled.
+	 */
+	readonly locales?: readonly string[]
+	/** Build-time word segmenter (e.g. `@node-rs/jieba`). Defaults to `Intl.Segmenter`. */
+	readonly tokenizer?: CommandTokenizer
+}
+
 export interface SearchBuildConfig {
 	readonly locale?: string
 	/** Host catalog topology (`'fixed'` closed-world vs `'open'` dynamic/HMR). @defaultValue 'open' */
@@ -144,6 +178,7 @@ export interface SearchDocumentSource {
 	readonly keywords?: readonly string[]
 	readonly description: string
 	readonly inputSchema: Readonly<Record<string, unknown>>
+	readonly paramKeys?: readonly string[]
 }
 
 export interface SearchIndexEntry<T> {
@@ -325,7 +360,7 @@ export function tokenize(input: string, locale = 'en', tokenizer?: CommandTokeni
 	return [...out]
 }
 
-function extractInputPropertyKeys(
+export function extractInputPropertyKeys(
 	inputSchema: Readonly<Record<string, unknown>>,
 ): readonly string[] {
 	let target: Record<string, unknown> | undefined = inputSchema
@@ -344,7 +379,7 @@ function extractInputPropertyKeys(
 /** Deterministic, dependency-free 64-bit content fingerprint (2x32-bit FNV-1a lanes) for AOT matching. */
 export function computeSourceFingerprint(
 	source: SearchDocumentSource,
-	paramKeys: readonly string[] = extractInputPropertyKeys(source.inputSchema),
+	paramKeys: readonly string[] = source.paramKeys ?? extractInputPropertyKeys(source.inputSchema),
 ): string {
 	const payload =
 		source.lowerPath +
@@ -447,7 +482,7 @@ function tokenizeDocument(
 	const metaField = buildFieldTokens(metaInputs, locale, tokenizer, postingKeySet)
 	const descField = buildFieldTokens([source.description], locale, tokenizer, postingKeySet)
 	const paramField = buildFieldTokens(
-		extractInputPropertyKeys(source.inputSchema),
+		source.paramKeys ?? extractInputPropertyKeys(source.inputSchema),
 		'en',
 		undefined,
 		postingKeySet,
@@ -623,7 +658,7 @@ export function precompileSearchSources(
 		const normLocale = normalizeSearchLocale(rawLocale)
 		const bucket = (compiledLocales[normLocale] ??= {})
 		for (const source of sources) {
-			const paramKeys = extractInputPropertyKeys(source.inputSchema)
+			const paramKeys = source.paramKeys ?? extractInputPropertyKeys(source.inputSchema)
 			const fingerprint = computeSourceFingerprint(source, paramKeys)
 			if (bucket[fingerprint]) continue
 			const doc = tokenizeDocument(source, normLocale, tokenizer)
@@ -644,6 +679,279 @@ export function precompileSearchSources(
 		terms: Object.freeze(terms),
 		locales: Object.freeze(compiledLocales),
 	})
+}
+
+const EMPTY_SCHEMA: Readonly<Record<string, unknown>> = Object.freeze({})
+
+function assertStringArray(value: unknown, label: string): readonly string[] {
+	if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
+		throw new CommandConfigError({
+			message: `Expected ${label} to be an array of strings`,
+			details: { field: label },
+		})
+	}
+	return Object.freeze([...value])
+}
+
+/** Validate and freeze a portable `CommandSearchCorpus` JSON artifact. */
+export function validateCommandSearchCorpus(value: unknown, field: string): CommandSearchCorpus {
+	if (!value || typeof value !== 'object' || Array.isArray(value)) {
+		throw new CommandConfigError({
+			message: `Expected ${field} to be a CommandSearchCorpus object`,
+			details: { field },
+		})
+	}
+	const candidate = value as Partial<CommandSearchCorpus>
+	if (candidate.schemaVersion !== 1) {
+		throw new CommandConfigError({
+			message: `Unsupported ${field}.schemaVersion ${String(candidate.schemaVersion)} (expected 1)`,
+			details: { field },
+		})
+	}
+	if (!Array.isArray(candidate.entries)) {
+		throw new CommandConfigError({
+			message: `Expected ${field}.entries to be an array`,
+			details: { field },
+		})
+	}
+	const entries: CommandSearchCorpusEntry[] = []
+	for (let i = 0; i < candidate.entries.length; i++) {
+		const raw = candidate.entries[i] as Partial<CommandSearchCorpusEntry> | null | undefined
+		const itemField = `${field}.entries[${i}]`
+		if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+			throw new CommandConfigError({
+				message: `Expected ${itemField} to be an object`,
+				details: { field: itemField },
+			})
+		}
+		if (typeof raw.lowerPath !== 'string' || !raw.lowerPath) {
+			throw new CommandConfigError({
+				message: `Expected ${itemField}.lowerPath to be a non-empty string`,
+				details: { field: itemField },
+			})
+		}
+		if (typeof raw.lastSegment !== 'string' || !raw.lastSegment) {
+			throw new CommandConfigError({
+				message: `Expected ${itemField}.lastSegment to be a non-empty string`,
+				details: { field: itemField },
+			})
+		}
+		const pathSegments = assertStringArray(raw.pathSegments, `${itemField}.pathSegments`)
+		const keywords =
+			raw.keywords === undefined
+				? undefined
+				: assertStringArray(raw.keywords, `${itemField}.keywords`)
+		const paramKeys = assertStringArray(raw.paramKeys, `${itemField}.paramKeys`)
+		if (!raw.locales || typeof raw.locales !== 'object' || Array.isArray(raw.locales)) {
+			throw new CommandConfigError({
+				message: `Expected ${itemField}.locales to be a locale record`,
+				details: { field: itemField },
+			})
+		}
+		const locales: Record<string, CommandSearchCorpusLocaleText> = {}
+		for (const [loc, textRaw] of Object.entries(raw.locales)) {
+			const normLocale = normalizeSearchLocale(loc)
+			if (!textRaw || typeof textRaw !== 'object' || Array.isArray(textRaw)) {
+				throw new CommandConfigError({
+					message: `Expected ${itemField}.locales["${loc}"] to be a text record`,
+					details: { field: itemField },
+				})
+			}
+			const { title, description } = textRaw as Partial<CommandSearchCorpusLocaleText>
+			if (typeof description !== 'string') {
+				throw new CommandConfigError({
+					message: `Expected ${itemField}.locales["${loc}"].description to be a string`,
+					details: { field: itemField },
+				})
+			}
+			if (title !== undefined && typeof title !== 'string') {
+				throw new CommandConfigError({
+					message: `Expected ${itemField}.locales["${loc}"].title to be a string when provided`,
+					details: { field: itemField },
+				})
+			}
+			locales[normLocale] = Object.freeze({
+				...(title !== undefined ? { title } : {}),
+				description,
+			})
+		}
+		if (!locales.en) {
+			throw new CommandConfigError({
+				message: `Expected ${itemField}.locales to include canonical "en" text`,
+				details: { field: itemField },
+			})
+		}
+		entries.push(
+			Object.freeze({
+				lowerPath: raw.lowerPath,
+				lastSegment: raw.lastSegment,
+				pathSegments,
+				...(keywords !== undefined ? { keywords } : {}),
+				paramKeys,
+				locales: Object.freeze(locales),
+			}),
+		)
+	}
+	return Object.freeze({
+		schemaVersion: 1,
+		entries: Object.freeze(entries),
+	})
+}
+
+function corpusEntryIdentity(entry: CommandSearchCorpusEntry): string {
+	const en = entry.locales.en!
+	return [
+		entry.lowerPath,
+		entry.pathSegments.join('\x1f'),
+		entry.keywords?.join('\x1f') ?? '',
+		entry.paramKeys.join('\x1f'),
+		en.title ?? '',
+		en.description,
+	].join('\x1e')
+}
+
+/** Deterministically merge and deduplicate multiple `CommandSearchCorpus` fragments into one corpus. */
+export function mergeCommandSearchCorpora(
+	corpora: readonly CommandSearchCorpus[],
+): CommandSearchCorpus {
+	const mergedByKey = new Map<
+		string,
+		{
+			base: CommandSearchCorpusEntry
+			locales: Record<string, CommandSearchCorpusLocaleText>
+		}
+	>()
+	for (const rawCorpus of corpora) {
+		const corpus = validateCommandSearchCorpus(rawCorpus, 'corpus')
+		for (const entry of corpus.entries) {
+			const id = corpusEntryIdentity(entry)
+			const existing = mergedByKey.get(id)
+			if (!existing) {
+				mergedByKey.set(id, {
+					base: entry,
+					locales: { ...entry.locales },
+				})
+			} else {
+				for (const [loc, text] of Object.entries(entry.locales)) {
+					if (!existing.locales[loc]) existing.locales[loc] = text
+				}
+			}
+		}
+	}
+	const sorted = [...mergedByKey.entries()]
+		.sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+		.map(([, item]) => {
+			const sortedLocales: Record<string, CommandSearchCorpusLocaleText> = {}
+			for (const loc of Object.keys(item.locales).sort()) {
+				sortedLocales[loc] = item.locales[loc]!
+			}
+			return Object.freeze({
+				...item.base,
+				locales: Object.freeze(sortedLocales),
+			})
+		})
+	return Object.freeze({
+		schemaVersion: 1,
+		entries: Object.freeze(sorted),
+	})
+}
+
+function resolveCorpusLocaleText(
+	entry: CommandSearchCorpusEntry,
+	normLocale: string,
+): CommandSearchCorpusLocaleText {
+	const direct = entry.locales[normLocale]
+	if (direct) return direct
+	const sep = normLocale.indexOf('-')
+	if (sep > 0) {
+		const base = entry.locales[normLocale.slice(0, sep)]
+		if (base) return base
+	}
+	return entry.locales.en!
+}
+
+/**
+ * Compile a pure JSON `CommandSearchCorpus` (from package prebuilds and/or local extraction)
+ * into a string-interned `PrecompiledCommandSearch` using the application's tokenizer and locales.
+ */
+export function compileCommandSearchCorpus(
+	rawCorpus: CommandSearchCorpus,
+	options?: CompileCommandSearchCorpusOptions,
+): PrecompiledCommandSearch {
+	const corpus = validateCommandSearchCorpus(rawCorpus, 'corpus')
+	if (options !== undefined) {
+		if (typeof options !== 'object' || options === null || Array.isArray(options)) {
+			throw new CommandConfigError({
+				message: 'Expected compileCommandSearchCorpus options to be an object',
+			})
+		}
+		for (const key of Reflect.ownKeys(options)) {
+			if (key !== 'locales' && key !== 'tokenizer') {
+				throw new CommandConfigError({
+					message: `Unknown compileCommandSearchCorpus option ${String(key)}`,
+					details: { field: String(key) },
+				})
+			}
+		}
+		if (
+			options.locales !== undefined &&
+			(!Array.isArray(options.locales) ||
+				options.locales.some((loc) => typeof loc !== 'string' || !loc.trim()))
+		) {
+			throw new CommandConfigError({
+				message:
+					'Expected compileCommandSearchCorpus locales to be an array of non-empty locale strings',
+				details: { field: 'locales' },
+			})
+		}
+		if (options.tokenizer !== undefined && typeof options.tokenizer !== 'function') {
+			throw new CommandConfigError({
+				message: 'Expected compileCommandSearchCorpus tokenizer to be a function',
+				details: { field: 'tokenizer' },
+			})
+		}
+	}
+
+	const locales = new Set<string>(['en'])
+	if (options?.locales) {
+		for (const raw of options.locales) locales.add(normalizeSearchLocale(raw))
+	} else {
+		for (const entry of corpus.entries) {
+			for (const loc of Object.keys(entry.locales)) locales.add(loc)
+		}
+	}
+
+	const sourcesByLocale: Record<string, SearchDocumentSource[]> = {}
+	for (const normLocale of [...locales].sort()) {
+		const docs: SearchDocumentSource[] = []
+		for (const entry of corpus.entries) {
+			const text = resolveCorpusLocaleText(entry, normLocale)
+			const doc: {
+				key: object
+				lowerPath: string
+				lastSegment: string
+				pathSegments: readonly string[]
+				title?: string
+				keywords?: readonly string[]
+				description: string
+				inputSchema: Readonly<Record<string, unknown>>
+				paramKeys: readonly string[]
+			} = {
+				key: entry,
+				lowerPath: entry.lowerPath,
+				lastSegment: entry.lastSegment,
+				pathSegments: entry.pathSegments,
+				description: text.description,
+				inputSchema: EMPTY_SCHEMA,
+				paramKeys: entry.paramKeys,
+			}
+			if (text.title !== undefined) doc.title = text.title
+			if (entry.keywords !== undefined) doc.keywords = entry.keywords
+			docs.push(doc)
+		}
+		sourcesByLocale[normLocale] = docs
+	}
+	return precompileSearchSources(sourcesByLocale, options?.tokenizer)
 }
 
 function getCacheMap(tokenizer?: CommandTokenizer): WeakMap<object, Map<string, TokenizedDoc>> {

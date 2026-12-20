@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import { BasePlugin, definePrebuild, Plugin, type HostRuntime } from '../src'
 import { createCoreContextHost } from '../src/host'
-import { __bindApplicationPrebuild, __readApplicationPrebuild } from '../src/toolchain'
+import {
+	__bindApplicationPrebuild,
+	__decodePrebuildPayload,
+	__readApplicationPrebuild,
+} from '../src/toolchain'
 
 describe('ctx.runtime and definePrebuild', () => {
 	it('provides default node/open runtime and zero-cost undefined prebuild lookup', () => {
@@ -115,5 +119,55 @@ describe('ctx.runtime and definePrebuild', () => {
 		const bound = __bindApplicationPrebuild(factory, { '@acme/test/key': { ok: true } })
 		expect(bound).toBe(factory)
 		expect(__readApplicationPrebuild(factory)).toEqual({ '@acme/test/key': { ok: true } })
+	})
+
+	it('decodes per-key JSON payloads strictly lazily and skips parsing overridden or unread keys', () => {
+		const activeKey = definePrebuild<{ readonly count: number }>({
+			id: '@acme/lazy/active',
+			parse(raw) {
+				if (
+					!raw ||
+					typeof raw !== 'object' ||
+					typeof (raw as { count?: unknown }).count !== 'number'
+				) {
+					throw new TypeError('Invalid active payload')
+				}
+				return Object.freeze({ count: (raw as { count: number }).count })
+			},
+		})
+		const overriddenKey = definePrebuild<string>({
+			id: '@acme/lazy/overridden',
+			parse: (raw) => String(raw),
+		})
+		const brokenUnusedKey = definePrebuild<unknown>({
+			id: '@acme/lazy/broken-unused',
+			parse: (raw) => raw,
+		})
+
+		expect(__decodePrebuildPayload('')).toBeUndefined()
+		expect(__decodePrebuildPayload({})).toBeUndefined()
+
+		// Notice `overridden` and `broken-unused` contain invalid JSON; neither should be parsed
+		// unless read without an explicit override!
+		const encoded = __decodePrebuildPayload({
+			[activeKey.id]: JSON.stringify({ count: 9 }),
+			[overriddenKey.id]: '{not-valid-json',
+			[brokenUnusedKey.id]: '{also-not-valid-json',
+		})
+		expect(encoded).toBeDefined()
+
+		const factory = () => ({})
+		__bindApplicationPrebuild(factory, encoded)
+		expect(__readApplicationPrebuild(factory)).toBe(encoded)
+
+		const root = createCoreContextHost({
+			rawPrebuild: encoded,
+			prebuild: [overriddenKey.entry('explicit-override')],
+		}).createRoot()
+
+		expect(root.prebuild(activeKey)).toEqual({ count: 9 })
+		expect(root.prebuild(overriddenKey)).toBe('explicit-override')
+		// Reading the broken key fails closed on demand
+		expect(() => root.prebuild(brokenUnusedKey)).toThrow(SyntaxError)
 	})
 })

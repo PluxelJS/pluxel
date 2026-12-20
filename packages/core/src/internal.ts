@@ -22,7 +22,10 @@ export {
 	snapshotPrebuildEntries,
 	snapshotRawPrebuildRecord,
 	__bindApplicationPrebuild,
+	__decodePrebuildPayload,
 	__readApplicationPrebuild,
+	type EncodedPrebuildPayload,
+	type PrebuildRawSource,
 } from './internal/prebuild'
 export { DEFAULT_HOST_RUNTIME, parseHostRuntime } from './plugin-targets'
 export {

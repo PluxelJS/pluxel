@@ -28,6 +28,7 @@ import {
 	snapshotPrebuildEntries,
 	snapshotRawPrebuildRecord,
 	type PrebuildEntry,
+	type PrebuildRawSource,
 	type PrebuildReader,
 } from '../internal/prebuild'
 
@@ -58,7 +59,7 @@ export type CoreContextPlanConfig = Readonly<{
 	runtime?: HostRuntime
 	prebuild?: readonly PrebuildEntry[]
 	/** @internal Compiler-emitted raw prebuild map merged beneath explicit prebuild entries. */
-	rawPrebuild?: Readonly<Record<string, unknown>>
+	rawPrebuild?: PrebuildRawSource
 	execution?: CoreExecutionConfig
 	/** One-time Host preparation seam, fixed before Plugin admission. */
 	executionBinding?: CorePluginExecutionBinding

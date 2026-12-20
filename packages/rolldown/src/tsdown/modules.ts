@@ -345,8 +345,9 @@ export default application;`
 			...(prebuildContributors
 				? [
 						createPrebuildPlugin({
+							instanceId: 'modules',
 							getRoot: () => root,
-							target: 'node',
+							runtime: { target: 'node', catalog: 'open' },
 							contributors: prebuildContributors,
 							getPlugins: () =>
 								pipeline.semantics

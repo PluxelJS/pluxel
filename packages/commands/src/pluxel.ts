@@ -67,14 +67,23 @@ export { defineCallContext, type CallContextKey, type CallContextEntry } from '@
 export type { HostCommandCallOptions, HostCommandContext } from './pluxel/context'
 export { precompileManifestSearch, type PrecompileManifestSearchOptions } from './adapters/catalog'
 export {
+	CommandSearchCorpusPrebuild,
 	CommandSearchPrebuild,
+	extractCommandSearchCorpus,
 	precompilePluginCommandsSearch,
+	type ExtractCommandSearchCorpusOptions,
 	type PrecompilePluginCommandsSearchOptions,
 } from './pluxel/directory'
-export type {
-	CommandTokenizer,
-	PrecompiledCommandSearch,
-	PrecompiledDocRecord,
+export {
+	compileCommandSearchCorpus,
+	mergeCommandSearchCorpora,
+	type CommandSearchCorpus,
+	type CommandSearchCorpusEntry,
+	type CommandSearchCorpusLocaleText,
+	type CommandTokenizer,
+	type CompileCommandSearchCorpusOptions,
+	type PrecompiledCommandSearch,
+	type PrecompiledDocRecord,
 } from './internal/search'
 export type {
 	CommandAddress,

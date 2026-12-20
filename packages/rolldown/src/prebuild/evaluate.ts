@@ -1,49 +1,70 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { isBuiltin } from 'node:module'
+import { dirname, isAbsolute, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { HostTarget } from '@pluxel/core/plugin-targets'
-import { visitorKeys } from 'oxc-parser'
+import { Worker } from 'node:worker_threads'
+import type { HostRuntime } from '@pluxel/core/plugin-targets'
 import { ResolverFactory } from 'oxc-resolver'
 import { rolldown } from 'rolldown'
-import { sourceExtensionAliases } from '../artifacts/node-module-imports'
-import {
-	isNodeLike,
-	parseStandaloneWithLang,
-	readIdentifier,
-	type AstNode,
-	type EstreeNode,
-} from '../compiler/ast'
+import { readPackageName, sourceExtensionAliases } from '../artifacts/node-module-imports'
 import { i18nRolldownPlugin } from '../i18n/rolldown-plugin'
-import { createPluxelTargetOnlyDefine } from '../targets/runtime-meta'
-import type { PluxelExtractCallsOptions, PluxelPrebuildModule } from './types'
+import { createPluxelMetaDefine } from '../targets/runtime-meta'
+import {
+	discoverDerivedFactories,
+	extractModuleDeclarations,
+	type PrebuildSourceModule,
+	type SlicedModule,
+} from './slice'
+import type { PluxelEvaluateDeclarationsOptions, PluxelEvaluateTransform } from './types'
 
-type SliceUnit = {
-	readonly code: string
-	readonly defines: ReadonlySet<string>
-	readonly refs: ReadonlySet<string>
-}
-
-type SlicedModule = {
-	readonly virtualId: string
-	readonly originId: string
-	readonly code: string
-}
+export type { PrebuildSourceModule }
 
 export type PrebuildHostResolve = (
 	source: string,
 	importer?: string,
 ) => Promise<{ readonly id: string; readonly external: boolean } | null>
 
-export type PrebuildGraphEnvironment = Readonly<{
-	target?: HostTarget
+export type PrebuildEvaluateEnvironment = Readonly<{
+	/**
+	 * Exact compile-time `HostRuntime` to fold during application builds.
+	 * Omit during target-neutral package prebuilds (`vp pack`); any user declaration slice
+	 * referencing `import.meta.pluxel` will then fail closed rather than silently folding to Node.
+	 */
+	runtime?: HostRuntime
 	allModulesById?: ReadonlyMap<string, string>
 	hostResolve?: PrebuildHostResolve
+	/** Execution timeout for the isolated Node Worker in milliseconds. @defaultValue 30_000 */
+	timeoutMs?: number
 }>
 
+const DEFAULT_EVAL_TIMEOUT_MS = 30_000
 const isSourceRuntime = import.meta.url.endsWith('.ts')
 
-function createPrebuildFrameworkResolver(): ResolverFactory {
+/** Single authority for canonical framework packages bundled into the evaluator Worker realm. */
+const CANONICAL_FRAMEWORK_SHORT_NAMES = [
+	'core',
+	'context',
+	'commands',
+	'host',
+	'services',
+	'workbench',
+	'test',
+] as const
+
+const CANONICAL_FRAMEWORK_PACKAGES = new Set<string>(
+	CANONICAL_FRAMEWORK_SHORT_NAMES.map((name) => `@pluxel/${name}`),
+)
+
+const FRAMEWORK_PATH_SEGMENTS = CANONICAL_FRAMEWORK_SHORT_NAMES.flatMap((name) => [
+	`/packages/${name}/`,
+	`/node_modules/@pluxel/${name}/`,
+])
+
+function isFrameworkRuntimeFile(id: string): boolean {
+	const normalized = id.replaceAll('\\', '/')
+	return FRAMEWORK_PATH_SEGMENTS.some((segment) => normalized.includes(segment))
+}
+
+function createFrameworkResolver(): ResolverFactory {
 	return new ResolverFactory({
 		conditionNames: isSourceRuntime
 			? ['@pluxel/source', 'development', 'node', 'import', 'module', 'default']
@@ -56,7 +77,18 @@ function createPrebuildFrameworkResolver(): ResolverFactory {
 	})
 }
 
-function resolveFrameworkSpecifier(
+function createSourceResolver(): ResolverFactory {
+	return new ResolverFactory({
+		conditionNames: isSourceRuntime
+			? ['@pluxel/hmr', '@pluxel/source', 'node', 'import', 'module', 'default']
+			: ['@pluxel/hmr', 'node', 'import', 'module', 'default'],
+		mainFields: ['module', 'main'],
+		extensions: ['.ts', '.tsx', '.mts', '.mjs', '.js', '.jsx', '.cjs', '.json'],
+		extensionAlias: sourceExtensionAliases,
+	})
+}
+
+function resolveCanonicalFrameworkPath(
 	resolver: ResolverFactory,
 	root: string,
 	specifier: string,
@@ -83,68 +115,119 @@ function resolveFrameworkSpecifier(
 	)
 }
 
-export async function importModuleFromPrebuildRoot<T = Record<string, unknown>>(
-	root: string,
-	specifier: string,
-): Promise<T> {
-	const resolver = createPrebuildFrameworkResolver()
-	const hit = resolveFrameworkSpecifier(resolver, root, specifier)
-	if (!hit) {
-		throw new Error(`[pluxel:prebuild] Could not resolve "${specifier}" from ${root}`)
+function isModuleInExcludedRoots(
+	moduleId: string,
+	excludedRoots: ReadonlySet<string> | undefined,
+): boolean {
+	if (!excludedRoots || excludedRoots.size === 0) return false
+	for (const root of excludedRoots) {
+		if (moduleId === root || moduleId.startsWith(root + sep)) return true
 	}
-	return (await import(pathToFileURL(hit).href)) as T
+	return false
 }
 
-export async function evaluateTopLevelCalls<T = unknown>(
+/**
+ * Discover and evaluate top-level declarative bindings (including cross-module factory wrappers)
+ * inside a short-lived, isolated Node `Worker` without writing temp files or leaking ESM cache.
+ */
+export async function evaluateDeclarations<T = unknown>(
 	root: string,
-	modules: readonly PluxelPrebuildModule[],
-	options: PluxelExtractCallsOptions,
-	graph?: PrebuildGraphEnvironment,
-): Promise<readonly T[]> {
-	const { sources, importedName } = options
+	modules: readonly PrebuildSourceModule[],
+	options: PluxelEvaluateDeclarationsOptions & { readonly transform: PluxelEvaluateTransform },
+	env?: PrebuildEvaluateEnvironment,
+): Promise<T | undefined>
+export async function evaluateDeclarations<T = unknown>(
+	root: string,
+	modules: readonly PrebuildSourceModule[],
+	options: PluxelEvaluateDeclarationsOptions & { readonly transform?: undefined },
+	env?: PrebuildEvaluateEnvironment,
+): Promise<readonly T[]>
+export async function evaluateDeclarations<T = unknown>(
+	root: string,
+	modules: readonly PrebuildSourceModule[],
+	options: PluxelEvaluateDeclarationsOptions,
+	env?: PrebuildEvaluateEnvironment,
+): Promise<T | readonly T[] | undefined> {
+	const { sources, importedName, excludePackageRoots, transform } = options
 	if (!Array.isArray(sources) || sources.length === 0 || !importedName) {
 		throw new TypeError(
-			'[pluxel:prebuild] evaluateTopLevelCalls requires non-empty sources and importedName',
+			'[pluxel:prebuild] evaluateDeclarations requires non-empty sources and importedName',
 		)
 	}
-	const sourceSet = new Set(sources)
-	const slices: SlicedModule[] = []
+	if (
+		transform !== undefined &&
+		(!transform ||
+			typeof transform !== 'object' ||
+			typeof transform.module !== 'string' ||
+			!transform.module.trim() ||
+			typeof transform.exportName !== 'string' ||
+			!transform.exportName.trim())
+	) {
+		throw new TypeError(
+			'[pluxel:prebuild] evaluateDeclarations transform requires non-empty module and exportName',
+		)
+	}
 
+	const runtime = env?.runtime
+	const timeoutMs = env?.timeoutMs ?? DEFAULT_EVAL_TIMEOUT_MS
+	const sourceResolver = createSourceResolver()
+	const frameworkResolver = createFrameworkResolver()
+	const sourceSet = new Set(sources)
+
+	// Pass 1: Propagate derived factory exports across reachable modules (including `export *`).
+	const exportedFactories = discoverDerivedFactories(
+		modules,
+		sourceSet,
+		importedName,
+		sourceResolver,
+	)
+
+	// Pass 2: Extract top-level calls (direct or factory-wrapped) and fail fast on dynamic calls.
+	const slices: SlicedModule[] = []
 	for (let index = 0; index < modules.length; index++) {
 		const mod = modules[index]!
-		if (!mod.code.includes(importedName)) continue
-		const sliced = sliceModuleTopLevelCalls(mod.code, mod.id, sourceSet, importedName)
-		if (!sliced) continue
+		const resolvedId = resolve(mod.id)
+		if (isModuleInExcludedRoots(resolvedId, excludePackageRoots)) continue
+		const extracted = extractModuleDeclarations(
+			mod.code,
+			resolvedId,
+			sourceSet,
+			importedName,
+			exportedFactories,
+			sourceResolver,
+		)
+		if (!extracted) continue
+		if (runtime === undefined && extracted.mentionsPluxelMeta) {
+			throw new Error(
+				`[pluxel:prebuild] Runtime-dependent ${importedName}() declaration at ${resolvedId} references \`import.meta.pluxel\`, which cannot be prebuilt target-neutrally during \`vp pack\`. Keep package-stage declarations runtime-neutral or run this prebuild contributor at application build time.`,
+			)
+		}
 		slices.push({
-			virtualId: `\0pluxel:prebuild-slice:${index}:${mod.id}`,
-			originId: mod.id,
-			code: sliced,
+			virtualId: `\0pluxel:prebuild-slice:${index}:${resolvedId}`,
+			originId: resolvedId,
+			code: extracted.code,
+			mentionsPluxelMeta: extracted.mentionsPluxelMeta,
 		})
 	}
 
-	if (slices.length === 0) return []
+	if (slices.length === 0) {
+		return transform ? undefined : Object.freeze([])
+	}
 
 	const sliceByVirtualId = new Map(slices.map((item) => [item.virtualId, item]))
 	const moduleCodeByPath = new Map(modules.map((item) => [resolve(item.id), item.code]))
-	const allModulesById = graph?.allModulesById
-	const hostResolve = graph?.hostResolve
+	const allModulesById = env?.allModulesById
+	const hostResolve = env?.hostResolve
 	const entryId = '\0pluxel:prebuild-eval-entry'
-	const frameworkResolver = createPrebuildFrameworkResolver()
-	const sourceResolver = new ResolverFactory({
-		conditionNames: ['@pluxel/hmr', '@pluxel/source', 'node', 'import', 'module', 'default'],
-		mainFields: ['module', 'main'],
-		extensions: ['.ts', '.tsx', '.mts', '.mjs', '.js', '.jsx', '.cjs', '.json'],
-		extensionAlias: sourceExtensionAliases,
-	})
 
 	const build = await rolldown({
 		cwd: root,
 		input: entryId,
 		platform: 'node',
-		...(graph?.target
+		...(runtime !== undefined
 			? {
 					transform: {
-						define: createPluxelTargetOnlyDefine(graph.target),
+						define: createPluxelMetaDefine(runtime),
 					},
 				}
 			: {}),
@@ -158,8 +241,9 @@ export async function evaluateTopLevelCalls<T = unknown>(
 				async resolveId(source, importer) {
 					if (source === entryId) return entryId
 					if (sliceByVirtualId.has(source)) return source
-					if (allModulesById?.has(source)) return source
-					if (source.startsWith('node:')) return { id: source, external: true }
+					if (source.startsWith('node:') || isBuiltin(source)) {
+						return { id: source, external: true }
+					}
 					if (source.startsWith('cloudflare:')) return '\0pluxel:prebuild-empty-stub'
 
 					const realImporter =
@@ -170,14 +254,15 @@ export async function evaluateTopLevelCalls<T = unknown>(
 								: resolve(root, 'package.json')
 					const baseDir = dirname(realImporter)
 
-					// Keep @pluxel/* framework packages external as file:// URLs in the active loader realm so
-					// WeakMap registries (such as @pluxel/commands definitions) share one canonical instance.
-					if (source.startsWith('@pluxel/')) {
-						const hit = resolveFrameworkSpecifier(frameworkResolver, root, source, baseDir)
-						if (hit) {
-							return { id: pathToFileURL(hit).href, external: true }
-						}
+					// Bundle canonical @pluxel framework runtime packages into the SAME single Worker chunk
+					// so WeakMap registries (PluginRef, CommandDef, etc.) share one identity naturally.
+					const pkgName = readPackageName(source)
+					if (pkgName && CANONICAL_FRAMEWORK_PACKAGES.has(pkgName)) {
+						const hit = resolveCanonicalFrameworkPath(frameworkResolver, root, source, baseDir)
+						if (hit) return resolve(hit)
 					}
+
+					if (allModulesById?.has(source)) return source
 
 					if (hostResolve) {
 						const hostImporter =
@@ -197,7 +282,7 @@ export async function evaluateTopLevelCalls<T = unknown>(
 
 					if (source.startsWith('.') || source.startsWith('#') || isAbsolute(source)) {
 						const hit = sourceResolver.sync(baseDir, source).path
-						if (hit) return hit
+						if (hit) return resolve(hit)
 						return null
 					}
 
@@ -207,7 +292,7 @@ export async function evaluateTopLevelCalls<T = unknown>(
 						if (hit.endsWith('.node')) {
 							return { id: pathToFileURL(hit).href, external: true }
 						}
-						return hit
+						return resolve(hit)
 					}
 					return null
 				},
@@ -220,361 +305,127 @@ export async function evaluateTopLevelCalls<T = unknown>(
 							)
 							.join('\n')
 						const spreads = slices.map((_, i) => `...__s${i}`).join(', ')
-						return `${imports}\nexport const __pluxel_all = [${spreads}];\n`
+						const transformImport = transform
+							? `import { ${transform.exportName} as __pluxel_transform } from ${JSON.stringify(transform.module)};\n`
+							: ''
+						const transformArgs =
+							transform?.args && transform.args.length > 0
+								? `, ...${JSON.stringify(transform.args)}`
+								: ''
+						const produceExpr = transform
+							? `await __pluxel_transform(__pluxel_all${transformArgs})`
+							: '__pluxel_all'
+						return [
+							`import { parentPort } from 'node:worker_threads';`,
+							transformImport,
+							imports,
+							`const __pluxel_all = [${spreads}];`,
+							`try {`,
+							`  const __pluxel_value = ${produceExpr};`,
+							`  parentPort.postMessage({ ok: true, value: __pluxel_value });`,
+							`} catch (error) {`,
+							`  parentPort.postMessage({`,
+							`    ok: false,`,
+							`    name: error instanceof Error ? error.name : 'Error',`,
+							`    message: error instanceof Error ? error.message : String(error),`,
+							`    stack: error instanceof Error ? error.stack : undefined,`,
+							`  });`,
+							`}`,
+						].join('\n')
 					}
 					if (id === '\0pluxel:prebuild-empty-stub') {
 						return 'export default {};\n'
 					}
 					const slice = sliceByVirtualId.get(id)
 					if (slice) return slice.code
-					const fromGraph = allModulesById?.get(id)
-					if (fromGraph !== undefined) return fromGraph
-					const clean = resolve(id.split('?', 1)[0]!)
-					const existing = moduleCodeByPath.get(clean)
-					if (existing !== undefined) return existing
+					if (!isFrameworkRuntimeFile(id)) {
+						const fromGraph = allModulesById?.get(id)
+						if (fromGraph !== undefined) return fromGraph
+						const clean = resolve(id.split('?', 1)[0]!)
+						const existing = moduleCodeByPath.get(clean)
+						if (existing !== undefined) return existing
+					}
 					return null
 				},
 			},
 		],
 	})
 
-	let stageDir: string | undefined
 	try {
 		const generated = await build.generate({
 			format: 'esm',
 			codeSplitting: false,
 		})
 		const chunk = generated.output.find((item) => item.type === 'chunk')
-		if (!chunk || chunk.type !== 'chunk') return []
-
-		stageDir = await mkdtemp(join(tmpdir(), 'pluxel-prebuild-'))
-		const stageFile = join(stageDir, 'extract.mjs')
-		await writeFile(stageFile, chunk.code, 'utf8')
-		const evaluated = (await import(pathToFileURL(stageFile).href)) as {
-			__pluxel_all?: readonly T[]
+		if (!chunk || chunk.type !== 'chunk') {
+			return transform ? undefined : Object.freeze([])
 		}
-		return Object.freeze([...(evaluated.__pluxel_all ?? [])])
+		const evaluated = await runInIsolatedWorker<T | readonly T[]>(chunk.code, timeoutMs)
+		if (transform) return evaluated as T
+		return Object.freeze([...((evaluated as readonly T[] | undefined) ?? [])])
 	} finally {
 		await build.close()
-		if (stageDir) {
-			await rm(stageDir, { recursive: true, force: true }).catch((): undefined => undefined)
-		}
 	}
 }
 
-function sliceModuleTopLevelCalls(
-	code: string,
-	id: string,
-	sources: ReadonlySet<string>,
-	importedName: string,
-): string | undefined {
-	const ast = parseStandaloneWithLang(code, id)
-	if (!ast) return undefined
+type WorkerOutcome<T> =
+	| Readonly<{ ok: true; value: T }>
+	| Readonly<{ ok: false; name?: string; message: string; stack?: string }>
 
-	const directLocalNames = new Set<string>()
-	const namespaceLocalNames = new Set<string>()
-	const importUnits: Array<{
-		code: string
-		localNames: Set<string>
-	}> = []
-
-	for (const stmt of ast.body) {
-		if (stmt.type !== 'ImportDeclaration') continue
-		if (stmt.importKind === 'type') continue
-		const src = stmt.source.value
-		const localNames = new Set<string>()
-		for (const spec of stmt.specifiers) {
-			if (spec.type === 'ImportSpecifier') {
-				if ((spec as unknown as { importKind?: string }).importKind === 'type') continue
-				localNames.add(spec.local.name)
-				if (sources.has(src)) {
-					const imported =
-						spec.imported.type === 'Identifier'
-							? spec.imported.name
-							: String((spec.imported as { value?: unknown }).value ?? '')
-					if (imported === importedName) directLocalNames.add(spec.local.name)
+async function runInIsolatedWorker<T>(esmCode: string, timeoutMs: number): Promise<T> {
+	const worker = new Worker(esmCode, { eval: true })
+	let timer: ReturnType<typeof setTimeout> | undefined
+	try {
+		return await new Promise<T>((resolvePromise, rejectPromise) => {
+			let settled = false
+			const finishOk = (value: T) => {
+				if (settled) return
+				settled = true
+				resolvePromise(value)
+			}
+			const finishErr = (error: unknown) => {
+				if (settled) return
+				settled = true
+				rejectPromise(error)
+			}
+			if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+				timer = setTimeout(() => {
+					finishErr(
+						new Error(
+							`[pluxel:prebuild] Isolated declaration evaluator timed out after ${timeoutMs}ms`,
+						),
+					)
+				}, timeoutMs)
+				timer.unref()
+			}
+			worker.once('message', (msg: WorkerOutcome<T>) => {
+				if (msg && typeof msg === 'object' && msg.ok === true) {
+					finishOk(msg.value)
+					return
 				}
-			} else if (spec.type === 'ImportNamespaceSpecifier') {
-				localNames.add(spec.local.name)
-				if (sources.has(src)) namespaceLocalNames.add(spec.local.name)
-			} else if (spec.type === 'ImportDefaultSpecifier') {
-				localNames.add(spec.local.name)
-			}
-		}
-		if (localNames.size > 0) {
-			importUnits.push({
-				code: code.slice(stmt.start, stmt.end),
-				localNames,
+				const failed = msg && typeof msg === 'object' && msg.ok === false ? msg : undefined
+				const err = new Error(
+					failed && typeof failed.message === 'string'
+						? failed.message
+						: '[pluxel:prebuild] Isolated declaration evaluator failed',
+				)
+				if (failed && typeof failed.name === 'string') err.name = failed.name
+				if (failed && typeof failed.stack === 'string') err.stack = failed.stack
+				finishErr(err)
 			})
-		}
-	}
-
-	if (directLocalNames.size === 0 && namespaceLocalNames.size === 0) return undefined
-
-	const isTargetCall = (rawNode: unknown): boolean => {
-		const node = unwrapExpr(rawNode as AstNode | undefined)
-		if (!node || node.type !== 'CallExpression' || node.optional) return false
-		const callee = unwrapExpr(node.callee as AstNode)
-		if (!callee) return false
-		if (callee.type === 'Identifier') {
-			const name = readIdentifier(callee)
-			return Boolean(name && directLocalNames.has(name))
-		}
-		if (callee.type === 'MemberExpression' && !callee.computed && !callee.optional) {
-			const obj = readIdentifier(unwrapExpr(callee.object as AstNode))
-			const prop = readIdentifier(callee.property as AstNode)
-			return Boolean(obj && namespaceLocalNames.has(obj) && prop === importedName)
-		}
-		return false
-	}
-
-	const units: SliceUnit[] = []
-	const targetNames: string[] = []
-	let syntheticCounter = 0
-
-	const pushVariableDeclaration = (varDecl: AstNode): void => {
-		const kind = String(varDecl.kind ?? 'const')
-		const declarations = (varDecl.declarations as AstNode[] | undefined) ?? []
-		for (const decl of declarations) {
-			const idNode = decl.id as AstNode
-			const initNode = decl.init as AstNode | undefined
-			const defines = new Set<string>()
-			collectPatternIdentifiers(idNode, defines)
-			const refs = new Set<string>()
-			if (initNode) collectReferencedIdentifiers(initNode as unknown as EstreeNode, refs)
-			for (const d of defines) refs.delete(d)
-			const declSlice = code.slice(Number(decl.start), Number(decl.end))
-			units.push({
-				code: `${kind} ${declSlice};`,
-				defines,
-				refs,
-			})
-			if (initNode && isTargetCall(initNode)) {
-				const directId = readIdentifier(idNode)
-				if (directId) {
-					targetNames.push(directId)
-				} else {
-					const temp = `__pluxel_target_${syntheticCounter++}`
-					const exprCode = code.slice(Number(initNode.start), Number(initNode.end))
-					const exprRefs = new Set<string>()
-					collectReferencedIdentifiers(initNode as unknown as EstreeNode, exprRefs)
-					units.push({
-						code: `const ${temp} = ${exprCode};`,
-						defines: new Set([temp]),
-						refs: exprRefs,
-					})
-					targetNames.push(temp)
+			worker.once('error', (error) => finishErr(error))
+			worker.once('exit', (code) => {
+				if (!settled) {
+					finishErr(
+						new Error(
+							`[pluxel:prebuild] Isolated declaration evaluator exited unexpectedly with code ${code}`,
+						),
+					)
 				}
-			}
-		}
-	}
-
-	for (const rawStmt of ast.body) {
-		const stmt = rawStmt as unknown as AstNode
-		if (stmt.type === 'ImportDeclaration') continue
-		if (stmt.type === 'ExportNamedDeclaration') {
-			const inner = stmt.declaration as AstNode | undefined
-			if (!inner) continue
-			if (inner.type === 'VariableDeclaration') {
-				pushVariableDeclaration(inner)
-				continue
-			}
-			if (inner.type === 'FunctionDeclaration' || inner.type === 'ClassDeclaration') {
-				const name = readIdentifier(inner.id as AstNode | undefined)
-				if (!name) continue
-				const refs = new Set<string>()
-				collectReferencedIdentifiers(inner as unknown as EstreeNode, refs)
-				refs.delete(name)
-				units.push({
-					code: code.slice(Number(inner.start), Number(inner.end)),
-					defines: new Set([name]),
-					refs,
-				})
-			}
-			continue
-		}
-		if (stmt.type === 'ExportDefaultDeclaration') {
-			const decl = stmt.declaration as AstNode | undefined
-			if (decl && isTargetCall(decl)) {
-				const temp = `__pluxel_target_${syntheticCounter++}`
-				const exprRefs = new Set<string>()
-				collectReferencedIdentifiers(decl as unknown as EstreeNode, exprRefs)
-				units.push({
-					code: `const ${temp} = ${code.slice(Number(decl.start), Number(decl.end))};`,
-					defines: new Set([temp]),
-					refs: exprRefs,
-				})
-				targetNames.push(temp)
-			}
-			continue
-		}
-		if (stmt.type === 'VariableDeclaration') {
-			pushVariableDeclaration(stmt)
-			continue
-		}
-		if (stmt.type === 'FunctionDeclaration' || stmt.type === 'ClassDeclaration') {
-			const name = readIdentifier(stmt.id as AstNode | undefined)
-			if (!name) continue
-			const refs = new Set<string>()
-			collectReferencedIdentifiers(stmt as unknown as EstreeNode, refs)
-			refs.delete(name)
-			units.push({
-				code: code.slice(Number(stmt.start), Number(stmt.end)),
-				defines: new Set([name]),
-				refs,
 			})
-			continue
-		}
-		if (stmt.type === 'ExpressionStatement') {
-			const expr = stmt.expression as AstNode | undefined
-			if (expr && isTargetCall(expr)) {
-				const temp = `__pluxel_target_${syntheticCounter++}`
-				const exprRefs = new Set<string>()
-				collectReferencedIdentifiers(expr as unknown as EstreeNode, exprRefs)
-				units.push({
-					code: `const ${temp} = ${code.slice(Number(expr.start), Number(expr.end))};`,
-					defines: new Set([temp]),
-					refs: exprRefs,
-				})
-				targetNames.push(temp)
-			}
-		}
-	}
-
-	if (targetNames.length === 0) return undefined
-
-	// Compute transitive local unit & import reachability from targetNames
-	const providerBySymbol = new Map<string, number>()
-	for (let i = 0; i < units.length; i++) {
-		for (const def of units[i]!.defines) {
-			if (!providerBySymbol.has(def)) providerBySymbol.set(def, i)
-		}
-	}
-
-	const neededUnits = new Set<number>()
-	const neededSymbols = new Set<string>(targetNames)
-	const symbolQueue = [...targetNames]
-	while (symbolQueue.length > 0) {
-		const sym = symbolQueue.pop()!
-		const unitIdx = providerBySymbol.get(sym)
-		if (unitIdx === undefined || neededUnits.has(unitIdx)) continue
-		neededUnits.add(unitIdx)
-		for (const ref of units[unitIdx]!.refs) {
-			if (!neededSymbols.has(ref)) {
-				neededSymbols.add(ref)
-				symbolQueue.push(ref)
-			}
-		}
-	}
-
-	const keptImports = importUnits
-		.filter((imp) => {
-			for (const local of imp.localNames) {
-				if (neededSymbols.has(local)) return true
-			}
-			return false
 		})
-		.map((imp) => imp.code)
-
-	const keptStatements = [...neededUnits].sort((a, b) => a - b).map((idx) => units[idx]!.code)
-
-	return [
-		...keptImports,
-		...keptStatements,
-		`export const __pluxel_extracted = [${targetNames.join(', ')}];`,
-	].join('\n')
-}
-
-function unwrapExpr(node: AstNode | undefined): AstNode | undefined {
-	let current = node
-	while (
-		current &&
-		(current.type === 'ParenthesizedExpression' ||
-			current.type === 'TSAsExpression' ||
-			current.type === 'TSSatisfiesExpression' ||
-			current.type === 'TSNonNullExpression' ||
-			current.type === 'TSTypeAssertion')
-	) {
-		current = current.expression as AstNode | undefined
-	}
-	return current
-}
-
-function collectPatternIdentifiers(node: AstNode | undefined, out: Set<string>): void {
-	if (!node) return
-	switch (node.type) {
-		case 'Identifier': {
-			const name = readIdentifier(node)
-			if (name) out.add(name)
-			return
-		}
-		case 'AssignmentPattern':
-			collectPatternIdentifiers(node.left as AstNode | undefined, out)
-			return
-		case 'RestElement':
-			collectPatternIdentifiers(node.argument as AstNode | undefined, out)
-			return
-		case 'ArrayPattern':
-			for (const el of (node.elements as (AstNode | null)[] | undefined) ?? []) {
-				if (el) collectPatternIdentifiers(el, out)
-			}
-			return
-		case 'ObjectPattern':
-			for (const prop of (node.properties as AstNode[] | undefined) ?? []) {
-				if (prop.type === 'RestElement') {
-					collectPatternIdentifiers(prop.argument as AstNode | undefined, out)
-				} else {
-					collectPatternIdentifiers(prop.value as AstNode | undefined, out)
-				}
-			}
-			return
-	}
-}
-
-function collectReferencedIdentifiers(node: EstreeNode, out: Set<string>): void {
-	switch (node.type) {
-		case 'Identifier': {
-			const name = readIdentifier(node)
-			if (name) out.add(name)
-			return
-		}
-		case 'Property':
-			if (node.computed === true && isNodeLike(node.key)) {
-				collectReferencedIdentifiers(node.key, out)
-			}
-			if (isNodeLike(node.value)) collectReferencedIdentifiers(node.value, out)
-			return
-		case 'MemberExpression':
-			if (isNodeLike(node.object)) collectReferencedIdentifiers(node.object, out)
-			if (node.computed === true && isNodeLike(node.property)) {
-				collectReferencedIdentifiers(node.property, out)
-			}
-			return
-		case 'MethodDefinition':
-		case 'PropertyDefinition':
-		case 'AccessorProperty':
-			if (node.computed === true && isNodeLike(node.key)) {
-				collectReferencedIdentifiers(node.key, out)
-			}
-			if (isNodeLike(node.value)) collectReferencedIdentifiers(node.value, out)
-			return
-		case 'LabeledStatement':
-			if (isNodeLike(node.body)) collectReferencedIdentifiers(node.body, out)
-			return
-		case 'BreakStatement':
-		case 'ContinueStatement':
-			return
-	}
-	const keys = visitorKeys[node.type]
-	if (!keys) return
-	for (const key of keys) {
-		const value = node[key]
-		if (Array.isArray(value)) {
-			for (const item of value) {
-				if (isNodeLike(item)) collectReferencedIdentifiers(item, out)
-			}
-		} else if (isNodeLike(value)) {
-			collectReferencedIdentifiers(value, out)
-		}
+	} finally {
+		if (timer !== undefined) clearTimeout(timer)
+		await worker.terminate().catch((): undefined => undefined)
 	}
 }

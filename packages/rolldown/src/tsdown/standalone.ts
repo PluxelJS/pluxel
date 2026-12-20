@@ -250,8 +250,9 @@ export function createStaticApplicationConfig(
 			...(prebuildContributors
 				? [
 						createPrebuildPlugin({
+							instanceId: 'standalone',
 							getRoot: () => cwd,
-							target: 'node',
+							runtime: { target: 'node', catalog: 'fixed' },
 							contributors: prebuildContributors,
 							getPlugins: () =>
 								sourcePipeline.semantics

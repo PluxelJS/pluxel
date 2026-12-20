@@ -1,7 +1,10 @@
+import { visitorKeys } from 'oxc-parser'
 import {
 	getNodeArrayField,
 	getNodeField,
 	getStaticPropertyName,
+	isNodeLike,
+	nodeSpan,
 	readIdentifier,
 	readStaticString,
 	unwrapExpression,
@@ -9,6 +12,7 @@ import {
 } from './ast.ts'
 import { factoryBindings } from './config-scope.ts'
 import {
+	indexModule,
 	isModuleBindingVisible,
 	readPlainObjectProperty,
 	type Binding,
@@ -151,6 +155,46 @@ export function importsApplicationFactory({ imports }: ModuleBindings): boolean 
 			return true
 	}
 	return false
+}
+
+/** Find all unshadowed `defineApplication(...)` and `defineHostApplication(...)` calls in a module AST. */
+export function findApplicationFactoryCalls(
+	program: EstreeNode,
+): Array<{ readonly start: number; readonly end: number }> {
+	const module = indexModule(program)
+	if (!importsApplicationFactory(module)) return []
+	const matches: Array<{ readonly start: number; readonly end: number }> = []
+	const ancestors: EstreeNode[] = []
+
+	const walk = (node: EstreeNode): void => {
+		if (node.type === 'CallExpression' && node.optional !== true) {
+			const callee = unwrapExpression(node.callee)
+			if (callee && isApplicationFactoryCall(callee, module.imports)) {
+				const local = readIdentifier(callee.type === 'MemberExpression' ? callee.object : callee)
+				if (local && isModuleBindingVisible(local, ancestors)) {
+					const [start, end] = nodeSpan(node)
+					matches.push({ start, end })
+				}
+			}
+		}
+		const keys = visitorKeys[node.type]
+		if (!keys) return
+		ancestors.push(node)
+		for (const key of keys) {
+			const value = node[key]
+			if (Array.isArray(value)) {
+				for (const item of value) {
+					if (isNodeLike(item)) walk(item)
+				}
+			} else if (isNodeLike(value)) {
+				walk(value)
+			}
+		}
+		ancestors.pop()
+	}
+
+	walk(program)
+	return matches
 }
 
 export function resolveApplicationConstant(raw: unknown, scope: Scope): EstreeNode | null {

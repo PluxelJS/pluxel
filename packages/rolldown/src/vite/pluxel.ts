@@ -40,10 +40,12 @@ import {
 } from '../prebuild/index.ts'
 
 export type {
-	PluxelExtractCallsOptions,
+	PluxelEvaluateDeclarationsOptions,
+	PluxelEvaluateTransform,
 	PluxelPrebuildContext,
 	PluxelPrebuildContributor,
-	PluxelPrebuildModule,
+	PluxelPrebuildPackage,
+	PluxelPrebuildPackageFragment,
 } from '../prebuild/index.ts'
 
 export type PluxelViteOptions = Readonly<{
@@ -352,7 +354,7 @@ function createSourcePipeline(options: PluxelViteOptions, host?: HostSourceOptio
 			return resolved
 		},
 	}
-	let latestSemantics: PluginSemanticsCollector | undefined
+	const semanticsByEnvironment = new Map<string, PluginSemanticsCollector>()
 	const compiler = perEnvironmentPlugin('pluxel:compiler', async (environment) => {
 		if (!matches(environment.name)) return false
 
@@ -365,7 +367,7 @@ function createSourcePipeline(options: PluxelViteOptions, host?: HostSourceOptio
 			include,
 			exclude,
 		})
-		latestSemantics = semantics
+		semanticsByEnvironment.set(environment.name, semantics)
 		host?.onCollector(semantics)
 		const plugins: Plugin[] = [sourceLintPlugin({ include, exclude, lint }) as Plugin]
 		if (target) plugins.unshift(targetResolvePlugin(target) as Plugin)
@@ -439,43 +441,28 @@ function createSourcePipeline(options: PluxelViteOptions, host?: HostSourceOptio
 	const prebuildPlugins: Plugin[] =
 		!host && prebuildContributors
 			? [
-					{
-						...(createPrebuildPlugin({
+					perEnvironmentPlugin('pluxel:prebuild', (environment) => {
+						if (!matches(environment.name) || environment.config.command !== 'build') return false
+						const envRuntime = resolveViteEnvironmentRuntime({
+							environmentName: environment.name,
+							consumer: environment.config.consumer,
+							conditions: environment.config.resolve?.conditions,
+							command: environment.config.command,
+							explicitTarget: target,
+							explicitCatalog: catalog,
+							host,
+						})
+						return createPrebuildPlugin({
+							instanceId: environment.name,
 							getRoot: () => root,
-							target: (hookCtx) => {
-								if (target) return target
-								const env = (
-									hookCtx as {
-										environment?: {
-											name: string
-											config: {
-												consumer?: string
-												command: 'build' | 'serve'
-												resolve?: { conditions?: readonly string[] }
-											}
-										}
-									}
-								).environment
-								if (!env) return undefined
-								return resolveViteEnvironmentRuntime({
-									environmentName: env.name,
-									consumer: env.config.consumer,
-									conditions: env.config.resolve?.conditions,
-									command: env.config.command,
-									explicitTarget: target,
-									explicitCatalog: catalog,
-									host,
-								})?.target
-							},
+							...(envRuntime ? { runtime: envRuntime } : {}),
 							contributors: prebuildContributors,
 							getPlugins: () =>
-								(latestSemantics?.definitions() ?? [])
+								(semanticsByEnvironment.get(environment.name)?.definitions() ?? [])
 									.filter((d) => d.kind === 'plugin')
 									.map((d) => d.definition),
-						}) as Plugin),
-						apply: 'build',
-						applyToEnvironment: (environment) => matches(environment.name),
-					},
+						}) as Plugin
+					}),
 				]
 			: []
 	return {

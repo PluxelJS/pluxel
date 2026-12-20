@@ -23,11 +23,18 @@ import { compareStrings } from '../internal/compare'
 import { sameJsonFact } from '../internal/json'
 import {
 	buildSearchIndex,
+	compileCommandSearchCorpus,
+	extractInputPropertyKeys,
+	mergeCommandSearchCorpora,
 	normalizeSearchLocale,
-	precompileSearchSources,
 	rankSearchIndex,
+	validateCommandSearchCorpus,
 	validatePrecompiledCommandSearch,
+	type CommandSearchCorpus,
+	type CommandSearchCorpusEntry,
+	type CommandSearchCorpusLocaleText,
 	type CommandTokenizer,
+	type CompileCommandSearchCorpusOptions,
 	type PrecompiledCommandSearch,
 	type SearchBuildConfig,
 	type SearchDocumentSource,
@@ -91,21 +98,32 @@ export interface CommandDirectorySearchConfig {
 	readonly tokenizer?: CommandTokenizer
 }
 
-export interface PrecompilePluginCommandsSearchOptions {
+export interface ExtractCommandSearchCorpusOptions {
 	/**
-	 * Locales to pre-tokenize alongside canonical `'en'` (e.g. `['en', 'zh-CN']`).
+	 * Locales to include alongside canonical `'en'` (e.g. `['en', 'zh-CN']`).
 	 * When omitted, locales declared by `#i18n` `text(m.key)` resolvers are discovered automatically.
 	 */
 	readonly locales?: readonly string[]
-	/** Build-time word segmenter (e.g. `@node-rs/jieba`). Defaults to `Intl.Segmenter`. */
-	readonly tokenizer?: CommandTokenizer
 }
+
+export type PrecompilePluginCommandsSearchOptions = CompileCommandSearchCorpusOptions
 
 /** Pluxel AOT prebuild artifact key read by `commands()` via `ctx.prebuild(CommandSearchPrebuild)`. */
 export const CommandSearchPrebuild: PrebuildKey<PrecompiledCommandSearch> =
 	definePrebuild<PrecompiledCommandSearch>({
 		id: '@pluxel/commands/search',
 		parse: (raw) => validatePrecompiledCommandSearch(raw, '@pluxel/commands/search'),
+	})
+
+/**
+ * Package-stage AOT fragment key storing tokenizer-independent `CommandSearchCorpus` JSON
+ * inside `<artifactRoot>/prebuild/manifest.json` so downstream app builds never re-execute
+ * already packaged plugins.
+ */
+export const CommandSearchCorpusPrebuild: PrebuildKey<CommandSearchCorpus> =
+	definePrebuild<CommandSearchCorpus>({
+		id: '@pluxel/commands/search-corpus',
+		parse: (raw) => validateCommandSearchCorpus(raw, '@pluxel/commands/search-corpus'),
 	})
 
 const DEFAULT_HOST_SEARCH_LIMIT = 8
@@ -166,29 +184,28 @@ function dynamicSearchSource(
 }
 
 /**
- * Pre-tokenize static `definePluginCommands()` trees across one or more locales at build time
- * into a portable JSON artifact for Serverless Workers or instant Serverful cold starts.
+ * Extract pure JSON, tokenizer-independent `CommandSearchCorpus` metadata from static
+ * `definePluginCommands()` trees across their declared `#i18n` locales.
  */
-export function precompilePluginCommandsSearch(
+export function extractCommandSearchCorpus(
 	definitions: readonly (CommandGroup | AnyCommandDef)[],
-	options?: PrecompilePluginCommandsSearchOptions,
-): PrecompiledCommandSearch {
+	options?: ExtractCommandSearchCorpusOptions,
+): CommandSearchCorpus {
 	if (!Array.isArray(definitions)) {
 		throw new CommandConfigError({
-			message:
-				'Expected an array of command groups or definitions for precompilePluginCommandsSearch',
+			message: 'Expected an array of command groups or definitions for extractCommandSearchCorpus',
 		})
 	}
 	if (options !== undefined) {
 		if (typeof options !== 'object' || options === null || Array.isArray(options)) {
 			throw new CommandConfigError({
-				message: 'Expected precompilePluginCommandsSearch options to be an object',
+				message: 'Expected extractCommandSearchCorpus options to be an object',
 			})
 		}
 		for (const key of Reflect.ownKeys(options)) {
-			if (key !== 'locales' && key !== 'tokenizer') {
+			if (key !== 'locales') {
 				throw new CommandConfigError({
-					message: `Unknown precompilePluginCommandsSearch option ${String(key)}`,
+					message: `Unknown extractCommandSearchCorpus option ${String(key)}`,
 					details: { field: String(key) },
 				})
 			}
@@ -200,14 +217,8 @@ export function precompilePluginCommandsSearch(
 		) {
 			throw new CommandConfigError({
 				message:
-					'Expected precompilePluginCommandsSearch locales to be an array of non-empty locale strings',
+					'Expected extractCommandSearchCorpus locales to be an array of non-empty locale strings',
 				details: { field: 'locales' },
-			})
-		}
-		if (options.tokenizer !== undefined && typeof options.tokenizer !== 'function') {
-			throw new CommandConfigError({
-				message: 'Expected precompilePluginCommandsSearch tokenizer to be a function',
-				details: { field: 'tokenizer' },
 			})
 		}
 	}
@@ -256,15 +267,63 @@ export function precompilePluginCommandsSearch(
 		}
 	}
 
-	const sourcesByLocale: Record<string, SearchDocumentSource[]> = {}
-	for (const [normLocale, rawLocale] of targetLocales) {
-		sourcesByLocale[normLocale] = collected.map((meta) => {
-			const plan = meta.plan()
+	const entries: CommandSearchCorpusEntry[] = collected.map((meta) => {
+		const plan = meta.plan()
+		const { descriptor } = plan
+		const nameSegments = descriptor.name.split('.')
+		const locales: Record<string, CommandSearchCorpusLocaleText> = {}
+		for (const [normLocale, rawLocale] of targetLocales) {
 			const presentation = normLocale === 'en' ? undefined : plan.present(rawLocale)
-			return dynamicSearchSource(plan.descriptor, meta.definition, presentation)
+			const title = presentation ? presentation.title : descriptor.title
+			const description = presentation ? presentation.description : descriptor.description
+			locales[normLocale] = Object.freeze({
+				...(title !== undefined ? { title } : {}),
+				description,
+			})
+		}
+		return Object.freeze({
+			lowerPath: descriptor.name.toLowerCase(),
+			lastSegment: nameSegments.at(-1)!.toLowerCase(),
+			pathSegments: Object.freeze([...dynamicSourceSegments(meta.definition), ...nameSegments]),
+			...(descriptor.keywords !== undefined
+				? { keywords: Object.freeze([...descriptor.keywords]) }
+				: {}),
+			paramKeys: Object.freeze([...extractInputPropertyKeys(descriptor.inputSchema)]),
+			locales: Object.freeze(locales),
 		})
+	})
+
+	return mergeCommandSearchCorpora([Object.freeze({ schemaVersion: 1, entries })])
+}
+
+/**
+ * Pre-tokenize static `definePluginCommands()` trees across one or more locales at build time
+ * into a portable JSON artifact for Serverless Workers or instant Serverful cold starts.
+ */
+export function precompilePluginCommandsSearch(
+	definitions: readonly (CommandGroup | AnyCommandDef)[],
+	options?: PrecompilePluginCommandsSearchOptions,
+): PrecompiledCommandSearch {
+	if (options !== undefined) {
+		if (typeof options !== 'object' || options === null || Array.isArray(options)) {
+			throw new CommandConfigError({
+				message: 'Expected precompilePluginCommandsSearch options to be an object',
+			})
+		}
+		for (const key of Reflect.ownKeys(options)) {
+			if (key !== 'locales' && key !== 'tokenizer') {
+				throw new CommandConfigError({
+					message: `Unknown precompilePluginCommandsSearch option ${String(key)}`,
+					details: { field: String(key) },
+				})
+			}
+		}
 	}
-	return precompileSearchSources(sourcesByLocale, options?.tokenizer)
+	const corpus = extractCommandSearchCorpus(
+		definitions,
+		options?.locales !== undefined ? { locales: options.locales } : undefined,
+	)
+	return compileCommandSearchCorpus(corpus, options)
 }
 
 function parseHostSearchOptions(rawOptions: HostCommandSearchOptions | undefined): {

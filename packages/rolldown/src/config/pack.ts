@@ -1,11 +1,18 @@
 import type { TsdownPlugin, TsdownPluginOption } from 'vite-plus/pack'
 import { validateExplicitLintGroups, type PluxelLintGroups } from '../lint/lint-groups'
-import { validatePrebuildContributors } from '../prebuild/validate'
+import {
+	validatePackagePrebuildContributors,
+	validatePrebuildContributors,
+} from '../prebuild/validate'
 import type {
-	PluxelExtractCallsOptions,
+	PluxelEvaluateDeclarationsOptions,
+	PluxelEvaluateTransform,
+	PluxelPackagePrebuildContext,
+	PluxelPackagePrebuildContributor,
 	PluxelPrebuildContext,
 	PluxelPrebuildContributor,
-	PluxelPrebuildModule,
+	PluxelPrebuildPackage,
+	PluxelPrebuildPackageFragment,
 } from '../prebuild/types'
 import type { PluxelApplicationOptions } from '../tsdown/application'
 import type { PluginPackageOptions } from '../tsdown/package'
@@ -15,11 +22,15 @@ import { loadPackRuntime } from './runtime'
 
 export type {
 	PluxelApplicationOptions,
-	PluxelExtractCallsOptions,
+	PluxelEvaluateDeclarationsOptions,
+	PluxelEvaluateTransform,
 	PluxelLintGroups,
+	PluxelPackagePrebuildContext,
+	PluxelPackagePrebuildContributor,
 	PluxelPrebuildContext,
 	PluxelPrebuildContributor,
-	PluxelPrebuildModule,
+	PluxelPrebuildPackage,
+	PluxelPrebuildPackageFragment,
 	PluginPackageOptions,
 }
 
@@ -37,6 +48,9 @@ export const LAZY_PACK_PLUGINS_NAME = 'pluxel:lazy-pack-plugins'
 export function pluginPackage(options: PluginPackageOptions = {}): TsdownPlugin {
 	if (options.lint !== undefined) {
 		validateExplicitLintGroups(options.lint, 'lint')
+	}
+	if (options.prebuild !== undefined) {
+		validatePackagePrebuildContributors(options.prebuild, '[pluxel:plugin-package] prebuild')
 	}
 	const plugin: TsdownPlugin = {
 		name: PACKAGE_PLUGIN_NAME,

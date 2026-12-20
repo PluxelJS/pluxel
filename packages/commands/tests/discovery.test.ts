@@ -26,13 +26,17 @@ import {
 import { getTokenizedDoc, singularizeNoun } from '../src/internal/search'
 import {
 	CommandConfigError,
+	CommandSearchCorpusPrebuild,
 	CommandSearchPrebuild,
 	Commands,
 	commands,
+	compileCommandSearchCorpus,
 	createCommandGateway,
 	defineCommandApi,
 	defineCommandSpec,
 	definePluginCommands,
+	extractCommandSearchCorpus,
+	mergeCommandSearchCorpora,
 	describeCommand,
 	precompileManifestSearch,
 	precompilePluginCommandsSearch,
@@ -1008,5 +1012,87 @@ describe('Dynamic Host commands.search(), commands.present(), and HMR revision t
 		expect(fixedGateway.catalog.search({ query: 'social post' }).items[0]?.path).toBe(
 			'media.resolve',
 		)
+	})
+
+	it('separates tokenizer-independent CommandSearchCorpus IR across mixed-locale packages before compiling with the app tokenizer', async () => {
+		@Plugin()
+		class OrdersPlugin extends BasePlugin {
+			protected override init() {
+				this.ctx.service(Commands).register(ordersCmds, { verify: () => Result.ok(true) })
+			}
+		}
+		const OrdersRef = localRef(OrdersPlugin, { packageName: '@acme/orders' })
+
+		@Plugin()
+		class BillingPlugin extends BasePlugin {
+			protected override init() {
+				this.ctx.service(Commands).register(billingCmds, { refund: () => Result.ok(true) })
+			}
+		}
+		const BillingRef = localRef(BillingPlugin, { packageName: '@acme/billing' })
+
+		const zhOrdersTitle = Object.assign(
+			(locale?: string) =>
+				locale?.toLowerCase().startsWith('zh') ? '小红书订单核销' : 'Verify order',
+			{ [Symbol.for('pluxel.i18n.textLocales')]: Object.freeze(['en', 'zh-CN']) },
+		)
+		const ordersCmds = definePluginCommands(OrdersRef, {
+			verify: defineCommandSpec({
+				title: zhOrdersTitle,
+				description: 'Verify order receipt.',
+				input: Type.Object({ orderId: Type.String() }),
+				output: Type.Boolean(),
+				annotations: { effect: 'read' },
+			}),
+		})
+		// Second package only has English text (no zh-CN translations)
+		const billingCmds = definePluginCommands(BillingRef, {
+			refund: defineCommandSpec({
+				title: 'Refund payment',
+				description: 'Refund a settled payment transaction.',
+				input: Type.Object({ paymentId: Type.String() }),
+				output: Type.Boolean(),
+				annotations: { effect: 'write' },
+			}),
+		})
+
+		// Stage 1: Each package independently extracts pure JSON corpus IR without any tokenizer
+		const corpusA = CommandSearchCorpusPrebuild.parse(
+			JSON.parse(JSON.stringify(extractCommandSearchCorpus([ordersCmds]))),
+		)
+		const corpusB = CommandSearchCorpusPrebuild.parse(
+			JSON.parse(JSON.stringify(extractCommandSearchCorpus([billingCmds]))),
+		)
+		expect(corpusA.entries).toHaveLength(1)
+		expect(Object.keys(corpusA.entries[0]!.locales)).toEqual(['en', 'zh-cn'])
+		expect(corpusB.entries).toHaveLength(1)
+		expect(Object.keys(corpusB.entries[0]!.locales)).toEqual(['en'])
+
+		// Stage 2: App merges corpora and compiles ONCE with app-specific domain tokenizer
+		const merged = mergeCommandSearchCorpora([corpusA, corpusB, corpusA])
+		expect(merged.entries).toHaveLength(2)
+
+		const appTokenizer = (input: string) =>
+			input
+				.replaceAll('小红书', ' 小红书 ')
+				.replaceAll('核销', ' 核销 ')
+				.trim()
+				.split(/\s+/)
+				.filter(Boolean)
+
+		const compiled = compileCommandSearchCorpus(merged, { tokenizer: appTokenizer })
+
+		await using host = createCommandsHost(undefined, {
+			runtime: { target: 'cloudflare', catalog: 'fixed' },
+			prebuild: [CommandSearchPrebuild.entry(compiled)],
+		})
+		await host.start(OrdersPlugin)
+		await host.start(BillingPlugin)
+		const dir = host.ctx.service(Commands)
+
+		// Searching zh-CN across BOTH packages succeeds on a fixed-catalog Host (English-only package
+		// falls back cleanly to its canonical English text in the zh-cn bucket!)
+		expect(dir.search({ query: '小红书 核销', locale: 'zh-CN' }).items[0]?.name).toBe('verify')
+		expect(dir.search({ query: 'refund payment', locale: 'zh-CN' }).items[0]?.name).toBe('refund')
 	})
 })

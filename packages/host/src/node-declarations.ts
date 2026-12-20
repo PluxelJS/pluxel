@@ -28,6 +28,7 @@ import {
 	snapshotPrebuildEntries,
 	type IsErasedPluginConstructor,
 	type PluginSpecConfigInput,
+	type PrebuildRawSource,
 	type PreparedCoreFacilities,
 } from '@pluxel/core/internal'
 import { snapshotVaultInventory } from './vault-inventory'
@@ -186,7 +187,7 @@ export type ResolvedHostOptions = Readonly<{
 	declaredNodes: readonly PluginNodeAddress[]
 	services?: readonly HostService[]
 	prebuild?: readonly PrebuildEntry[]
-	rawPrebuild?: Readonly<Record<string, unknown>>
+	rawPrebuild?: PrebuildRawSource
 	coreConfig: PreparedCoreFacilities
 	policy: ResolvedHostPolicy
 	config: ResolvedHostConfigOptions

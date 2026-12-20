@@ -40,7 +40,7 @@ description: 区分公开包、仅供仓库内部使用的能力和不可直接�
 
 - **`@pluxel/commands`**：
   - `@pluxel/commands/pluxel` 提供 Host 命令目录，按插件定义与成员名登记和执行。[发布业务命令](../plugin-development/commands.md#在-host-发布业务命令)
-  - `@pluxel/commands/prebuild` 提供构建期 AOT 预分词贡献器 `commandsPrebuild()`，自动扫描打包闭包内的 `definePluginCommands()` 与 `#i18n` 语言集。
+  - `@pluxel/commands/prebuild` 提供两阶段 AOT 预分词贡献器：`commandsPackagePrebuild()`（`vp pack` 产出分词器中立的 `CommandSearchCorpus` 包级片段）与 `commandsPrebuild()`（应用构建合并包级片段并提取剩余本地 `definePluginCommands()` 与 `#i18n` 语言集）。
 - **`@pluxel/services`**：
   - `@pluxel/services/permissions` 提供独立于命令层的 Host 权限决策服务（`permissions()`、`Perm`、`PermissionEngine`、`permContext`）。[权限体系](../plugins/permissions.md)
   - `@pluxel/services/elysia`：HTTP 路由与服务装配；
@@ -58,7 +58,7 @@ description: 区分公开包、仅供仓库内部使用的能力和不可直接�
   - `@pluxel/core/plugin-targets`：宿主运行环境（`HostRuntime` / `PluxelImportMeta`：`target` 与 `catalog`）与插件目标平台契约校验（根入口同步导出 `definePrebuild`）。
 - **`@pluxel/rolldown`**：
   - `@pluxel/rolldown/config`、`@pluxel/rolldown/vite`：插件 `pluginPackage()`、应用 `pluxelApplication()` 与多环境 `pluxelVite()` 构建预设；
-  - `@pluxel/rolldown/prebuild`：构建期 AOT 预构建贡献器契约（`PluxelPrebuildContributor`、`PluxelPrebuildContext`）。
+  - `@pluxel/rolldown/prebuild`：构建期两阶段 AOT 预构建契约（`PluxelPackagePrebuildContributor`、`PluxelPrebuildContributor`、`PluxelPrebuildContext` 与 `dist/prebuild/manifest.json` 校验工具）。
 
 <span id="workspace-only-能力"></span>
 

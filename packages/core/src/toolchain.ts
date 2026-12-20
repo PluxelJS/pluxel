@@ -32,4 +32,18 @@ export {
 	type ServiceRefLoweringPayload,
 } from './services/definition'
 
-export { __bindApplicationPrebuild, __readApplicationPrebuild } from './internal/prebuild'
+export {
+	__bindApplicationPrebuild,
+	__decodePrebuildPayload,
+	__readApplicationPrebuild,
+	type EncodedPrebuildPayload,
+	type PluxelEvaluateDeclarationsOptions,
+	type PluxelEvaluateTransform,
+	type PluxelPackagePrebuildContext,
+	type PluxelPackagePrebuildContributor,
+	type PluxelPrebuildContext,
+	type PluxelPrebuildContributor,
+	type PluxelPrebuildPackage,
+	type PluxelPrebuildPackageFragment,
+	type PrebuildRawSource,
+} from './internal/prebuild'
