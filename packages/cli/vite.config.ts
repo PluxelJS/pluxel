@@ -102,7 +102,7 @@ export default defineConfig({
 				from: [
 					'templates/**/*',
 					'templates/**/.gitignore.tpl',
-					'templates/**/.vite-hooks/**/*',
+					'templates/**/.vite-hooks/pre-commit',
 					'!templates/**/node_modules/**',
 				],
 				to: 'dist/templates',

@@ -130,6 +130,10 @@ describe('scaffold installation', () => {
 			{ args: ['install'], cwd: resolve(root, 'orders'), manager: manifest.packageManager },
 		])
 		expect(result.stdout).toContain('vp run setup')
+		expect(result.stdout).toContain('vp run hooks:install')
+		const hooks = resolve(root, 'orders/.vite-hooks')
+		expect(fs.readdirSync(hooks)).toEqual(['pre-commit'])
+		expect(fs.readFileSync(resolve(hooks, 'pre-commit'), 'utf8').trim()).toBe('vp staged')
 		expect(result.stdout).toContain('vp run check-tests tests/orders.test.ts')
 	})
 
@@ -147,6 +151,7 @@ describe('scaffold installation', () => {
 		])
 		expect(result.stdout).toContain('vp run')
 		expect(result.stdout).not.toContain('vp run setup')
+		expect(result.stdout).not.toContain('vp run hooks:install')
 	})
 
 	it('retains generated files and reports a failed Vite+ installation', async () => {
@@ -465,6 +470,7 @@ describe('scaffold template rendering', () => {
 		const viteConfig = String(fixture.fs.readFileSync(resolve(targetDir, 'vite.config.ts'), 'utf8'))
 		expect(viteConfig).toContain("index: 'src/hello-world.ts'")
 		expect(viteConfig).toContain('pluginPackage()')
+		expect(viteConfig).toContain('vp check --no-error-on-unmatched-pattern')
 		const pluginSource = String(
 			fixture.fs.readFileSync(resolve(targetDir, 'src/hello-world.ts'), 'utf8'),
 		)

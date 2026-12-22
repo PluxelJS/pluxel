@@ -22,6 +22,10 @@ byte plan 在写前固定最终 bytes，并验证 UTF-8/token/path/portable coll
 
 starter 的 Host package 拥有唯一 Vite/app/build，Web package 只含浏览器。README/AGENTS/安装/完成提示遵循[统一命令](../docs/development/workspace-toolchain.md#统一命令入口)：Vite+ 执行、任务缓存与提交钩子（`.vite-hooks` + `staged`），Pitchfork 进程/日志/端口/反代，mise 安装/pin。create packed smoke 覆盖完整 workspace/Vite/distribution，CLI packed smoke 覆盖独立 Plugin，各验证真实产物。
 
+应用与独立插件的模板打包只收录项目维护的 `.vite-hooks/pre-commit`。本机生成的 `.vite-hooks/_/` 和源码接入写入的 `commit-msg` 属于目标 checkout。生成项目的 CI 直接运行工作区验收，无需安装提交钩子。
+
+[`source install` 的 Git 钩子](../packages/cli/src/source/git-hooks.ts)区分两个作用域。`core.hooksPath` 对整个 Git 仓库生效，只有仓库根项目可以自动启用 Vite+，且要保留已有的本地钩子。归档检查按项目相对路径读取暂存区，嵌套项目也能独立校验。[回归测试](../packages/cli/tests/source-git-hooks.test.ts)
+
 ### 项目开发目录映射（`pluxel.dev`）
 
 `package.json` 的 `pluxel.dev` 仅声明相对 Vite 根目录：单应用直接写字符串 `"host/web"`，多应用写扁平映射 `{ default?: string, <name>: string }`，路径须在声明包目录内真实存在。多应用选择顺序是显式 `--profile` → `default` → 唯一条目；`default` 为保留字段，须引用已有名称；单字符串声明拒绝 `--profile`。

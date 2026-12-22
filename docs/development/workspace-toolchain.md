@@ -101,8 +101,26 @@ pitchfork logs plugin-host --since 5min -n 100 --no-pager
 
 `pitchfork.toml` 直接声明启动命令（如 `vp run @pluxel/plugins-host#dev:server`）、端口与就绪条件，Pluxel CLI 不包装或耦合进程启动。反向代理监听 `8088`，开发进程使用分配的 `PORT`。公开地址优先采用 `PLUXEL_PUBLIC_ORIGIN`，其次为 `PITCHFORK_URL`。需要不经 Pitchfork 的前台调试时运行 `vp run dev:local`。查询应用就绪、HMR 和插件业务日志见[开发控制台](./dev-console.md)。
 
-<span id="修改-hk-与-pkl-配置"></span>
-
 ## 配置 Git Hooks（Vite+）
 
-提交检查直接由 `vite.config.ts` 的 `staged` 与 `.vite-hooks/pre-commit`（运行 `vp staged`）维护，无需额外二进制工具。在仓库根目录运行 `vp run hooks:install`（即 `vp hooks enable`）启用钩子，`vp hooks status` 查看状态，`vp hooks disable` 停用，或通过 `VP_GIT_HOOKS=0` 临时跳过。
+在仓库根目录运行 `vp run hooks:install` 启用提交检查，`vp hooks status` 查看状态。安装会改变 Git 查找钩子的目录。如果 `.git/hooks` 下已有自定义脚本，先确认如何保留它们。仓库内的子项目沿用根目录的提交检查。
+
+`.vite-hooks/pre-commit` 运行 `vp staged`，检查规则在根 `vite.config.ts` 的 `staged` 中维护。`.vite-hooks/_/` 由 Vite+ 在本机生成。用 `vp hooks disable` 停用，或设 `VP_GIT_HOOKS=0` 临时跳过 Vite+ 钩子。
+
+<span id="修改-hk-与-pkl-配置"></span>
+
+### 更新后提交仍然调用 hk
+
+Git 可以同时运行配置中注册的钩子和 `core.hooksPath` 下的脚本。旧 checkout 即使显示 Vite+ 已启用，也可能仍有独立的旧注册。先在仓库根目录查看来源。
+
+```sh
+git config --show-origin --get-regexp '^hook\.hk-pre-commit\.|^core\.hookspath$'
+```
+
+仅当本仓 `.git/config` 中的 `hook.hk-pre-commit` 段只注册了旧的 `hk run pre-commit --from-hook` 时，执行以下命令。保留其他自定义钩子和 `commit-msg` 检查。
+
+```sh
+git config --local --remove-section hook.hk-pre-commit
+vp run hooks:install
+git hook run pre-commit
+```

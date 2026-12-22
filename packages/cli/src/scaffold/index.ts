@@ -127,6 +127,7 @@ export const newCommand = define({
 			if (!plan.install) ctx.log('vp install')
 			if (plan.template.kind === 'bundled') {
 				ctx.log('vp run setup')
+				ctx.log('# If this package is the Git repository root, run vp run hooks:install')
 				ctx.log(
 					'Git source development and CI archives: vp exec pluxel docs development/source-workspaces.md',
 				)

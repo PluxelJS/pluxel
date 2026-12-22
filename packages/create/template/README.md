@@ -13,7 +13,9 @@ vp run check
 vp run dev
 ```
 
-`vp run dev` starts the background `app` daemon via Pitchfork; run `vp run dev:status` or `vp run dev:logs` to inspect the Application and Workbench URLs (or run `vp run dev:local` in the foreground). To enable commit hooks in a Git checkout, run `vp run hooks:install`.
+`vp run dev` starts the background `app` daemon via Pitchfork. Run `vp run dev:status` or `vp run dev:logs` to inspect the Application and Workbench URLs, or run `vp run dev:local` in the foreground.
+
+If this workspace is the Git repository root, run `vp run hooks:install` to check staged files on commit. Inspect the installation with `vp hooks status`. CI runs `workspace:verify` independently of local hooks.
 
 For a Git source checkout or an archive-based CI job, follow the installation procedure for your source. Archive jobs set `PLUXEL_SOURCE_MODE=archive` before installing. [Source workspaces](https://github.com/PluxelJS/pluxel/blob/main/docs/development/source-workspaces.md)
 

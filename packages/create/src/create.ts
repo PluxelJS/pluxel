@@ -64,6 +64,7 @@ try {
 	console.info(`\nNext: cd ${relative(process.cwd(), destination) || '.'}`)
 	if (!options.install) console.info('      vp install')
 	console.info('      vp run setup')
+	console.info('      # If this workspace is the Git repository root, run vp run hooks:install')
 	console.info(
 		'      # List plugin files and addresses: vp exec pluxel agent find-plugin-sources ./plugins/todo',
 	)
@@ -73,7 +74,6 @@ try {
 	)
 	console.info('      vp run test')
 	console.info('      vp run dev')
-	console.info('      # In a Git repository: vp run hooks:install')
 	console.info(
 		'Git source development and CI archives: vp exec pluxel docs development/source-workspaces.md',
 	)

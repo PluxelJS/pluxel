@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -52,7 +52,16 @@ describe('create-pluxel', () => {
 		assert.equal(generatedManifest.scripts.dev, 'pitchfork start app')
 		assert.equal(generatedManifest.scripts['dev:local'], 'vp run @example/host#dev:server')
 		assert.equal(generatedManifest.scripts['hooks:install'], 'vp hooks enable')
-		assert.match(await readFile(resolve(generated, '.vite-hooks/pre-commit'), 'utf8'), /vp staged/)
+		assert.deepEqual(await readdir(resolve(generated, '.vite-hooks')), ['pre-commit'])
+		const preCommit = await readFile(resolve(generated, '.vite-hooks/pre-commit'), 'utf8')
+		assert.equal(preCommit.trim(), 'vp staged')
+		assert.match(result.stdout, /vp run hooks:install/)
+		const ci = await readFile(resolve(generated, '.github/workflows/ci.yml'), 'utf8')
+		assert.match(ci, /run: vp run .*workspace:verify/)
+		assert.doesNotMatch(ci, /\bhk\b/)
+		assert.doesNotMatch(await readFile(resolve(generated, 'mise.toml'), 'utf8'), /^hk\s*=/m)
+		const files = await readdir(generated)
+		assert.equal(files.includes('hk.pkl'), false)
 		assert.match(
 			await readFile(resolve(generated, 'pitchfork.toml'), 'utf8'),
 			/vp run @example\/host#dev:server/,
@@ -157,6 +166,9 @@ describe('create-pluxel', () => {
 			{ command: 'build', mode: 'test' },
 			join(generated, 'vite.config.ts'),
 			generated,
+		)
+		assert.ok(
+			Object.values(loaded.config.staged).includes('vp check --no-error-on-unmatched-pattern'),
 		)
 		const tasks = loaded.config.run.tasks['workspace:test'].dependsOn
 		assert.deepEqual([...tasks].sort(), [

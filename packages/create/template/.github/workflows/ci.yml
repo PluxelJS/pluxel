@@ -25,7 +25,6 @@ jobs:
         with:
           cache: true
           install: true
-      - run: hk validate
       - run: pitchfork daemons --json
 
       - name: Resolve pnpm store

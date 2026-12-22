@@ -15,7 +15,8 @@ export default defineConfig({
 				from: [
 					'template/**/*',
 					'template/.github/**/*',
-					'template/.vite-hooks/**/*',
+					// The dispatcher and source-install hooks belong to the target checkout.
+					'template/.vite-hooks/pre-commit',
 					'!template/**/node_modules/**',
 				],
 				to: 'dist/template',

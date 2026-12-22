@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, relative, resolve } from 'node:path'
 
 // Use the active index even for path-limited commits. The worktree hook may belong to a
@@ -25,6 +25,41 @@ function isViteHooksDisabled(options: { cwd: string; encoding: 'utf8' }): boolea
 		options,
 	)
 	return disabled.status === 0 && disabled.stdout.trim() === 'true'
+}
+
+function enableProjectHooks(
+	options: { cwd: string; encoding: 'utf8' },
+	log: (message: string) => void,
+) {
+	if (!existsSync(resolve(options.cwd, '.vite-hooks/pre-commit')) || isViteHooksDisabled(options))
+		return
+	// Vite+ respects a custom core.hooksPath, but installing it over Git's default
+	// directory would bypass every existing hook there, including unrelated events.
+	const configured = execFileSync(
+		'git',
+		['config', '--default', '', '--get', 'core.hooksPath'],
+		options,
+	).trim()
+	if (!configured) {
+		const hooks = execFileSync(
+			'git',
+			['rev-parse', '--path-format=absolute', '--git-path', 'hooks'],
+			options,
+		).trim()
+		if (
+			existsSync(hooks) &&
+			readdirSync(hooks).some((name) => !name.endsWith('.sample') && !name.startsWith('.'))
+		) {
+			log(
+				`Kept existing Git hooks in ${hooks}. Review them before enabling Vite+ with vp run hooks:install.`,
+			)
+			return
+		}
+	}
+	execFileSync(process.platform === 'win32' ? 'vp.cmd' : 'vp', ['hooks', 'enable'], {
+		cwd: options.cwd,
+		stdio: 'inherit',
+	})
 }
 
 export function resolveCommitMsgHookPath(
@@ -92,11 +127,8 @@ export function installSourceGitHooks(root: string, log: (message: string) => vo
 	const script = prefix
 		? `test -d ${quote(prefix)} || exit 0\ncd ${quote(prefix)} || exit 1\n${checkIndex}`
 		: checkIndex
-	if (existsSync(resolve(root, '.vite-hooks')) && !isViteHooksDisabled(options))
-		execFileSync(process.platform === 'win32' ? 'vp.cmd' : 'vp', ['hooks', 'enable'], {
-			cwd: root,
-			stdio: 'inherit',
-		})
+	// core.hooksPath belongs to the whole repository. Only the index check is scoped by prefix.
+	if (!prefix) enableProjectHooks(options, log)
 	const version = execFileSync('git', ['version'], options).match(/(\d+)\.(\d+)/)
 	if (version && (Number(version[1]) > 2 || (version[1] === '2' && Number(version[2]) >= 54))) {
 		const suffix = prefix
