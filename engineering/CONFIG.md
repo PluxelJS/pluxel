@@ -85,7 +85,11 @@ Host-vite 与 Management 委托同一 Host 用例。共享 report 投影将 Slot
 
 `ConfigPath<T>` 从 schema 输入或对象类型推导非空的属性元组。动态 record 键使用字符串。原子凭据、数组、元组和原生 Date、Map、Set、Uint8Array、Blob 只生成字段本身的路径。开放值及超过六层的对象子路径交给运行时校验。
 
-可分叉能力与静态配置类型彻底正交：可分叉性在类体用 `static readonly forkable = true` 单写一次（无需 `as const`，同时作为运行时、编译器 lowering 与 TS 字面量收窄的唯一事实，原生通过 `--isolatedDeclarations`；`PluginPart` 与抽象类禁止声明 `forkable`；不沿原型链继承；泛型构造器可用 `isForkablePlugin(ctor)` 做编译期与运行期收窄）。配置与 Part 类型桥使用 100% 纯编译期 `declare static readonly $spec: typeof Schema`（或 `{ readonly config?: StandardSchemaV1; readonly parts?: Readonly<Record<string, PluginPartClass>> }`），零 import、零运行期分配、原生通过 `--isolatedDeclarations`（运行期读取或赋值 `.$spec` 由编译器、lint 与 Core `Object.hasOwn(ctor, '$spec')` 守卫共同拒绝）。Owner 输入键与 Part 字段名重名在类型层报错；无配置 Part 由 `PartsConfigInput` 键重映射自动过滤。具体无配置类（无 `$spec`）自动拒绝 `config`；擦除态 `PluginConstructor`（`$spec?` 可选）自动回退到动态 `HostConfigDeclaration`。`pluxel/plugin-spec-sync` 在单文件阶段同步导出插件与同文件 Part 的 `declare static readonly $spec`，包级 `pluxel lint` / `--fix` 另补全跨文件带配置 Part 的 `$spec` 闭合检查，并尊重已手写的显式 `StandardSchemaV1` 注解。 [插件作者写法](../docs/plugin-development/configuration.md#嵌套相关设置与-part-config)
+可分叉性独立于静态配置类型。具体 Plugin 在类体用 `static readonly forkable = true` 声明一次，供编译器、运行时和 TypeScript 共用，无需 `as const`。该标记不沿原型链继承，PluginPart 与抽象类禁止声明。泛型构造器可用 `isForkablePlugin(ctor)` 收窄。
+
+导出插件及其挂载的 Part 通过公开的 `declare static readonly $spec` 描述配置，运行时不分配值。只有自有配置时写 `typeof Schema`。有带配置的 Part 时，`config` 引用自有 Schema，`parts` 按实例字段名引用 Part 类，两者均用 `typeof`。缺项省略，已声明的键必须为必需键。[宿主推导](../packages/core/src/plugins/spec.ts)会忽略可选的 `config` 或 `parts`，因此同步规则拒绝可选键。Schema 常量可显式标注以满足 `isolatedDeclarations`。
+
+自有配置输入键与 Part 字段名重名时类型检查报错。无配置 Part 由 `PartsConfigInput` 的键重映射过滤。具体无配置类省略 `$spec`，宿主拒绝 `config`。擦除具体类型的 `PluginConstructor` 只有可选的 `$spec?`，回退到动态 `HostConfigDeclaration`。 [插件作者写法](../docs/plugin-development/configuration.md#嵌套相关设置与-part-config)
 
 每个 node mode 按 `节点.configMode → config.mode → declared-first` 选择：
 
@@ -162,7 +166,9 @@ Core revision cache 按 owner 索引；Host 按节点索引代码声明。冷启
 
 `configSchemaPlugin()` 在 class field lowering 前直接从 `this.$use.config(...)` 写入 field name、schema object 和可选 diagnostic source；Plugin semantic pass 写入 Part occurrence paths 与 `extractForkableFlag` 提取的 `forkable` 布尔事实，并拒绝非法 `forkable` 以及任何运行期 `$spec` 赋值或值读取。Core 按 path 划分 raw input，分别执行 owner/Part defaults、transform 和 validation，冻结 aggregate，仅向各 field 注入所属 slice。
 
-运行期 `consumePluginDefinitionCandidate` 仅核对 `(Object.hasOwn(ctor, 'forkable') && ctor.forkable === true) === facts.forkable` 并拒绝自有运行时 `$spec` 属性与抽象类上的 `forkable`；`pluxel/plugin-spec-sync` 在单文件 AST 阶段核对导出插件及同文件 `PluginPart` 的 `declare static readonly $spec` 同步，包级 `lintPluginPackage()` 在 `inspectPluginPackage()` 之后再复核跨文件带配置 `PluginPart` 的 `$spec` 闭合，`--fix` 自动补齐并保留已手写的显式 schema 类型注解。
+运行期 `consumePluginDefinitionCandidate` 核对 `(Object.hasOwn(ctor, 'forkable') && ctor.forkable === true) === facts.forkable`，并拒绝自有运行时 `$spec` 属性和抽象类上的 `forkable`。
+
+[`pluxel/plugin-spec-sync`](../packages/rolldown/src/lint/rules/plugin-spec-sync.ts) 核对导出插件和同文件 Part。包级 `lintPluginPackage()` 在 `inspectPluginPackage()` 之后检查跨文件挂载。两者都从字段声明生成 `typeof` 引用。遇到内联 Schema 表达式或独立手写类型时，`--fix` 保留该声明并报告问题，避免在补齐其他条目时覆盖原类型。 [决策依据](records/plugin-declarations.md#为什么要求引用同一份-schema)
 
 输入和 normalized output 均以普通对象为根。Core 递归复制并冻结普通对象和稠密数组，按值隔离原生日期、集合及二进制字段。Map/Set 比较顺序和递归值，Blob/File 比较字节与元数据；函数、symbol、访问器、自定义原型和循环引用在快照边界拒绝。文件标记及实际支持范围见[配置文件中的类型](../docs/plugin-development/configuration.md#配置文件中的类型)。
 

@@ -158,6 +158,7 @@ it('skips parsing plain utility modules while preserving all source lint trigger
 	expect(mayTriggerSourceLint('class A { x = this.$use.part(Part) }')).toBe(true)
 	expect(mayTriggerSourceLint('static readonly $spec = {}')).toBe(true)
 	expect(mayTriggerSourceLint('static readonly forkable = true')).toBe(true)
+	expect(mayTriggerSourceLint('const target = import.meta.pluxel?.target')).toBe(true)
 	expect(
 		mayTriggerSourceLint(
 			"import { defineHostApplication } from '@pluxel/host'; export default defineHostApplication(() => ({ externalPlugins: [] }))",
@@ -196,6 +197,7 @@ it('skips parsing plain utility modules while preserving all source lint trigger
 		'plugin-init-contract',
 		'plugin-no-process-exit',
 		'plugin-ref-contract',
+		'plugin-runtime-meta',
 		'plugin-spec-sync',
 		'plugin-use-contract',
 	])

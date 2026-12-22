@@ -4,6 +4,7 @@
 
 | 记录                                                           | 保留价值                                                        | 当前规则                                                                                         |
 | -------------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| [Plugin 声明与依赖注入](plugin-declarations.md)                | `definePlugin`、字段注入和单配置的取舍与源码对照                | [Plugin 作者模型](../PLUGIN_SYSTEM.md#plugin-作者模型)                                           |
 | [Agent 控制材料工作流对照](agent-control-evaluation/README.md) | 六个独立会话的任务结果、查阅量、token 与受控 HMR 回放           | [Plugin Control](../PLUGIN_CONTROL.md)                                                           |
 | [Host 部署与制品验收](host-deployment.md)                      | Native/Vite、独立安装、HTTP 与平台能力的已验证范围和剩余缺口    | [Host](../HOST.md)、[Application Build](../APPLICATION_BUILD.md)                                 |
 | [Typst 原生正文与排版验收](typst-authoring.md)                 | 2026-11-20 的 PDF、旧快照重开与分章热更新采样                   | [Typst 编辑指南](../../docs/plugins/rendering/typst-editor.md)                                   |

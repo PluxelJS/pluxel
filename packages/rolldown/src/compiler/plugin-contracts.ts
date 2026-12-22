@@ -390,6 +390,8 @@ export function validateDollarSpecMember(
 	if (
 		member.static !== true ||
 		member.readonly !== true ||
+		member.accessibility === 'private' ||
+		member.accessibility === 'protected' ||
 		member.optional === true ||
 		member.computed === true ||
 		!getNodeField(member, 'typeAnnotation')
@@ -400,7 +402,7 @@ export function validateDollarSpecMember(
 					code: 'invalidModifier',
 					node: member,
 					compilerTag: 'pluxel:plugin-spec',
-					message: `${className} must declare $spec as declare static readonly $spec: ...`,
+					message: `${className} must declare $spec as declare static readonly $spec: ... with public visibility`,
 				},
 			],
 		}

@@ -506,12 +506,24 @@ export default defineHostApplication(() => ({
 	await symlink(toolchain, join(scope, 'rolldown'))
 
 	const counterRoot = join(tree.path, 'plugins/counter')
+	const counterFile = join(counterRoot, 'src/index.ts')
+	// A missing cross-file Part must not cause --fix to replace the author's schema type.
+	const handwritten = pluginSource.replace(
+		'private readonly config = this.$use.config(CounterConfig)',
+		'declare static readonly $spec: WrongSchema\n\tprivate readonly config = this.$use.config(CounterConfig)',
+	)
+	await writeFile(counterFile, handwritten)
+	await expect(
+		exec(process.execPath, [bin, 'lint', '--root', counterRoot, '--fix'], { cwd: tree.path }),
+	).rejects.toThrow(/typeof CounterConfig/)
+	expect(await readFile(counterFile, 'utf8')).toBe(handwritten)
+	await writeFile(counterFile, pluginSource)
 
 	await expect(
 		exec(process.execPath, [bin, 'lint', '--root', counterRoot], { cwd: tree.path }),
 	).rejects.toThrow(/pluxel\/plugin-spec-sync/)
 	await exec(process.execPath, [bin, 'lint', '--root', counterRoot, '--fix'], { cwd: tree.path })
-	const fixedCounter = await readFile(join(counterRoot, 'src/index.ts'), 'utf8')
+	const fixedCounter = await readFile(counterFile, 'utf8')
 	expect(fixedCounter).toContain('readonly nestedCache: typeof CachePart')
 	expect(fixedCounter).toContain('readonly local: typeof LocalPart')
 	expect(fixedCounter).not.toContain('PLUXEL_SPEC')
@@ -519,6 +531,8 @@ export default defineHostApplication(() => ({
 		'declare static readonly $spec: { readonly config: typeof CounterConfig; readonly parts: { readonly cache: typeof CachePart } }',
 	)
 	await exec(process.execPath, [bin, 'lint', '--root', counterRoot], { cwd: tree.path })
+	await exec(process.execPath, [bin, 'lint', '--root', counterRoot, '--fix'], { cwd: tree.path })
+	expect(await readFile(counterFile, 'utf8')).toBe(fixedCounter)
 
 	await expect(
 		exec(process.execPath, [bin, 'lint', '--workspace', '--scope', 'applications'], {

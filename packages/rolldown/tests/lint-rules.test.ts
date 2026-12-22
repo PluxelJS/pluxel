@@ -1,7 +1,9 @@
 import { RuleTester } from 'vite-plus/lint/plugins-dev'
 import { describe, expect, it } from 'vitest'
 import { parseSync, visitorKeys } from 'oxc-parser'
+import type { EstreeNode } from '../src/compiler/ast.ts'
 import { analyzeConfigDeclarations } from '../src/compiler/config-declarations.ts'
+import { indexModule } from '../src/compiler/plugin-ast.ts'
 import {
 	lintSource,
 	runSourceRules,
@@ -13,7 +15,7 @@ import { pluxelRules } from '../src/lint/oxlint-plugin.ts'
 import { resolveLintGroups } from '../src/lint/manifest.ts'
 import { pluxelRuleNames, type PluxelRuleName } from '../src/lint/lint-groups.ts'
 import { mayTriggerSourceLint, pluxelRulePolicy } from '../src/lint/rule-set.ts'
-import type { EstreeNode } from '../src/compiler/ast.ts'
+import { checkCrossFilePartSpec } from '../src/lint/rules/plugin-spec-sync.ts'
 import type { OxRule } from '../src/lint/types.ts'
 
 RuleTester.describe = describe
@@ -898,14 +900,54 @@ runRule('plugin-spec-sync', pluxelRules['plugin-spec-sync'], {
 			`,
 		},
 		{
-			// Preserves explicit StandardSchemaV1 annotations without forcing typeof.
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				export class NamespacedPlugin extends BasePlugin {
+					declare public static readonly $spec: typeof Schemas.CounterConfig
+					private readonly config = this.$use.config(Schemas.CounterConfig)
+				}
+			`,
+		},
+		{
+			// Explicit StandardSchemaV1 annotations live on the named constant so TypeScript checks the assignment.
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				import type { StandardSchemaV1 } from '@standard-schema/spec'
+				const ExplicitConfig: StandardSchemaV1<{ port?: number }, { port: number }> = makeSchema()
+				@Plugin()
+				export class ExplicitPlugin extends BasePlugin {
+					declare static readonly $spec: typeof ExplicitConfig
+					private readonly config = this.$use.config(ExplicitConfig)
+				}
+			`,
+		},
+		{
 			code: `
 				import { BasePlugin, Plugin } from '@pluxel/core'
 				import type { StandardSchemaV1 } from '@standard-schema/spec'
 				@Plugin()
-				export class ExplicitPlugin extends BasePlugin {
-					declare static readonly $spec: StandardSchemaV1<{ port?: number }, { port: number }>
-					private readonly config = this.$use.config(makeSchema())
+				export class SatisfiesPlugin extends BasePlugin {
+					declare static readonly $spec: typeof CounterConfig
+					private readonly config = this.$use.config(CounterConfig satisfies StandardSchemaV1)
+				}
+			`,
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
+				class CachePart extends PluginPart {
+					declare static readonly $spec: typeof CacheConfig
+					private readonly config = this.$use.config(CacheConfig)
+				}
+				@Plugin()
+				export class SearchPlugin extends BasePlugin {
+					declare static readonly $spec: {
+						readonly config: typeof SearchConfig
+						readonly parts: { readonly cache: typeof CachePart }
+					}
+					private readonly config = this.$use.config(SearchConfig)
+					private readonly cache = this.$use.part(CachePart)
 				}
 			`,
 		},
@@ -928,6 +970,203 @@ runRule('plugin-spec-sync', pluxelRules['plugin-spec-sync'], {
 				}
 			`,
 			errors: [{ messageId: 'missingSpec' }],
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				export class CounterPlugin extends BasePlugin {
+					declare static readonly $spec: typeof OldConfig
+					private readonly config = this.$use.config(NewConfig)
+				}
+			`,
+			output: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				export class CounterPlugin extends BasePlugin {
+					declare static readonly $spec: typeof NewConfig
+					private readonly config = this.$use.config(NewConfig)
+				}
+			`,
+			errors: [{ messageId: 'outOfSync' }],
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
+				class CachePart extends PluginPart {
+					declare static readonly $spec: typeof CacheConfig
+					private readonly config = this.$use.config(CacheConfig)
+				}
+				@Plugin()
+				export class SearchPlugin extends BasePlugin {
+					declare static readonly $spec: {
+						readonly config: typeof SearchConfig
+						readonly parts: { readonly cache: typeof OldCachePart }
+					}
+					private readonly config = this.$use.config(SearchConfig)
+					private readonly cache = this.$use.part(CachePart)
+				}
+			`,
+			output: `
+				import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
+				class CachePart extends PluginPart {
+					declare static readonly $spec: typeof CacheConfig
+					private readonly config = this.$use.config(CacheConfig)
+				}
+				@Plugin()
+				export class SearchPlugin extends BasePlugin {
+					declare static readonly $spec: { readonly config: typeof SearchConfig; readonly parts: { readonly cache: typeof CachePart } }
+					private readonly config = this.$use.config(SearchConfig)
+					private readonly cache = this.$use.part(CachePart)
+				}
+			`,
+			errors: [{ messageId: 'outOfSync' }],
+		},
+		{
+			// Rejects handwritten schema types instead of silently trusting or overwriting them.
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				import type { StandardSchemaV1 } from '@standard-schema/spec'
+				@Plugin()
+				export class Server extends BasePlugin {
+					declare static readonly $spec: StandardSchemaV1<{ port: string }, { port: string }>
+					private readonly config = this.$use.config(Config)
+				}
+			`,
+			errors: [{ messageId: 'nonTypeofConfigSpec' }],
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				export class StructuralServer extends BasePlugin {
+					declare static readonly $spec: { readonly '~standard': StandardSchemaV1.Props<{ port: string }, { port: string }> }
+					private readonly config = this.$use.config(Config)
+				}
+			`,
+			errors: [{ messageId: 'nonTypeofConfigSpec' }],
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				export class ImportQueryServer extends BasePlugin {
+					declare static readonly $spec: typeof import('./other').Config
+					private readonly config = this.$use.config(Config)
+				}
+			`,
+			errors: [{ messageId: 'nonTypeofConfigSpec' }],
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				import type { StandardSchemaV1 } from '@standard-schema/spec'
+				@Plugin()
+				export class ObjectFormServer extends BasePlugin {
+					declare static readonly $spec: {
+						readonly config: StandardSchemaV1<{ port: string }, { port: string }>
+						readonly parts: { readonly cache: typeof CachePart }
+					}
+					private readonly config = this.$use.config(Config)
+					private readonly cache = this.$use.part(CachePart)
+				}
+			`,
+			errors: [{ messageId: 'nonTypeofConfigSpec' }],
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				export class HandwrittenPartServer extends BasePlugin {
+					declare static readonly $spec: {
+						readonly config: typeof Config
+						readonly parts: { readonly cache: FakePartCtor }
+					}
+					private readonly config = this.$use.config(Config)
+					private readonly cache = this.$use.part(CachePart)
+				}
+			`,
+			errors: [{ messageId: 'nonTypeofPartSpec' }],
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				import type { StandardSchemaV1 } from '@standard-schema/spec'
+				@Plugin()
+				export class ExplicitPlugin extends BasePlugin {
+					declare static readonly $spec: StandardSchemaV1<{ port?: number }, { port: number }>
+					private readonly config = this.$use.config(makeSchema())
+				}
+			`,
+			errors: [{ messageId: 'inlineConfigSchema' }],
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				export class InlineMismatchedPlugin extends BasePlugin {
+					declare static readonly $spec: typeof OtherConfig
+					private readonly config = this.$use.config(v.object({ port: v.number() }))
+				}
+			`,
+			errors: [{ messageId: 'inlineConfigSchema' }],
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				export class InlineMissingSpecPlugin extends BasePlugin {
+					private readonly config = this.$use.config(v.object({ port: v.number() }))
+				}
+			`,
+			errors: [{ messageId: 'inlineConfigSchema' }],
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				import type { StandardSchemaV1 } from '@standard-schema/spec'
+				@Plugin()
+				export class CastConfigPlugin extends BasePlugin {
+					declare static readonly $spec: typeof Config
+					private readonly config = this.$use.config(
+						Config as StandardSchemaV1<{ port: string }, { port: string }>,
+					)
+				}
+			`,
+			errors: [{ messageId: 'inlineConfigSchema' }],
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				export class HiddenSpec extends BasePlugin {
+					declare protected static readonly $spec: typeof Config
+					private readonly config = this.$use.config(Config)
+				}
+			`,
+			errors: [{ messageId: 'invalidModifier' }],
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				export class OptionalSpecPlugin extends BasePlugin {
+					declare static readonly $spec: { readonly config?: typeof Config }
+					private readonly config = this.$use.config(Config)
+				}
+			`,
+			errors: [{ messageId: 'invalidShape' }],
+		},
+		{
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				@Plugin()
+				export class OptionalPartSpecPlugin extends BasePlugin {
+					declare static readonly $spec: { readonly parts: { readonly cache?: typeof CachePart } }
+					private readonly cache = this.$use.part(CachePart)
+				}
+			`,
+			errors: [{ messageId: 'invalidShape' }],
 		},
 		{
 			code: `
@@ -968,7 +1207,91 @@ runRule('plugin-spec-sync', pluxelRules['plugin-spec-sync'], {
 			`,
 			errors: [{ messageId: 'emptySpec' }],
 		},
+		{
+			// Does not silently delete a handwritten $spec when config/parts are absent.
+			code: `
+				import { BasePlugin, Plugin } from '@pluxel/core'
+				import type { StandardSchemaV1 } from '@standard-schema/spec'
+				@Plugin()
+				export class StaleHandwrittenPlugin extends BasePlugin {
+					declare static readonly $spec: StandardSchemaV1<{ port: number }, { port: number }>
+				}
+			`,
+			errors: [{ messageId: 'emptySpec' }],
+		},
 	],
+})
+
+it('does not erase a removed Part’s handwritten type while fixing a stale schema reference', () => {
+	const code = `import { BasePlugin, Plugin } from '@pluxel/core'
+@Plugin()
+export class Renamed extends BasePlugin {
+	declare static readonly $spec: { readonly config: typeof Old; readonly parts: { readonly removed: CustomPart } }
+	private readonly config = this.$use.config(Current)
+}`
+	const result = fixSource(code, '/renamed.ts')
+	expect(result.code).toBe(code)
+	expect(result.diagnostics).toMatchObject([{ rule: 'plugin-spec-sync' }])
+})
+
+it('refuses to overwrite handwritten $spec or inline config schemas in cross-file part checks', () => {
+	const check = (code: string, className: string) => {
+		const { program, errors } = parseSync('/cross-file.ts', code, {
+			lang: 'ts',
+			sourceType: 'module',
+		})
+		expect(errors).toEqual([])
+		const classNode = indexModule(program as unknown as EstreeNode).classesByName.get(className)!
+		return checkCrossFilePartSpec({
+			code,
+			classNode,
+			className,
+			requiredPartFields: ['cache'],
+		})
+	}
+
+	const inlineIssue = check(
+		`import { BasePlugin, Plugin } from '@pluxel/core'
+import { CachePart } from './cache'
+@Plugin()
+export class InlineOwner extends BasePlugin {
+	private readonly config = this.$use.config(makeSchema())
+	private readonly cache = this.$use.part(CachePart)
+}`,
+		'InlineOwner',
+	)
+	expect(inlineIssue?.edit).toBeUndefined()
+	expect(inlineIssue?.message).toContain('inline expression')
+
+	const handwrittenIssue = check(
+		`import { BasePlugin, Plugin } from '@pluxel/core'
+import type { StandardSchemaV1 } from '@standard-schema/spec'
+import { CachePart } from './cache'
+@Plugin()
+export class HandwrittenOwner extends BasePlugin {
+	declare static readonly $spec: StandardSchemaV1<{ port: string }, { port: string }>
+	private readonly config = this.$use.config(Config)
+	private readonly cache = this.$use.part(CachePart)
+}`,
+		'HandwrittenOwner',
+	)
+	expect(handwrittenIssue?.edit).toBeUndefined()
+	expect(handwrittenIssue?.message).toContain('missing configured PluginPart fields: cache')
+
+	const typeofIssue = check(
+		`import { BasePlugin, Plugin } from '@pluxel/core'
+import { CachePart } from './cache'
+@Plugin()
+export class NamedOwner extends BasePlugin {
+	declare static readonly $spec: typeof Config
+	private readonly config = this.$use.config(Config)
+	private readonly cache = this.$use.part(CachePart)
+}`,
+		'NamedOwner',
+	)
+	expect(typeofIssue?.edit?.text).toBe(
+		'declare static readonly $spec: { readonly config: typeof Config; readonly parts: { readonly cache: typeof CachePart } }',
+	)
 })
 
 // ============================================================================

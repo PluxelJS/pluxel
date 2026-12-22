@@ -23,7 +23,7 @@ vp exec pluxel lint --rules
 | `plugin-use-contract`      | `correctness` | —        | 校验 `this.$use.config()` 与 `this.$use.part()` 位置、字段形状、schema 规则与同模块 Part 环        |
 | `plugin-caller-view`       | `correctness` | —        | 拒绝插件类上的 `#private` 实例成员、可调用实例字段与纯类型 `declare` 实例字段                      |
 | `plugin-no-process-exit`   | `correctness` | —        | 禁止在 Plugin / `PluginPart` 内直接调用 `process.exit()`                                           |
-| `plugin-spec-sync`         | `correctness` | 是       | 校验并同步纯类型 `declare static readonly $spec`（包级 `pluxel lint` 同时核对跨文件带配置 Part）   |
+| `plugin-spec-sync`         | `correctness` | 是       | 同步 `$spec` 中指向 Schema 与 Part 的 `typeof` 引用，包级检查覆盖跨文件挂载                        |
 | `plugin-config-usage`      | `correctness` | 是       | 禁止构造期提前读取配置字段与冗余的 `??`/`\|\|` 默认值回退                                          |
 | `plugin-di-contract`       | `correctness` | —        | 校验 Plugin / `PluginPart` 构造函数依赖的值导入、去重与合法目标形态                                |
 | `plugin-init-contract`     | `correctness` | —        | 校验 `init(setup: PluginInit)` 中 `setup.optional()` / `setup.attachTo()` 的静态顶层用法与参数逃逸 |

@@ -1173,6 +1173,11 @@ ${declaration}`
 			'must declare $spec as declare static readonly $spec',
 		],
 		[
+			'non-public $spec cannot carry the host contract',
+			'@Plugin() class Impl extends BasePlugin { declare private static readonly $spec: typeof Schema }',
+			'with public visibility',
+		],
+		[
 			'duplicate $spec is rejected',
 			'@Plugin() class Impl extends BasePlugin { declare static readonly $spec: unknown; declare static readonly $spec: unknown }',
 			'must declare $spec at most once',

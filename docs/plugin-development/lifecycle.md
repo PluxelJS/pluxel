@@ -7,16 +7,16 @@ description: 使用 Context 的 effects 机制管理插件初始化、后台任�
 
 ## 生命周期各阶段
 
-一个插件实例从诞生到销毁经历以下过程：
+**同步和异步的业务启动逻辑都写在 `init()`。** 构造函数通过参数接收必需依赖。`super()` 返回后，插件就能访问 `this.ctx`，但此时配置还没有注入，子部件也尚未启动。
 
 ```text
-实例化（Constructor 依赖注入）
+构造插件及子部件（注入必需依赖，执行字段初始化）
        │
        ▼
-静态组成与配置注入（this.$use.config / this.$use.part）
+校验配置并为插件及各子部件注入各自的配置快照
        │
        ▼
-初始化钩子（protected override init(setup: PluginInit)）
+初始化（先执行子部件的 init()，再执行插件的 init()）
        │
        ▼
 稳定运行阶段（对外提供业务方法与监听，受 this.ctx.signal 守护）
@@ -25,10 +25,11 @@ description: 使用 Context 的 effects 机制管理插件初始化、后台任�
 生命周期结束（触发 effects.defer / effects.own 清理回调）
 ```
 
-- **构造阶段（Constructor）**：由框架注入必需依赖的实例。
-- **静态组成阶段（`this.$use`）**：绑定配置快照与子部件，构造结束即闭闸。
-- **初始化（`init(setup: PluginInit)`）**：建立外部网络连接、启动定时器、订阅事件、注册 HTTP 路由、声明可选依赖/接入与配置监听。
-- **销毁阶段**：插件停止、热替换或启动中途失败时，`this.ctx.signal` 中止，框架严格逆序触发已登记的清理回调。
+构造阶段可以初始化本地状态，例如在字段中创建 `Map` 或用 `this.ctx.events.channel()` 创建事件通道。`this.$use.config(schema)` 在字段中声明配置，`this.$use.part(Part)` 在字段中挂载子部件。构造结束后 `$use` 关闭。配置字段从 `init()` 起可读。详见[子部件启动顺序](./parts.md#启动生命周期顺序)。
+
+在 `init()` 中订阅事件、注册路由、启动定时器或连接外部服务。同步启动可以省略 `async`。命令注册和 Workbench 发布等操作会检查初始化窗口，即使构造时已能取得服务，提前注册也会失败。需要可选依赖、配置监听或启动取消信号时，使用 `init(setup: PluginInit)`。
+
+插件停止、热替换或启动失败时，框架会中止 `this.ctx.signal` 并释放已登记的资源。同一清理阶段内，后登记的回调先执行。
 
 ## 副作用管理（Effects）与寿命信号
 

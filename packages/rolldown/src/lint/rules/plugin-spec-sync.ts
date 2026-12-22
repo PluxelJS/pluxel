@@ -4,7 +4,6 @@ import {
 	getStaticPropertyName,
 	nodeSpan,
 	readIdentifier,
-	unwrapExpression,
 	type EstreeNode,
 } from '../../compiler/ast.ts'
 import { configUse, partUse } from '../../compiler/config-declarations.ts'
@@ -23,8 +22,8 @@ import {
 	type TextEdit,
 } from '../shared/rule.ts'
 
-type MountedPart = Readonly<{ fieldName: string; partName: string; member: EstreeNode }>
-type ConfigFieldInfo = Readonly<{ member: EstreeNode; dottedName: string | null }>
+type MountedPart = Readonly<{ fieldName: string; partName: string }>
+type ConfigFieldInfo = Readonly<{ member: EstreeNode; arg: EstreeNode; dottedName: string | null }>
 
 type ClassInfo = Readonly<{
 	cls: EstreeNode
@@ -38,26 +37,29 @@ type ClassInfo = Readonly<{
 	hasInvalidPart: boolean
 }>
 
-type ParsedSpecType =
-	| Readonly<{ kind: 'invalid' }>
-	| Readonly<{
-			kind: 'shorthand'
-			configTypeNode: EstreeNode
-			configQueryName: string | null
-			hasParts: false
-			parts: ReadonlyMap<string, Readonly<{ partQueryName: string | null; typeNode: EstreeNode }>>
-	  }>
-	| Readonly<{
-			kind: 'object'
-			configTypeNode: EstreeNode | undefined
-			configQueryName: string | null
-			hasParts: boolean
-			parts: ReadonlyMap<string, Readonly<{ partQueryName: string | null; typeNode: EstreeNode }>>
-	  }>
+type SpecReference = Readonly<{ node: EstreeNode; name: string | null }>
+type ParsedSpecType = Readonly<{
+	config: SpecReference | undefined
+	hasParts: boolean
+	parts: ReadonlyMap<string, SpecReference>
+}>
+
+const inlineConfigMessage =
+	'passes an inline expression to `this.$use.config()`. Bind the schema to a named constant with any explicit type annotation on that constant so `$spec` can reference it with `typeof`.'
+
+function unwrapPreservingType(node: EstreeNode | null): EstreeNode | null {
+	let current = node
+	while (
+		current &&
+		(current.type === 'ParenthesizedExpression' || current.type === 'TSSatisfiesExpression')
+	) {
+		current = getNodeField(current, 'expression')
+	}
+	return current
+}
 
 function staticDottedExpression(node: EstreeNode | null): string | null {
-	if (!node) return null
-	const unwrapped = unwrapExpression(node)
+	const unwrapped = unwrapPreservingType(node)
 	if (!unwrapped) return null
 	if (unwrapped.type === 'Identifier' && typeof unwrapped.name === 'string') return unwrapped.name
 	if (unwrapped.type === 'MemberExpression' && unwrapped.computed !== true && !unwrapped.optional) {
@@ -108,71 +110,48 @@ function unwrapReadonlyTypeLiteral(node: EstreeNode | null): EstreeNode | null {
 	return null
 }
 
-function parseDollarSpecType(annotation: EstreeNode): ParsedSpecType {
-	const raw = unwrapTypeNode(getNodeField(annotation, 'typeAnnotation'))
-	if (!raw) return { kind: 'invalid' }
-	const literal = unwrapReadonlyTypeLiteral(raw)
-	if (!literal) {
-		return {
-			kind: 'shorthand',
-			configTypeNode: raw,
-			configQueryName: readTypeQueryName(raw),
-			hasParts: false,
-			parts: new Map(),
-		}
-	}
-	const members = getNodeArrayField(literal, 'members')
-	if (
-		members.some(
-			(member) =>
-				member.type === 'TSPropertySignature' &&
-				!member.computed &&
-				getStaticPropertyName(member.key, false) === '~standard',
-		)
-	) {
-		return {
-			kind: 'shorthand',
-			configTypeNode: raw,
-			configQueryName: null,
-			hasParts: false,
-			parts: new Map(),
-		}
-	}
-	const seen = new Set<string>()
-	let configTypeNode: EstreeNode | undefined
-	let hasParts = false
-	const parts = new Map<string, Readonly<{ partQueryName: string | null; typeNode: EstreeNode }>>()
-	for (const member of members) {
-		if (member.type !== 'TSPropertySignature' || member.computed === true)
-			return { kind: 'invalid' }
+function specProperties(literal: EstreeNode): Map<string, EstreeNode> | undefined {
+	const properties = new Map<string, EstreeNode>()
+	for (const member of getNodeArrayField(literal, 'members')) {
+		// Optional entries disappear from the host's required-key projection.
+		if (member.type !== 'TSPropertySignature' || member.computed || member.optional)
+			return undefined
 		const key = getStaticPropertyName(member.key, false)
-		if (!key || seen.has(key) || (key !== 'config' && key !== 'parts')) return { kind: 'invalid' }
-		seen.add(key)
-		const propAnn = getNodeField(member, 'typeAnnotation')
-		const propType = propAnn ? unwrapTypeNode(getNodeField(propAnn, 'typeAnnotation')) : null
-		if (!propType) return { kind: 'invalid' }
-		if (key === 'config') {
-			configTypeNode = propType
-		} else {
-			hasParts = true
-			const partsLiteral = unwrapReadonlyTypeLiteral(propType)
-			if (!partsLiteral) return { kind: 'invalid' }
-			for (const partMember of getNodeArrayField(partsLiteral, 'members')) {
-				if (partMember.type !== 'TSPropertySignature' || partMember.computed === true)
-					return { kind: 'invalid' }
-				const field = getStaticPropertyName(partMember.key, false)
-				const partAnn = getNodeField(partMember, 'typeAnnotation')
-				const partType = partAnn ? unwrapTypeNode(getNodeField(partAnn, 'typeAnnotation')) : null
-				if (!field || !partType || parts.has(field)) return { kind: 'invalid' }
-				parts.set(field, { partQueryName: readTypeQueryName(partType), typeNode: partType })
-			}
-		}
+		const annotation = getNodeField(member, 'typeAnnotation')
+		const type = annotation && unwrapTypeNode(getNodeField(annotation, 'typeAnnotation'))
+		if (!key || !type || properties.has(key)) return undefined
+		properties.set(key, type)
+	}
+	return properties
+}
+
+function parseDollarSpecType(annotation: EstreeNode): ParsedSpecType | undefined {
+	const raw = unwrapTypeNode(getNodeField(annotation, 'typeAnnotation'))
+	if (!raw) return undefined
+	const literal = unwrapReadonlyTypeLiteral(raw)
+	const parts = new Map<string, SpecReference>()
+	if (!literal) {
+		return { config: { node: raw, name: readTypeQueryName(raw) }, hasParts: false, parts }
+	}
+	const fields = specProperties(literal)
+	if (!fields) return undefined
+	if (fields.has('~standard')) {
+		return { config: { node: raw, name: null }, hasParts: false, parts }
+	}
+	for (const key of fields.keys()) {
+		if (key !== 'config' && key !== 'parts') return undefined
+	}
+	const config = fields.get('config')
+	const mounts = fields.get('parts')
+	if (mounts) {
+		const partLiteral = unwrapReadonlyTypeLiteral(mounts)
+		const entries = partLiteral && specProperties(partLiteral)
+		if (!entries) return undefined
+		for (const [field, node] of entries) parts.set(field, { node, name: readTypeQueryName(node) })
 	}
 	return {
-		kind: 'object',
-		configTypeNode,
-		configQueryName: configTypeNode ? readTypeQueryName(configTypeNode) : null,
-		hasParts,
+		config: config && { node: config, name: readTypeQueryName(config) },
+		hasParts: Boolean(mounts),
 		parts,
 	}
 }
@@ -206,7 +185,7 @@ function collectConfigAndParts(
 				hasInvalidConfig = true
 				continue
 			}
-			configField = { member, dottedName: staticDottedExpression(arg) }
+			configField = { member, arg, dottedName: staticDottedExpression(arg) }
 			continue
 		}
 		const pCall = partUse(member.value)
@@ -223,7 +202,7 @@ function collectConfigAndParts(
 				hasInvalidPart = true
 				continue
 			}
-			parts.push({ fieldName, partName, member })
+			parts.push({ fieldName, partName })
 		}
 	}
 	if (configCount > 1) hasInvalidConfig = true
@@ -266,11 +245,6 @@ function lineRemovalRange(text: string, start: number, end: number): readonly [n
 	return [removeStart, removeEnd]
 }
 
-function sliceNode(code: string, node: EstreeNode): string {
-	const [start, end] = nodeSpan(node)
-	return code.slice(start, end)
-}
-
 /** Local classes and resolved package owners differ only in the identity used for a mount. */
 export function analyzePartGraph(
 	children: ReadonlyMap<string, readonly string[]>,
@@ -298,24 +272,26 @@ function specEdit(
 	cls: EstreeNode,
 	configField: ConfigFieldInfo | undefined,
 	parts: readonly MountedPart[],
-	existing?: { member: EstreeNode; parsed: Exclude<ParsedSpecType, { kind: 'invalid' }> },
+	existing?: { member: EstreeNode; parsed: ParsedSpecType },
 ): TextEdit | undefined {
-	const parsed = existing?.parsed
-	let configType: string | undefined
-	if (configField) {
-		if (parsed?.configTypeNode && parsed.configQueryName === null)
-			configType = sliceNode(code, parsed.configTypeNode)
-		else if (configField.dottedName) configType = `typeof ${configField.dottedName}`
-		else return undefined
-	}
-	const entries = parts.map(({ fieldName, partName }) => {
-		const entry = parsed?.parts.get(fieldName)
-		return {
-			fieldName,
-			typeText:
-				entry?.partQueryName === null ? sliceNode(code, entry.typeNode) : `typeof ${partName}`,
+	// Both the source and package fixer replace the whole declaration. Never drop a
+	// handwritten type, even if its field has been removed or another entry is stale.
+	if (configField && !configField.dottedName) return undefined
+	if (existing) {
+		if (existing.parsed.config?.name === null) return undefined
+		for (const entry of existing.parsed.parts.values()) {
+			if (entry.name === null) return undefined
 		}
-	})
+		if (!configField && parts.length === 0) {
+			const [start, end] = lineRemovalRange(code, ...nodeSpan(existing.member))
+			return { start, end, text: '' }
+		}
+	}
+	const configType = configField ? `typeof ${configField.dottedName}` : undefined
+	const entries = parts.map(({ fieldName, partName }) => ({
+		fieldName,
+		typeText: `typeof ${partName}`,
+	}))
 	if (existing) {
 		const [start, end] = nodeSpan(existing.member)
 		const semicolon = code.slice(start, end).trimEnd().endsWith(';')
@@ -342,10 +318,18 @@ export function checkCrossFilePartSpec(options: {
 	const member = findDollarSpecMembers(classNode)[0]
 	const annotation = member && getNodeField(member, 'typeAnnotation')
 	const parsed = annotation && parseDollarSpecType(annotation)
-	if (parsed?.kind === 'invalid' || (member && !parsed)) return undefined
+	if (member && !parsed) return undefined
 	const existing = member && parsed ? { member, parsed } : undefined
 	const missing = requiredPartFields.filter((name) => !existing?.parsed.parts.has(name))
 	if (missing.length === 0) return undefined
+	if (configField && !configField.dottedName) {
+		const [start, end] = nodeSpan(configField.arg)
+		return {
+			message: `${className} ${inlineConfigMessage}`,
+			start,
+			end,
+		}
+	}
 	const required = new Set(requiredPartFields)
 	const desired = parts.filter(
 		({ fieldName }) => required.has(fieldName) || existing?.parsed.parts.has(fieldName),
@@ -367,7 +351,7 @@ const pluginSpecSync = createRule(
 		fixable: 'code',
 		docs: {
 			description:
-				'Keep type-only declare static readonly $spec synchronized with this.$use.config() and same-file configured this.$use.part() fields',
+				'Keep type-only declare static readonly $spec synchronized with this.$use.config() and same-file configured this.$use.part() fields using typeof references',
 		},
 		messages: {
 			abstractSpec: 'abstract class {{name}} must not declare $spec.',
@@ -375,9 +359,15 @@ const pluginSpecSync = createRule(
 			duplicateSpec: '{{name}} must declare $spec at most once.',
 			runtimeSpec:
 				'{{name}}.$spec must be type-only (`declare static readonly $spec: ...`), not a runtime property.',
-			invalidModifier: '{{name}}.$spec must use `declare static readonly $spec: ...`.',
+			invalidModifier:
+				'{{name}}.$spec must use `declare static readonly $spec: ...` with public visibility.',
 			invalidShape:
-				'{{name}}.$spec must be a schema type or `{ readonly config?: ...; readonly parts?: { ... } }`. Fix manually.',
+				'{{name}}.$spec must be `typeof <Schema>` or `{ readonly config: typeof <Schema>; readonly parts: { ... } }` (omit unused keys). Fix manually.',
+			inlineConfigSchema: `{{name}} ${inlineConfigMessage}`,
+			nonTypeofConfigSpec:
+				'{{name}}.$spec must reference `this.$use.config({{expected}})` via `typeof {{expected}}` instead of a handwritten type. Put any explicit schema type annotation on `{{expected}}` so TypeScript checks the assignment.',
+			nonTypeofPartSpec:
+				'{{name}}.$spec.parts.{{field}} must reference `this.$use.part({{expected}})` via `typeof {{expected}}` instead of a handwritten type.',
 			missingSpec:
 				'{{name}} uses configuration or configured PluginParts and must declare `declare static readonly $spec: ...`.',
 			outOfSync:
@@ -463,8 +453,16 @@ const pluginSpecSync = createRule(
 					const { cls, className, existingMember, configField, parts } = info
 					const requiredParts = parts.filter((item) => configured.has(item.partName))
 
+					if (
+						!existingMember &&
+						(!reachable.has(className) || (!configField && requiredParts.length === 0))
+					)
+						continue
+					if (configField && !configField.dottedName) {
+						report(context, configField.arg, 'inlineConfigSchema', { name: className })
+						continue
+					}
 					if (!existingMember) {
-						if (!reachable.has(className) || (!configField && requiredParts.length === 0)) continue
 						const edit = specEdit(context.code, cls, configField, requiredParts)
 						report(
 							context,
@@ -477,7 +475,7 @@ const pluginSpecSync = createRule(
 					}
 
 					const parsed = parseDollarSpecType(getNodeField(existingMember, 'typeAnnotation')!)
-					if (parsed.kind === 'invalid') {
+					if (!parsed) {
 						report(context, existingMember, 'invalidShape', { name: className })
 						continue
 					}
@@ -486,44 +484,36 @@ const pluginSpecSync = createRule(
 					const desiredParts = parts.filter(
 						(item) => configured.has(item.partName) || parsed.parts.has(item.fieldName),
 					)
+					let reportedManualIssue = false
+					if (configField?.dottedName && parsed.config?.name === null) {
+						report(context, parsed.config.node, 'nonTypeofConfigSpec', {
+							name: className,
+							expected: configField.dottedName,
+						})
+						reportedManualIssue = true
+					}
+					for (const [field, entry] of parsed.parts) {
+						if (entry.name !== null) continue
+						const mounted = mountedByField.get(field)
+						if (!mounted) continue
+						report(context, entry.node, 'nonTypeofPartSpec', {
+							name: className,
+							field,
+							expected: mounted.partName,
+						})
+						reportedManualIssue = true
+					}
+					if (reportedManualIssue) continue
 
-					if (!configField && desiredParts.length === 0) {
-						const [start, end] = nodeSpan(existingMember)
-						const [removeStart, removeEnd] = lineRemovalRange(context.code, start, end)
-						report(
-							context,
-							existingMember,
-							'emptySpec',
-							{ name: className },
-							{ edits: [{ start: removeStart, end: removeEnd, text: '' }] },
+					const empty = !configField && desiredParts.length === 0
+					const needsConfigSync = parsed.config?.name !== configField?.dottedName
+					const needsPartsSync =
+						(parsed.hasParts && parsed.parts.size === 0) ||
+						parsed.parts.size !== desiredParts.length ||
+						desiredParts.some(
+							({ fieldName, partName }) => parsed.parts.get(fieldName)?.name !== partName,
 						)
-						continue
-					}
-
-					const needsConfigSync = configField
-						? !parsed.configTypeNode ||
-							(parsed.configQueryName !== null &&
-								configField.dottedName !== null &&
-								parsed.configQueryName !== configField.dottedName)
-						: Boolean(parsed.configTypeNode)
-
-					let needsPartsSync =
-						requiredParts.some(({ fieldName }) => !parsed.parts.has(fieldName)) ||
-						(parsed.hasParts && parsed.parts.size === 0)
-					if (!needsPartsSync) {
-						for (const [field, entry] of parsed.parts) {
-							const mounted = mountedByField.get(field)
-							if (
-								!mounted ||
-								(entry.partQueryName !== null && entry.partQueryName !== mounted.partName)
-							) {
-								needsPartsSync = true
-								break
-							}
-						}
-					}
-
-					if (!needsConfigSync && !needsPartsSync) continue
+					if (!empty && !needsConfigSync && !needsPartsSync) continue
 
 					const edit = specEdit(context.code, cls, configField, desiredParts, {
 						member: existingMember,
@@ -532,7 +522,7 @@ const pluginSpecSync = createRule(
 					report(
 						context,
 						existingMember,
-						'outOfSync',
+						empty ? 'emptySpec' : 'outOfSync',
 						{ name: className },
 						edit ? { edits: [edit] } : undefined,
 					)

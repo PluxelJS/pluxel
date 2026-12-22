@@ -38,7 +38,7 @@ export class BotsPlugin extends BasePlugin {
 
 ## 先添加一个有默认值的字段
 
-在插件类中使用纯类型 `declare static readonly $spec` 声明静态配置类型，并用 `this.$use.config()` 注入 Valibot Schema：
+先给 Schema 起名，在插件字段中用 `this.$use.config(WorkerConfig)` 声明配置。`vp exec pluxel lint --fix` 可以从这个字段补齐下面的 `$spec`。
 
 ```ts twoslash
 import { BasePlugin, Plugin } from '@pluxel/core'
@@ -51,9 +51,9 @@ export const WorkerConfig = v.object({
 
 @Plugin({ displayName: 'Worker' })
 export class WorkerPlugin extends BasePlugin {
-	// 2. 纯类型配置契约（零额外 import，也可由 vp exec pluxel lint --fix 自动补全）
+	// 2. 宿主从同一个 Schema 推导配置输入类型
 	declare static readonly $spec: typeof WorkerConfig
-	// 3. 注入配置：得到经过校验与默认值填充的冻结对象
+	// 3. 声明配置字段，从 init() 起可读
 	private readonly config = this.$use.config(WorkerConfig)
 
 	protected override init(): void {
@@ -67,9 +67,15 @@ export class WorkerPlugin extends BasePlugin {
 
 ## 配置字段与静态契约（`$spec`）
 
-`this.$use.config(schema)` 直接初始化 Plugin 或 PluginPart 的一个实例字段（构造结束后 `$use` 即闭闸），是运行时与编译器唯一的配置事实来源。同一类上的 `declare static readonly $spec: typeof Schema` 是纯编译期类型桥（零运行时值、零额外 import，**不可在运行时表达式中读取 `Class.$spec`**），为 `plugin(...)`、`host.config.*`、`host.forks.ensure`、`@pluxel/test` 与 `ScriptSdk` 提供强类型推导，同时原生兼容 TypeScript `isolatedDeclarations: true`（使用 `private readonly config = this.$use.config(...)` 并为外部未标注的 schema 补写显式类型即可）。日常可以先写 `this.$use.config(...)` 和 `this.$use.part(...)`，再执行 `vp exec pluxel lint --fix` 由 `pluxel/plugin-spec-sync` 自动补齐并同步 `$spec`（会保留已手写的显式 schema 类型注解）。字段位置、数量、同步一致性和可赋值性由 `pluxel lint` 与构建共同检查。
+每个 Plugin 或 PluginPart 最多用一次 `this.$use.config(Schema)`，直接写在实例字段的初始化表达式中。构造结束后 `$use` 关闭。运行时按这个 Schema 校验配置，插件从 `init()` 起读取校验后的值。
 
-Core 接受输入和输出均为普通对象的 Standard Schema。Workbench 可展开 Valibot 对象、严格对象及其交集。运行时在 `init()` 前注入配置。普通对象与数组深冻结，Date、Map、Set 等按运行代拷贝。
+导出插件及其挂载的 Part 通过公开的 `declare static readonly $spec` 向 `plugin(...)`、`host.config.*`、`host.forks.ensure`、`@pluxel/test` 和 `ScriptSdk` 提供类型。配置字段可以是 `private`，`$spec` 必须公开且只存在于类型中，不能在运行时读取 `Class.$spec`。
+
+写好 `this.$use.config(...)` 和 `this.$use.part(...)` 字段后，运行 [`vp exec pluxel lint --fix`](../development/plugin-package.md#检查与修复) 补齐或更新 `$spec`。配置和 [Part 条目](#嵌套相关设置与-part-config) 都用 `typeof` 引用字段中使用的同一个名字。没有对应声明的键直接省略，不能用 `?` 标成可选。
+
+`lint --fix` 会报告内联表达式和手写类型，保留原声明供作者核对。把 `this.$use.config(makeSchema())` 改成 `const Schema = makeSchema()` 和 `this.$use.config(Schema)` 时，先确认工厂可以在模块加载时执行。如果原来在 `$spec` 中手写了 Schema 类型，或 `isolatedDeclarations` 要求显式类型，请在常量上标注，让 TypeScript 检查赋值，再将 `$spec` 改为 `typeof Schema`。
+
+Core 接受输入和输出均为普通对象的 Standard Schema。Workbench 可展开 Valibot 对象、严格对象及其交集。普通对象与数组深冻结，Date、Map、Set 等按运行代拷贝。
 
 ## 配置文件中的类型
 
