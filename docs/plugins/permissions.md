@@ -193,11 +193,11 @@ export default defineHostApplication(() => ({
 }))
 ```
 
-| 安装                                                     | 合法且已提交的动作                                                     |
-| -------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `permissions()` 或 `{ mode: 'provider' }`                | 采用已提交且已就绪的引擎。缺席、撤回及恢复期间报告 `not_ready`。       |
-| `permissions({ mode: 'allow-all' })`                     | 显式放行，仍校验身份、动作定义、取消及代际。                           |
-| `permissions({ mode: 'default-effect', superSubjects })` | 用声明的默认效果裁决，显式超级主体可放行。`superSubjects` 省略时为空。 |
+| 安装                                                     | 合法且已提交的动作                                                                   |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `permissions()` 或 `{ mode: 'provider' }`                | 采用已提交且已就绪的引擎。缺席、撤回及恢复期间报告 `not_ready`。                     |
+| `permissions({ mode: 'allow-all' })`                     | 显式放行，仍校验身份、动作定义、取消及代际。                                         |
+| `permissions({ mode: 'default-effect', allowSubjects })` | 用声明的默认效果裁决，无数据库模式下显式名单主体可放行。`allowSubjects` 省略时为空。 |
 
 应用在装配期通过 `permissions({ scopes: [defineRootPermissionScope({ key: 'tenant', type: String })] })` 登记跨插件共享的全局维度。各方用同一个静态定义构造情境和选择器，应使用与策略中已有维度一致的键和类型。
 
@@ -215,7 +215,9 @@ export default defineHostApplication(() => ({
 
 ## 策略顺序与角色继承
 
-官方引擎依次检查超级主体、主体直接规则、显式角色层、基础角色 `@everyone` 与动作默认效果。同一个主体或角色的同一个范围桶中，更具体的动作 pattern 优先，依次为完全匹配、较长的 `report.*` 型前缀及 `*`。同层跨范围桶的冲突以拒绝优先。
+官方引擎依次检查主体直接规则、显式角色层、基础角色 `@everyone` 与动作默认效果。同一个主体或角色的同一个范围桶中，更具体的动作 pattern 优先，依次为完全匹配、较长的 `report.*` 型前缀、插件通配 `*` 及跨插件全局通配（`ALL_PERMISSIONS_TARGET`）。同层跨范围桶的冲突以拒绝优先。
+
+数据库首次迁移会创建不可删除的基础角色 `@everyone`（`BASE_ROLE_ID = 1`），并预置一个普通的默认管理员角色 `admin`（`rank: 100`，带跨插件全局通配 `*` 允许规则）。`admin` 只是普通默认权限组，可以自由改名、调整等级/规则、按作用域绑定成员，或直接删除；删除后不会在重启时重新创建。
 
 显式角色从最高 `rank` 向下裁决，同 `rank` 冲突以拒绝优先；`rank: null` 的功能组不抬高 `outranks` 职级，在显式 rank 0 层参与规则归并。非基础角色可通过 `parentIds` 继承其他角色（静态无环 DAG）：当主体绑定某个子角色时，会在该绑定的同一范围与有效期内自动激活其全部传递父角色，并由各角色的 `rank` 决定覆盖顺序（通常子角色 `rank` 高于父角色）。成员绑定与角色授权各自匹配范围，同一角色的有效绑定采用最晚到期时间。期限用有限 Unix 毫秒，`null` 表示永久。
 
@@ -259,7 +261,7 @@ export default (async (sdk, { signal }) => {
 
 `selector` 接受由静态 `Perm.Scope` 构造的选择器，例如 `allOfScopes(discordChannel.eq(7n), reportPerms.scopes.project.eq('A'))`。跨进程使用 `{ definition?, key, values }[]`。省略或 `[]` 表示全局，每维最多 128 个值，保存时按规范文本去重排序。
 
-用 `target` 指定授权对象。本地可传单个动作 `reportPerms.actions.export`、前缀模式 `reportPerms.pattern('report.*')` 或插件下所有动作 `reportPerms.all`。Workbench RPC 使用 `target: { definition, pattern }`。
+用 `target` 指定授权对象。本地可传单个动作 `reportPerms.actions.export`、前缀模式 `reportPerms.pattern('report.*')`、插件下所有动作 `reportPerms.all` 或跨插件全局通配 `ALL_PERMISSIONS_TARGET`（`{ definition: '*', pattern: '*' }`）。Workbench RPC 使用 `target: { definition, pattern }`（全局通配为 `{ definition: '*', pattern: '*' }`）。
 
 需要校验外部输入时，从 `@pluxel/services/permissions` 导入 `parsePermissionActionName` 或 `parsePermissionActionPattern`。前者只接受精确动作名，后者还接受 `*` 和 `report.*` 这样的末尾通配符。两者都原样返回合法字符串，格式错误时抛出 `TypeError`。校验通过只说明格式合法，动作是否已登记由目录决定。
 
@@ -298,4 +300,4 @@ export default (async (sdk, { signal }) => {
 
 默认 `PermissionsPlugin` 节点使用新的具名导出地址。更新部署文件中的节点引用。停写与备份后，先确认 SQLite journal 的已应用记录与当前迁移 SQL 一致，再将权限库复制到新地址与原迁移 lineage 对应的文件。迁移记录不一致的库需要先完成该版本的数据迁移。授权规则以业务插件定义地址、动作字符串和 `scopeId` 关联。改写插件声明时沿用这些标识即可读回原规则、ID 和策略修订。已有规则使用全局 `scope` 字符串维度时，在 Host 装配中登记 `defineRootPermissionScope({ key: 'scope', type: String })`。
 
-使用多个 `PermissionsPlugin` fork 的部署须为每个策略域建立独立 Host、SQLite 目录和默认节点，保留各域的 `superSubjects`、全局授权及业务定义地址。停写并备份后，核对每个源节点与目标节点的映射，将源库复制到目标目录。libSQL 文件名由目标节点地址和迁移 lineage 决定。启动后逐域核对策略修订、授权与绑定 ID，并各验证一个允许和拒绝场景。[数据库迁移](../plugin-development/database.md#数据库迁移migration-evolution)
+使用多个 `PermissionsPlugin` fork 的部署须为每个策略域建立独立 Host、SQLite 目录和默认节点，保留各域的角色、全局授权及业务定义地址。停写并备份后，核对每个源节点与目标节点的映射，将源库复制到目标目录。libSQL 文件名由目标节点地址和迁移 lineage 决定。启动后逐域核对策略修订、授权与绑定 ID，并各验证一个允许和拒绝场景。[数据库迁移](../plugin-development/database.md#数据库迁移migration-evolution)

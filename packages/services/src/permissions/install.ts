@@ -10,9 +10,9 @@ import { PermissionDirectory, type InMemoryDecision } from './directory'
 import { Perm, PermissionEngine } from './token'
 
 export type PermissionsOptions = { readonly scopes?: readonly Perm.Scope<any>[] } & (
-	| { readonly mode?: 'provider'; readonly superSubjects?: never }
-	| { readonly mode: 'allow-all'; readonly superSubjects?: never }
-	| { readonly mode: 'default-effect'; readonly superSubjects?: readonly string[] }
+	| { readonly mode?: 'provider'; readonly allowSubjects?: never }
+	| { readonly mode: 'allow-all'; readonly allowSubjects?: never }
+	| { readonly mode: 'default-effect'; readonly allowSubjects?: readonly string[] }
 )
 
 /** Install one permission directory. The default mode requires an engine provided by a Plugin. */
@@ -29,16 +29,16 @@ export function permissions(options: PermissionsOptions = {}): HostService {
 			inMemory = () => true
 			break
 		case 'default-effect': {
-			requireFields(options, ['mode', 'scopes', 'superSubjects'], 'permission options')
-			const configured = options.superSubjects
+			requireFields(options, ['mode', 'scopes', 'allowSubjects'], 'permission options')
+			const configured = options.allowSubjects
 			if (configured !== undefined && !Array.isArray(configured)) {
-				throw new TypeError('Permission superSubjects must be an array')
+				throw new TypeError('Permission allowSubjects must be an array')
 			}
-			const superSubjects = new Set(
-				Array.from(configured ?? [], (value) => requireText(value, 'Super subject')),
+			const allowSubjects = new Set(
+				Array.from(configured ?? [], (value) => requireText(value, 'Allow subject')),
 			)
 			inMemory = (subjectKey, action) =>
-				action.defaultEffect === 'allow' || superSubjects.has(subjectKey)
+				action.defaultEffect === 'allow' || allowSubjects.has(subjectKey)
 			break
 		}
 		default:

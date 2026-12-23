@@ -11,7 +11,7 @@ packages:
 
 ### Decoupled Permissions service (`@pluxel/services/permissions`)
 
-Permissions are now a standalone Host service independent of `@pluxel/commands`. Install `permissions()` from `@pluxel/services/permissions` with `mode: 'provider' | 'allow-all' | 'default-effect'`, optional root scopes, and optional `superSubjects`.
+Permissions are now a standalone Host service independent of `@pluxel/commands`. Install `permissions()` from `@pluxel/services/permissions` with `mode: 'provider' | 'allow-all' | 'default-effect'`, optional root scopes, and optional `allowSubjects`.
 
 - Declare plugin-owned scopes and actions once with `definePluginPermissions(owner, { scopes, actions })`, root scopes with `defineRootPermissionScope(key, type, options?)`, and typed subjects with `definePermissionSubject(prefix, type)`.
 - Consume runtime decisions through `Perm` (`register`, `can`, `access` with synchronous `Perm.Access` views and batch helpers `canAll`, `canAny`, `checkMany`, `filterAllowed`), and implement pluggable engines through `PermissionEngine` (`catalog`, `provide(runtime)` with optional synchronous `cached` fast paths).

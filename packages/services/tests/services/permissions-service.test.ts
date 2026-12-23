@@ -229,7 +229,7 @@ it('keeps required lookup strict and an optional audit usable without permission
 
 it.each([
 	[{ mode: 'allow-all' }, true],
-	[{ mode: 'default-effect', superSubjects: ['job:administrator'] }, false],
+	[{ mode: 'default-effect', allowSubjects: ['job:administrator'] }, false],
 ] as const)('evaluates %j with only the root directory installed', async (options, allowed) => {
 	await using host = await createServiceInternalTestHarness({ services: [permissions(options)] })
 	// @ts-expect-error Perm is owner-only and unavailable on RootContext.
