@@ -30,7 +30,7 @@ Workbench 是 Pluxel 内置的可视化管理工作台。它为开发者和运�
 | `workbench.stateView`  | 响应式 Store + 可选 RPC 的 React renderer    | 工厂返回 `{ store }` 或 `{ api, store }`，首次状态随打开结果到达。[实时状态视图](./view.md#读取实时状态)         |
 | `workbench.attachment` | 其他插件可以复用的 React renderer            | 提供方创建 target，消费方通过 `.place(placement)` 放置并绑定自己的 provider 实例。[跨插件组合](./composition.md) |
 
-位置独立于内容。使用 `{ kind: 'tab', label }` 添加插件选项卡，使用 `{ kind: 'route', path, title }` 声明可导航的页面，使用 `{ kind: 'panel', region, label }` 添加左侧、右侧或底部面板。路由需要在应用导航中展示时提供 `navigation: { label }`。 [上下文面板](./panels.md)
+位置独立于内容。使用 `{ kind: 'tab', label, default? }` 添加插件选项卡（最多一个选项卡可设置 `default: true`，它会排在内置「配置」之前并在打开插件时默认选中；插件未运行时仍落回「配置」），使用 `{ kind: 'route', path, title }` 声明可导航的页面，使用 `{ kind: 'panel', region, label }` 添加左侧、右侧或底部面板。路由需要在应用导航中展示时提供 `navigation: { label }`。 [上下文面板](./panels.md)
 
 如果一个中心页面要列出其他插件管理的对象，来源插件可以随业务数据提供 `WorkbenchEntryLink`，让用户从列表或详情进入该插件自己的编辑器。 [向中心插件注册来源](./composition.md#向中心插件注册来源)
 

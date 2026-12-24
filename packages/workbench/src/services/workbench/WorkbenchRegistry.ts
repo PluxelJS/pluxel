@@ -741,7 +741,20 @@ export class WorkbenchRegistry {
 	}
 
 	private validateCandidate(candidate: PublishedTarget): void {
+		let defaultTabKey: string | undefined
 		for (const entry of candidate.entries.values()) {
+			if (
+				entry.kind !== 'attachment' &&
+				entry.metadata.placement.kind === 'tab' &&
+				entry.metadata.placement.default
+			) {
+				if (defaultTabKey !== undefined) {
+					throw new TypeError(
+						`[workbench] at most one tab may set default: true (found "${defaultTabKey}" and "${entry.metadata.key}")`,
+					)
+				}
+				defaultTabKey = entry.metadata.key
+			}
 			if (entry.kind === 'content') {
 				const descriptor = parseWorkbenchOpenableIdentity({
 					kind: 'content',
@@ -1299,8 +1312,11 @@ function matchPublishedEntry(
 }
 
 function compareLayoutEntries(left: WorkbenchLayoutEntry, right: WorkbenchLayoutEntry): number {
+	const leftDefault = left.placement.kind === 'tab' && left.placement.default ? 0 : 1
+	const rightDefault = right.placement.kind === 'tab' && right.placement.default ? 0 : 1
 	return (
 		left.placement.kind.localeCompare(right.placement.kind) ||
+		leftDefault - rightDefault ||
 		left.placement.order - right.placement.order ||
 		pluginNodeIndexKey(left.target.node).localeCompare(pluginNodeIndexKey(right.target.node)) ||
 		left.descriptor.key.localeCompare(right.descriptor.key)

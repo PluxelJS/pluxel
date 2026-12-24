@@ -264,6 +264,14 @@ export class WorkerPlugin extends BasePlugin {
 
 调用方先检查回执的 `ok`。成功时 `config` 为该声明的有效输出，`managedInput` 是该声明的保存输入，`application` 区分已采用、待启动和保存后未采用。Part 内的路径相对于自己的声明；每次提交仍验证整个节点。省略 `reset` 的 `paths` 可清空本声明的保存输入。用 `set: { concurrency: undefined }` 写入显式 undefined。旧基线返回 `revision_conflict`，所属运行代撤回返回 `generation_changed`。协调用例正在执行时插件入口返回 `host_busy`，避免插件在初始化、监听器或关闭期间等待占用自己的队列。待当前操作结束后重新读取基线。保存回执不确定时先回读原 Host。
 
+> [!TIP]
+> **与自定义 Workbench Tab 配合（避免与自动表单重复）**
+> 当某些复杂集合（例如多 Bot 账号、连接列表）已经由插件自己的 Workbench 标签页（设置 `placement: { kind: 'tab', ..., default: true }` 排在「插件配置」之前）通过 `configControl` 托管时，请在对应 Schema 字段上标记 `f.formMeta({ hidden: true })`（来自 `valibot-form`）。
+>
+> - 「插件配置」表单会自动隐藏该字段并保护其已保存值不被误删，只展示其余通用字段；
+> - 若整个 Schema 均标记为 `hidden: true`，「插件配置」会直接打开 YAML 编辑器作为底层兜底入口；
+> - `fromEnv()`、Vault `secret()`、`pluxel.yaml` 离线校验与热应用继续共用同一份真相源。
+
 ## 嵌套相关设置与 Part config
 
 当配置项较多时，可以在单个 Schema 内使用嵌套对象清晰划分配置域：

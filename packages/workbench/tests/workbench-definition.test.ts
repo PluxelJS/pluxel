@@ -273,4 +273,54 @@ describe('Workbench definitions', () => {
 			'region must be left, right, or bottom',
 		)
 	})
+
+	it('validates tab default placement and enforces at most one default tab per definition', () => {
+		expect(parseWorkbenchPlacement({ kind: 'tab', label: 'Accounts', default: true })).toEqual({
+			kind: 'tab',
+			label: 'Accounts',
+			default: true,
+			order: 0,
+		})
+		expect(parseWorkbenchPlacement({ kind: 'tab', label: 'Accounts', default: false })).toEqual({
+			kind: 'tab',
+			label: 'Accounts',
+			order: 0,
+		})
+		expect(() =>
+			parseWorkbenchPlacement({ kind: 'tab', label: 'Accounts', default: 'yes' }),
+		).toThrow('default must be a boolean')
+
+		const singleDefault = workbench.define({
+			owner: testOwner,
+			moduleUrl: import.meta.url,
+			entries: {
+				accounts: workbench.view<SettingsApi>({
+					renderer: './accounts.tsx',
+					placement: { kind: 'tab', label: 'Accounts', default: true },
+				}),
+				extra: workbench.view<CatalogApi>({
+					renderer: './extra.tsx',
+					placement: { kind: 'tab', label: 'Extra' },
+				}),
+			},
+		})
+		expect(readWorkbenchDescriptor(singleDefault.accounts).kind).toBe('view')
+
+		expect(() =>
+			workbench.define({
+				owner: testOwner,
+				moduleUrl: import.meta.url,
+				entries: {
+					first: workbench.view<SettingsApi>({
+						renderer: './first.tsx',
+						placement: { kind: 'tab', label: 'First', default: true },
+					}),
+					second: workbench.view<CatalogApi>({
+						renderer: './second.tsx',
+						placement: { kind: 'tab', label: 'Second', default: true },
+					}),
+				},
+			}),
+		).toThrow('at most one tab may set default: true')
+	})
 })

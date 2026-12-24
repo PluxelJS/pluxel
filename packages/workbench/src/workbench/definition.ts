@@ -618,6 +618,7 @@ function define<
 
 	const output: Record<string, WorkbenchEntry> = Object.create(null)
 	const entries: WorkbenchDescriptorMetadata[] = []
+	let defaultTabKey: string | undefined
 	for (const [key, raw] of Object.entries(entriesInput)) {
 		assertEntryKey(key)
 		const existing = descriptors.get(raw)
@@ -628,6 +629,14 @@ function define<
 			throw new TypeError(
 				`[workbench] define(): entry "${key}" already belongs to a Workbench definition`,
 			)
+		}
+		if (raw.kind !== 'attachment' && raw.placement.kind === 'tab' && raw.placement.default) {
+			if (defaultTabKey !== undefined) {
+				throw new TypeError(
+					`[workbench] define(): at most one tab may set default: true (found "${defaultTabKey}" and "${key}")`,
+				)
+			}
+			defaultTabKey = key
 		}
 		const metadata = Object.freeze({ ...raw, key, moduleUrl })
 		entries.push(metadata)

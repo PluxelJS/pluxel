@@ -373,4 +373,67 @@ describe('plugin state within native documents', () => {
 		await act(async () => workspace.toggleBorder('right'))
 		expect(info()).toBe(forkRoute)
 	})
+
+	it('places a default tab before Config, selects it on bare plugin detail, and keeps Config in the same document', async () => {
+		const owner = parsePluginDetailHref(`/plugins/${firstRoute}`)!.target
+		state.details = true
+		state.entries = [
+			{
+				descriptor: { kind: 'view', owner: owner.definition, key: 'accounts' },
+				target: { node: owner, displayName: 'First' },
+				renderer: owner,
+				definitionRevisions: { target: 1, renderer: 1 },
+				placement: { kind: 'tab', label: '账号管理', default: true, order: 0 },
+				federatedViewRef: {
+					profile: 1,
+					producer: 'p',
+					buildRevision: 'r1',
+					manifestUrl: '/mf-manifest.json',
+					expose: './views/accounts',
+					descriptor: { kind: 'view', owner: owner.definition, key: 'accounts' },
+				},
+			},
+			{
+				descriptor: { kind: 'view', owner: owner.definition, key: 'extra' },
+				target: { node: owner, displayName: 'First' },
+				renderer: owner,
+				definitionRevisions: { target: 1, renderer: 1 },
+				placement: { kind: 'tab', label: '更多', order: 10 },
+				federatedViewRef: {
+					profile: 1,
+					producer: 'p',
+					buildRevision: 'r1',
+					manifestUrl: '/mf-manifest.json',
+					expose: './views/extra',
+					descriptor: { kind: 'view', owner: owner.definition, key: 'extra' },
+				},
+			},
+		]
+		const { workspace, content } = await mount()
+		const docId = await openDocument(workspace, `/plugins/${firstRoute}`)
+		const tabs = () =>
+			[...content(docId).querySelectorAll<HTMLButtonElement>('[role="tab"]')].map((tab) => ({
+				label: tab.textContent?.trim(),
+				selected: tab.getAttribute('aria-selected') === 'true',
+				el: tab,
+			}))
+		expect(tabs().map(({ label }) => label)).toEqual(['账号管理', '插件配置', '更多', '出站 HTTP'])
+		expect(tabs()[0]!.selected).toBe(true)
+		expect(content(docId).querySelector('input[aria-label="独立插件页面"]')).not.toBeNull()
+
+		// Switching to explicit Config stays in the same document and renders Config
+		await act(async () => {
+			tabs()[1]!.el.click()
+		})
+		expect(tabs()[1]!.selected).toBe(true)
+		expect(content(docId).querySelector('input[aria-label="配置状态"]')).not.toBeNull()
+		expect(await openDocument(workspace, buildPluginDetailHref(owner))).toBe(docId)
+
+		// Switching back to default tab shows the entry again
+		await act(async () => {
+			tabs()[0]!.el.click()
+		})
+		expect(tabs()[0]!.selected).toBe(true)
+		expect(content(docId).querySelector('input[aria-label="独立插件页面"]')).not.toBeNull()
+	})
 })

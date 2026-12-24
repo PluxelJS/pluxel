@@ -901,6 +901,7 @@ function publishedDefinitionReader(getModule: (id: string) => Promise<ModuleFact
 			)
 		}
 		const entries = new Map<string, Descriptor>()
+		let defaultTabKey: string | undefined
 		for (const [key, entry] of entriesValue) {
 			assertEntryKey(binding.moduleId, key)
 			if (!isDescriptor(entry)) {
@@ -908,6 +909,19 @@ function publishedDefinitionReader(getModule: (id: string) => Promise<ModuleFact
 					binding.moduleId,
 					`${binding.localName}.${key} is not a Workbench descriptor`,
 				)
+			}
+			if (
+				entry.kind !== 'attachment' &&
+				entry.placement.kind === 'tab' &&
+				entry.placement.default
+			) {
+				if (defaultTabKey !== undefined) {
+					throw semanticError(
+						binding.moduleId,
+						`${binding.localName}: at most one tab may set default: true (found "${defaultTabKey}" and "${key}")`,
+					)
+				}
+				defaultTabKey = key
 			}
 			entries.set(key, entry)
 		}

@@ -157,7 +157,7 @@ export class ExamplePlugin extends BasePlugin {
 
 ## 常用元数据函数
 
-- **`f.formMeta({ title, description, section })`**：基础元数据，设置表单项标签、辅助描述文字及所属分组分段。
+- **`f.formMeta({ title, description, section, hidden })`**：基础元数据，设置表单项标签、辅助描述文字、所属分组分段，或通过 `hidden: true` 将由自定义 Workbench 页面（配合 `configControl`）托管的复杂字段从自动表单中隐藏（保存表单时受保护，YAML 编辑器中仍完整可见；全部字段隐藏时配置页直接进入 YAML 编辑器）。
 - **`f.stringMeta({ placeholder, multiline })`**：字符串配置，提供占位提示或启用多行文本域（Textarea）。
 - **`f.numberMeta({ step, min, max })`**：数值控件，设置步长调节器。
 - **`f.picklistMeta({ control, labels })`**：枚举选项，支持切换为分段选择器（`segmented`）或下拉选择框（`select`）。

@@ -37,6 +37,7 @@ export type WorkbenchTabPlacement = Readonly<{
 	label?: string
 	icon?: WorkbenchIcon
 	group?: WorkbenchGroup
+	default?: boolean
 	order: number
 }>
 
@@ -84,7 +85,10 @@ export function parseWorkbenchPlacement(input: unknown): WorkbenchPlacement {
 	}
 	switch (input.kind) {
 		case 'tab': {
-			assertExactKeys('tab', input, ['kind', 'label', 'icon', 'group', 'order'])
+			assertExactKeys('tab', input, ['kind', 'label', 'icon', 'group', 'default', 'order'])
+			if (input.default !== undefined && typeof input.default !== 'boolean') {
+				throw new TypeError('[workbench] tab(): default must be a boolean')
+			}
 			return Object.freeze({
 				kind: 'tab',
 				...(input.label === undefined
@@ -92,6 +96,7 @@ export function parseWorkbenchPlacement(input: unknown): WorkbenchPlacement {
 					: { label: requiredText('tab', 'label', input.label, 256) }),
 				...(input.icon === undefined ? {} : { icon: readWorkbenchIcon(input.icon) }),
 				...(input.group === undefined ? {} : { group: normalizeGroup('tab', input.group) }),
+				...(input.default ? { default: true } : {}),
 				order: finiteOrder('tab', input.order),
 			})
 		}
