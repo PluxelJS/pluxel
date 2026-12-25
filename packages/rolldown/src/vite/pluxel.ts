@@ -422,7 +422,7 @@ function createSourcePipeline(options: PluxelViteOptions, host?: HostSourceOptio
 				},
 				code: PLUXEL_IMPORT_META_HINT,
 			},
-			handler(code) {
+			handler(code, id) {
 				const env = this.environment
 				const runtime = resolveViteEnvironmentRuntime({
 					environmentName: env.name,
@@ -434,7 +434,7 @@ function createSourcePipeline(options: PluxelViteOptions, host?: HostSourceOptio
 					host,
 				})
 				if (!runtime) return null
-				return pruneJsForDevRuntime(code, runtime)
+				return pruneJsForDevRuntime(code, id, runtime)
 			},
 		},
 	}

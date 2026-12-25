@@ -199,6 +199,9 @@ export async function runOnce() {
 				expect(devTransformed?.code).toContain('portable-web')
 				expect(devTransformed?.code).toContain('OPEN_CATALOG_ONLY_DEAD_CODE')
 				expect(devTransformed?.code).not.toContain('node:dns')
+				expect(devTransformed?.map).toMatchObject({
+					sourcesContent: [await readFile(resolve(pluginRoot, 'src/index.ts'), 'utf8')],
+				})
 			} finally {
 				await devServer.close()
 			}

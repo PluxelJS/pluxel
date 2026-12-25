@@ -49,15 +49,19 @@ export function pruneCodeForTarget(code: string, filename: string, target: HostT
  */
 export function pruneJsForDevRuntime(
 	code: string,
+	id: string,
 	runtime: HostRuntime,
 ): { code: string; map: MinifyResult['map'] } | null {
 	if (!code.includes(PLUXEL_IMPORT_META_HINT)) return null
-	const transformed = transformSync('module.mjs', code, {
+	// Vite chains both maps back to this module for script input verification.
+	const file = id.split('?', 1)[0]!
+	const transformed = transformSync(file, code, {
+		lang: 'js',
 		define: createPluxelMetaDefine(runtime),
 		sourcemap: true,
 	})
 	if (transformed.errors.length > 0) return null
-	const minified = minifySync('module.mjs', transformed.code, {
+	const minified = minifySync(file, transformed.code, {
 		mangle: false,
 		compress: { unused: true },
 		codegen: { removeWhitespace: false },
