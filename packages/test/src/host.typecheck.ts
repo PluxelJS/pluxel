@@ -15,6 +15,7 @@ import {
 	type CallContextEntry,
 	type PluginConstructor,
 	type PluginNodeAddress,
+	type ValibotSchemaV1,
 } from '@pluxel/core'
 import { TaggedError, type AnyTaggedError, type Result } from '@pluxel/core/better-result'
 import {
@@ -51,25 +52,15 @@ type Equal<Left, Right> =
 	(<T>() => T extends Left ? 1 : 2) extends <T>() => T extends Right ? 1 : 2 ? true : false
 type Assert<Value extends true> = Value
 
-type FirstConfigSchema = {
-	readonly '~standard': {
-		readonly version: 1
-		readonly vendor: 'test'
-		readonly validate: (value: unknown) => { readonly value: { readonly retries: number } }
-		readonly types?: {
-			readonly input: { readonly retries?: number }
-			readonly output: { readonly retries: number }
-		}
-	}
-}
-declare const FirstConfig: FirstConfigSchema
-
 declare abstract class AbstractCapability extends BasePlugin {
 	abstract read(): string
 }
 declare class FirstPlugin extends AbstractCapability {
 	static readonly forkable: true
-	static readonly $spec: typeof FirstConfig
+	static readonly $spec: ValibotSchemaV1<
+		{ readonly retries?: number },
+		{ readonly retries: number }
+	>
 	readonly first: true
 	read(): string
 }
