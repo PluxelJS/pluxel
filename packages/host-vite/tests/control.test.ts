@@ -76,17 +76,8 @@ it('binds app imports and independent Plugin sources to the evaluated definition
 	const original = `
 import { BasePlugin, Plugin } from '@pluxel/core'
 import type { Payload } from './payload.ts'
-const schema = {
-	'~standard': {
-		version: 1 as const,
-		vendor: 'control-fixture',
-		types: undefined as { input: { count?: number }; output: { count: number } } | undefined,
-		validate(value: unknown) {
-			const count = (value as { count?: number } | undefined)?.count ?? 2
-			return { value: { count } }
-		},
-	},
-}
+import * as v from 'valibot'
+const schema = v.object({ count: v.optional(v.number(), 2) })
 @Plugin()
 export class Owner extends BasePlugin {
 	declare static readonly $spec: typeof schema
@@ -124,6 +115,7 @@ export class Sibling extends BasePlugin {
 	for (const [name, from] of [
 		['@pluxel/core', '../../core'],
 		['@types/node', '../../../node_modules/@types/node'],
+		['valibot', '../../host/node_modules/valibot'],
 	]) {
 		const target = resolve(directory, 'node_modules', name)
 		await mkdir(dirname(target), { recursive: true })

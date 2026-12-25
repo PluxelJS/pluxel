@@ -33,7 +33,7 @@ import {Plugin,BasePlugin} from '@pluxel/core'
 import * as v from 'valibot'
 import {defineHostApplication, plugin, fromEnv} from '@pluxel/host'
 import {__setPluginDefinition,__setPluginConfig,PLUGIN_LOWERING_ABI_VERSION} from '@pluxel/core/toolchain'
-const schema={'~standard':{version:1,vendor:'test',validate(input){return typeof input.count === 'bigint'?{value:input}:{issues:[{message:'Expected bigint',path:['count']}]}}}}
+const schema=v.object({count:v.bigint('Expected bigint')})
 const chartSchema=v.object({label:v.optional(v.string(),'report')})
 export class Bot extends BasePlugin {init(){throw new Error('unexpected startup')}}
 Plugin()(Bot)
