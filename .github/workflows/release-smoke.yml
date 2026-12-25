@@ -43,7 +43,8 @@ jobs:
         if: env.RUN_SMOKE != 'true'
         uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          # The PR merge commit and its parents are enough to compare with the tested base.
+          fetch-depth: 2
 
       - name: Decide whether to run release smoke
         id: decide
@@ -55,9 +56,8 @@ jobs:
             exit 0
           fi
 
-          base_ref="${{ github.base_ref }}"
-          git fetch --no-tags origin "$base_ref"
-          mapfile -t changed < <(git diff --name-only "origin/${base_ref}...HEAD")
+          git diff --name-only --no-renames -z HEAD^1 HEAD > "$RUNNER_TEMP/changed-paths"
+          mapfile -d '' -t changed < "$RUNNER_TEMP/changed-paths"
 
           run_smoke=false
           for path in "${changed[@]}"; do
