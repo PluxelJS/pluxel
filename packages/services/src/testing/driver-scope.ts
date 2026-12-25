@@ -1,7 +1,8 @@
 import { resolveContextService } from '@pluxel/core/internal'
-import { Commands, type CommandAddress, type HostCommandCallOptions } from '@pluxel/commands/pluxel'
+import type { Commands, CommandAddress, HostCommandCallOptions } from '@pluxel/commands/pluxel'
 import {
 	ContextServiceMissingError,
+	defineServiceRef,
 	type PluginConfigChange,
 	type PluginNodeAddress,
 	type RootContext,
@@ -18,6 +19,7 @@ import {
 } from './contracts'
 
 const TEST_HTTP_ORIGIN = 'http://local.test' as const
+const CommandsRef = defineServiceRef<Commands>()
 
 export type ServiceTestDriverScopeOptions<TTarget extends PluginTestTarget> = Readonly<{
 	ctx: RootContext
@@ -94,15 +96,13 @@ export function createServiceTestDriverScope<TTarget extends PluginTestTarget>(
 	const http: ServiceHttpTestDriver = Object.freeze({ origin: TEST_HTTP_ORIGIN, fetch })
 
 	const requireCommands = () => {
-		try {
-			return ctx.service(Commands)
-		} catch (error) {
-			if (!(error instanceof ContextServiceMissingError)) throw error
+		const service = ctx.service(CommandsRef)
+		if (!service) {
 			throw new Error(
 				'[pluxel/test] host.commands requires commands() in createTestHost({ services: [commands()] })',
-				{ cause: error },
 			)
 		}
+		return service
 	}
 
 	const commands = Object.freeze<ServiceCommandsTestDriver>({
