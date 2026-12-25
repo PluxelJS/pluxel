@@ -46,6 +46,8 @@ export class PluginSourceBusyError extends Error {
 	}
 }
 
+export type PluginSourcePackageInput = Readonly<{ name: string; file: string; action?: undefined }>
+
 /**
  * Observe the admitted identities, nodes and active dependency bindings for these package entries.
  * Pass the absolute physical paths that the producer publishes. Call again immediately before
@@ -53,10 +55,7 @@ export class PluginSourceBusyError extends Error {
  */
 export function readPluginSourceImpact(
 	ctx: Context,
-	packages: readonly (
-		| Readonly<{ name: string; file: string; action?: undefined }>
-		| PluginSourcePublication
-	)[],
+	packages: readonly PluginSourcePackageInput[] | readonly PluginSourcePublication[],
 ): PluginSourceImpact {
 	const files = new Map<string, string>()
 	const names = new Set<string>()
@@ -73,6 +72,10 @@ export function readPluginSourceImpact(
 	const publications = packages.filter(
 		(entry): entry is PluginSourcePublication => entry.action !== undefined,
 	)
+	if (publications.length > 0 && publications.length < packages.length)
+		throw new TypeError(
+			'[host/sources] readPluginSourceImpact cannot mix read-only packages with publication operations',
+		)
 	const impact = requirePluginHostCoordinator(ctx).readCommittedIfIdle((view) => ({
 		...projectImpact(view, names, files),
 		...(publications.length > 0 && {

@@ -14,6 +14,7 @@ import {
 	rmdir,
 } from 'node:fs/promises'
 import { dirname, relative, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
 
 type CreateOptions = {
 	directory: string
@@ -63,14 +64,16 @@ try {
 	console.info(`\nNext: cd ${relative(process.cwd(), destination) || '.'}`)
 	if (!options.install) console.info('      vp install')
 	console.info('      vp run setup')
+	console.info('      # If this workspace is the Git repository root, run vp run hooks:install')
 	console.info(
 		'      # List plugin files and addresses: vp exec pluxel agent find-plugin-sources ./plugins/todo',
 	)
 	console.info('      vp run check')
-	console.info('      # After changing plugin dependencies, run vp run fix and review the diff.')
+	console.info(
+		'      # After changing plugin dependencies or config, run vp run fix and review the diff.',
+	)
 	console.info('      vp run test')
 	console.info('      vp run dev')
-	console.info('      # In a Git repository: vp run hooks:install')
 	console.info(
 		'Git source development and CI archives: vp exec pluxel docs development/source-workspaces.md',
 	)
@@ -81,33 +84,24 @@ try {
 }
 
 function parseArguments(args: readonly string[]): CreateOptions {
-	let directory: string | undefined
-	let install = true
-	let help = false
-	let version = false
-	for (const argument of args) {
-		if (argument === '--help' || argument === '-h') {
-			help = true
-			continue
-		}
-		if (argument === '--version' || argument === '-v') {
-			version = true
-			continue
-		}
-		if (argument === '--install') {
-			install = true
-			continue
-		}
-		if (argument === '--no-install') {
-			install = false
-			continue
-		}
-		if (argument.startsWith('-')) throw new Error(`Unknown option: ${argument}`)
-		if (directory !== undefined) throw new Error('Only one destination directory may be provided')
-		directory = argument
+	const { values, positionals } = parseArgs({
+		args: [...args],
+		options: {
+			help: { type: 'boolean', short: 'h', default: false },
+			version: { type: 'boolean', short: 'v', default: false },
+			install: { type: 'boolean', default: true },
+		},
+		allowNegative: true,
+		allowPositionals: true,
+	})
+	if (positionals.length > 1) throw new Error('Only one destination directory may be provided')
+	if (values.help && values.version) throw new Error('Use either --help or --version')
+	return {
+		directory: positionals[0] ?? 'pluxel-example',
+		install: values.install,
+		help: values.help,
+		version: values.version,
 	}
-	if (help && version) throw new Error('Use either --help or --version')
-	return { directory: directory ?? 'pluxel-example', install, help, version }
 }
 
 function printHelp(): void {

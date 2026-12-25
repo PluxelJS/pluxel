@@ -130,6 +130,10 @@ describe('scaffold installation', () => {
 			{ args: ['install'], cwd: resolve(root, 'orders'), manager: manifest.packageManager },
 		])
 		expect(result.stdout).toContain('vp run setup')
+		expect(result.stdout).toContain('vp run hooks:install')
+		const hooks = resolve(root, 'orders/.vite-hooks')
+		expect(fs.readdirSync(hooks)).toEqual(['pre-commit'])
+		expect(fs.readFileSync(resolve(hooks, 'pre-commit'), 'utf8').trim()).toBe('vp staged')
 		expect(result.stdout).toContain('vp run check-tests tests/orders.test.ts')
 	})
 
@@ -147,6 +151,7 @@ describe('scaffold installation', () => {
 		])
 		expect(result.stdout).toContain('vp run')
 		expect(result.stdout).not.toContain('vp run setup')
+		expect(result.stdout).not.toContain('vp run hooks:install')
 	})
 
 	it('retains generated files and reports a failed Vite+ installation', async () => {
@@ -445,13 +450,13 @@ describe('scaffold template rendering', () => {
 		)
 		expect(manifest.packageManager).toBe(repositoryManifest.packageManager)
 		expect(manifest.scripts.build).toBe('vp run compile')
-		expect(manifest.scripts['hooks:install']).toBe('hk install')
+		expect(manifest.scripts['hooks:install']).toBe('vp hooks enable')
 		for (const name of [
 			'vite.config.ts',
 			'oxlint.config.ts',
 			'oxfmt.config.ts',
 			'mise.toml',
-			'hk.pkl',
+			'.vite-hooks/pre-commit',
 			'pnpm-workspace.yaml',
 			'src/hello-world.ts',
 			'tests/hello-world.test.ts',
@@ -460,10 +465,27 @@ describe('scaffold template rendering', () => {
 		]) {
 			expect(fixture.fs.existsSync(resolve(targetDir, name))).toBe(true)
 		}
+		expect(fixture.fs.existsSync(resolve(targetDir, 'hk.pkl'))).toBe(false)
 		expect(fixture.fs.existsSync(resolve(targetDir, 'tsdown.config.ts'))).toBe(false)
 		const viteConfig = String(fixture.fs.readFileSync(resolve(targetDir, 'vite.config.ts'), 'utf8'))
 		expect(viteConfig).toContain("index: 'src/hello-world.ts'")
 		expect(viteConfig).toContain('pluginPackage()')
+		expect(viteConfig).toContain('vp check --no-error-on-unmatched-pattern')
+		const pluginSource = String(
+			fixture.fs.readFileSync(resolve(targetDir, 'src/hello-world.ts'), 'utf8'),
+		)
+		expect(pluginSource).toContain('declare static readonly $spec: typeof MessageConfig')
+		expect(pluginSource).toContain('this.$use.config(MessageConfig)')
+		expect(pluginSource).not.toContain('PLUXEL_SPEC')
+		expect(pluginSource).not.toContain('CONFIG_SCHEMA')
+		const pluginTest = String(
+			fixture.fs.readFileSync(resolve(targetDir, 'tests/hello-world.test.ts'), 'utf8'),
+		)
+		expect(pluginTest).toContain('await host.start(HelloWorldPlugin,')
+		expect(pluginTest).not.toContain('.nodeAddress()')
+		const readme = String(fixture.fs.readFileSync(resolve(targetDir, 'README.md'), 'utf8'))
+		expect(readme).toContain('defineHostApplication')
+		expect(readme).not.toContain('defineApplication')
 		expect(manifest.peerDependencies).toEqual({
 			'@pluxel/core': 'catalog:',
 		})

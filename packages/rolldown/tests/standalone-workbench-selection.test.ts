@@ -202,18 +202,28 @@ it('compiles only the selected producer and Content without dragging unselected 
 			root,
 			'owners.ts',
 			`
-import { defineServiceRef, BasePlugin, Plugin } from '@pluxel/core'
+import { definePluginRef, defineServiceRef, BasePlugin, Plugin } from '@pluxel/core'
 import { workbench } from '@pluxel/workbench'
 import { RpcTarget } from 'capnweb'
 import type { Workbench } from '@pluxel/workbench'
 const WorkbenchRef = defineServiceRef<Workbench>()
-export const SelectedWorkbench = workbench.define(import.meta.url, {
- settings: workbench.view({ renderer: './panel.tsx', placement: { kind: 'tab', label: 'Selected' } }),
- guide: workbench.content({ document: './guide.md', placement: { kind: 'tab', label: 'Selected guide' } }),
+const SelectedRef = definePluginRef<SelectedPlugin>()
+const UnselectedRef = definePluginRef<UnselectedPlugin>()
+export const SelectedWorkbench = workbench.define({
+ owner: SelectedRef,
+ moduleUrl: import.meta.url,
+ entries: {
+  settings: workbench.view({ renderer: './panel.tsx', placement: { kind: 'tab', label: 'Selected' } }),
+  guide: workbench.content({ document: './guide.md', placement: { kind: 'tab', label: 'Selected guide' } }),
+ },
 })
-export const UnselectedWorkbench = workbench.define(import.meta.url, {
- settings: workbench.view({ renderer: './unselected-panel.tsx', placement: { kind: 'tab', label: 'Unselected' } }),
- guide: workbench.content({ document: './unselected-guide.md', placement: { kind: 'tab', label: 'Unselected guide' } }),
+export const UnselectedWorkbench = workbench.define({
+ owner: UnselectedRef,
+ moduleUrl: import.meta.url,
+ entries: {
+  settings: workbench.view({ renderer: './unselected-panel.tsx', placement: { kind: 'tab', label: 'Unselected' } }),
+  guide: workbench.content({ document: './unselected-guide.md', placement: { kind: 'tab', label: 'Unselected guide' } }),
+ },
 })
 @Plugin()
 export class SelectedPlugin extends BasePlugin {

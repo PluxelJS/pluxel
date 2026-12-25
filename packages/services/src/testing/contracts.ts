@@ -1,16 +1,24 @@
 import type { Commands } from '@pluxel/commands/pluxel'
-import type { PluginTestTarget } from '@pluxel/core/internal/test'
-import type { PluginConfigChange } from '@pluxel/core'
+import type { PluginTestConfigInput, PluginTestTarget } from '@pluxel/core/internal/test'
 import type { HostOperationOptions, HostPluginConfigResult } from '@pluxel/host'
 
-export interface ServiceConfigTestDriver<TTarget extends PluginTestTarget = PluginTestTarget> {
+export type ServiceConfigTestPatch<TTarget extends PluginTestTarget = PluginTestTarget> = [
+	PluginTestConfigInput<TTarget>,
+] extends [never]
+	? never
+	: Readonly<{
+			set?: PluginTestConfigInput<TTarget>
+			remove?: readonly (readonly string[])[]
+		}>
+
+export interface ServiceConfigTestDriver<TTargetBase extends PluginTestTarget = PluginTestTarget> {
 	/**
 	 * Applies an atomic set/remove change through the production persistence and running-generation
 	 * notification path. Fixture bootstrap config belongs on `host.start()` instead.
 	 */
-	patch(
+	patch<TTarget extends TTargetBase>(
 		target: TTarget,
-		patch: PluginConfigChange,
+		patch: ServiceConfigTestPatch<TTarget>,
 		options?: HostOperationOptions,
 	): Promise<HostPluginConfigResult>
 }
@@ -22,4 +30,7 @@ export interface ServiceHttpTestDriver {
 	fetch(input: Request | URL | string, init?: RequestInit): Promise<Response>
 }
 
-export type ServiceCommandsTestDriver = Pick<Commands, 'execute' | 'snapshot'>
+export type ServiceCommandsTestDriver = Pick<
+	Commands,
+	'execute' | 'capture' | 'snapshot' | 'search' | 'present'
+>

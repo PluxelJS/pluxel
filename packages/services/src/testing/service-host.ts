@@ -5,7 +5,7 @@ import {
 	type CommitSummary,
 	type PluginDefinitionAddress,
 	type PluginNodeAddress,
-	type PluginForkNodeAddress,
+	type PluginFork,
 	type RootContext,
 } from '@pluxel/core'
 import {
@@ -31,6 +31,7 @@ import {
 	type PluginInstances,
 	type PluginLifecycleAssertionOperation,
 	type PluginTestCommitSummary,
+	type PluginTestConfigInput,
 	type PluginTestTarget,
 	type PluginToken,
 	type PluginTestProviderDefault,
@@ -63,11 +64,12 @@ import {
 import { createServiceTestDriverScope } from './driver-scope'
 import { createServiceTestApplication, type ServiceInternalTestRootOptions } from './service-root'
 
-export type ServicePluginStartOptions = PluginInitialConfigOptions &
-	Readonly<{
-		/** Concrete candidates made available to production dependency resolution. */
-		catalog?: readonly PluginConstructor[]
-	}>
+export type ServicePluginStartOptions<TTarget extends PluginTestTarget = PluginTestTarget> =
+	PluginInitialConfigOptions<TTarget> &
+		Readonly<{
+			/** Concrete candidates made available to production dependency resolution. */
+			catalog?: readonly PluginConstructor[]
+		}>
 
 export type ServicePluginBatchStartOptions = Readonly<{
 	/** Concrete candidates made available to production dependency resolution. */
@@ -75,7 +77,10 @@ export type ServicePluginBatchStartOptions = Readonly<{
 }>
 
 export interface ServicePluginTestChange {
-	start(target: PluginTestTarget, options?: ServicePluginStartOptions): undefined
+	start<TTarget extends PluginTestTarget>(
+		target: TTarget,
+		options?: ServicePluginStartOptions<TTarget>,
+	): undefined
 	start(targets: readonly PluginTestTarget[], options?: ServicePluginBatchStartOptions): undefined
 	stop(target: PluginTestTarget): undefined
 	restart(target: PluginTestTarget): undefined
@@ -85,18 +90,21 @@ export interface ServicePluginTestChange {
 		remove(plugins: PluginConstructor | readonly PluginConstructor[]): undefined
 	}
 	readonly forks: {
-		ensure(
-			target: PluginTestTarget & PluginForkNodeAddress,
-			options?: PluginInitialConfigOptions,
+		ensure<TTarget extends PluginFork>(
+			target: TTarget,
+			options?: PluginInitialConfigOptions<TTarget>,
 		): undefined
-		remove(target: PluginTestTarget & PluginForkNodeAddress): undefined
+		remove(target: PluginFork): undefined
 	}
 	readonly config: {
-		seed(target: PluginTestTarget, value: PluginTestRawConfig): undefined
+		seed<TTarget extends PluginTestTarget>(
+			target: TTarget,
+			value: PluginTestConfigInput<TTarget>,
+		): undefined
 	}
 	readonly dependencies: {
 		setDefault(input: PluginTestProviderDefault): undefined
-		clearDefault(requirement: PluginToken): undefined
+		clearDefault(token: PluginToken): undefined
 		setOverride(input: PluginTestDependencyOverride): undefined
 		clearOverride(input: PluginTestDependencyOverrideTarget): undefined
 	}
@@ -108,7 +116,7 @@ export interface ServiceTestHost extends AsyncDisposable {
 	readonly commands: ServiceCommandsTestDriver
 	start<TTarget extends PluginTestTarget>(
 		target: TTarget,
-		options?: ServicePluginStartOptions,
+		options?: ServicePluginStartOptions<TTarget>,
 	): Promise<PluginInstanceFor<TTarget>>
 	start<const TTargets extends readonly PluginTestTarget[]>(
 		targets: TTargets,
@@ -136,6 +144,8 @@ export interface ServiceInternalTestHost extends ServiceTestHost {
 	readonly configService: ReturnType<typeof requireConfigService>
 	readonly coordinator: PluginHostCoordinator<CommitSummary>
 	readonly stateStore: HostPolicyStore
+	/** Validate target against committed catalog (rejecting stale replacements) without side effects. */
+	resolveCommittedTarget(target: PluginTestTarget): PluginNodeAddress
 }
 
 type CatalogCommand = Readonly<{
@@ -157,20 +167,20 @@ type ReplacementCommand = Readonly<{
 }>
 
 type DefaultCommand =
-	| Readonly<{ kind: 'set'; requirement: PluginToken; provider: PluginConstructor }>
-	| Readonly<{ kind: 'clear'; requirement: PluginToken }>
+	| Readonly<{ kind: 'set'; token: PluginToken; provider: PluginConstructor }>
+	| Readonly<{ kind: 'clear'; token: PluginToken }>
 
 type OverrideCommand =
 	| Readonly<{
 			kind: 'set'
 			consumer: PluginTestTarget
-			requirement: PluginToken
+			token: PluginToken
 			provider: PluginTestTarget
 	  }>
 	| Readonly<{
 			kind: 'clear'
 			consumer: PluginTestTarget
-			requirement: PluginToken
+			token: PluginToken
 	  }>
 
 type ServiceDraftPlan = {
@@ -290,7 +300,10 @@ function createChange(
 		if (options?.initialConfig !== undefined) recordSeed(target, options.initialConfig)
 	}
 
-	function start(target: PluginTestTarget, options?: ServicePluginStartOptions): undefined
+	function start<TTarget extends PluginTestTarget>(
+		target: TTarget,
+		options?: ServicePluginStartOptions<TTarget>,
+	): undefined
 	function start(
 		targets: readonly PluginTestTarget[],
 		options?: ServicePluginBatchStartOptions,
@@ -334,8 +347,7 @@ function createChange(
 
 	const replaceDefinition = (current: PluginConstructor, next: PluginConstructor): undefined => {
 		authority.recordCommand('change.replaceDefinition()')
-		const currentTarget = current.nodeAddress()
-		const currentResolved = resolvePluginTestTarget(currentTarget)
+		const currentResolved = resolvePluginTestTarget(current)
 		const candidate = consumePluginDefinitionCandidate(next)
 		if (
 			!pluginDefinitionAddressEqual(
@@ -355,7 +367,7 @@ function createChange(
 			throw conflictError('replaceDefinition', current, 'two different replacements')
 		}
 		plan.replacements.set(key, Object.freeze({ current, next, definition, candidate }))
-		plan.targets.set(pluginNodeIndexKey(currentResolved.address), currentTarget)
+		plan.targets.set(pluginNodeIndexKey(currentResolved.address), current)
 		return undefined
 	}
 
@@ -381,28 +393,33 @@ function createChange(
 		return undefined
 	}
 
-	const forkEnsure = (
-		target: PluginTestTarget & PluginForkNodeAddress,
-		options: PluginInitialConfigOptions = {},
+	const forkEnsure = <TTarget extends PluginFork>(
+		target: TTarget,
+		options?: PluginInitialConfigOptions<TTarget>,
 	): undefined => {
 		authority.recordCommand('change.forks.ensure()')
 		const command = recordTarget(target)
 		if (command.address.variant !== 'fork') {
-			throw new TypeError('[pluxel/test] forks.ensure() requires a fork nodeAddress() value')
+			throw new TypeError(
+				'[pluxel/test] forks.ensure() requires a fork target from Plugin.fork(forkId)',
+			)
 		}
 		const key = pluginNodeIndexKey(command.address)
 		if (plan.forkRemoves.has(key)) throw conflictError('forks.ensure/forks.remove', target)
 		assertNoReplacementConflict(plan, command.address.definition, 'forks.ensure')
 		plan.forkEnsures.set(key, command)
-		if (options.initialConfig !== undefined) recordSeed(target, options.initialConfig)
+		const initialConfig = (options as PluginInitialConfigOptions | undefined)?.initialConfig
+		if (initialConfig !== undefined) recordSeed(target, initialConfig)
 		return undefined
 	}
 
-	const forkRemove = (target: PluginTestTarget & PluginForkNodeAddress): undefined => {
+	const forkRemove = (target: PluginFork): undefined => {
 		authority.recordCommand('change.forks.remove()')
 		const command = recordTarget(target)
 		if (command.address.variant !== 'fork') {
-			throw new TypeError('[pluxel/test] forks.remove() requires a fork nodeAddress() value')
+			throw new TypeError(
+				'[pluxel/test] forks.remove() requires a fork target from Plugin.fork(forkId)',
+			)
 		}
 		const key = pluginNodeIndexKey(command.address)
 		if (plan.forkEnsures.has(key)) throw conflictError('forks.ensure/forks.remove', target)
@@ -410,40 +427,42 @@ function createChange(
 		return undefined
 	}
 
-	const seed = (target: PluginTestTarget, value: PluginTestRawConfig): undefined => {
+	const seed = <TTarget extends PluginTestTarget>(
+		target: TTarget,
+		value: PluginTestConfigInput<TTarget>,
+	): undefined => {
 		authority.recordCommand('change.config.seed()')
-		recordSeed(target, value)
+		recordSeed(target, value as PluginTestRawConfig)
 		return undefined
 	}
 
 	const setDefault = (input: PluginTestProviderDefault): undefined => {
 		authority.recordCommand('change.dependencies.setDefault()')
-		const key = pluginDefinitionIndexKey(input.requirement.address())
+		const key = pluginDefinitionIndexKey(input.token.definitionAddress())
 		const previous = plan.defaults.get(key)
 		if (previous && (previous.kind !== 'set' || previous.provider !== input.provider)) {
-			throw conflictError('dependencies.setDefault', input.requirement)
+			throw conflictError('dependencies.setDefault', input.token)
 		}
 		plan.defaults.set(key, Object.freeze({ kind: 'set', ...input }))
-		const target = input.provider.nodeAddress()
-		const provider = resolvePluginTestTarget(target)
-		plan.targets.set(pluginNodeIndexKey(provider.address), target)
+		const provider = resolvePluginTestTarget(input.provider)
+		plan.targets.set(pluginNodeIndexKey(provider.address), input.provider)
 		return undefined
 	}
 
-	const clearDefault = (requirement: PluginToken): undefined => {
+	const clearDefault = (token: PluginToken): undefined => {
 		authority.recordCommand('change.dependencies.clearDefault()')
-		const key = pluginDefinitionIndexKey(requirement.address())
+		const key = pluginDefinitionIndexKey(token.definitionAddress())
 		const previous = plan.defaults.get(key)
 		if (previous && previous.kind !== 'clear') {
-			throw conflictError('dependencies.setDefault/clearDefault', requirement)
+			throw conflictError('dependencies.setDefault/clearDefault', token)
 		}
-		plan.defaults.set(key, Object.freeze({ kind: 'clear', requirement }))
+		plan.defaults.set(key, Object.freeze({ kind: 'clear', token }))
 		return undefined
 	}
 
 	const overrideKey = (input: PluginTestDependencyOverrideTarget): string => {
 		const consumer = resolvePluginTestTarget(input.consumer).address
-		return `${pluginNodeIndexKey(consumer)}\0${pluginDefinitionIndexKey(input.requirement.address())}`
+		return `${pluginNodeIndexKey(consumer)}\0${pluginDefinitionIndexKey(input.token.definitionAddress())}`
 	}
 
 	const setOverride = (input: PluginTestDependencyOverride): undefined => {
@@ -695,7 +714,7 @@ async function createServiceHostWorld(
 
 	function start<TTarget extends PluginTestTarget>(
 		target: TTarget,
-		options?: ServicePluginStartOptions,
+		options?: ServicePluginStartOptions<TTarget>,
 	): Promise<PluginInstanceFor<TTarget>>
 	function start<const TTargets extends readonly PluginTestTarget[]>(
 		targets: TTargets,
@@ -752,16 +771,12 @@ async function createServiceHostWorld(
 			(change) => change.replaceDefinition(current, next),
 			(commit) => {
 				assertStrict('replaceDefinition', commit)
-				const definition = next.address()
+				const definition = next.definitionAddress()
 				const replacement = coordinator
 					.catalogSnapshot()
 					.byDefinition.get(pluginDefinitionIndexKey(definition))
 				if (replacement?.candidate.implementation !== next) {
-					throw new PluginLifecycleAssertionError(
-						'replaceDefinition',
-						[current.nodeAddress()],
-						commit.summary,
-					)
+					throw new PluginLifecycleAssertionError('replaceDefinition', [current], commit.summary)
 				}
 			},
 		)
@@ -891,6 +906,10 @@ async function createServiceHostWorld(
 		configService,
 		coordinator,
 		stateStore,
+		resolveCommittedTarget: (target: PluginTestTarget): PluginNodeAddress => {
+			scope.assertQuery('resolveCommittedTarget()')
+			return resolveCommittedTarget(target, { allowAbsent: true })
+		},
 	})
 	return Object.freeze({ host, internalHost })
 }
@@ -985,7 +1004,7 @@ function validatePlan(
 	}
 	for (const command of plan.defaults.values()) {
 		if (command.kind === 'set') {
-			assertAvailable('dependencies.setDefault', targetCommand(command.provider.nodeAddress()))
+			assertAvailable('dependencies.setDefault', targetCommand(command.provider))
 		}
 	}
 	for (const command of plan.overrides.values()) {
@@ -1068,15 +1087,15 @@ function statePatchOperations(plan: ServiceDraftPlan): HostGraphPolicyPatchOpera
 	for (const command of plan.defaults.values()) {
 		operations.push({
 			type: 'set-provider-default',
-			token: command.requirement.address(),
-			provider: command.kind === 'set' ? command.provider.nodeAddress() : null,
+			token: command.token.definitionAddress(),
+			provider: command.kind === 'set' ? resolvePluginTestTarget(command.provider).address : null,
 		})
 	}
 	for (const command of plan.overrides.values()) {
 		operations.push({
 			type: 'set-dependency-override',
 			consumer: resolvePluginTestTarget(command.consumer).address,
-			requirement: command.requirement.address(),
+			token: command.token.definitionAddress(),
 			provider: command.kind === 'set' ? resolvePluginTestTarget(command.provider).address : null,
 		})
 	}
@@ -1310,7 +1329,7 @@ function invalidTarget(operation: string, target: unknown, detail: string): Erro
 
 function staleTarget(target: unknown): Error {
 	return new Error(
-		`[pluxel/test] Stale Plugin target ${targetLabel(target)}; obtain nodeAddress() from the current replacement implementation`,
+		`[pluxel/test] Stale Plugin target ${targetLabel(target)}; pass the current replacement class or fork() target`,
 	)
 }
 
@@ -1324,6 +1343,18 @@ function conflictError(
 
 function targetLabel(target: unknown): string {
 	if (typeof target === 'function') return target.name || '<anonymous>'
+	if (
+		target &&
+		typeof target === 'object' &&
+		typeof (target as { nodeAddress?: unknown }).nodeAddress === 'function'
+	) {
+		try {
+			const address = (target as { nodeAddress(): PluginNodeAddress }).nodeAddress()
+			return `${address.definition.exportName}${address.variant === 'fork' ? `#${address.forkId}` : ''}`
+		} catch {
+			return '<target>'
+		}
+	}
 	if (target && typeof target === 'object' && 'definition' in target && 'variant' in target) {
 		const address = target as PluginNodeAddress
 		return `${address.definition.exportName}${address.variant === 'fork' ? `#${address.forkId}` : ''}`

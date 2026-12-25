@@ -57,7 +57,7 @@ export function assertNoPlaintextSecrets(
 			if (configHasPath(input, path))
 				throw new InputBindingError(
 					'secret_in_plaintext_config',
-					`Secret field at ${configSecretKey(path)} cannot be stored in plaintext configuration; configure it via Vault or fromEnv()/fromFile()/fromSecret().`,
+					`Secret field at ${configSecretKey(path)} cannot be stored in plaintext configuration; configure it via Vault or fromEnv()/fromFile()/inlineSecret().`,
 					path,
 				)
 		},

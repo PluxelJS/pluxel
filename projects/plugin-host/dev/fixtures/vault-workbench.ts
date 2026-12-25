@@ -1,6 +1,6 @@
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { sealVault } from '@pluxel/core/vault'
-import { plugin, defineHostApplication } from '@pluxel/host'
+import { defineHostApplication, plugin } from '@pluxel/host'
 import { VaultAdminPlugin } from '@pluxel/services/plugins'
 import { servicesPreset } from '@pluxel/services/preset'
 
@@ -25,7 +25,7 @@ export default defineHostApplication(async (startup) => {
 		plugins: [
 			plugin(VaultAdminPlugin, { autoStart: true }),
 			plugin(ExistingVaultConsumer, { autoStart: !readOnly }),
-			plugin(NewVaultConsumer),
+			NewVaultConsumer,
 		],
 		coreConfig: {
 			vault: readOnly

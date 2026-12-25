@@ -1,7 +1,9 @@
+import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { Context } from '../context/Context'
 import type { FsPromises } from '../fs/service'
 import { ownerInvocationSignal } from '../internal/owner-invocations'
 import { recordSecurityEvent, type SecurityEvent } from '../internal/security'
+import { isStandardSchemaV1, safeParseStandardSchema } from '../services/config/standardSchema'
 import { ageRecipients, parseAgeIdentities } from './age'
 import {
 	emptyNamespace,
@@ -432,7 +434,7 @@ export class VaultService {
 							throw new VaultError('invalid_format', 'Vault release exceeds 16 MiB.')
 					}
 				}
-				return await sealVault(records, recipients)
+				return await sealVault(records, recipients, { signal })
 			} finally {
 				for (const record of records) if (record.kind === 'blob') record.bytes.fill(0)
 			}
@@ -784,6 +786,24 @@ export class VaultService {
 						result = await this.runBatch(scope, () =>
 							run({
 								get: get as VaultKvTransaction['get'],
+								read: async <Schema extends StandardSchemaV1>(key: string, schema: Schema) => {
+									check()
+									if (!isStandardSchemaV1(schema))
+										throw new VaultError('invalid_config', 'Vault read requires a Standard Schema.')
+									const record = get(key)
+									if (!record.exists) return record
+									const parsed = await safeParseStandardSchema(schema, record.value)
+									check()
+									if (!parsed.success)
+										throw new VaultError(
+											'validation_failed',
+											'Vault credential does not satisfy its declared schema.',
+										)
+									return Object.freeze({
+										...record,
+										value: parsed.output as StandardSchemaV1.InferOutput<Schema>,
+									})
+								},
 								set: (key, value, opts) => write(key, false, value, opts),
 								delete: (key, opts) => write(key, true, undefined, opts),
 								keys: (opts) => {
@@ -920,9 +940,11 @@ export class VaultService {
 				checkListener(listener)
 				await this.readScope(id, true)
 				checkVaultSignal(options?.signal)
+				const dispose = subscribe(key, false, listener as never, options?.signal)
 				return Object.freeze({
 					snapshot: this.snapshot(id, scope.state, key) as never,
-					dispose: subscribe(key, false, listener as never, options?.signal),
+					dispose,
+					[Symbol.dispose]: dispose,
 				})
 			},
 			watchPrefix: async (prefix, listener, options) => {
@@ -934,11 +956,13 @@ export class VaultService {
 				const start = lowerBound(names, prefix)
 				if (names[start + 1000]?.startsWith(prefix))
 					throw new VaultError('invalid_config', 'Vault watch prefix exceeds 1000 initial records.')
+				const dispose = subscribe(prefix, true, listener as never, options?.signal)
 				return Object.freeze({
 					snapshots: Object.freeze(
 						page(names, { prefix, limit: 1000 }).map((key) => this.snapshot(id, scope.state, key)),
 					) as never,
-					dispose: subscribe(prefix, true, listener as never, options?.signal),
+					dispose,
+					[Symbol.dispose]: dispose,
 				})
 			},
 		}
@@ -962,7 +986,7 @@ export class VaultService {
 		return {
 			list: async (options) => {
 				const settings = snapshotVaultList(options)
-				return page(await this.blobNames(id, settings.signal), settings)
+				return Object.freeze(page(await this.blobNames(id, settings.signal), settings))
 			},
 			open: (name) => {
 				validateKey(name)

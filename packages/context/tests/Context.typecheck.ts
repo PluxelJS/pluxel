@@ -41,10 +41,25 @@ const check = () => {
 	expectTypeOf(owner.service(OwnerOnly)).toEqualTypeOf<OwnerOnly>()
 	expectTypeOf(owner.service(Shared)).toEqualTypeOf<Shared>()
 	expectTypeOf(root.service(createServiceRef(Shared))).toEqualTypeOf<Shared | undefined>()
+	expectTypeOf(root.service(createServiceRef(RootOnly))).toEqualTypeOf<RootOnly | undefined>()
+	expectTypeOf(owner.service(createServiceRef(OwnerOnly))).toEqualTypeOf<OwnerOnly | undefined>()
 	// @ts-expect-error root-only definitions are not available directly through an owner.
 	owner.service(RootOnly)
+	// @ts-expect-error root-only optional references are not available directly through an owner.
+	owner.service(createServiceRef(RootOnly))
 	// @ts-expect-error owner-only definitions are not available through root.
 	root.service(OwnerOnly)
+	// @ts-expect-error owner-only optional references are not available through root.
+	root.service(createServiceRef(OwnerOnly))
+	// @ts-expect-error owner-only services cannot be installed at root scope.
+	installRootService(OwnerOnly, { create: () => ({ ownerValue: 'bad' }) })
+	// @ts-expect-error root-only services cannot be installed at scope level.
+	installScopeService(RootOnly, { create: () => ({ rootValue: 1 }) })
+	// @ts-expect-error root-only services cannot be installed as owner-view services.
+	installOwnerViewService(RootOnly, {
+		createRoot: () => ({}),
+		createView: () => ({ rootValue: 1 }),
+	})
 	// @ts-expect-error Service properties are not projected onto the Context.
 	owner.ownerValue
 	// @ts-expect-error The old accessor is removed.

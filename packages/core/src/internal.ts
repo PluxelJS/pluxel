@@ -4,6 +4,7 @@ export {
 	closeOwnerInvocations,
 	ownerInvocationLifetime,
 	ownerInvocationSignal,
+	ownerLifetimeSignal,
 	releaseOwnerInvocation,
 	type OwnerInvocationLifetime,
 } from './internal/owner-invocations'
@@ -14,6 +15,19 @@ export {
 	readCallContextEntry,
 	type CallContextValue,
 } from './internal/call-context'
+export {
+	assertPrebuildId,
+	createPrebuildReader,
+	isPrebuildKey,
+	snapshotPrebuildEntries,
+	snapshotRawPrebuildRecord,
+	__bindApplicationPrebuild,
+	__decodePrebuildPayload,
+	__readApplicationPrebuild,
+	type EncodedPrebuildPayload,
+	type PrebuildRawSource,
+} from './internal/prebuild'
+export { DEFAULT_HOST_RUNTIME, parseHostRuntime } from './plugin-targets'
 export {
 	CorePluginGraphVerificationError,
 	PluginService,
@@ -49,7 +63,7 @@ export {
 } from './internal/storage'
 export { observeFile } from './fs/observe'
 export type { CoreDocumentStorage, CoreStorage } from './storage/documents'
-export { pluginNodePhysicalKey } from './internal/plugin-address'
+export { pluginNodePhysicalKey, sha256Hex } from './internal/plugin-address'
 export {
 	installOwnerViewService,
 	installRootService,
@@ -84,6 +98,7 @@ export { clearOutboundHttpNode } from './http/host'
 export {
 	checkPluginDecorator,
 	consumePluginDefinitionCandidate,
+	isPluginRef,
 	type ConcretePluginDefinitionCandidate,
 	type ConcretePluginDefinitionDeclaration,
 	type PluginConfigDefinition,
@@ -142,6 +157,7 @@ export {
 	createCorePluginExecutionBinding,
 	DEFAULT_PLUGIN_EXECUTION,
 } from './context/plugin-execution'
+export { assertPluginCategory, isPluginCategory } from './plugins/decorators/PluginDecorator'
 export {
 	snapshotWorkerCoreFacilitiesConfig,
 	type PreparedCoreFacilities,
@@ -155,12 +171,29 @@ export { validateKey as validateVaultKey } from './vault/paths'
 export { snapshotVaultConfig } from './vault/options'
 
 export { coreContextScope } from './context/core-context'
-export { isPluginInitializing } from './plugins/composition/init-window'
+export { isPluginInitializing } from './plugins/composition/PluginInit'
 export {
 	installPluginConfigAccess,
 	type PluginConfigAccess,
 	type PluginConfigOperation,
 } from './plugins/composition/ConfigUpdate'
+export type {
+	IsErasedPluginConstructor,
+	IsForkablePlugin,
+	PluginSpecConfigInput,
+	PluginSpecConfigOutput,
+	PluginSpecGuard,
+} from './plugins/spec'
+export {
+	isPluginFork,
+	resolveDefinitionTarget,
+	resolveNodeTarget,
+	resolveSourceTestTarget,
+	type PluginTargetConfigInput,
+	type PluginTargetConfigOutput,
+	type ResolvedPluginNodeTarget,
+	type ResolvedSourceTestTarget,
+} from './internal/plugin-target'
 
 export { MAX_DOCUMENT_BYTES } from './storage/documents'
 
@@ -175,4 +208,5 @@ export {
 	type HostConfigSecret,
 	type HostInputMode,
 } from './services/config/secret'
+export { isValibotSchema } from './services/config/standardSchema'
 export type { VaultBindingRecord } from './vault/bindings'

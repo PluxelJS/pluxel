@@ -1,4 +1,4 @@
-import type { PluginDefinitionAddress } from '@pluxel/core'
+import type { PluginDefinitionAddress, PluginDefinitionTarget, SERVICE_ACCESS } from '@pluxel/core'
 
 export declare const contextBrand: unique symbol
 declare const scopeEntryBrand: unique symbol
@@ -9,10 +9,15 @@ declare const actionPatternBrand: unique symbol
 declare const pluginDeclBrand: unique symbol
 
 /** Declared actions and their decisions, owned by one Plugin generation. */
-export abstract class Perm {
-	static readonly access = 'all' as const
+export interface Perm {
+	readonly [SERVICE_ACCESS]?: 'owner'
+}
 
-	/** Register the declaration once during construction or init. */
+/** Declared actions and their decisions, owned by one Plugin generation. */
+export abstract class Perm {
+	static readonly access = 'owner' as const
+
+	/** Register declared scopes and actions during init(). Disjoint declarations merge incrementally. */
 	abstract register<Scopes extends Perm.ScopeTypes, Actions extends string | number>(
 		declaration: Perm.PluginDeclaration<Scopes, Actions>,
 	): void
@@ -33,11 +38,6 @@ export declare namespace Perm {
 		readonly key: string
 	}
 
-	export type PluginOwner =
-		| { address(): PluginDefinitionAddress }
-		| { readonly definition: PluginDefinitionAddress }
-		| PluginDefinitionAddress
-
 	export type ScopeValue = string | number | bigint
 	export type ScopeType = StringConstructor | NumberConstructor | BigIntConstructor
 	export type ScopeValueFor<Type extends ScopeType> = Type extends StringConstructor
@@ -53,6 +53,13 @@ export declare namespace Perm {
 
 	export interface ScopeInput<Type extends ScopeType = ScopeType> extends ScopeOptions {
 		readonly type: Type
+	}
+
+	export interface RootScopeInput<
+		Key extends string = string,
+		Type extends ScopeType = ScopeType,
+	> extends ScopeInput<Type> {
+		readonly key: Key
 	}
 
 	export type ScopeTypes = Readonly<Record<string, ScopeType>>
@@ -117,6 +124,7 @@ export declare namespace Perm {
 		Scopes extends ScopeTypes = ScopeTypes,
 		Actions extends string | number = string,
 	> {
+		readonly definition: PluginDefinitionAddress
 		readonly scopes: ScopeTableDef<Scopes>
 		readonly actions: ActionTableDef<Actions>
 		pattern(pattern: string): ActionPattern
@@ -173,6 +181,11 @@ export declare namespace Perm {
 }
 
 /** The provider installation slot for the default permission service mode. */
+export interface PermissionEngine {
+	readonly [SERVICE_ACCESS]?: 'owner'
+}
+
+/** The provider installation slot for the default permission service mode. */
 export abstract class PermissionEngine {
 	static readonly access = 'owner' as const
 
@@ -209,17 +222,18 @@ export declare namespace PermissionEngine {
 		readonly description?: Perm.Text
 	}
 
+	export interface ContextDtoOptions {
+		readonly scopes?: readonly Perm.ScopeResource[]
+		readonly signal?: AbortSignal
+	}
+
 	export interface ScopeCatalog {
 		list(): readonly ScopeCatalogListEntry[]
 		scope(address: string | Perm.ScopeAddress): ScopeCatalogEntry | undefined
 		serialize(selector?: Perm.ScopeSelector): ScopeSelectorDto
 		selectorFromDto(selector: ScopeSelectorDto): Perm.ScopeSelector
 		resource(input: Perm.ScopeEntry | Perm.ScopeResource): Perm.ScopeResource
-		contextFromDto(
-			subjectKey: string,
-			scopes?: readonly Perm.ScopeResource[],
-			signal?: AbortSignal,
-		): Perm.Context
+		contextFromDto(subjectKey: string, options?: ContextDtoOptions): Perm.Context
 		contextValues(context: Perm.Context): ScopeContextValues
 	}
 
@@ -262,9 +276,8 @@ export declare namespace PermissionEngine {
 	export interface Catalog {
 		readonly catalogRevision: number
 		readonly scopes: ScopeCatalog
-		/** Definition keys use Core's formatPluginDefinitionReference. */
-		action(definitionKey: string, action: string): Action | undefined
-		actions(definitionKey?: string): Iterable<Action>
+		action(definition: PluginDefinitionTarget, action: string): Action | undefined
+		actions(definition?: PluginDefinitionTarget): Iterable<Action>
 	}
 
 	export interface Runtime {

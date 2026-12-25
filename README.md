@@ -36,7 +36,8 @@ const BillingConfig = v.object({
 
 @Plugin({ displayName: 'Billing' })
 export class BillingPlugin extends BasePlugin {
-	private readonly config = this.configs.use(BillingConfig)
+	declare static readonly $spec: typeof BillingConfig
+	private readonly config = this.$use.config(BillingConfig)
 
 	// 1. 在构造函数中声明强类型依赖
 	constructor(private readonly accounts: AccountsPlugin) {
@@ -66,7 +67,7 @@ export class BillingPlugin extends BasePlugin {
 - [插件开发指南](./docs/plugin-development/index.md)：依赖模型、事件系统、日志输出、配置与隔离测试。
 - [宿主配置](./docs/host/configuration.md)：应用入口、环境变量、存储与生产打包。各平台的接线与示例见[跨平台宿主契约](./docs/host/runtime-portability.md)。
 - [Workbench 工作台](./docs/workbench/index.md)：为插件配置可视化管理界面与业务视图。
-- [开发工具链](./docs/development/workspace-toolchain.md)：Vite+ 安装、执行与任务、Git hooks 与 Pitchfork 服务管理。
+- [开发工具链](./docs/development/workspace-toolchain.md)：Vite+ 安装、任务与提交钩子，以及 Pitchfork 后台开发服务与日志管理。
 - [包索引矩阵](./docs/reference/package-matrix.md)：查看所有官方包的导入入口与公开状态。
 
 ## 开源许可

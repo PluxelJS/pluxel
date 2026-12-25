@@ -1,10 +1,11 @@
 import { enterOwnerInvocation } from '@pluxel/core/invocation'
 import {
 	BasePlugin,
-	definePluginRef,
 	Plugin,
 	PluginPart,
+	definePluginRef,
 	type PluginAttachmentContext,
+	type PluginInit,
 } from '@pluxel/core'
 import {
 	CALLER_CONTEXT_BIND,
@@ -13,10 +14,12 @@ import {
 } from '@pluxel/core/internal'
 import { createCoreContextHost } from '@pluxel/core/host'
 import { createCoreInternalTestHost } from '@pluxel/core/internal/test'
+import { __setPluginDefinition, PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
 import { expect, it, vi } from 'vitest'
 
-@Plugin({ forkable: true })
+@Plugin()
 class Chat extends BasePlugin {
+	static readonly forkable = true
 	readonly events = this.ctx.events.group((channel) => ({ messages: channel<readonly [string]>() }))
 	readonly messages = this.events.messages
 	readonly actions = {
@@ -54,8 +57,8 @@ class ChatRoutes extends PluginPart<Weather> {
 	readonly messages: string[] = []
 	cleanups = 0
 
-	protected override init() {
-		this.plugins.attachTo(ChatRef, (chat, ctx) => {
+	protected override init(setup: PluginInit) {
+		setup.attachTo(ChatRef, (chat, ctx) => {
 			expect(ctx.parent).toBe(this.ctx)
 			expect(ctx.pluginInfo).toBe(this.ctx.pluginInfo)
 			expect(ctx.vault).toBe(this.ctx.vault)
@@ -80,8 +83,8 @@ class ChatRoutes extends PluginPart<Weather> {
 
 @Plugin()
 class Weather extends BasePlugin {
-	readonly first = this.parts.use(ChatRoutes)
-	readonly second = this.parts.use(ChatRoutes)
+	readonly first = this.$use.part(ChatRoutes)
+	readonly second = this.$use.part(ChatRoutes)
 	stopped = false
 	protected override init() {
 		return () => {
@@ -264,8 +267,8 @@ let attempts = 0
 let releases = 0
 
 class FailingRoute extends PluginPart<Contributor> {
-	protected override init() {
-		this.plugins.attachTo(ChatRef, (_chat, ctx) => {
+	protected override init(setup: PluginInit) {
+		setup.attachTo(ChatRef, (_chat, ctx) => {
 			attempts++
 			ctx.effects.defer(() => {
 				releases++
@@ -277,7 +280,7 @@ class FailingRoute extends PluginPart<Contributor> {
 }
 @Plugin()
 class Contributor extends BasePlugin {
-	readonly routes = this.parts.use(FailingRoute)
+	readonly routes = this.$use.part(FailingRoute)
 }
 
 it('rolls back a failed registration, reports both failures and retries only for a new pair', async () => {
@@ -317,8 +320,8 @@ it('rolls back a failed registration, reports both failures and retries only for
 @Plugin()
 class ClosedRegistration extends BasePlugin {
 	releases = 0
-	protected override init() {
-		this.plugins.attachTo(ChatRef, (_provider, ctx) => {
+	protected override init(setup: PluginInit) {
+		setup.attachTo(ChatRef, (_provider, ctx) => {
 			void ctx.effects.dispose()
 			return () => {
 				this.releases++
@@ -335,15 +338,21 @@ it('releases a returned registration even when setup already closed its effects'
 	expect(host.require(ClosedRegistration).releases).toBe(1)
 })
 
-@Plugin()
-class UndeclaredOptional extends BasePlugin {
-	protected override init() {
-		const { plugins } = this
-		plugins.optional(ChatRef)
-	}
-}
-
 it('rejects a dynamic optional lookup with no lowered restart edge', async () => {
+	class UndeclaredOptional extends BasePlugin {
+		protected override init(setup: PluginInit) {
+			setup.optional(ChatRef)
+		}
+	}
+	Plugin()(UndeclaredOptional)
+	__setPluginDefinition(UndeclaredOptional, {
+		abiVersion: PLUGIN_LOWERING_ABI_VERSION,
+		kind: 'plugin',
+		definition: {
+			entry: { kind: 'source-entry', sourceSpace: 'app', path: 'test/undeclared-optional.ts' },
+			exportName: 'UndeclaredOptional',
+		},
+	})
 	await using host = createCoreInternalTestHost()
 	host.add([Chat, UndeclaredOptional])
 	const summary = await host.commitAllowFail()
@@ -358,8 +367,8 @@ class BlockingRegistration extends BasePlugin {
 	readonly finished = Promise.withResolvers<void>()
 	provider?: Chat
 
-	protected override init() {
-		this.plugins.attachTo(ChatRef, (chat, ctx) => {
+	protected override init(setup: PluginInit) {
+		setup.attachTo(ChatRef, (chat, ctx) => {
 			this.provider = chat
 			return async () => {
 				await this.release.promise
@@ -403,8 +412,8 @@ it.each([Chat, BlockingRegistration])(
 let unblock: Promise<void>
 @Plugin()
 class SlowRollback extends BasePlugin {
-	protected override init() {
-		this.plugins.attachTo(ChatRef, (_chat, ctx) => {
+	protected override init(setup: PluginInit) {
+		setup.attachTo(ChatRef, (_chat, ctx) => {
 			ctx.effects.defer(async () => {
 				await unblock
 				throw new Error('late route cleanup')
@@ -451,10 +460,10 @@ class SnapshotFirst extends BasePlugin {
 	available = false
 	setups = 0
 	closes = 0
-	protected override init() {
-		const chat = this.plugins.optional(ChatRef)
+	protected override init(setup: PluginInit) {
+		const chat = setup.optional(ChatRef)
 		this.available = !!chat
-		this.plugins.attachTo(ChatRef, () => {
+		setup.attachTo(ChatRef, () => {
 			this.setups++
 			return () => {
 				this.closes++
@@ -467,14 +476,14 @@ class AttachmentFirst extends BasePlugin {
 	available = false
 	setups = 0
 	closes = 0
-	protected override init() {
-		this.plugins.attachTo(ChatRef, () => {
+	protected override init(setup: PluginInit) {
+		setup.attachTo(ChatRef, () => {
 			this.setups++
 			return () => {
 				this.closes++
 			}
 		})
-		const chat = this.plugins.optional(ChatRef)
+		const chat = setup.optional(ChatRef)
 		this.available = !!chat
 	}
 }

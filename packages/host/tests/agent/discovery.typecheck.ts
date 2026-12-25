@@ -18,9 +18,9 @@ if (found) {
 expectTypeOf<ScriptPluginListError['code']>().toEqualTypeOf<
 	'scope_closed' | 'cancelled' | 'borrowed_generation_conflict' | 'cursor_stale'
 >()
-// @ts-expect-error Definition filtering takes the complete definition address, not a display name.
+// @ts-expect-error Definition filtering takes a PluginDefinitionTarget, not a display name.
 void sdk.plugins.list({ definition: 'Provider' })
-// @ts-expect-error A node is selected directly; discovery filters definitions and includes their forks.
+// Node addresses normalize to their definition address in definition slots.
 void sdk.plugins.list({ definition: node })
 // @ts-expect-error Runtime and managed revisions are not query cursors.
 void sdk.plugins.list({ cursor: 1 })

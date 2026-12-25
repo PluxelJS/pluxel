@@ -1,4 +1,4 @@
-import type { RootContext } from '@pluxel/core'
+import type { RootContext, SERVICE_ACCESS } from '@pluxel/core'
 import { enterOwnerInvocation } from '@pluxel/core/invocation'
 import type { ElysiaApplicationDirectory } from './ElysiaApplicationDirectory'
 import type { ElysiaApplicationCarrier } from './elysia-application-carrier'
@@ -31,7 +31,9 @@ export interface ElysiaRuntimeApi {
 export abstract class ElysiaRuntime {
 	static readonly access = 'root' as const
 }
-export interface ElysiaRuntime extends ElysiaRuntimeApi {}
+export interface ElysiaRuntime extends ElysiaRuntimeApi {
+	readonly [SERVICE_ACCESS]?: 'root'
+}
 
 export class HostElysiaRuntime implements ElysiaRuntimeApi {
 	private readonly endpoints = new Set<ElysiaEndpoint>()

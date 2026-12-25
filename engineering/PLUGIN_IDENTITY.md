@@ -11,7 +11,12 @@ Plugin identity 贯穿 graph、配置、持久化、日志、管理面和工具�
 
 Address 是可校验、可序列化的 immutable value；Slot 是一个 Core registry 对同一 address intern 得到的 object key。同 registry、同 address 只有一个 Slot。generation 表示 node 的一次运行，不进入 address。
 
-lowered class 的 `address()` 支持 concrete/abstract Plugin；`nodeAddress(forkId?)` 只支持 concrete Plugin。`PluginInstanceNodeAddress<S, A>` 保留 default/fork 判别和实例类型。生成控制入口还关联配置 input/output，SDK 统一 `sdk.plugin(nodeAddress)`。这些投影不创建实例，也不从父 class 继承 lowering facts。
+Target 与纯 Address 严格分界，遵守两条铁律：
+
+- **凡 `*Address()` 均返回 100% 纯可序列化 canonical Address**（无证据标记、已注册在 `canonical*` WeakSet 中，O(1) 零分配）：lowered class 与 `/control` 描述符提供 `.definitionAddress()` 与 0 参 `.nodeAddress()`（抽象类仅提供 `.definitionAddress()`，`.nodeAddress()` 通过 `this: Newable<BasePlugin>` 在编译期拒绝抽象类）；零加载 `PluginRef<T extends BasePlugin>` 共用冻结原型，提供 `.definitionAddress()`、惰性缓存的 `.nodeAddress()`（返回 `PluginDefaultNodeAddress`）与 `.nodeAddress(forkId)`（返回 `PluginForkNodeAddress`）；
+- **凡 `.fork(forkId)` 均返回带执行证据且经编译期 `forkable: true` 校验的不可变 Target**：具体可分叉类（`static readonly forkable = true`）的 `.fork(id)` 返回协变保留构造器类型 `P` 的 `PluginFork<P>`（泛型构造器可用 `isForkablePlugin(ctor)` 做编译期与运行期收窄），可分叉 `/control` 描述符的 `.fork(id)` 返回 `PluginControlForkTarget<I, O, S>`，两者均自带 `.definitionAddress()` 与 `.nodeAddress()`。
+
+默认节点直接传插件类或 `/control` 描述符本体（如 `host.start(MyPlugin)`、`sdk.plugin(MyPlugin)`），分叉节点直接传 `.fork(id)`。消费侧在公开入口一次归一化为 canonical Address + 可选证据，内核保持纯 Slot / Address 单态路径。这些投影不创建实例，也不沿原型链继承 lowering facts 或 `forkable`。
 
 fork 共享 implementation、schema、metadata、编译输入和 HMR，独立持有运行状态、config、override、Context、effects 和 lease。class name、constructor object、displayName、npm version、安装路径、digest、catalog 顺序均不参与身份。
 
@@ -60,15 +65,15 @@ default 禁止 forkId，fork 必须有 forkId。外部 unknown 在边界使用 p
 
 唯一性范围是一个 application/persistence profile：packageName 对应一个物理来源，sourceSpace 内 canonical path 唯一，definition 内 forkId 唯一。跨 deployment 同址对象由 carrier 的 deployment/root/boot facts 区分。
 
-### 调用证据与可序列化身份
+### 目标证据（Target）与纯地址（Address）
 
-地址工厂把调用证据绑定到确切 immutable object：Core class 证据保存 constructor，Host 控制入口证据保存声明摘要。Core browser-safe `internal/plugin-address-evidence` 用私有 WeakMap，不依赖 Host。class default address 按 constructor 缓存，fork address 每次创建；生成 factory 的独立值互不覆盖证据。
+Core browser-safe `internal/plugin-target.ts` 与 `internal/plugin-target-store.ts` 集中实现目标归一化（`resolveDefinitionTarget`、`resolveNodeTarget`、`resolveSourceTestTarget`）及公开纯地址解析函数 `resolvePluginDefinitionAddress` / `resolvePluginNodeAddress`：
 
-证据不改变字符串身份字段。可枚举 symbol 只带冻结标记，equality/index/reference/route/JSON 只用 address 字段。SDK 规范化前读证据，在 committed lookup 或配置事务中再验证当前 implementation/摘要。reference.address 保留原对象；动态输入则捕获 immutable 身份快照。HMR 后旧 class 地址仍要求旧 constructor。
+- **纯地址**：`P.definitionAddress()`、`P.nodeAddress()`、`east.nodeAddress()`、`Ref.definitionAddress()` / `.nodeAddress()` / `.nodeAddress(id)` 直接返回已注册于 `canonical*` WeakSet 的纯冻结对象，无 symbol 证据标记，天然支持 `JSON.stringify`、RPC、持久化与深度 `toEqual`，`parsePluginNodeAddress` 100% 命中快路径且零重复分配。
+- **带证据目标**：`PluginConstructor`（`addressByConstructor` WeakMap 预缓存 canonical `definition` / `defaultNode` / `forkable`）、`PluginFork<P>`、`PluginDescriptor<I, O, S, Forkable>` 与 `PluginControlForkTarget<I, O, S>` 携带跨 realm 标记 `Symbol.for('@pluxel/core/plugin-target')`，实际执行证据（constructor 或 control 摘要）存于本 realm 私有 WeakMap，共用冻结 prototype（零闭包分配）；协变补丁类型留在 `@pluxel/core/internal`。
+- **Fail-Closed 防护**：展开复制（`{ ...target }` / `Object.assign`）或来自其他 Core 副本的对象命中跨 realm 标记但不在本 realm WeakMap 中，所有归一化入口一律抛出 `DetachedPluginTargetError`；`sdk.plugin(ref.address)` 因 `ref.address` 是纯 canonical 地址，诚实降级为无 `instance()` 的纯发现地址，HMR 后旧类及其 `.fork()` 均被 stale 校验拒绝。
 
-JSON 往返或显式 parse 得到普通动态地址，可用于配置/lifecycle；业务 instance 访问必须来自 class 或生成控制入口。类型断言不能恢复证据。spread/Object.assign 只复制标记，不复制 WeakMap 注册，选择时拒绝分离证据；不同 Core 副本的 foreign evidence 同样拒绝。
-
-class 地址保留 instance 类型，但 config 为动态未知字段；完整配置类型由[生成控制入口](../docs/development/plugin-control.md)提供。Script JSON 可编码原厂地址为纯身份，规则与预算见 [Agent Workflow](AGENT_WORKFLOW.md)。
+源码类及其 `.fork(id)` 在 `@pluxel/test`、`PluginHost` 与 `ScriptSdk` 中直接通过纯类型 `declare static readonly $spec` 获得与[生成控制入口](../docs/development/plugin-control.md)等价的强类型配置与实例签名；擦除态 `PluginConstructor` 或纯 `PluginNodeAddress` 退回动态配置（纯地址不挂载 `instance` stub）。规则与预算见 [Agent Workflow](AGENT_WORKFLOW.md)。
 
 ## Entry canonicalization
 
@@ -178,7 +183,7 @@ physical namespace 使用完整 SHA-256。route/reference/CLI/JSON/persistence �
 
 ## 实现入口与验证
 
-- Core `plugins/runtime/identity.ts`：address/slot/codec；`internal/plugin-address-evidence.ts`、runtime definition：调用证据。
+- Core `plugins/runtime/identity.ts`：address/slot/codec；`internal/plugin-target.ts`、`internal/plugin-target-store.ts`、`plugins/runtime/definition.ts`：目标证据与纯地址归一化。
 - Core `logger/categories.ts`、`plugins/runtime/plugin-label.ts`：日志和展示。
 - Rolldown 的 [`compiler/semantics.ts`](../packages/rolldown/src/compiler/semantics.ts) 确定 canonical addresses。
 - Services `management/api/usecases/plugins.ts`：catalog。

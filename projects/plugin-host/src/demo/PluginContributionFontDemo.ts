@@ -1,4 +1,4 @@
-import { type Workbench, assertWorkbenchPortableValue } from '@pluxel/workbench'
+import { type Workbench, validateWorkbenchPortableValue } from '@pluxel/workbench'
 
 import { BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'
 import { RpcTarget } from 'capnweb'
@@ -27,9 +27,11 @@ export class PluginContributionFontManager extends BasePlugin {
 	}
 }
 
-@Plugin({ forkable: true })
+@Plugin()
 export class PluginContributionFontConsumer extends BasePlugin {
-	readonly config = this.configs.use(ConsumerAppearanceConfig)
+	static readonly forkable = true
+	declare static readonly $spec: typeof ConsumerAppearanceConfig
+	readonly config = this.$use.config(ConsumerAppearanceConfig)
 	private fontSetRef: FontRef | null = null
 
 	constructor(private readonly fontManager: PluginContributionFontManager) {
@@ -59,8 +61,7 @@ export class PluginContributionFontConsumer extends BasePlugin {
 
 class FontCatalogTarget extends RpcTarget implements FontCatalogApi {
 	listDto(): readonly FontSet[] {
-		assertWorkbenchPortableValue(FONT_SETS)
-		return FONT_SETS
+		return validateWorkbenchPortableValue(FONT_SETS)
 	}
 }
 
@@ -70,9 +71,7 @@ class FontSelectionTarget extends RpcTarget implements FontSelectionApi {
 	}
 
 	currentDto(): FontRef | null {
-		const value = this.consumer.currentFont()
-		assertWorkbenchPortableValue(value)
-		return value
+		return validateWorkbenchPortableValue(this.consumer.currentFont())
 	}
 
 	set(ref: FontRef | null): void {

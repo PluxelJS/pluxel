@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { open, realpath, stat } from 'node:fs/promises'
 import {
 	pluginDefinitionAddressEqual,
@@ -22,6 +21,7 @@ import {
 import { isAbsolute, join, relative } from 'pathe'
 import type { WorkbenchContentSlotMap } from '../../workbench/definition.ts'
 import { WORKBENCH_ARTIFACT_TRANSACTION } from './WorkbenchArtifactService.ts'
+import { SHA256_HEX, sha256 } from './sha256.ts'
 
 export type WorkbenchContentArtifactCandidate = Readonly<{
 	definition: PluginDefinitionAddress
@@ -106,7 +106,6 @@ export type WorkbenchContentArtifactCurrentCheckpoint = Readonly<{
 	}>
 }>
 
-const SHA256 = /^[a-f\d]{64}$/
 const MAX_CONTENT_ARTIFACT_BYTES = 512 * 1_024 + 1
 
 /** Definition-scoped immutable Workbench Content artifact inventory. */
@@ -418,7 +417,7 @@ async function readArtifactFile(path: string): Promise<Buffer> {
 }
 
 function digest(input: unknown, label: string): string {
-	if (typeof input !== 'string' || !SHA256.test(input)) {
+	if (typeof input !== 'string' || !SHA256_HEX.test(input)) {
 		throw new TypeError(`[workbench] ${label} is invalid`)
 	}
 	return input
@@ -426,8 +425,4 @@ function digest(input: unknown, label: string): string {
 
 function referenceKey(definitionDigest: string, contentDigest: string): string {
 	return `${digest(definitionDigest, 'definition digest')}\0${digest(contentDigest, 'Content set digest')}`
-}
-
-function sha256(input: Uint8Array): string {
-	return createHash('sha256').update(input).digest('hex')
 }

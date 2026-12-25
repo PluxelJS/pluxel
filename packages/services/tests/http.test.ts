@@ -34,6 +34,7 @@ it('publishes and withdraws business routes through the standalone Host commit w
 		const request = () => new Request('http://localhost/hello')
 		const absent = await server.fetch(request())
 		expect(absent.status).toBe(404)
+		await host.start()
 		await host.startNode(Routes.nodeAddress())
 		const published = await server.fetch(request())
 		expect(await published.text()).toBe('hello')

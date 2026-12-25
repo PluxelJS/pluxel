@@ -1,6 +1,5 @@
 import * as p from '@clack/prompts'
 import { resolveCommand } from 'package-manager-detector'
-import { x } from 'tinyexec'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   parseCommandOptions,
@@ -8,6 +7,7 @@ import {
   runAgentRemove,
   runHooks,
 } from '@/commands/shared'
+import { execCommand } from '@/utils/exec'
 import { createFixtureOptions } from '../../_shared'
 
 vi.mock('@clack/prompts', () => ({
@@ -22,12 +22,12 @@ vi.mock('package-manager-detector', () => ({
   resolveCommand: vi.fn(),
 }))
 
-vi.mock('tinyexec', () => ({
-  x: vi.fn(async () => ({ exitCode: 0 })),
+vi.mock('@/utils/exec', () => ({
+  execCommand: vi.fn(async () => ({ exitCode: 0, stdout: '', stderr: '' })),
 }))
 
 const resolveCommandMock = vi.mocked(resolveCommand)
-const xMock = vi.mocked(x)
+const execMock = vi.mocked(execCommand)
 
 describe('parseCommandOptions', () => {
   it('parses dependency args and save flag aliases', () => {
@@ -87,9 +87,9 @@ describe('runAgentInstall', () => {
 
   it('propagates installation failure without retrying', async () => {
     resolveCommandMock.mockReturnValue({ command: 'pnpm', args: ['install'] })
-    xMock.mockRejectedValueOnce(new Error('install failed'))
+    execMock.mockRejectedValueOnce(new Error('install failed'))
     await expect(runAgentInstall({ silent: true })).rejects.toThrow('install failed')
-    expect(xMock).toHaveBeenCalledTimes(1)
+    expect(execMock).toHaveBeenCalledTimes(1)
   })
 
   it('uses resolved install command when detector provides one', async () => {
@@ -104,12 +104,10 @@ describe('runAgentInstall', () => {
       silent: true,
     })
 
-    expect(xMock).toHaveBeenCalledWith('pnpm', ['install'], {
+    expect(execMock).toHaveBeenCalledWith('pnpm', ['install'], {
+      cwd: '/repo',
+      stdio: 'inherit',
       throwOnError: true,
-      nodeOptions: {
-        cwd: '/repo',
-        stdio: 'inherit',
-      },
     })
   })
 
@@ -122,12 +120,10 @@ describe('runAgentInstall', () => {
       silent: true,
     })
 
-    expect(xMock).toHaveBeenCalledWith('pnpm', ['install'], {
+    expect(execMock).toHaveBeenCalledWith('pnpm', ['install'], {
+      cwd: '/repo',
+      stdio: 'inherit',
       throwOnError: true,
-      nodeOptions: {
-        cwd: '/repo',
-        stdio: 'inherit',
-      },
     })
   })
 
@@ -142,12 +138,10 @@ describe('runAgentInstall', () => {
       silent: true,
     })
 
-    expect(xMock).toHaveBeenCalledWith('pnpm', ['install'], {
+    expect(execMock).toHaveBeenCalledWith('pnpm', ['install'], {
+      cwd: '/repo',
+      stdio: 'inherit',
       throwOnError: true,
-      nodeOptions: {
-        cwd: '/repo',
-        stdio: 'inherit',
-      },
     })
   })
 })
@@ -169,20 +163,18 @@ describe('runAgentRemove', () => {
       recursive: true,
     })
 
-    expect(xMock).toHaveBeenCalledWith('pnpm', ['remove', 'react', '--recursive'], {
+    expect(execMock).toHaveBeenCalledWith('pnpm', ['remove', 'react', '--recursive'], {
+      cwd: '/repo',
+      stdio: 'inherit',
       throwOnError: true,
-      nodeOptions: {
-        cwd: '/repo',
-        stdio: 'inherit',
-      },
     })
   })
 
   it('propagates removal failure without retrying', async () => {
     resolveCommandMock.mockReturnValue({ command: 'pnpm', args: ['remove', 'react'] })
-    xMock.mockRejectedValueOnce(new Error('remove failed'))
+    execMock.mockRejectedValueOnce(new Error('remove failed'))
     await expect(runAgentRemove(['react'])).rejects.toThrow('remove failed')
-    expect(xMock).toHaveBeenCalledTimes(1)
+    expect(execMock).toHaveBeenCalledTimes(1)
   })
 
   it('does nothing when no dependencies are provided', async () => {
@@ -191,7 +183,7 @@ describe('runAgentRemove', () => {
       cwd: '/repo',
     })
 
-    expect(xMock).not.toHaveBeenCalled()
+    expect(execMock).not.toHaveBeenCalled()
   })
 
   it('falls back to direct remove command when detector returns undefined', async () => {
@@ -203,12 +195,10 @@ describe('runAgentRemove', () => {
       recursive: false,
     })
 
-    expect(xMock).toHaveBeenCalledWith('pnpm', ['remove', 'react'], {
+    expect(execMock).toHaveBeenCalledWith('pnpm', ['remove', 'react'], {
+      cwd: '/repo',
+      stdio: 'inherit',
       throwOnError: true,
-      nodeOptions: {
-        cwd: '/repo',
-        stdio: 'inherit',
-      },
     })
   })
 
@@ -223,12 +213,10 @@ describe('runAgentRemove', () => {
       recursive: true,
     })
 
-    expect(xMock).toHaveBeenCalledWith('pnpm', ['remove', 'react', '--recursive'], {
+    expect(execMock).toHaveBeenCalledWith('pnpm', ['remove', 'react', '--recursive'], {
+      cwd: '/repo',
+      stdio: 'inherit',
       throwOnError: true,
-      nodeOptions: {
-        cwd: '/repo',
-        stdio: 'inherit',
-      },
     })
   })
 })
@@ -241,13 +229,11 @@ describe('runHooks', () => {
   it('runs string hook commands in shell mode', async () => {
     await runHooks('eslint --fix', { cwd: '/repo' })
 
-    expect(xMock).toHaveBeenCalledWith('eslint --fix', [], {
+    expect(execMock).toHaveBeenCalledWith('eslint --fix', [], {
+      cwd: '/repo',
+      stdio: 'inherit',
+      shell: true,
       throwOnError: true,
-      nodeOptions: {
-        cwd: '/repo',
-        stdio: 'inherit',
-        shell: true,
-      },
     })
   })
 
@@ -258,7 +244,7 @@ describe('runHooks', () => {
   })
 
   it('logs warning when hook execution fails', async () => {
-    xMock.mockRejectedValueOnce(new Error('failed'))
+    execMock.mockRejectedValueOnce(new Error('failed'))
 
     await runHooks('eslint --fix', { cwd: '/repo' })
 

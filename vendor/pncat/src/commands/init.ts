@@ -1,11 +1,10 @@
 import type { CatalogOptions, CatalogRule, PackageManager, SpecifierRule } from '../types'
 import { existsSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
-import { toArray } from '@antfu/utils'
 import * as p from '@clack/prompts'
-import c from 'ansis'
 import { join } from 'pathe'
-import { isDepMatched } from '../utils'
+import { isDepMatched, toArray } from '../utils'
+import c from '../utils/color'
 import { WorkspaceManager } from '../workspace-manager'
 
 const INIT_CONFIG_FILENAME = 'pncat.config.ts'

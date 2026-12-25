@@ -9,6 +9,7 @@ import {
 	WorkbenchArtifactService,
 	WorkbenchContentArtifactService,
 	WorkbenchProducerStatusService,
+	readWorkbenchBackend,
 } from '@pluxel/workbench/internal'
 import { createWorkbenchContentSet, serializeWorkbenchContentSet } from '@pluxel/core/internal'
 import {
@@ -300,16 +301,18 @@ describe('PluginArtifactCompiler', () => {
 			}) as Promise<HostViteAttachment>
 		const first = await createHost({ plugins: [], services: [workbenchService()] })
 		const initial = await attach(first)
-		expect(first.ctx.service(WorkbenchHost).artifacts.getCurrent(definition)?.buildRevision).toBe(
-			accepted.buildRevision,
-		)
+		expect(
+			readWorkbenchBackend(first.ctx.service(WorkbenchHost)).artifacts.getCurrent(definition)
+				?.buildRevision,
+		).toBe(accepted.buildRevision)
 		await initial.dispose!()
 		await first.close()
 		await writeInventory(next)
 		const restored = await createHost({ plugins: [], services: [workbenchService()] })
 		const restoredAttachment = await attach(restored)
 		expect(
-			restored.ctx.service(WorkbenchHost).artifacts.getCurrent(definition)?.buildRevision,
+			readWorkbenchBackend(restored.ctx.service(WorkbenchHost)).artifacts.getCurrent(definition)
+				?.buildRevision,
 		).toBe(accepted.buildRevision)
 		await restoredAttachment.dispose!()
 		await restored.close()
@@ -318,7 +321,9 @@ describe('PluginArtifactCompiler', () => {
 		try {
 			await expect(attach(unavailable)).rejects.toThrow(/ENOENT|manifest|artifact/i)
 			expect(
-				unavailable.ctx.service(WorkbenchHost).artifacts.getCurrent(definition),
+				readWorkbenchBackend(unavailable.ctx.service(WorkbenchHost)).artifacts.getCurrent(
+					definition,
+				),
 			).toBeUndefined()
 		} finally {
 			await unavailable.close()
@@ -812,7 +817,9 @@ describe('PluginArtifactCompiler', () => {
 
 			expect(addWatch).toHaveBeenCalledTimes(1)
 			expect(addWatch).toHaveBeenCalledWith([sourceA])
-			expect(host.ctx.service(WorkbenchHost).producerStatus.getStatus(definition)).toMatchObject({
+			expect(
+				readWorkbenchBackend(host.ctx.service(WorkbenchHost)).producerStatus.getStatus(definition),
+			).toMatchObject({
 				state: 'building',
 				buildRevision: 'vite-deferred-a',
 			})
@@ -833,7 +840,8 @@ describe('PluginArtifactCompiler', () => {
 			attachment.afterStart!()
 			await vi.waitFor(() =>
 				expect(
-					host.ctx.service(WorkbenchHost).artifacts.getCurrent(definition)?.buildRevision,
+					readWorkbenchBackend(host.ctx.service(WorkbenchHost)).artifacts.getCurrent(definition)
+						?.buildRevision,
 				).toBe('vite-deferred-a'),
 			)
 			expect(producerBuildMocks.buildWorkbenchFederationProducer).toHaveBeenCalledOnce()

@@ -1,5 +1,9 @@
 import type { D1Database } from '@cloudflare/workers-types'
-import { formatPluginNodeReference, parsePluginNodeReference } from '@pluxel/core'
+import {
+	formatPluginNodeReference,
+	resolvePluginNodeAddress,
+	type PluginNodeTarget,
+} from '@pluxel/core'
 import { readDatabaseHistory, writeDatabaseHistory } from '@pluxel/rolldown/database'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -11,18 +15,15 @@ import { assertD1ForeignKeys } from './d1-foreign-keys'
 import { journalTable, ownerTable, verifyD1History } from './d1-state'
 
 export interface MigrateD1Options {
-	readonly owner: string
+	readonly owner: PluginNodeTarget
 	readonly migrationsFolder: string
 	readonly evolution?: Sqlite.Evolution
 }
 
 /** Run once per physical D1 database in a serialized deployment job. */
 export async function migrateD1(binding: D1Database, options: MigrateD1Options): Promise<void> {
-	const { owner, migrationsFolder, evolution = 'migrations' } = options
-	if (formatPluginNodeReference(parsePluginNodeReference(owner)) !== owner)
-		throw new TypeError(
-			'[pluxel/sqlite/d1] migrateD1 requires the canonical plugin owner reference',
-		)
+	const { owner: rawOwner, migrationsFolder, evolution = 'migrations' } = options
+	const owner = formatPluginNodeReference(resolvePluginNodeAddress(rawOwner))
 	const history = await readDatabaseHistory(migrationsFolder, 'sqlite')
 	const { migrations, lineage, tags } = history
 	if (migrations.length === 0)

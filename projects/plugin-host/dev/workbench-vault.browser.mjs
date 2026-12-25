@@ -5,7 +5,9 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { generateVaultDeployKey } from '@pluxel/core/vault'
 import { vitePreset } from '@pluxel/services/vite'
+import { readWorkbenchLayout } from '@pluxel/workbench/client'
 import { WorkbenchHost } from '@pluxel/workbench/server'
+import { RpcStub } from 'capnweb'
 import { chromium, expect } from 'playwright/test'
 import { createServer } from 'vite'
 
@@ -62,15 +64,26 @@ async function withVaultHost(bindings, run) {
 		const listener = server.httpServer?.address()
 		assert.ok(listener && typeof listener === 'object', 'Expected a loopback HTTP listener')
 		assert.ok(host, 'The Vault fixture Host started')
-		const entry = () =>
-			host.ctx
+		const entry = async () => {
+			using session = host.ctx
 				.service(WorkbenchHost)
-				.registry.getLayout(null)
-				.entries.find(({ placement }) => placement.kind === 'route' && placement.path === '/vault')
+				.createSession({ provider: 'browser-acceptance', subject: 'vault-workbench' }, () => {})
+			using target = new RpcStub(session.target)
+			const layout = await readWorkbenchLayout(target, { target: null })
+			return layout.entries.find(
+				({ placement }) => placement.kind === 'route' && placement.path === '/vault',
+			)
+		}
 		await expect
-			.poll(() => entry()?.federatedViewRef?.manifestUrl, { timeout: 60000 })
+			.poll(
+				async () => {
+					const current = await entry()
+					return current?.federatedViewRef?.manifestUrl
+				},
+				{ timeout: 60000 },
+			)
 			.toMatch(/\/mf-manifest\.json$/)
-		const publication = entry()
+		const publication = await entry()
 		const origin = 'http://127.0.0.1:' + listener.port
 		await run({
 			host,

@@ -7,57 +7,63 @@ description: 使用 Context 的 effects 机制管理插件初始化、后台任�
 
 ## 生命周期各阶段
 
-一个插件实例从诞生到销毁经历以下过程：
+**同步和异步的业务启动逻辑都写在 `init()`。** 构造函数通过参数接收必需依赖。`super()` 返回后，插件就能访问 `this.ctx`，但此时配置还没有注入，子部件也尚未启动。
 
 ```text
-实例化（Constructor 依赖注入）
+构造插件及子部件（注入必需依赖，执行字段初始化）
        │
        ▼
-配置注入与校验（this.configs.use）
+校验配置并为插件及各子部件注入各自的配置快照
        │
        ▼
-初始化钩子（protected override init）
+初始化（先执行子部件的 init()，再执行插件的 init()）
        │
        ▼
-稳定运行阶段（对外提供业务方法与监听）
+稳定运行阶段（对外提供业务方法与监听，受 this.ctx.signal 守护）
        │
        ▼
-生命周期结束（触发 effects.defer 清理回调）
+生命周期结束（触发 effects.defer / effects.own 清理回调）
 ```
 
-- **构造阶段（Constructor）**：由框架注入必需依赖的实例。
-- **配置阶段**：读取校验后的配置快照。
-- **初始化（`init`）**：建立外部网络连接、启动定时器、订阅事件、注册 HTTP 路由。
-- **销毁阶段**：插件停止、热替换或启动中途失败时，框架会严格逆序触发已登记的清理回调。
+构造阶段可以初始化本地状态，例如在字段中创建 `Map` 或用 `this.ctx.events.channel()` 创建事件通道。`this.$use.config(schema)` 在字段中声明配置，`this.$use.part(Part)` 在字段中挂载子部件。构造结束后 `$use` 关闭。配置字段从 `init()` 起可读。详见[子部件启动顺序](./parts.md#启动生命周期顺序)。
 
-## 副作用管理（Effects）
+在 `init()` 中订阅事件、注册路由、启动定时器或连接外部服务。同步启动可以省略 `async`。命令注册和 Workbench 发布等操作会检查初始化窗口，即使构造时已能取得服务，提前注册也会失败。需要可选依赖、配置监听或启动取消信号时，使用 `init(setup: PluginInit)`。
 
-在 `init()` 阶段创建长期持有的外部资源时，应当就近注册对应的释放函数。
+插件停止、热替换或启动失败时，框架会中止 `this.ctx.signal` 并释放已登记的资源。同一清理阶段内，后登记的回调先执行。
+
+## 副作用管理（Effects）与寿命信号
+
+在 `init(setup: PluginInit)` 中区分两个取消信号：
+
+- `setup.signal`：启动阶段取消信号，受插件 `startTimeoutMs` 超时与整代撤回共同触发，适合传给初始化连接与预热操作；
+- `this.ctx.signal`：整代运行寿命信号，在该代停止或换代关闭 admission 时中止，适合作为后台循环和长期异步任务的取消依据。
+
+创建长期持有的外部资源时，应当就近注册对应的释放函数。
 
 ```ts no-twoslash
-protected override async init(signal: AbortSignal) {
+protected override async init(setup: PluginInit): Promise<void> {
 	const client = createDatabaseClient(this.config)
 
 	// 1. 建立资源后立即登记清理
 	this.ctx.effects.defer(() => client.close(), { tag: 'database-client' })
 
-	// 2. 执行异步连接（支持 AbortSignal 取消）
-	await client.connect({ signal })
+	// 2. 执行异步连接（支持 setup.signal 取消与启动超时）
+	await client.connect({ signal: setup.signal })
 }
 ```
 
 ### 常用清理原语
 
-| API                                 | 用途                                                | 示例                                                     |
-| ----------------------------------- | --------------------------------------------------- | -------------------------------------------------------- |
-| `effects.defer(fn)`                 | 登记一个清理函数                                    | `this.ctx.effects.defer(() => clearInterval(timer))`     |
-| `effects.own(disposable)`           | 托管实现了 `[Symbol.dispose]` 或 `dispose()` 的对象 | `this.ctx.effects.own(fileWatcher)`                      |
-| `effects.acquire(acquire, release)` | 声明配对的资源获取与释放逻辑                        | `this.ctx.effects.acquire(() => lock(), () => unlock())` |
-| `effects.scope(meta)`               | 为辅助子逻辑创建独立的子作用域                      | 创建拥有局部清理范围的独立作用域                         |
+| API                                 | 用途                                                                 | 示例                                                     |
+| ----------------------------------- | -------------------------------------------------------------------- | -------------------------------------------------------- |
+| `effects.defer(fn)`                 | 登记一个清理函数                                                     | `this.ctx.effects.defer(() => clearInterval(timer))`     |
+| `effects.own(disposable)`           | 托管 `Disposable`、`AsyncDisposable` 或带 `dispose()` 方法的资源对象 | `this.ctx.effects.own(fileWatcher)`                      |
+| `effects.acquire(acquire, release)` | 声明配对的资源获取与释放逻辑                                         | `this.ctx.effects.acquire(() => lock(), () => unlock())` |
+| `effects.scope(meta)`               | 为辅助子逻辑创建独立的子作用域                                       | 创建拥有局部清理范围的独立作用域                         |
 
-### 支持直接返回清理函数
+### 支持直接返回清理函数或 Disposable
 
-如果 `init()` 只初始化单一资源，也可以直接返回清理函数：
+如果 `init()` 只初始化单一资源，可以直接返回清理函数或实现 `Disposable` / `AsyncDisposable` / `dispose()` 的对象：
 
 ```ts no-twoslash
 protected override init() {
@@ -68,24 +74,20 @@ protected override init() {
 
 ## 异步后台任务与优雅停止
 
-对于后台长循环（如消息队列消费、定时轮询等），优雅退出通常需要完成两件事：
+对于后台长循环（如消息队列消费、定时轮询等），结合 `this.ctx.signal` 与 `effects.defer` 即可优雅退出：
 
-1. **停止派发新任务**：清除定时器或设置退出标志位；
+1. **停止派发新任务**：插件停止或换代时 `this.ctx.signal` 自动中止，无需手写额外标志位；
 2. **等待在途任务完成**：等待正在执行的异步操作结束，避免新旧实例在交替时产生数据并发冲突。
 
 ```ts no-twoslash
-protected override async init(signal: AbortSignal) {
-	let running = true
+protected override init() {
 	const workerPromise = (async () => {
-		while (running && !signal.aborted) {
-			await this.processNextJob()
+		while (!this.ctx.signal.aborted) {
+			await this.processNextJob(this.ctx.signal)
 		}
 	})()
 
-	this.ctx.effects.defer(async () => {
-		running = false
-		await workerPromise // 等待当前处理中的批次退出
-	}, { tag: 'queue-worker' })
+	this.ctx.effects.defer(() => workerPromise, { tag: 'queue-worker' })
 }
 ```
 

@@ -3,23 +3,23 @@ import { describe, expect, it } from 'vitest'
 import { createSemanticsPlugin, inspectPluginSource } from '../../src/compiler/semantics'
 
 const code = `
-import { BasePlugin, PluginPart, Plugin, definePluginRef } from '@pluxel/core'
+import { BasePlugin, PluginPart, Plugin, definePluginRef, type PluginInit } from '@pluxel/core'
 import { ExternalPart } from '@acme/parts'
 import { SearchPlugin } from '@acme/search'
 import type { AuditPlugin } from '@acme/audit'
 const Audit = definePluginRef<AuditPlugin>()
 class Leaf extends PluginPart<Branch> {
  constructor(readonly search: SearchPlugin) { super() }
- override init() {
-  this.plugins.optional(Audit)
-  this.plugins.attachTo(Audit, (() => {}),)
+ override init(init: PluginInit) {
+  init.optional(Audit)
+  init.attachTo(Audit, (() => {}),)
  }
 }
-class Branch extends PluginPart<Owner> { readonly leaf = this.parts.use(Leaf) }
+class Branch extends PluginPart<Owner> { readonly leaf = this.$use.part(Leaf) }
 @Plugin() export class Owner extends BasePlugin {
- readonly external = this.parts.use(ExternalPart)
- readonly branch = this.parts.use(Branch)
- readonly second = this.parts.use(Branch)
+ readonly external = this.$use.part(ExternalPart)
+ readonly branch = this.$use.part(Branch)
+ readonly second = this.$use.part(Branch)
 }
 `
 
@@ -95,8 +95,8 @@ describe('inspection and transform semantic parity', () => {
 			})
 			const [site] = inspected.owners.find((item) => item.className === 'Leaf')!.attachments
 			expect(site?.definition.exportName).toBe('AuditPlugin')
-			expect(code.slice(site!.start, site!.end)).toBe('this.plugins.attachTo(Audit, (() => {}),)')
-			expect(lowered?.code).toContain(`this.plugins.attachTo(Audit, (() => {}), ${site!.start},)`)
+			expect(code.slice(site!.start, site!.end)).toBe('init.attachTo(Audit, (() => {}),)')
+			expect(lowered?.code).toContain(`init.attachTo(Audit, (() => {}), ${site!.start},)`)
 			expect(collector.snapshot()).toEqual(
 				new Map([
 					['@acme/search', 'required'],

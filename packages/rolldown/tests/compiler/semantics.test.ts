@@ -43,7 +43,7 @@ function preloweredDefinitionSource(
 ): string {
 	return `import{__setPluginDefinition as s}from${JSON.stringify(options.toolchain ?? '@pluxel/core/toolchain')};class BuiltPlugin{}s(BuiltPlugin,${JSON.stringify(
 		{
-			abiVersion: options.abiVersion ?? 3,
+			abiVersion: options.abiVersion ?? 4,
 			kind: 'plugin',
 			definition,
 			constructorRequires: [],
@@ -56,13 +56,13 @@ describe('plugin semantic lowering', () => {
 	it('keeps mixed package-root imports distinct while required package metadata wins', async () => {
 		const { collector } = await transformWithCollector(`
 			import { MainPlugin as Main, SecondaryPlugin as Secondary, type AnotherPlugin as Another } from '@acme/multiple'
-			import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
+			import { BasePlugin, definePluginRef, Plugin, type PluginInit } from '@pluxel/core'
 			const OptionalAnother = definePluginRef<Another>()
 			@Plugin({ displayName: 'Orders', startTimeoutMs: 5000 })
 			export class OrdersPlugin extends BasePlugin {
 				constructor(readonly main: Main, readonly secondary: Secondary) { super() }
-				override init() {
-					const another = this.plugins.optional(OptionalAnother); another?.registerSource(this)
+				override init(init: PluginInit) {
+					const another = init.optional(OptionalAnother); another?.registerSource(this)
 				}
 			}
 		`)
@@ -209,7 +209,7 @@ describe('plugin semantic lowering', () => {
 			exportName: 'VaultAdminPlugin',
 		} as const
 		const { collector } = await transformWithCollector(
-			'import{__setPluginDefinition as a}from"@pluxel/core/toolchain";let s=class{};s=decorate(s),a(s,{abiVersion:3,kind:`plugin`,definition:{entry:{kind:`package-subpath`,packageName:`@pluxel/services`,subpath:`./plugins`},exportName:`VaultAdminPlugin`},' +
+			'import{__setPluginDefinition as a}from"@pluxel/core/toolchain";let s=class{};s=decorate(s),a(s,{abiVersion:4,kind:`plugin`,definition:{entry:{kind:`package-subpath`,packageName:`@pluxel/services`,subpath:`./plugins`},exportName:`VaultAdminPlugin`},' +
 				tail +
 				'});export{s as VaultAdminPlugin};',
 		)
@@ -354,11 +354,15 @@ describe('plugin semantic lowering', () => {
 			return `
 				import { BasePlugin, Plugin } from '@pluxel/core'
 				import { Workbench, workbench } from '@pluxel/workbench'
-				export const pages = workbench.define(import.meta.url, {
-					guide: workbench.content({
-						document: './guide.md',
-						placement: { kind: 'tab', label: 'Guide' },
-					}),
+				export const pages = workbench.define({
+					owner: OwnerRef,
+					moduleUrl: import.meta.url,
+					entries: {
+						guide: workbench.content({
+							document: './guide.md',
+							placement: { kind: 'tab', label: 'Guide' },
+						}),
+					},
 				})
 				@Plugin() export class ${className} extends BasePlugin {
 					init() { this.ctx.service(Workbench).publish(pages) }
@@ -633,7 +637,7 @@ ${declaration}`
 		})
 	})
 
-	describe('optional Plugin ref authoring boundaries', () => {
+	describe('PluginRef authoring boundaries', () => {
 		it.each([
 			{
 				name: 'runtime argument',
@@ -645,13 +649,13 @@ ${declaration}`
 				message: 'with no runtime arguments',
 			},
 			{
-				name: 'value-imported optional type',
+				name: 'value-imported PluginRef target',
 				code: `
 					import { AuditPlugin } from '@acme/audit'
 					import { definePluginRef } from '@pluxel/core'
 					const Audit = definePluginRef<AuditPlugin>()
 				`,
-				message: 'must use a direct type-only import',
+				message: 'PluginRef target AuditPlugin must use a direct type-only import',
 			},
 			{
 				name: 'namespace-qualified type',
@@ -660,7 +664,7 @@ ${declaration}`
 					import { definePluginRef } from '@pluxel/core'
 					const Audit = definePluginRef<AuditPlugins.AuditPlugin>()
 				`,
-				message: 'one simple Plugin type from a direct type-only named import',
+				message: 'one simple Plugin type (a local class or a direct type-only named import)',
 			},
 			{
 				name: 'exported ref',
@@ -681,34 +685,70 @@ ${declaration}`
 				message: 'module-level const',
 			},
 			{
-				name: 'aliased optional facade',
-				code: `import { BasePlugin, Plugin } from '@pluxel/core'
-					@Plugin() export class Owner extends BasePlugin { init() { const plugins = this.plugins } }`,
-				message: 'use this.plugins directly in init()',
+				name: 'aliased init parameter',
+				code: `import { BasePlugin, Plugin, type PluginInit } from '@pluxel/core'
+					@Plugin() export class Owner extends BasePlugin { init(setup: PluginInit) { const copy = setup } }`,
+				message: 'must not be aliased, destructured, or passed to helpers',
+			},
+			{
+				name: 'destructured init parameter',
+				code: `import { BasePlugin, Plugin, type PluginInit } from '@pluxel/core'
+					@Plugin() export class Owner extends BasePlugin { init({ optional }: PluginInit) { void optional } }`,
+				message: 'init() first parameter must be a simple identifier',
+			},
+			{
+				name: 'passing init to helper',
+				code: `import { BasePlugin, Plugin, type PluginInit } from '@pluxel/core'
+					@Plugin() export class Owner extends BasePlugin { init(init: PluginInit) { helper(init) } }`,
+				message: 'must not be aliased, destructured, or passed to helpers',
 			},
 			{
 				name: 'conditional attachment',
 				code: `
 					import type { AuditPlugin } from '@acme/audit'
-					import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
+					import { BasePlugin, definePluginRef, Plugin, type PluginInit } from '@pluxel/core'
 					const Audit = definePluginRef<AuditPlugin>()
 					@Plugin() export class ConsumerPlugin extends BasePlugin {
-						init() { if (true) this.plugins.attachTo(Audit, audit => void audit) }
+						init(init: PluginInit) { if (true) init.attachTo(Audit, audit => void audit) }
 					}
 				`,
-				message: 'direct statement in init',
+				message: 'direct top-level statement in init()',
+			},
+			{
+				name: 'const-assigned attachTo',
+				code: `
+					import type { AuditPlugin } from '@acme/audit'
+					import { BasePlugin, definePluginRef, Plugin, type PluginInit } from '@pluxel/core'
+					const Audit = definePluginRef<AuditPlugin>()
+					@Plugin() export class ConsumerPlugin extends BasePlugin {
+						init(init: PluginInit) { const x = init.attachTo(Audit, audit => void audit); void x }
+					}
+				`,
+				message: 'direct top-level statement in init()',
 			},
 			{
 				name: 'async setup callback',
 				code: `
 					import type { AuditPlugin } from '@acme/audit'
-					import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
+					import { BasePlugin, definePluginRef, Plugin, type PluginInit } from '@pluxel/core'
 					const Audit = definePluginRef<AuditPlugin>()
 					@Plugin() export class ConsumerPlugin extends BasePlugin {
-						init() { this.plugins.attachTo(Audit, async audit => void audit) }
+						init(setup: PluginInit) { setup.attachTo(Audit, async audit => void audit) }
 					}
 				`,
 				message: 'callback must be synchronous',
+			},
+			{
+				name: 'abstract class calling init.optional',
+				code: `
+					import type { AuditPlugin } from '@acme/audit'
+					import { BasePlugin, definePluginRef, type PluginInit } from '@pluxel/core'
+					const Audit = definePluginRef<AuditPlugin>()
+					export abstract class BaseToken extends BasePlugin {
+						override init(init: PluginInit) { init.optional(Audit) }
+					}
+				`,
+				message: 'abstract class BaseToken must not call init.optional()',
 			},
 		])('rejects $name with actionable guidance', async ({ code, message }) => {
 			await expect(transform(code)).rejects.toThrow(message)
@@ -730,10 +770,10 @@ ${declaration}`
 			`,
 			'tests/optional/OptionalConsumer.ts': `
 				import type { Provider } from '../plugins/Provider'
-				import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
+				import { BasePlugin, definePluginRef, Plugin, type PluginInit } from '@pluxel/core'
 				const OptionalProvider = definePluginRef<Provider>()
 				@Plugin() export class OptionalConsumer extends BasePlugin {
-					init() { this.plugins.optional(OptionalProvider) }
+					init(init: PluginInit) { init.optional(OptionalProvider) }
 				}
 			`,
 		})
@@ -785,12 +825,12 @@ ${declaration}`
 				import { CacheBackend } from './backend'
 				import { Plugin } from '@pluxel/core'
 				export { CacheBackend } from './backend'
-				@Plugin(CacheBackend) export class MemoryCacheBackendPlugin extends CacheBackend {}
+				@Plugin({ provides: CacheBackend }) export class MemoryCacheBackendPlugin extends CacheBackend {}
 			`,
 			'tests/TestCacheBackend.ts': `
 				import { CacheBackend } from '../src/index'
 				import { Plugin } from '@pluxel/core'
-				@Plugin(CacheBackend) export class TestCacheBackend extends CacheBackend {}
+				@Plugin({ provides: CacheBackend }) export class TestCacheBackend extends CacheBackend {}
 			`,
 		})
 		const collector = createSemanticsPlugin({ root: fixture.getPath() })
@@ -933,25 +973,119 @@ ${declaration}`
 		async (source) => {
 			const result = await transform(`
 				import { BasePlugin, Plugin } from '${source}'
-				@Plugin({ displayName: 'Test Plugin' })
+				@Plugin({ displayName: 'Test Plugin', category: 'Core' })
 				export class TestPlugin extends BasePlugin {}
 			`)
 			expect(result?.code).toContain('__pluxelSetPluginDefinition(TestPlugin')
+			await expect(
+				transform(`
+					import { BasePlugin, Plugin } from '${source}'
+					@Plugin({ category: '  bad  ' })
+					export class BadCategoryPlugin extends BasePlugin {}
+				`),
+			).rejects.toThrow(/category must be a non-empty string literal of at most 64 characters/)
 		},
 	)
 
-	it('accepts literal concrete forkability and uses only the versioned toolchain entry', async () => {
-		const result = await transform(`
+	it('accepts static readonly forkable = true and uses only the versioned toolchain entry (ABI v4)', async () => {
+		const { collector, result } = await transformWithCollector(`
 			import { BasePlugin, Plugin } from '@pluxel/core'
-			@Plugin({ forkable: true })
-			export class CachePlugin extends BasePlugin {}
+			@Plugin()
+			export class CachePlugin extends BasePlugin {
+				static readonly forkable = true
+			}
 		`)
 
-		expect(result?.code).toContain('"abiVersion":3')
+		expect(result?.code).toContain('"abiVersion":4')
+		expect(result?.code).toContain('"forkable":true')
+		expect(collector.definitions()[0]?.forkable).toBe(true)
 		expect(result?.code).toContain('from "@pluxel/core/toolchain"')
 		expect(result?.code.split('// [pluxel-plugin-semantics] Injected facts')[1]).not.toMatch(
 			/from ["']@pluxel\/runtime["']/,
 		)
+	})
+
+	it('allows type-only $spec, inline configured classes without $spec, type-level $spec queries, and domain forkable classes', async () => {
+		const { collector } = await transformWithCollector(`
+			import * as v from 'valibot'
+			import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
+			const Config = v.object({ port: v.number() })
+			class RepoInfo { readonly forkable = false }
+			class InlinePart extends PluginPart {
+				readonly config = this.$use.config(v.object({ ttl: v.number() }))
+			}
+			@Plugin()
+			class InlineTestPlugin extends BasePlugin {
+				readonly config = this.$use.config(Config)
+				readonly part = this.$use.part(InlinePart)
+			}
+			@Plugin()
+			export class TypedPlugin extends BasePlugin {
+				static readonly forkable = true
+				declare static readonly $spec: typeof Config
+				private readonly config = this.$use.config(Config)
+			}
+			export type SpecAlias = typeof TypedPlugin.$spec
+			export type IndexedSpec = (typeof TypedPlugin)['$spec']
+			void RepoInfo
+		`)
+
+		const byName = new Map(collector.definitions().map((d) => [d.className, d]))
+		expect(byName.get('InlineTestPlugin')?.forkable).toBeUndefined()
+		expect(byName.get('TypedPlugin')?.forkable).toBe(true)
+	})
+
+	it('tracks init(param) lexically with arbitrary names, shadowing, super.init(), and runtime members', async () => {
+		const { collector, result } = await transformWithCollector(`
+			import type { AuditPlugin } from '@acme/audit'
+			import type { MetricsPlugin } from '@acme/metrics'
+			import { BasePlugin, definePluginRef, Plugin, type PluginInit } from '@pluxel/core'
+			const AuditRef = definePluginRef<AuditPlugin>()
+			const MetricsRef = definePluginRef<MetricsPlugin>()
+			export abstract class SharedBase extends BasePlugin {
+				protected override async init(setup: PluginInit) {
+					if (setup.signal.aborted) return
+				}
+			}
+			@Plugin()
+			export class TrackedPlugin extends SharedBase {
+				protected override async init(setup: PluginInit) {
+					await super.init(setup)
+					const audit = setup.optional(AuditRef)
+					setup.attachTo(MetricsRef, (m) => m.track(this))
+					if (audit) {
+						setup.onConfigUpdate(this.config, () => {
+							void setup.signal.aborted
+						})
+						const ctrl = setup.configControl(this.config)
+						void ctrl
+					}
+					{
+						const setup = { optional() {} }
+						setup.optional()
+					}
+					const shadowedArrow = (setup: number) => setup + 1
+					void shadowedArrow(1)
+					try {
+						for (const setup of [1, 2]) void setup
+					} catch (setup) {
+						void setup
+					}
+				}
+			}
+		`)
+
+		const tracked = collector.definitions().find((d) => d.className === 'TrackedPlugin')
+		expect(tracked?.optional).toEqual([
+			{ entry: { kind: 'package-root', packageName: '@acme/audit' }, exportName: 'AuditPlugin' },
+		])
+		expect(tracked?.attachments).toEqual([
+			{
+				entry: { kind: 'package-root', packageName: '@acme/metrics' },
+				exportName: 'MetricsPlugin',
+			},
+		])
+		expect(result?.code).toMatch(/setup\.attachTo\(MetricsRef, \(m\) => m\.track\(this\), \d+\)/)
 	})
 
 	it.each([
@@ -961,13 +1095,118 @@ ${declaration}`
 			'must not use @Plugin',
 		],
 		[
+			'abstract class cannot declare @Plugin',
+			'@Plugin() abstract class Token extends BasePlugin {}',
+			'abstract class Token must not use @Plugin',
+		],
+		[
+			'positional @Plugin(Token) is rejected',
+			'abstract class Token extends BasePlugin {} @Plugin(Token) class Impl extends Token {}',
+			'use @Plugin({ provides: Token })',
+		],
+		[
+			'@Plugin({ provides: undefined }) is rejected',
+			'@Plugin({ provides: undefined }) class Impl extends BasePlugin {}',
+			'@Plugin({ provides }) must not be undefined',
+		],
+		[
+			'forkable inside @Plugin() is rejected',
+			'@Plugin({ forkable: true }) class Impl extends BasePlugin {}',
+			'forkable moved from @Plugin() to static readonly forkable = true',
+		],
+		[
+			'abstract class cannot declare forkable',
+			'abstract class Token extends BasePlugin { static readonly forkable = true }',
+			'abstract class Token must not declare static readonly forkable',
+		],
+		[
+			'PluginPart cannot declare forkable',
+			'class Part extends PluginPart { static readonly forkable = true }',
+			'PluginPart must not declare forkable',
+		],
+		[
+			'non-static forkable is rejected',
+			'@Plugin() class Impl extends BasePlugin { readonly forkable = true }',
+			'must declare static readonly forkable = true',
+		],
+		[
+			'non-readonly forkable is rejected',
+			'@Plugin() class Impl extends BasePlugin { static forkable = true }',
+			'must declare static readonly forkable = true',
+		],
+		[
+			'declare forkable is rejected',
+			'@Plugin() class Impl extends BasePlugin { declare static readonly forkable: true }',
+			'must declare static readonly forkable = true',
+		],
+		[
+			'optional forkable is rejected',
+			'@Plugin() class Impl extends BasePlugin { static readonly forkable?: true = true }',
+			'must declare static readonly forkable = true',
+		],
+		[
+			'duplicate forkable is rejected',
+			'@Plugin() class Impl extends BasePlugin { static readonly forkable = true; static readonly forkable = true }',
+			'must declare static readonly forkable at most once',
+		],
+		[
+			'forkability is a static literal true (boolean false rejected)',
+			'@Plugin() class Consumer extends BasePlugin { static readonly forkable = false }',
+			'Consumer.forkable must be the boolean literal true',
+		],
+		[
+			'forkability is a static literal true (variable rejected)',
+			'const enabled = true; @Plugin() class Consumer extends BasePlugin { static readonly forkable = enabled }',
+			'Consumer.forkable must be the boolean literal true',
+		],
+		[
+			'abstract class cannot declare $spec',
+			'abstract class Token extends BasePlugin { declare static readonly $spec: unknown }',
+			'abstract class Token must not declare $spec',
+		],
+		[
+			'runtime static readonly $spec = ... is rejected',
+			'@Plugin() class Impl extends BasePlugin { static readonly $spec = {} }',
+			'Impl.$spec must be type-only',
+		],
+		[
+			'non-static $spec is rejected',
+			'@Plugin() class Impl extends BasePlugin { declare readonly $spec: unknown }',
+			'must declare $spec as declare static readonly $spec',
+		],
+		[
+			'non-readonly $spec is rejected',
+			'@Plugin() class Impl extends BasePlugin { declare static $spec: unknown }',
+			'must declare $spec as declare static readonly $spec',
+		],
+		[
+			'non-public $spec cannot carry the host contract',
+			'@Plugin() class Impl extends BasePlugin { declare private static readonly $spec: typeof Schema }',
+			'with public visibility',
+		],
+		[
+			'duplicate $spec is rejected',
+			'@Plugin() class Impl extends BasePlugin { declare static readonly $spec: unknown; declare static readonly $spec: unknown }',
+			'must declare $spec at most once',
+		],
+		[
+			'runtime value read Class.$spec is rejected',
+			'@Plugin() class Impl extends BasePlugin { declare static readonly $spec: unknown }; const x = Impl.$spec; void x',
+			'$spec is type-only',
+		],
+		[
+			'runtime bracket read Class["$spec"] is rejected',
+			'@Plugin() class Impl extends BasePlugin {}; const x = Impl["$spec"]; void x',
+			'$spec is type-only',
+		],
+		[
 			'Part containment is acyclic',
-			'class Left extends PluginPart { right = this.parts.use(Right) } class Right extends PluginPart { left = this.parts.use(Left) } @Plugin() class Owner extends BasePlugin { left = this.parts.use(Left) }',
+			'class Left extends PluginPart { right = this.$use.part(Right) } class Right extends PluginPart { left = this.$use.part(Left) } @Plugin() class Owner extends BasePlugin { left = this.$use.part(Left) }',
 			'containment cycle',
 		],
 		[
 			'Part construction stays declarative',
-			'class Part extends PluginPart {} @Plugin() class Owner extends BasePlugin { build() { return this.parts.use(Part) } }',
+			'class Part extends PluginPart {} @Plugin() class Owner extends BasePlugin { build() { return this.$use.part(Part) } }',
 			'complete initializer of a normal class field',
 		],
 		[
@@ -979,11 +1218,6 @@ ${declaration}`
 			'constructor positions cannot duplicate a definition',
 			`import { Database } from '@acme/database'; @Plugin() class Consumer extends BasePlugin { constructor(readonly first: Database, readonly second: Database) { super() } }`,
 			'plugin_dependency_requirement_duplicate',
-		],
-		[
-			'forkability is a static fact',
-			'const enabled = true; @Plugin({ forkable: enabled }) class Consumer extends BasePlugin {}',
-			'forkable must be the literal true',
 		],
 		[
 			'inherited native private brand cannot cross caller view',
@@ -1061,10 +1295,10 @@ ${declaration}`
 				import { ZProvider } from '@acme/used'
 				@Plugin() export class OrdersPlugin extends BasePlugin {
 					constructor(readonly lastAlphabetically: ZProvider) { super() }
-					readonly used = this.parts.use(UsedPart)
+					readonly used = this.$use.part(UsedPart)
 				}
 				@Plugin() export class ExternalPartsPlugin extends BasePlugin {
-					readonly external = this.parts.use(ExternalPart)
+					readonly external = this.$use.part(ExternalPart)
 				}
 			`,
 			'src/parts.ts': `
@@ -1074,11 +1308,11 @@ ${declaration}`
 			'src/used.ts': `
 				import { UsedProvider } from '@acme/used'
 				import type { Chat } from '@acme/chat'
-				import { PluginPart, definePluginRef } from '@pluxel/core'
+				import { PluginPart, definePluginRef, type PluginInit } from '@pluxel/core'
 				const ChatRef = definePluginRef<Chat>()
 				export class UsedPart extends PluginPart {
 					constructor(readonly provider: UsedProvider) { super() }
-					init() { this.plugins.attachTo(ChatRef, () => {}) }
+					init(init: PluginInit) { init.attachTo(ChatRef, () => {}) }
 				}
 			`,
 			'src/unused.ts': `
@@ -1167,7 +1401,7 @@ ${declaration}`
 				import { BasePlugin, Plugin } from '@pluxel/core'
 				import { UsedPart } from './parts'
 				@Plugin() export class OrdersPlugin extends BasePlugin {
-					private readonly used = this.parts.use(UsedPart)
+					private readonly used = this.$use.part(UsedPart)
 				}
 			`,
 			'src/parts.ts': parts,
@@ -1256,12 +1490,12 @@ ${declaration}`
 		const { collector, result } = await transformWithCollector(`
 			import { DatabasePlugin } from '@acme/services/plugins'
 			import type { AuditPlugin } from '@acme/services/plugins'
-			import { BasePlugin, Plugin, PluginPart, definePluginRef } from '@pluxel/core'
+			import { BasePlugin, Plugin, PluginPart, definePluginRef, type PluginInit } from '@pluxel/core'
 			const Audit = definePluginRef<AuditPlugin>()
 			class DatabasePart extends PluginPart { constructor(readonly database: DatabasePlugin) { super() } }
 			@Plugin() export class ConsumerPlugin extends BasePlugin {
 				constructor(readonly database: DatabasePlugin) { super() }
-				override init() { const audit = this.plugins.optional(Audit); audit?.register(this) }
+				override init(init: PluginInit) { const audit = init.optional(Audit); audit?.register(this) }
 			}
 		`)
 		expect(result?.code).toContain(
@@ -1278,7 +1512,7 @@ ${declaration}`
 			},
 		])
 		expect(result?.code).toContain(
-			'__pluxelSetPluginPartRequires(DatabasePart, {"abiVersion":3,"requires":[{"entry":{"kind":"package-subpath","packageName":"@acme/services","subpath":"./plugins"},"exportName":"DatabasePlugin"}]}',
+			'__pluxelSetPluginPartRequires(DatabasePart, {"abiVersion":4,"requires":[{"entry":{"kind":"package-subpath","packageName":"@acme/services","subpath":"./plugins"},"exportName":"DatabasePlugin"}]}',
 		)
 		expect(collector.snapshot()).toEqual(new Map([['@acme/services', 'required']]))
 	})

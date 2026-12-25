@@ -1,6 +1,6 @@
 // verifier.ts
 
-import { createErr, createOk, type Result } from 'option-t/plain_result'
+import { createErr, createOk, type Result } from '../../../../src/internal/plain-result'
 import type { ServiceListMetadata } from './internal-types'
 import { RegistrationType, type AliasKey, type Identifier } from './types'
 import { getDependencyCount } from './utils/reflection'

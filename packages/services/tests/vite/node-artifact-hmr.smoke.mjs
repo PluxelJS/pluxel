@@ -58,15 +58,18 @@ export default defineHostApplication(() => ({
 	name: 'worker-hmr',
 	services: [nodeModules()],
 	sources: [{ directory: './entries', include: ['*.entry.ts'] }],
-	pluginNodes: ${JSON.stringify(
+	externalPlugins: ${JSON.stringify(
 		['Probe', 'Neighbor'].map((name) => ({
-			definition: {
-				entry: {
-					kind: 'source-entry',
-					sourceSpace: 'app',
-					path: `entries/${name.toLowerCase()}.entry.ts`,
+			target: {
+				definition: {
+					entry: {
+						kind: 'source-entry',
+						sourceSpace: 'app',
+						path: `entries/${name.toLowerCase()}.entry.ts`,
+					},
+					exportName: name,
 				},
-				exportName: name,
+				variant: 'default',
 			},
 			autoStart: true,
 		})),
@@ -79,7 +82,7 @@ import { defineNodeModule, NodeModules } from '@pluxel/services/node'
 import { once } from 'node:events'
 import { Worker } from 'node:worker_threads'
 
-const module = defineNodeModule(import.meta.url, './worker.ts')
+const module = defineNodeModule({ moduleUrl: import.meta.url, entry: './worker.ts' })
 const state = (globalThis as unknown as {
 	__nodeArtifactHmr: { starts: string[], outputs: string[], gate?: Promise<void>, rejectSetup: boolean }
 }).__nodeArtifactHmr
@@ -116,8 +119,8 @@ import type { Script } from '@pluxel/agent-sdk/host'
 import { Probe } from './entries/probe.entry'
 import { Neighbor } from './entries/neighbor.entry'
 export default (async (sdk) => ({
-	...(await sdk.plugin(Probe.nodeAddress()).instance()).instance.read(),
-	neighbor: (await sdk.plugin(Neighbor.nodeAddress()).instance()).instance.value(),
+	...(await sdk.plugin(Probe).instance()).instance.read(),
+	neighbor: (await sdk.plugin(Neighbor).instance()).instance.value(),
 })) satisfies Script
 `,
 	'worker-package/package.json': JSON.stringify({

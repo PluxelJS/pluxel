@@ -22,8 +22,10 @@ import {
 import type {
 	PluginControlFileRequest,
 	PluginControlManifestRequest,
+	ScriptControlCallOptions,
 	ScriptControlClient,
 	ScriptControlResponse,
+	ScriptControlResultOptions,
 	ScriptControlTarget,
 	ScriptTargetDescription,
 } from '../script-control'
@@ -245,8 +247,13 @@ export function createScriptControlClient(
 			throw new ScriptExecutionError('session_closed', 'Script control client is disposed')
 		return { protocol: SCRIPT_PROTOCOL, ...(instanceId ? { instanceId } : {}) }
 	}
-	const describe = async (): Promise<ScriptTargetDescription> => {
-		const value = consumeControlResponse(await target.describe(request()))
+	const describe = async (
+		callOptions?: ScriptControlCallOptions,
+	): Promise<ScriptTargetDescription> => {
+		callOptions?.signal?.throwIfAborted()
+		const value = consumeControlResponse(
+			await untilAbort(target.describe(request()), callOptions?.signal),
+		)
 		if (
 			!isRecord(value) ||
 			value.protocol !== SCRIPT_PROTOCOL ||
@@ -263,28 +270,65 @@ export function createScriptControlClient(
 		instanceId = value.instanceId
 		return value as unknown as ScriptTargetDescription
 	}
-	const call = async (method: 'submit' | 'result' | 'cancel' | 'control', input: object) => {
-		if (!instanceId) await describe()
-		const value = consumeControlResponse(await target[method]({ ...request(), ...input }))
+	const call = async (
+		method: 'submit' | 'result' | 'cancel' | 'control',
+		input: object,
+		callOptions?: ScriptControlCallOptions,
+	) => {
+		callOptions?.signal?.throwIfAborted()
+		if (!instanceId) await describe(callOptions)
+		callOptions?.signal?.throwIfAborted()
+		const value = consumeControlResponse(
+			await untilAbort(target[method]({ ...request(), ...input }), callOptions?.signal),
+		)
 		return parseScriptRunSnapshot(value, instanceId!)
 	}
 	return Object.freeze({
 		describe,
-		submit: (input: ScriptSubmission) => call('submit', input),
-		result: (id: string, waitMs?: number) =>
-			call('result', { runId: id, ...(waitMs === undefined ? {} : { waitMs }) }),
-		cancel: (id: string) => call('cancel', { runId: id }),
-		control: (input: ScriptControlSubmission) => call('control', input),
-		materials: async (page?: PluginControlManifestRequest) => {
-			if (!instanceId) await describe()
-			return parsePluginControlManifestIndex(
-				consumeControlResponse(await target.materials({ ...request(), ...(page ? { page } : {}) })),
+		submit: (input: ScriptSubmission, callOptions?: ScriptControlCallOptions) =>
+			call('submit', input, callOptions),
+		result: (id: string, resultOptions?: ScriptControlResultOptions) => {
+			if (resultOptions !== undefined && !isRecord(resultOptions))
+				throw new TypeError('ScriptControlClient.result options must be an object')
+			const waitMs = resultOptions?.waitMs
+			const signal = resultOptions?.signal
+			return call(
+				'result',
+				{ runId: id, ...(waitMs === undefined ? {} : { waitMs }) },
+				signal ? { signal } : undefined,
 			)
 		},
-		materialFile: async (file: PluginControlFileRequest) => {
-			if (!instanceId) await describe()
+		cancel: (id: string, callOptions?: ScriptControlCallOptions) =>
+			call('cancel', { runId: id }, callOptions),
+		control: (input: ScriptControlSubmission, callOptions?: ScriptControlCallOptions) =>
+			call('control', input, callOptions),
+		materials: async (
+			page?: PluginControlManifestRequest,
+			callOptions?: ScriptControlCallOptions,
+		) => {
+			callOptions?.signal?.throwIfAborted()
+			if (!instanceId) await describe(callOptions)
+			callOptions?.signal?.throwIfAborted()
+			return parsePluginControlManifestIndex(
+				consumeControlResponse(
+					await untilAbort(
+						target.materials({ ...request(), ...(page ? { page } : {}) }),
+						callOptions?.signal,
+					),
+				),
+			)
+		},
+		materialFile: async (
+			file: PluginControlFileRequest,
+			callOptions?: ScriptControlCallOptions,
+		) => {
+			callOptions?.signal?.throwIfAborted()
+			if (!instanceId) await describe(callOptions)
+			callOptions?.signal?.throwIfAborted()
 			return parsePluginControlFileChunk(
-				consumeControlResponse(await target.materialFile({ ...request(), file })),
+				consumeControlResponse(
+					await untilAbort(target.materialFile({ ...request(), file }), callOptions?.signal),
+				),
 			)
 		},
 		[Symbol.dispose]() {
@@ -292,6 +336,40 @@ export function createScriptControlClient(
 			closed = true
 			target[Symbol.dispose]()
 		},
+	})
+}
+
+function untilAbort(task: unknown, signal?: AbortSignal): Promise<unknown> {
+	const promise = Promise.resolve(task)
+	if (!signal) return promise
+	signal.throwIfAborted()
+	return new Promise<unknown>((resolve, reject) => {
+		const abort = () => {
+			void promise.then(
+				(value): undefined => {
+					if (value && typeof value === 'object' && Symbol.dispose in value) {
+						const dispose = (value as { [Symbol.dispose]?: unknown })[Symbol.dispose]
+						if (typeof dispose === 'function') dispose.call(value)
+					}
+					return undefined
+				},
+				(): undefined => undefined,
+			)
+			reject(signal.reason)
+		}
+		signal.addEventListener('abort', abort, { once: true })
+		promise.then(
+			(value): undefined => {
+				signal.removeEventListener('abort', abort)
+				resolve(value)
+				return undefined
+			},
+			(error): undefined => {
+				signal.removeEventListener('abort', abort)
+				reject(error)
+				return undefined
+			},
+		)
 	})
 }
 

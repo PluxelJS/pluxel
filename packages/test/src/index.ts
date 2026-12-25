@@ -1,20 +1,27 @@
 import type { ServiceTestHost, ServiceTestHostOptions } from '@pluxel/services/internal/test'
 import type { WorkbenchTestDriver } from '@pluxel/workbench/test'
 
+export {
+	assertContractExports,
+	type ContractExportsOptions,
+	type ContractExportsReport,
+} from './contract-exports'
 export { PluginLifecycleAssertionError } from '@pluxel/core/internal/test'
 export type {
-	PluginTestDependencyOverride,
-	PluginTestDependencyOverrideTarget,
-	PluginTestProviderDefault,
+	PluginConstructorOf,
 	PluginInitialConfigOptions,
-	PluginTestFailureCommitSummary,
 	PluginInstanceFor,
 	PluginInstances,
 	PluginLifecycleAssertionOperation,
 	PluginTestCommitSummary,
+	PluginTestConfigInput,
+	PluginTestDependencyOverride,
+	PluginTestDependencyOverrideTarget,
+	PluginTestFailureCommitSummary,
 	PluginTestLifecycleIssue,
-	PluginTestTarget,
+	PluginTestProviderDefault,
 	PluginTestRawConfig,
+	PluginTestTarget,
 } from '@pluxel/core/internal/test'
 export type {
 	ServicePluginStartOptions as PluginStartOptions,
@@ -24,7 +31,12 @@ export type {
 	ServiceHttpTestDriver as HttpTestDriver,
 	ServiceCommandsTestDriver as CommandsTestDriver,
 } from '@pluxel/services/internal/test'
-export type { WorkbenchTestDriver, WorkbenchTestOpenOptions } from '@pluxel/workbench/test'
+export type {
+	WorkbenchOpenableEntry,
+	WorkbenchOpenedLocalEntry,
+	WorkbenchTestDriver,
+	WorkbenchTestOpenOptions,
+} from '@pluxel/workbench/test'
 
 export type TestHostOptions<TWorkbench extends boolean = boolean> = Omit<
 	ServiceTestHostOptions,
@@ -35,7 +47,11 @@ export type TestHostOptions<TWorkbench extends boolean = boolean> = Omit<
 		services?: ServiceTestHostOptions['services']
 		/** Defaults to workbench's value. Explicit false conflicts with workbench: true. */
 		management?: boolean
-		/** Install the local Workbench test plane. Requires HTTP and Persistence. Defaults to false. */
+		/**
+		 * Install the local Workbench test plane for in-process `host.workbench.open()`.
+		 * Does not require `elysia()`; add `elysia()` only when testing Management HTTP transport.
+		 * Defaults to false.
+		 */
 		workbench?: TWorkbench
 	}>
 
@@ -55,7 +71,6 @@ export async function createTestHost<const TWorkbench extends boolean = false>(
 ): Promise<TestHost<TWorkbench>> {
 	const { createServiceInternalTestHost, attachTestNodeCompiler } =
 		await import('@pluxel/services/internal/test')
-	const { resolvePluginTestTarget } = await import('@pluxel/core/internal/test')
 	let driver: { dispose(): Promise<void>; workbench: WorkbenchTestDriver } | undefined
 	let compiler: AsyncDisposable | undefined
 	const internal = await createServiceInternalTestHost(
@@ -69,8 +84,7 @@ export async function createTestHost<const TWorkbench extends boolean = false>(
 			driver = createWorkbenchTestDriver({
 				ctx: internal.ctx,
 				resolveTarget(target) {
-					internal.isRunning(target)
-					return resolvePluginTestTarget(target).address
+					return internal.resolveCommittedTarget(target)
 				},
 			})
 		}

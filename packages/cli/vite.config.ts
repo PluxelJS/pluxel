@@ -75,7 +75,6 @@ export default defineConfig({
 			neverBundle: [
 				'@pluxel/agent-sdk',
 				'@pluxel/agent-sdk/*',
-				'@pluxel/commands/*',
 				'@pluxel/core',
 				'@pluxel/core/*',
 				'@pluxel/rolldown',
@@ -85,7 +84,7 @@ export default defineConfig({
 			],
 			// pncat owns catalog mutation and ships inside both Git and npm CLIs.
 			// Its transitive implementation is bundled; optional Pluxel owners stay external.
-			alwaysBundle: ['semver', /^@pluxel-internal\/pncat(?:\/|$)/],
+			alwaysBundle: ['verkit', /^@pluxel-internal\/pncat(?:\/|$)/],
 			onlyBundle: false,
 		},
 		dts: {
@@ -100,7 +99,12 @@ export default defineConfig({
 		},
 		copy: [
 			{
-				from: ['templates/**/*', 'templates/**/.gitignore.tpl', '!templates/**/node_modules/**'],
+				from: [
+					'templates/**/*',
+					'templates/**/.gitignore.tpl',
+					'templates/**/.vite-hooks/pre-commit',
+					'!templates/**/node_modules/**',
+				],
 				to: 'dist/templates',
 				flatten: false,
 			},
@@ -118,8 +122,6 @@ export default defineConfig({
 		minify: true,
 		treeshake: true,
 		inputOptions: {
-			// jiti supplies a static Babel entry specifically for bundled config loaders.
-			resolve: { alias: { jiti$: 'jiti/static' } },
 			transform: {
 				assumptions: {
 					setPublicClassFields: true,
@@ -134,7 +136,7 @@ export default defineConfig({
 		tasks: repositoryTasks({
 			'compile-code': {
 				command: 'vp pack',
-				dependsOn: ['@pluxel/agent-sdk#compile', '@pluxel/commands#compile'],
+				dependsOn: ['@pluxel/agent-sdk#compile'],
 				cache: {
 					input: [...codeInput, '!bin/**', '!dist/**'],
 					output: ['dist/**', '!dist/resources/**', '!dist/source-fingerprint'],

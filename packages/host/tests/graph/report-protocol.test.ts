@@ -1,4 +1,10 @@
-import { BasePlugin, definePluginRef, Plugin, type PluginNodeAddress } from '@pluxel/core'
+import {
+	BasePlugin,
+	definePluginRef,
+	Plugin,
+	type PluginInit,
+	type PluginNodeAddress,
+} from '@pluxel/core'
 import { describe, expect, it, vi } from 'vitest'
 import { plugin, createHost } from '../../src/index'
 import { projectPluginApplyReport, type PluginApplyReportSnapshot } from '../../src/apply-report'
@@ -40,8 +46,8 @@ let accepted = false
 
 @Plugin()
 class WeatherRoutes extends BasePlugin {
-	override init() {
-		this.plugins.attachTo(Chat, () => {
+	override init(init: PluginInit) {
+		init.attachTo(Chat, () => {
 			if (!accepted) throw new Error('route occupied')
 		})
 	}
@@ -69,13 +75,11 @@ describe('Host report protocol and completion', () => {
 		accepted = false
 		await using host = await createHost({
 			plugins: [plugin(ChatCenter), plugin(WeatherRoutes), plugin(FailingProvider)],
-			document: false,
+			document: 'session',
 		})
-		await host.startNode(WeatherRoutes.nodeAddress())
-		const failed = projectPluginApplyReport(
-			host.ctx,
-			await host.startNode(ChatCenter.nodeAddress()),
-		)
+		await host.start()
+		await host.startNode(WeatherRoutes)
+		const failed = projectPluginApplyReport(host.ctx, await host.startNode(ChatCenter))
 		const wire = parsePluginApplyReportSnapshot(JSON.parse(JSON.stringify(failed)))
 		expect(wire).toEqual(failed)
 		expect(wire.core).toMatchObject({
@@ -87,19 +91,21 @@ describe('Host report protocol and completion', () => {
 							kind: 'attachment_setup_failed',
 							phase: 'attachment',
 							plugin: WeatherRoutes.nodeAddress(),
-							error: { attachment: { target: ChatCenter.address(), site: expect.any(Number) } },
+							error: {
+								attachment: { target: ChatCenter.definitionAddress(), site: expect.any(Number) },
+							},
 						},
 					],
 				},
 			},
 		})
-		await host.startNode(FailingProvider.nodeAddress())
+		await host.startNode(FailingProvider)
 		expect(await readHostPluginStatus(host.ctx, WeatherRoutes.nodeAddress())).toMatchObject({
 			lifecycleState: 'running',
 			issues: [{ code: 'attachment_setup_failed' }],
 		})
 		accepted = true
-		await host.restartNode(ChatCenter.nodeAddress())
+		await host.restartNode(ChatCenter)
 		expect(await readHostPluginStatus(host.ctx, WeatherRoutes.nodeAddress())).toMatchObject({
 			lifecycleState: 'running',
 			issues: [],
@@ -109,12 +115,10 @@ describe('Host report protocol and completion', () => {
 	it('roundtrips actual provider failure, blocked consumer and drain reports', async () => {
 		await using host = await createHost({
 			plugins: [plugin(FailingProvider), plugin(BlockedConsumer), plugin(FailingDrain)],
-			document: false,
+			document: 'session',
 		})
-		const failed = projectPluginApplyReport(
-			host.ctx,
-			await host.startNode(BlockedConsumer.nodeAddress()),
-		)
+		await host.start()
+		const failed = projectPluginApplyReport(host.ctx, await host.startNode(BlockedConsumer))
 		const parsed = parsePluginApplyReportSnapshot(
 			JSON.parse(JSON.stringify(failed)),
 			'response.report',
@@ -137,18 +141,15 @@ describe('Host report protocol and completion', () => {
 				expect.objectContaining({
 					kind: 'dependency_blocked',
 					blockedBy: expect.objectContaining({
-						definition: FailingProvider.address(),
+						definition: FailingProvider.definitionAddress(),
 						variant: 'default',
 					}),
 				}),
 			]),
 		)
 		expect(Object.isFrozen(parsed.core.summary.lifecycleReport.issues)).toBe(true)
-		await host.startNode(FailingDrain.nodeAddress())
-		const drained = projectPluginApplyReport(
-			host.ctx,
-			await host.stopNode(FailingDrain.nodeAddress()),
-		)
+		await host.startNode(FailingDrain)
+		const drained = projectPluginApplyReport(host.ctx, await host.stopNode(FailingDrain))
 		expect(parsePluginApplyReportSnapshot(JSON.parse(JSON.stringify(drained)))).toEqual(drained)
 		expect(pluginApplyReportOutcome(drained)).toMatchObject({ status: 'lifecycle_failed' })
 		if (drained.core.status !== 'committed') throw new Error('Expected committed drain report')

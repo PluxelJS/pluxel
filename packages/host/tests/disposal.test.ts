@@ -83,8 +83,9 @@ it('preserves body and cleanup failures when a Host leaves its async disposal sc
 
 const retired: string[] = []
 
-@Plugin({ forkable: true })
+@Plugin()
 class Store extends BasePlugin {
+	static readonly forkable = true
 	override init() {
 		const address = this.ctx.pluginInfo.nodeAddress
 		return () => {
@@ -108,14 +109,13 @@ class Publisher extends BasePlugin {
 it('withdraws every node once and drains the consumer before its selected fork on close', async () => {
 	retired.length = 0
 	await using host = await createHost({
-		document: false,
+		document: 'session',
 		plugins: [
-			plugin(Store, { autoStart: true, forks: { archive: {} } }),
+			plugin(Store, { autoStart: true }),
+			Store.fork('archive'),
 			plugin(Publisher, {
 				autoStart: true,
-				dependencyOverrides: [
-					{ requirement: Store.address(), provider: Store.nodeAddress('archive') },
-				],
+				dependencyOverrides: [{ token: Store, provider: Store.fork('archive') }],
 			}),
 		],
 	})
@@ -139,7 +139,7 @@ class Unavailable extends BasePlugin {
 it('does not attribute an earlier lifecycle failure to a rejected shutdown', async () => {
 	const shutdown = new Error('shutdown publication failed')
 	const host = await createHost({
-		document: false,
+		document: 'session',
 		plugins: [],
 		services: [
 			defineHostService({
@@ -174,7 +174,7 @@ it('still drains running generations on close after an earlier host publication 
 	const publicationError = new Error('directory commit failed')
 
 	const host = await createHost({
-		document: false,
+		document: 'session',
 		plugins: [plugin(Store, { autoStart: true }), plugin(Publisher, { autoStart: true })],
 		services: [
 			defineHostService({

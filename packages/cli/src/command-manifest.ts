@@ -660,13 +660,7 @@ export const workspaceCommandDefinition = {
 
 export const devStatusDefinition = {
 	name: 'show-dev-status',
-	description: 'List matching instances and their application state, or inspect a managed service',
-	args: devCommonArgs,
-} as const
-
-export const devCommandDefinition = {
-	name: 'dev',
-	description: 'Start or reuse the project application or service and display current addresses',
+	description: 'List matching development console instances and their application state',
 	args: devCommonArgs,
 } as const
 

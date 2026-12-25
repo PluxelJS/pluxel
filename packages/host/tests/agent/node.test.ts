@@ -1,29 +1,21 @@
-import { BasePlugin, Plugin, parsePluginNodeAddress } from '@pluxel/core'
+import { BasePlugin, Plugin, parsePluginNodeAddress, type PluginInit } from '@pluxel/core'
+import * as v from 'valibot'
 import { createNodeScriptOwner } from '@pluxel/host/internal/agent/node'
 import { expect, it } from 'vitest'
 import { plugin, createHost } from '../../src/index'
 import { hashScriptSource, type ScriptArtifact } from '../../src/agent-runtime'
 
-const schema = {
-	'~standard': {
-		version: 1 as const,
-		vendor: 'node-script-test',
-		types: undefined as { input: Record<string, unknown>; output: { count: number } } | undefined,
-		validate(input: unknown) {
-			const count = (input as { count?: unknown }).count ?? 2
-			return typeof count === 'number'
-				? { value: { count } }
-				: { issues: [{ message: 'Expected a number', path: ['count'] }] }
-		},
-	},
-}
+const schema = v.object({
+	count: v.optional(v.number(), 2),
+})
 let onChange: (() => Promise<void>) | undefined
 @Plugin()
 class Counter extends BasePlugin {
-	readonly config = this.configs.use(schema)
+	declare static readonly $spec: typeof schema
+	readonly config = this.$use.config(schema)
 	count = 2
-	init() {
-		this.configs.onUpdate(this.config, async ({ desired }) => {
+	init(init: PluginInit) {
+		init.onConfigUpdate(this.config, async ({ desired }) => {
 			await onChange?.()
 			this.count = desired.count
 		})
@@ -44,7 +36,7 @@ const subject = 'admin:alice'
 it('executes a portable task on a real Host and creates fresh module locals on every run', async () => {
 	await using host = await createHost({
 		plugins: [plugin(Counter)],
-		document: false,
+		document: 'session',
 	})
 	await host.start()
 	await host.startNode(Counter.nodeAddress())
@@ -110,7 +102,7 @@ return {default: async (sdk, run) => {
 it('retains domain Err as a successful script value while defects and invalid payloads fail in their phase', async () => {
 	await using host = await createHost({
 		plugins: [],
-		document: false,
+		document: 'session',
 	})
 	await host.start()
 	await using owner = createNodeScriptOwner({ ctx: host.ctx })
@@ -136,7 +128,7 @@ it('retains domain Err as a successful script value while defects and invalid pa
 it('retains the original unknown defect in a native Result.gen failure receipt', async () => {
 	await using host = await createHost({
 		plugins: [],
-		document: false,
+		document: 'session',
 	})
 	await host.start()
 	await using owner = createNodeScriptOwner({ ctx: host.ctx })
@@ -159,7 +151,7 @@ it('retains the original unknown defect in a native Result.gen failure receipt',
 it('preserves committed Host changes and versions after an execution or result-encoding failure', async () => {
 	await using host = await createHost({
 		plugins: [plugin(Counter)],
-		document: false,
+		document: 'session',
 	})
 	await host.start()
 	await host.startNode(Counter.nodeAddress())
@@ -198,7 +190,7 @@ it('cancellation closes new SDK admission while an accepted mutation settles on 
 	})
 	await using host = await createHost({
 		plugins: [plugin(Counter)],
-		document: false,
+		document: 'session',
 	})
 	await host.start()
 	await host.startNode(Counter.nodeAddress())

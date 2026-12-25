@@ -1,23 +1,74 @@
-import { BasePlugin } from '../composition/BasePlugin'
-import type { PluginToken, SubclassOf } from '../types'
-import { registerPluginMarker } from './marker'
 import { assertStartTimeoutMs } from '../../context/plugin-execution'
+import { BasePlugin } from '../composition/BasePlugin'
+import type { PluginConfigSpec, PluginSpecGuard } from '../spec'
+import type { Newable, PluginToken } from '../types'
+import { registerPluginMarker } from './marker'
 
-export interface PluginOptions {
+export interface PluginOptions<B extends PluginToken = PluginToken> {
+	readonly provides?: B
 	readonly displayName?: string
+	readonly category?: string
 	readonly startTimeoutMs?: number
-	readonly forkable?: true
 }
 
-function validateOptions(input: PluginOptions | undefined): PluginOptions {
-	if (input === undefined) return Object.freeze({})
+const MAX_PLUGIN_CATEGORY_LENGTH = 64
+
+function hasAsciiControlChar(value: string): boolean {
+	for (let index = 0; index < value.length; index++) {
+		if (value.charCodeAt(index) <= 0x1f) return true
+	}
+	return false
+}
+
+/** Shared by runtime validation, Host declarations, and static decorator lowering. */
+export function isPluginCategory(value: unknown): value is string {
+	return (
+		typeof value === 'string' &&
+		value.length > 0 &&
+		value.length <= MAX_PLUGIN_CATEGORY_LENGTH &&
+		value.trim() === value &&
+		!hasAsciiControlChar(value)
+	)
+}
+
+export function assertPluginCategory(value: unknown, label: string): asserts value is string {
+	if (!isPluginCategory(value)) {
+		throw new TypeError(
+			`${label} must be a non-empty string of at most ${MAX_PLUGIN_CATEGORY_LENGTH} characters`,
+		)
+	}
+}
+
+function isBasePluginSubclass(value: unknown): value is PluginToken {
+	return (
+		typeof value === 'function' &&
+		(value === BasePlugin || BasePlugin.prototype.isPrototypeOf((value as Function).prototype))
+	)
+}
+
+function validateOptions<B extends PluginToken>(
+	input: PluginOptions<B> | undefined,
+): { readonly options: PluginOptions<B>; readonly provider?: PluginToken } {
+	if (input === undefined) return { options: Object.freeze({}) }
 	if (!input || typeof input !== 'object' || Array.isArray(input)) {
 		throw new TypeError('[pluxel/core] @Plugin options must be an object')
 	}
 	for (const key of Object.keys(input)) {
-		if (key !== 'displayName' && key !== 'startTimeoutMs' && key !== 'forkable') {
+		if (
+			key !== 'provides' &&
+			key !== 'displayName' &&
+			key !== 'category' &&
+			key !== 'startTimeoutMs'
+		) {
 			throw new TypeError(`[pluxel/core] @Plugin options has unknown field ${key}`)
 		}
+	}
+	let provider: PluginToken | undefined
+	if (Object.hasOwn(input, 'provides')) {
+		if (!isBasePluginSubclass(input.provides)) {
+			throw new TypeError('[pluxel/core] @Plugin provides must be an abstract BasePlugin subclass')
+		}
+		provider = input.provides
 	}
 	const displayName = input.displayName
 	if (
@@ -28,39 +79,38 @@ function validateOptions(input: PluginOptions | undefined): PluginOptions {
 	) {
 		throw new TypeError('[pluxel/core] @Plugin displayName must be a non-empty string literal')
 	}
+	const category = input.category
+	if (category !== undefined && !isPluginCategory(category)) {
+		throw new TypeError(
+			'[pluxel/core] @Plugin category must be a non-empty string literal of at most 64 characters',
+		)
+	}
 	const startTimeoutMs = input.startTimeoutMs
-	if (startTimeoutMs !== undefined)
+	if (startTimeoutMs !== undefined) {
 		assertStartTimeoutMs(startTimeoutMs, '[pluxel/core] @Plugin startTimeoutMs')
-	const forkable = input.forkable
-	if (forkable !== undefined && forkable !== true) {
-		throw new TypeError('[pluxel/core] @Plugin forkable must be the literal true')
 	}
-	return Object.freeze({
-		...(displayName === undefined ? {} : { displayName }),
-		...(startTimeoutMs === undefined ? {} : { startTimeoutMs }),
-		...(forkable === undefined ? {} : { forkable }),
-	})
+	return {
+		options: Object.freeze({
+			...(displayName === undefined ? {} : { displayName }),
+			...(category === undefined ? {} : { category }),
+			...(startTimeoutMs === undefined ? {} : { startTimeoutMs }),
+		}),
+		provider,
+	}
 }
 
-function isBasePluginSubclass(value: unknown): value is PluginToken {
-	return (
-		typeof value === 'function' &&
-		(value === BasePlugin || BasePlugin.prototype.isPrototypeOf((value as Function).prototype))
-	)
-}
-
-export function Plugin(options?: PluginOptions): ClassDecorator
-export function Plugin<B extends PluginToken>(
-	provider: B,
-	options?: PluginOptions,
-): <C extends SubclassOf<B>>(ctor: C) => void
-export function Plugin(a?: PluginOptions | PluginToken, b?: PluginOptions) {
-	const provider = typeof a === 'function' ? a : undefined
-	const options = validateOptions(provider ? b : (a as PluginOptions | undefined))
-	if (provider && !isBasePluginSubclass(provider)) {
-		throw new TypeError('[pluxel/core] @Plugin abstract provider must extend BasePlugin')
-	}
-	return (ctor: Function) => {
+export function Plugin<B extends PluginToken = typeof BasePlugin>(
+	options?: PluginOptions<B>,
+): <
+	C extends Newable<InstanceType<B>> & {
+		readonly forkable?: true
+		readonly $spec?: PluginConfigSpec
+	},
+>(
+	ctor: C & PluginSpecGuard<NoInfer<C>>,
+) => void {
+	const { options: normalized, provider } = validateOptions(options)
+	return (ctor) => {
 		if (!isBasePluginSubclass(ctor)) {
 			throw new TypeError('[pluxel/core] @Plugin target must extend BasePlugin')
 		}
@@ -69,7 +119,10 @@ export function Plugin(a?: PluginOptions | PluginToken, b?: PluginOptions) {
 		}
 		registerPluginMarker(
 			ctor,
-			Object.freeze({ options, ...(provider === undefined ? {} : { providerClass: provider }) }),
+			Object.freeze({
+				options: normalized,
+				...(provider === undefined ? {} : { providerClass: provider }),
+			}),
 		)
 	}
 }

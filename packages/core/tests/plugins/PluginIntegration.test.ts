@@ -1,13 +1,14 @@
 import { expect, it } from 'vitest'
 import * as v from 'valibot'
-import { BasePlugin, definePluginRef, Plugin, PluginPart } from '@pluxel/core'
+import { BasePlugin, Plugin, PluginPart, definePluginRef, type PluginInit } from '@pluxel/core'
 import { createCoreTestHost } from '@pluxel/core/internal/test'
 
 const Connection = v.object({ available: v.boolean() })
 
 @Plugin()
 export class AuditDatabase extends BasePlugin {
-	private readonly config = this.configs.use(Connection)
+	declare static readonly $spec: typeof Connection
+	private readonly config = this.$use.config(Connection)
 	readonly entries: string[] = []
 
 	protected override init() {
@@ -56,10 +57,10 @@ class LedgerIntegration extends PluginPart<Ledger> {
 	private audit?: AuditTrail
 	private timeline?: InvoiceTimeline
 
-	protected override init() {
+	protected override init(setup: PluginInit) {
 		integrationStarts++
-		const audit = this.plugins.optional(Audit)
-		const timeline = this.plugins.optional(Timeline)
+		const audit = setup.optional(Audit)
+		const timeline = setup.optional(Timeline)
 		this.audit = audit
 		this.timeline = timeline
 		if (audit) this.ctx.effects.defer(audit.openSession('ledger'))
@@ -73,7 +74,7 @@ class LedgerIntegration extends PluginPart<Ledger> {
 
 @Plugin()
 export class Ledger extends BasePlugin {
-	private readonly integration = this.parts.use(LedgerIntegration)
+	private readonly integration = this.$use.part(LedgerIntegration)
 
 	post(invoice: string) {
 		this.integration.record(invoice)
@@ -95,60 +96,53 @@ export class InvoiceApi extends BasePlugin {
 it('keeps invoices available as optional integrations connect, restart and lose a provider', async () => {
 	integrationStarts = 0
 	await using host = createCoreTestHost()
-	const invoiceApi = InvoiceApi.nodeAddress()
-	const auditTrail = AuditTrail.nodeAddress()
-	const database = AuditDatabase.nodeAddress()
-	const timeline = InvoiceTimeline.nodeAddress()
-	const [, offline] = await host.add([Ledger.nodeAddress(), invoiceApi])
+	const [, offline] = await host.add([Ledger, InvoiceApi])
 	expect(offline.post('first')).toBe('first')
-	expect(host.isRunning(auditTrail)).toBe(false)
+	expect(host.isRunning(AuditTrail)).toBe(false)
 
 	await host.commitExpectFail((change) => {
-		change.add(database, { initialConfig: { available: false } })
-		return change.add(auditTrail)
+		change.add(AuditDatabase, { initialConfig: { available: false } })
+		return change.add(AuditTrail)
 	})
-	await host.commitExpectFail((change) => change.add(auditTrail))
-	expect(host.require(invoiceApi)).toBe(offline)
+	await host.commitExpectFail((change) => change.add(AuditTrail))
+	expect(host.require(InvoiceApi)).toBe(offline)
 
 	await host.commit((change) => {
-		change.config.patch(database, { available: true })
-		return change.add(timeline)
+		change.config.patch(AuditDatabase, { available: true })
+		return change.add(InvoiceTimeline)
 	})
 	expect(integrationStarts).toBe(2)
-	const audit = host.require(auditTrail)
-	const connected = host.require(invoiceApi)
+	const audit = host.require(AuditTrail)
+	const connected = host.require(InvoiceApi)
 	expect(() => offline.post('stale')).toThrow(/stopped|withdrawn/i)
 	expect(connected.post('second')).toBe('second')
 	expect(audit.sessions).toEqual(new Set(['ledger']))
-	expect(host.require(database).entries).toEqual(['second'])
-	expect(host.require(timeline).invoices).toEqual(['second'])
+	expect(host.require(AuditDatabase).entries).toEqual(['second'])
+	expect(host.require(InvoiceTimeline).invoices).toEqual(['second'])
 
-	const replacement = await host.restart(auditTrail)
+	const replacement = await host.restart(AuditTrail)
 	expect(audit.sessions.size).toBe(0)
-	const reconnected = host.require(invoiceApi)
+	const reconnected = host.require(InvoiceApi)
 	expect(reconnected.post('third')).toBe('third')
 	expect(replacement.sessions).toEqual(new Set(['ledger']))
-	expect(host.require(database).entries).toEqual(['second', 'third'])
+	expect(host.require(AuditDatabase).entries).toEqual(['second', 'third'])
 
-	await host.remove(database)
-	expect(host.isRunning(auditTrail)).toBe(false)
+	await host.remove(AuditDatabase)
+	expect(host.isRunning(AuditTrail)).toBe(false)
 	expect(replacement.sessions.size).toBe(0)
 	expect(() => reconnected.post('stale')).toThrow(/stopped|withdrawn/i)
-	const disconnected = host.require(invoiceApi)
+	const disconnected = host.require(InvoiceApi)
 	expect(disconnected.post('fourth')).toBe('fourth')
-	expect(host.require(timeline).invoices).toEqual(['second', 'third', 'fourth'])
+	expect(host.require(InvoiceTimeline).invoices).toEqual(['second', 'third', 'fourth'])
 })
 
 it('injects the refreshed optional consumer into a downstream plugin added in the same commit', async () => {
 	await using host = createCoreTestHost()
-	const ledger = Ledger.nodeAddress()
-	const api = InvoiceApi.nodeAddress()
-	const timeline = InvoiceTimeline.nodeAddress()
-	const offline = await host.add(ledger)
-	await host.add([timeline, api])
-	expect(host.require(ledger)).not.toBe(offline)
-	expect(host.require(api).post('connected')).toBe('connected')
-	expect(host.require(timeline).invoices).toEqual(['connected'])
+	const offline = await host.add(Ledger)
+	await host.add([InvoiceTimeline, InvoiceApi])
+	expect(host.require(Ledger)).not.toBe(offline)
+	expect(host.require(InvoiceApi).post('connected')).toBe('connected')
+	expect(host.require(InvoiceTimeline).invoices).toEqual(['connected'])
 })
 
 @Plugin()
@@ -163,22 +157,19 @@ class AuditedLedger extends BasePlugin {
 
 it('blocks a deferred start when its required provider failed before the optional decision', async () => {
 	await using host = createCoreTestHost()
-	const ledger = Ledger.nodeAddress()
-	const client = AuditedLedger.nodeAddress()
-	const database = AuditDatabase.nodeAddress()
-	const offline = await host.add(ledger)
+	const offline = await host.add(Ledger)
 	const failed = await host.commitExpectFail((change) => {
-		change.add(database, { initialConfig: { available: false } })
-		return change.add([AuditTrail.nodeAddress(), client])
+		change.add(AuditDatabase, { initialConfig: { available: false } })
+		return change.add([AuditTrail, AuditedLedger])
 	})
-	expect(host.require(ledger)).toBe(offline)
+	expect(host.require(Ledger)).toBe(offline)
 	expect(failed.lifecycleReport.issues).toContainEqual(
 		expect.objectContaining({
 			kind: 'dependency_blocked',
-			plugin: expect.objectContaining({ definition: client.definition }),
+			plugin: AuditedLedger.nodeAddress(),
 		}),
 	)
-	await host.commit((change) => change.config.patch(database, { available: true }))
-	expect(host.require(client).ledger.post('recovered')).toBe('recovered')
-	expect(host.require(database).entries).toEqual(['recovered'])
+	await host.commit((change) => change.config.patch(AuditDatabase, { available: true }))
+	expect(host.require(AuditedLedger).ledger.post('recovered')).toBe('recovered')
+	expect(host.require(AuditDatabase).entries).toEqual(['recovered'])
 })

@@ -1,12 +1,15 @@
 import { BasePlugin, Plugin, parsePluginNodeAddress, type PluginNodeAddress } from '@pluxel/core'
+import * as v from 'valibot'
+import { PLUGIN_LOWERING_ABI_VERSION, __setPluginConfig } from '@pluxel/core/toolchain'
 import { plugin, createHost } from '../../src/index'
 import { createScriptScope } from '../../src/agent-runtime'
-import { lowerTestReplacement } from '@pluxel/test/unsafe'
+import { lowerHostReplacement } from '../support/test-replacement'
 import { expect, it } from 'vitest'
 
 let generation = 0
-@Plugin({ forkable: true })
+@Plugin()
 class Counter extends BasePlugin {
+	static readonly forkable = true
 	readonly generation = ++generation
 	count = 0
 }
@@ -19,9 +22,10 @@ it('borrows the same root and closes its admission with the shared script scope'
 	const scope = createScriptScope({ ctx: host.ctx })
 	const sdk = scope.sdk
 	const select = sdk.plugin
-	const counter = select(Counter.nodeAddress())
-	expect(counter.address).toBe(Counter.nodeAddress())
+	const counter = select(Counter)
+	expect(counter.address).toEqual(Counter.nodeAddress())
 	const erasedAddress: PluginNodeAddress = Counter.nodeAddress()
+	expect('instance' in select(erasedAddress)).toBe(false)
 	await expect(select(erasedAddress).config.get()).rejects.toMatchObject({
 		details: { code: 'config_not_found' },
 	})
@@ -42,14 +46,12 @@ it('borrows the same root and closes its admission with the shared script scope'
 		details: { code: 'scope_closed' },
 	})
 	expect(() => first.count).toThrow(expect.objectContaining({ code: 'scope_closed' }))
-	expect(() => select(Counter.nodeAddress())).toThrow(
-		expect.objectContaining({ code: 'scope_closed' }),
-	)
+	expect(() => select(Counter)).toThrow(expect.objectContaining({ code: 'scope_closed' }))
 	expect(() => sdk.ctx).toThrow(expect.objectContaining({ code: 'scope_closed' }))
 	const next = createScriptScope({ ctx: host.ctx })
 	try {
 		const nextSdk = next.sdk
-		const nextCounter = nextSdk.plugin(counter.address)
+		const nextCounter = nextSdk.plugin(Counter)
 		const nextBorrowed = await nextCounter.instance()
 		const current = nextBorrowed.instance
 		expect(current.count).toBe(4)
@@ -71,11 +73,9 @@ it('resolves existing typed forks', async () => {
 	const scope = createScriptScope({ ctx: host.ctx })
 	try {
 		const sdk = scope.sdk
-		expect(await host.forks.ensure(Counter.nodeAddress('east'))).toMatchObject({ ok: true })
-		const counter = sdk.plugin(Counter.nodeAddress('east'))
-		expect(parsePluginNodeAddress(counter.address)).toEqual(
-			parsePluginNodeAddress(Counter.nodeAddress('east')),
-		)
+		expect(await host.forks.ensure(Counter.fork('east'))).toMatchObject({ ok: true })
+		const counter = sdk.plugin(Counter.fork('east'))
+		expect(counter.address).toEqual(Counter.fork('east').nodeAddress())
 		await counter.start()
 		const borrowed = await counter.instance()
 		expect(borrowed.instance).toBeInstanceOf(Counter)
@@ -88,15 +88,14 @@ it('resolves existing typed forks', async () => {
 	}
 })
 
+const replaceableSchema = v.object({
+	count: v.optional(v.number(), 2),
+})
+
 @Plugin()
 class Replaceable extends BasePlugin {
-	readonly config = this.configs.use({
-		'~standard': {
-			version: 1 as const,
-			vendor: 'agent-source-test',
-			validate: () => ({ value: { count: 2 } }),
-		},
-	})
+	declare static readonly $spec: typeof replaceableSchema
+	readonly config = this.$use.config(replaceableSchema)
 	value() {
 		return this.config
 	}
@@ -109,9 +108,9 @@ it('rejects an imported constructor superseded by the actual catalog', async () 
 	const scope = createScriptScope({ ctx: host.ctx })
 	try {
 		const sdk = scope.sdk
-		const selected = sdk.plugin(Replaceable.nodeAddress())
+		const selected = sdk.plugin(Replaceable)
 		const { start, stop, status, restart, instance } = selected
-		const reselected = sdk.plugin(selected.address)
+		const reselected = sdk.plugin(Replaceable)
 		const { get, validate, patch, reset } = selected.config
 		const initialConfig = await get()
 		expect(initialConfig).toMatchObject({ config: { count: 2 } })
@@ -119,12 +118,16 @@ it('rejects an imported constructor superseded by the actual catalog', async () 
 		const { instance: old } = await instance()
 		const value = old.value.bind(old)
 		expect(value()).toMatchObject({ count: 2 })
-		const counter = sdk.plugin(Counter.nodeAddress())
+		const counter = sdk.plugin(Counter)
 		const retained = await counter.instance()
-		await host.updateCatalog([
-			lowerTestReplacement(Replaceable, class extends Replaceable {}),
-			Counter,
-		])
+		class ReplacementImpl extends Replaceable {}
+		const Replacement = lowerHostReplacement(Replaceable, ReplacementImpl)
+		__setPluginConfig(Replacement, {
+			abiVersion: PLUGIN_LOWERING_ABI_VERSION,
+			fieldName: 'config',
+			schema: replaceableSchema,
+		})
+		await host.updateCatalog([Replacement, Counter])
 		expect(value).toThrow('Plugin owner stopped')
 		expect(() => old.config).toThrow('Plugin owner stopped')
 		const currentCounter = await counter.instance()
@@ -146,14 +149,10 @@ it('rejects an imported constructor superseded by the actual catalog', async () 
 			await expect(operation()).rejects.toMatchObject({
 				details: { code: 'stale_target' },
 			})
-		await expect(sdk.plugin(Replaceable.nodeAddress()).instance()).rejects.toMatchObject({
+		await expect(sdk.plugin(Replaceable).instance()).rejects.toMatchObject({
 			details: { code: 'stale_target' },
 		})
-		const oldClassAddress: PluginNodeAddress = Replaceable.nodeAddress()
-		await expect(sdk.plugin(oldClassAddress).config.get()).rejects.toMatchObject({
-			details: { code: 'stale_target' },
-		})
-		const current = await sdk.plugin(parsePluginNodeAddress(Replaceable.nodeAddress())).status()
+		const current = await sdk.plugin(Replaceable.nodeAddress()).status()
 		expect(current).toMatchObject({
 			lifecycleState: 'running',
 		})

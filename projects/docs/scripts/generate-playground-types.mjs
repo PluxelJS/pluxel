@@ -1,41 +1,46 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { existsSync } from 'node:fs'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-
-import { generateDtsBundle } from 'dts-bundle-generator'
+import { build } from 'vite-plus/pack'
 
 const docsRoot = fileURLToPath(new URL('..', import.meta.url))
 const repositoryRoot = fileURLToPath(new URL('../../..', import.meta.url))
 const valibotDeclarationPath = join(docsRoot, 'node_modules/valibot/dist/index.d.mts')
-const valibotFormEntryPath = join(repositoryRoot, 'packages/valibot-form/src/index.ts')
-const outputPath = join(docsRoot, 'public/playground-types.json')
-const declarationDirectory = join(docsRoot, 'public/playground-types')
+const valibotFormRoot = join(repositoryRoot, 'packages/valibot-form')
+const valibotFormEntryPath = join(valibotFormRoot, 'src/index.ts')
+const valibotFormTsconfigPath = join(valibotFormRoot, 'tsconfig.build.json')
+const declarationDirectory = join(docsRoot, '.cache/playground-types')
+const valibotFormOutputPath = join(declarationDirectory, 'valibot-form.d.ts')
+const valibotFormMtsOutputPath = join(declarationDirectory, 'valibot-form.d.mts')
 
 const valibot = await readFile(valibotDeclarationPath, 'utf8')
-const [valibotForm] = generateDtsBundle(
-	[
-		{
-			filePath: valibotFormEntryPath,
-			libraries: { importedLibraries: ['valibot'] },
-			output: { noBanner: true, exportReferencedTypes: false },
-		},
-	],
-	{ preferredConfigPath: join(docsRoot, 'tsconfig.json') },
-)
 
-if (!valibotForm) throw new Error('valibot-form declaration generation produced no output')
-
-await mkdir(dirname(outputPath), { recursive: true })
-await writeFile(outputPath, `${JSON.stringify({ valibot, valibotForm })}\n`)
 await mkdir(declarationDirectory, { recursive: true })
-await Promise.all([
-	writeFile(join(declarationDirectory, 'valibot.d.ts'), valibot),
-	writeFile(join(declarationDirectory, 'valibot-form.d.ts'), valibotForm),
-	writeFile(
-		join(declarationDirectory, 'globals.d.ts'),
-		[
-			"declare const v: typeof import('valibot')",
-			"declare const f: typeof import('valibot-form')",
-		].join('\n'),
-	),
-])
+await rm(valibotFormOutputPath, { force: true })
+await rm(valibotFormMtsOutputPath, { force: true })
+
+await build({
+	config: false,
+	cwd: valibotFormRoot,
+	entry: { 'valibot-form': valibotFormEntryPath },
+	outDir: declarationDirectory,
+	format: ['esm'],
+	fixedExtension: false,
+	deps: { neverBundle: ['valibot'] },
+	dts: {
+		emitDtsOnly: true,
+		tsconfig: valibotFormTsconfigPath,
+	},
+	clean: false,
+	logLevel: 'silent',
+})
+
+if (!existsSync(valibotFormOutputPath) && existsSync(valibotFormMtsOutputPath)) {
+	await rename(valibotFormMtsOutputPath, valibotFormOutputPath)
+}
+
+const valibotForm = await readFile(valibotFormOutputPath, 'utf8')
+if (!valibotForm.trim()) throw new Error('valibot-form declaration generation produced no output')
+
+await writeFile(join(declarationDirectory, 'valibot.d.ts'), valibot)

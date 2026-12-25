@@ -1,20 +1,23 @@
-import { formatPluginNodeReference, BasePlugin, Plugin } from '@pluxel/core'
+import { formatPluginNodeReference, BasePlugin, Plugin, type PluginInit } from '@pluxel/core'
 import { Passthrough } from '@pluxel/core/fs'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import * as v from 'valibot'
-import { plugin, createHost, defineHostService, resolveHostApplication } from '../../src/index'
+import { plugin, createHost, defineHostService } from '../../src/index'
+import { resolveHostApplication } from '../../src/internal'
 import { createResolvedHost } from '../../src/host'
 import { createDocumentStorage } from '../support/document-storage'
 
 const applied: string[] = []
+const FileConfiguredSchema = v.object({ value: v.optional(v.string(), 'default') })
 
 @Plugin()
 class FileConfigured extends BasePlugin {
-	readonly config = this.configs.use(v.object({ value: v.optional(v.string(), 'default') }))
+	declare static readonly $spec: typeof FileConfiguredSchema
+	readonly config = this.$use.config(FileConfiguredSchema)
 
-	init() {
-		this.configs.onUpdate(this.config, ({ desired }) => {
+	init(init: PluginInit) {
+		init.onConfigUpdate(this.config, ({ desired }) => {
 			applied.push(desired.value)
 		})
 	}
@@ -32,6 +35,7 @@ it('reloads shared config files into running Hosts without rewriting external co
 	} as const
 	await using first = await createHost(options)
 	await using second = await createHost(options)
+	await Promise.all([first.start(), second.start()])
 	await Promise.all([first.startNode(owner), second.startNode(owner)])
 	applied.length = 0
 	await expect(first.config.patch(owner, { set: { value: 'first' } })).resolves.toMatchObject({
@@ -102,7 +106,7 @@ it('reloads shared config files into running Hosts without rewriting external co
 	await fixture.fsp.rename(`${file}.external`, file)
 	for (const host of [first, second]) {
 		await expect
-			.poll(() => host.config.status().document, { timeout: 3000 })
+			.poll(() => host.deployment.status().document, { timeout: 3000 })
 			.toMatchObject({
 				state: 'rejected',
 				error: expect.stringContaining('UTF-8 bytes'),
@@ -111,7 +115,7 @@ it('reloads shared config files into running Hosts without rewriting external co
 	await fixture.fsp.writeFile(file, repaired)
 	for (const host of [first, second]) {
 		await expect
-			.poll(() => host.config.status().document.state, { timeout: 3000 })
+			.poll(() => host.deployment.status().document.state, { timeout: 3000 })
 			.toBe('confirmed')
 	}
 	await expectApplied('repaired')
@@ -134,6 +138,8 @@ it('applies shared file updates in a Host with a readonly filesystem and config 
 		coreConfig: { zenfs: { ...storage, readOnly: true } },
 		document: { readOnly: true },
 	})
+	await writer.start()
+	await reader.start()
 	await reader.startNode(owner)
 	await writer.config.patch(owner, { set: { value: 'shared' } })
 	await expect
@@ -222,7 +228,7 @@ it('observes the startup schema until the first catalog commit, then follows the
 	input.revoke()
 	await write(1)
 	await expect
-		.poll(() => host.config.status().document)
+		.poll(() => host.deployment.status().document)
 		.toMatchObject({
 			state: 'rejected',
 			error: expect.stringContaining('Plugin config schema'),
@@ -232,5 +238,5 @@ it('observes the startup schema until the first catalog commit, then follows the
 	await host.updateCatalog([])
 	expect(host.catalog().entries).toHaveLength(0)
 	await write(2)
-	await expect.poll(() => host.config.status().document.state).toBe('confirmed')
+	await expect.poll(() => host.deployment.status().document.state).toBe('confirmed')
 })

@@ -51,8 +51,9 @@ import type { Chat } from '@fixture/chat'
 import { SharedSchema } from './schema'
 const ChatRef = definePluginRef<Chat>()
 export class SharedPart extends PluginPart {
-  init() { this.plugins.attachTo(ChatRef, () => {}) }
-  readonly config = this.configs.use(SharedSchema)
+  declare static readonly $spec: typeof SharedSchema
+  init(init) { init.attachTo(ChatRef, () => {}) }
+  readonly config = this.$use.config(SharedSchema)
 }
 `,
 	)
@@ -62,11 +63,13 @@ export class SharedPart extends PluginPart {
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { SharedPart } from './shared'
 @Plugin() export class MailPlugin extends BasePlugin {
-  readonly primary = this.parts.use(SharedPart)
-  readonly backup = this.parts.use(SharedPart)
+  declare static readonly $spec: { readonly parts: { readonly primary: typeof SharedPart; readonly backup: typeof SharedPart } }
+  readonly primary = this.$use.part(SharedPart)
+  readonly backup = this.$use.part(SharedPart)
 }
 @Plugin() export class OtherPlugin extends BasePlugin {
-  readonly shared = this.parts.use(SharedPart)
+  declare static readonly $spec: { readonly parts: { readonly shared: typeof SharedPart } }
+  readonly shared = this.$use.part(SharedPart)
 }
 throw new Error('PLUGIN_MUST_NOT_EXECUTE')
 `,

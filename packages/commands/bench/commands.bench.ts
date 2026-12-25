@@ -33,6 +33,7 @@ function defineUpdate(name = 'item.update') {
 
 const update = defineUpdate()
 const input = { id: 'item-42', count: 42, tags: ['stable', 'bench'] }
+const benchSignal = new AbortController().signal
 const router = createArgvRouter()
 router.bind(update, { routes: ['item update'], cli: { positionals: ['id'] } })
 const largePayload = Array.from({ length: 100 }, (_, index) => ({
@@ -116,8 +117,8 @@ test('validated execution, small JSON', async ({ bench }) => {
 		bench('direct execute, small JSON', async () => {
 			consume(await update.execute(input))
 		}),
-		bench('direct execute with deadline, small JSON', async () => {
-			consume(await update.execute(input, { deadlineMs: Number.MAX_SAFE_INTEGER }))
+		bench('direct execute with signal, small JSON', async () => {
+			consume(await update.execute(input, { signal: benchSignal }))
 		}),
 		options,
 	)

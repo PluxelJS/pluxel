@@ -1,7 +1,7 @@
 import { diagnoseDevelopmentWorkspace } from './setup'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'pathe'
-import { intersects, validRange } from 'semver'
+import { isValidRange, rangesIntersect } from 'verkit'
 import { applicationSourceHook } from '../source/execution'
 
 export const SUPPORTED_PNPM_MAJOR = 11
@@ -82,8 +82,8 @@ function checkPackageManager(manifest: Record<string, unknown>, errors: string[]
 		const version = devPackageManager.version
 		if (
 			typeof version !== 'string' ||
-			validRange(version) === null ||
-			!intersects(version, SUPPORTED_PNPM_RANGE)
+			!isValidRange(version) ||
+			!rangesIntersect(version, SUPPORTED_PNPM_RANGE)
 		) {
 			errors.push(`devEngines.packageManager.version must accept pnpm ${SUPPORTED_PNPM_MAJOR}`)
 		}

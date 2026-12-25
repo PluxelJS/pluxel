@@ -20,19 +20,23 @@ new 流程为 source→acquire→validate→answers→byte plan→materialize→
 
 byte plan 在写前固定最终 bytes，并验证 UTF-8/token/path/portable collision/目标。materializer 不重读模板；force 仅覆盖已确认文件，以 temp+rename 写入，目录整体不回滚。bundled 默认 vp install，local 需 `--install`；Vite+ 选择包管理器，模板约束或 `--pm` 通过原生 `VP_PACKAGE_MANAGER` 传入，相同种类保留完整版本声明。
 
-starter 的 Host package 拥有唯一 Vite/app/build，Web package 只含浏览器。README/AGENTS/安装/完成提示遵循[统一命令](../docs/development/workspace-toolchain.md#统一命令入口)：Vite+ 执行和任务缓存，hk 检查，Pitchfork 进程/端口/反代，mise 安装/pin。create packed smoke 覆盖完整 workspace/Vite/distribution，CLI packed smoke 覆盖独立 Plugin，各验证真实产物。
+starter 的 Host package 拥有唯一 Vite/app/build，Web package 只含浏览器。README/AGENTS/安装/完成提示遵循[统一命令](../docs/development/workspace-toolchain.md#统一命令入口)：Vite+ 执行、任务缓存与提交钩子（`.vite-hooks` + `staged`），Pitchfork 进程/日志/端口/反代，mise 安装/pin。create packed smoke 覆盖完整 workspace/Vite/distribution，CLI packed smoke 覆盖独立 Plugin，各验证真实产物。
 
-### 项目 profiles
+应用与独立插件的模板打包只收录项目维护的 `.vite-hooks/pre-commit`。本机生成的 `.vite-hooks/_/` 和源码接入写入的 `commit-msg` 属于目标 checkout。生成项目的 CI 直接运行工作区验收，无需安装提交钩子。
 
-`package.json` 的 `pluxel.dev` 按名称声明 profile，root 默认为声明目录，显式 root 须在该目录内真实存在；command/pitchfork 二选一。选择顺序是显式 profile→default 指名→唯一 profile；default 为保留字段，须引用已有名称。
+[`source install` 的 Git 钩子](../packages/cli/src/source/git-hooks.ts)区分两个作用域。`core.hooksPath` 对整个 Git 仓库生效，只有仓库根项目可以自动启用 Vite+，且要保留已有的本地钩子。归档检查按项目相对路径读取暂存区，嵌套项目也能独立校验。[回归测试](../packages/cli/tests/source-git-hooks.test.ts)
 
-command 在声明目录前台继承终端/退出码，CLI 注入 `PLUXEL_DEV_PROJECT/PROFILE`。控制台捕获 canonical declaring package、profile、root；Pitchfork profile 先按原生 daemon 短服务名筛选，启动再核对完整 ID。同 root/短服务的不同 namespace 多实例仍须 `--instance`，不能越过归属检查。
+### 项目开发目录映射（`pluxel.dev`）
 
-配置发现止于最近 Git/pnpm workspace；`--root` 选择起点，不绕过已发现配置。无配置时用最近 package root，显式 `--root` 用该目录；此时 `--profile` 失败。`pluxel agent` 通过实例描述和握手定位本地目标，服务启动由 `pluxel dev` 管理。多个匹配实例再明确选择。
+`package.json` 的 `pluxel.dev` 仅声明相对 Vite 根目录：单应用直接写字符串 `"host/web"`，多应用写扁平映射 `{ default?: string, <name>: string }`，路径须在声明包目录内真实存在。多应用选择顺序是显式 `--profile` → `default` → 唯一条目；`default` 为保留字段，须引用已有名称；单字符串声明拒绝 `--profile`。
 
-scripts 默认 true，`show-dev-status` 给出所有匹配实例及其状态。仅 Pitchfork profile 可设 false（如 docs），启动等待原生 readiness 后重读状态和 URL，`show-dev-status` 此时查 Pitchfork。需要控制台的 `run-script`、`control-hmr` 或显式 `--instance` 在副作用前报 `unsupported_scripts`。create 只声明真实默认 app/前台 local。
+CLI 不提供服务启动包装器，也不注入进程归属环境变量；开发服务由 `package.json` scripts 或外部进程管理器（如 `pitchfork.toml`）直接运行 Vite。控制台实例仅捕获 canonical Vite `root`，同 root 多实例通过 `--instance` 显式选择。
 
-Vite presenter 拥有控制台 URL，runtime environment 解析公开 origin。启动不新增 supervisor/就绪轮询，复用实例时读取当前地址；Pitchfork 始终为可选启动集成。细节见[项目入口](../docs/development/dev-console.md#项目入口与启动方式)。`agent run-script`、统一 receipt/输出/退出码归 [Agent Workflow](AGENT_WORKFLOW.md#运行身份失败和预算)，材料 module/exportName 与快照归 [Plugin Control](PLUGIN_CONTROL.md#同步与脚本输入)。
+省略 `--root` 或显式传 `--profile` 时，向上查找最近 `pluxel.dev` 并止于最近 Git/pnpm workspace；仅传 `--root` 时该目录为权威目标（仅检查该目录自身的 `package.json` 是否声明 `pluxel.dev`，不被祖先声明覆盖）。无配置时默认取最近 package root，显式 `--root` 取该目录；此时 `--profile` 失败。`pluxel agent` 通过 `<root>/.pluxel/dev-console/` 实例描述与握手定位本地目标，CLI 不耦合任何外部进程管理器。
+
+`show-dev-status` 给出所有匹配实例及其状态。create 声明 `"pluxel": { "dev": "host/web" }`；`vp run dev` 直接运行 `pitchfork start app`，`vp run dev:local` 直接前台运行 `vp run @example/host#dev:server`。
+
+Vite presenter 拥有控制台 URL，runtime environment 解析公开 origin（`PLUXEL_PUBLIC_ORIGIN` > `PITCHFORK_URL`）。外部进程管理器直接启动 Vite 并通过标准环境变量传递 `HOST`/`PORT`/`PITCHFORK_URL`。细节见[项目入口](../docs/development/dev-console.md#项目入口与启动方式)。`agent run-script`、统一 receipt/输出/退出码归 [Agent Workflow](AGENT_WORKFLOW.md#运行身份失败和预算)，材料 module/exportName 与快照归 [Plugin Control](PLUGIN_CONTROL.md#同步与脚本输入)。
 
 ## Independent source workspaces
 
@@ -88,4 +92,4 @@ pluxel pncat 在 launcher 来源校验后委托内联 CAC parser，临时恢复 
 
 根 `vite.config.ts` 按工作区成员聚合任务。包的 `vite.config.ts` 声明命令、依赖、输入和输出，`scripts/vite-tasks.ts` 提供共用默认值。发布依赖允许成环，构建前置通过 `package#compile` 显式声明。
 
-CI 从同一个原生包清单生成任务选择与 typed lint 排除项。聚合构建完成后检查源码目录的声明污染。mise 配置、共用任务策略和延迟加载的 pack 配置都是缓存输入。应用用 `lazyPlugins` 避免任务发现启动服务或要求预先构建。命令见[工作区工具链](../docs/development/workspace-toolchain.md#github-actions)，缓存边界见[工程测试](TESTING.md#ci-scheduling-and-cache)。
+CI 从同一个原生包清单生成任务选择与 typed lint 排除项。聚合构建完成后检查源码目录的声明污染。mise 配置、共用任务策略和延迟加载的 pack 配置都是缓存输入。应用用 `lazyPlugins` 避免任务发现启动服务或要求预先构建。命令见[工作区工具链](../docs/development/workspace-toolchain.md#github-actions-ci-配置)，缓存边界见[工程测试](TESTING.md#ci-scheduling-and-cache)。

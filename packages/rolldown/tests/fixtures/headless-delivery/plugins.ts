@@ -5,9 +5,12 @@ import { ElysiaApp } from '@pluxel/services/elysia'
 import * as v from 'valibot'
 import { databaseFor } from './database.js'
 
+const QueryHttpConfig = v.object({ fail: v.optional(v.boolean(), false) })
+
 @Plugin()
 export class QueryHttpPlugin extends BasePlugin {
-	private readonly config = this.configs.use(v.object({ fail: v.optional(v.boolean(), false) }))
+	declare static readonly $spec: typeof QueryHttpConfig
+	private readonly config = this.$use.config(QueryHttpConfig)
 
 	protected override init() {
 		const database = databaseFor(this.ctx)

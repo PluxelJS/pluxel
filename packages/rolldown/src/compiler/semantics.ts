@@ -3,7 +3,26 @@ import { lowerServiceModule, type ServiceSemanticDefinition } from '../service-s
 export type { ServiceSemanticDefinition } from '../service-semantics'
 import MagicString from 'magic-string'
 import { hasPluginSourceEntry, readSourceExportEntries } from '../source-exports'
-import { findPluginMarker, frameworkBinding, pluginDeclarationPackages } from './plugin-ast'
+import {
+	dollarUseCall,
+	findDollarSpecValueReads,
+	pluginClassBindings,
+	pluginInheritance,
+	frameworkBinding,
+	indexModule,
+	pluginDeclarationPackages,
+} from './plugin-ast'
+import {
+	findLocalPartCycles,
+	validateCallerViewMembers,
+	validateClassPartOccurrences,
+	validateDollarSpecMember,
+	validateForkableContract,
+	validatePluginInit,
+	validatePluginMarker,
+	type ContractIssue,
+	type PluginClassRole,
+} from './plugin-contracts'
 import { findNearestPackageJson } from '../workspace/manifest'
 import { createReadStream } from 'node:fs'
 import { readFile as readSourceFile, realpath } from 'node:fs/promises'
@@ -16,11 +35,12 @@ import {
 	type PluginDefinitionAddress,
 	type PluginEntryAddress,
 } from '@pluxel/core'
-import { isStartTimeoutMs, PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
-import type { Program } from 'oxc-parser'
-import type { ViteCompatPlugin } from './compat.ts'
+import { PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
+import { visitorKeys, type Program } from 'oxc-parser'
+import { allowOptionalQuerySuffix, type ViteCompatPlugin } from './compat.ts'
 import {
 	type AstNode,
+	type EstreeNode,
 	normalizePatterns,
 	parseStandaloneWithLang as parseCachedStandaloneWithLang,
 	readIdentifier,
@@ -139,6 +159,7 @@ export type PluginSemanticDefinition = {
 	readonly optional: readonly PluginDefinitionAddress[]
 	readonly attachments?: readonly PluginDefinitionAddress[]
 	readonly provides?: PluginDefinitionAddress
+	readonly forkable?: boolean
 }
 
 export type PluginSemantics = {
@@ -315,7 +336,7 @@ const TOOLCHAIN_PACKAGES = new Set(['@pluxel/core/toolchain'])
 const SOURCE_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'] as const
 
 /**
- * One pass owns Plugin declaration provenance, constructor DI facts, optional refs and package
+ * One pass owns Plugin declaration provenance, constructor DI facts, Plugin refs and package
  * dependency metadata. It deliberately has no loader/resolver fallback for absent packages.
  */
 export function createSemanticsPlugin(
@@ -510,7 +531,19 @@ export function createSemanticsPlugin(
 		},
 		transform: {
 			filter: {
-				id: { include: ['**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}'], exclude: ['**/*.d.*'] },
+				id: {
+					include: [
+						'**/*.ts',
+						'**/*.tsx',
+						'**/*.mts',
+						'**/*.cts',
+						'**/*.js',
+						'**/*.jsx',
+						'**/*.mjs',
+						'**/*.cjs',
+					].map(allowOptionalQuerySuffix),
+					exclude: ['**/*.d.ts', '**/*.d.mts', '**/*.d.cts'].map(allowOptionalQuerySuffix),
+				},
 			},
 			async handler(code, rawId) {
 				const id = stripQuery(rawId)
@@ -625,7 +658,9 @@ export function createSemanticsPlugin(
 					error: (message) => this.error(message),
 					resolve: async (source) => {
 						const resolved = await this.resolve(source, id, { skipSelf: true })
-						return resolved?.id ? stripQuery(resolved.id) : undefined
+						if (!resolved?.id || resolved.external) return undefined
+						const stripped = stripQuery(resolved.id)
+						return isAbsolute(stripped) ? stripped : undefined
 					},
 				})
 
@@ -641,7 +676,9 @@ export function createSemanticsPlugin(
 						})),
 					resolve: async (source) => {
 						const resolved = await this.resolve(source, id, { skipSelf: true })
-						return resolved?.id ? stripQuery(resolved.id) : undefined
+						if (!resolved?.id || resolved.external) return undefined
+						const stripped = stripQuery(resolved.id)
+						return isAbsolute(stripped) ? stripped : undefined
 					},
 				})
 				if (!accepted) return result.code === code ? null : { code: result.code, map: result.map }
@@ -1058,10 +1095,13 @@ export function analyzePluginSemantics(
 	const error = (message: string): never => {
 		throw new Error(message)
 	}
+	validateDollarSpecValueReads(ast, id, error)
 	for (const raw of analysis.classes.values()) {
-		validateCallerViewPrivateBrand(raw, analysis, id, error)
-		validateCallerViewCallableFields(raw, analysis, id, error)
-		validateCallerViewDeclaredFields(raw, analysis, id, error)
+		validateDollarSpec(raw, id, error)
+		validateCallerView(raw, analysis, id, error)
+		if (raw.marked && raw.abstract) {
+			error(`[pluxel:plugin-marker] ${id} abstract class ${raw.name} must not use @Plugin`)
+		}
 		if (raw.marked && raw.pluginPartSubclass) {
 			error(
 				`[pluxel:plugin-part] ${id} ${raw.name} must not use @Plugin; PluginPart has no graph identity`,
@@ -1069,6 +1109,8 @@ export function analyzePluginSemantics(
 		}
 		partOccurrences(raw, analysis, id, error)
 		if (raw.pluginPartSubclass) validatePluginPartConstructor(raw, id, error)
+		const forkable = extractForkableFlag(raw, analysis, id, error)
+		if (raw.marked) validateMarker(raw, id, analysis, error)
 		if (!raw.marked && !raw.abstract) continue
 		const definition = addresses.get(originKey(id, raw.name))
 		if (!definition) continue
@@ -1078,6 +1120,7 @@ export function analyzePluginSemantics(
 			definition,
 			requires: [],
 			optional: [],
+			...(forkable ? { forkable: true } : {}),
 		})
 	}
 	return { definitions, packageDependencies: new Map() }
@@ -1355,6 +1398,7 @@ async function analyzeSemanticModule(options: SemanticModuleOptions) {
 		refs.push({ start, end, definition: address })
 	}
 
+	validateDollarSpecValueReads(analysis.ast, id, options.error)
 	const definitions: PluginSemanticDefinition[] = []
 	const dependencyInventory: DependencyInventoryNode[] = []
 	const partOwners: PartOwnerFacts[] = []
@@ -1362,15 +1406,18 @@ async function analyzeSemanticModule(options: SemanticModuleOptions) {
 	const partOptional: PartOptionalFacts[] = []
 	const owners: InspectedSemanticOwner[] = []
 	for (const raw of analysis.classes.values()) {
-		validateCallerViewPrivateBrand(raw, analysis, id, options.error)
-		validateCallerViewCallableFields(raw, analysis, id, options.error)
-		validateCallerViewDeclaredFields(raw, analysis, id, options.error)
+		validateDollarSpec(raw, id, options.error)
+		validateCallerView(raw, analysis, id, options.error)
+		if (raw.marked && raw.abstract) {
+			options.error(`[pluxel:plugin-marker] ${id} abstract class ${raw.name} must not use @Plugin`)
+		}
 		if (raw.marked && raw.pluginPartSubclass) {
 			options.error(
 				`[pluxel:plugin-part] ${id} ${raw.name} must not use @Plugin; PluginPart has no graph identity`,
 			)
 		}
 		const occurrences = partOccurrences(raw, analysis, id, options.error)
+		const forkable = extractForkableFlag(raw, analysis, id, options.error)
 		const targets = await resolvePartTargets(occurrences, analysis, id, options)
 		const owner = {
 			key: originKey(id, raw.name),
@@ -1404,7 +1451,7 @@ async function analyzeSemanticModule(options: SemanticModuleOptions) {
 			}),
 		}
 		const declarations =
-			raw.marked || raw.pluginPartSubclass
+			raw.marked || raw.pluginPartSubclass || raw.abstract
 				? optionalDeclarations(raw, refAddresses, id, options.error)
 				: { optional: [], attachments: [] }
 		const { optional, attachments } = declarations
@@ -1445,12 +1492,15 @@ async function analyzeSemanticModule(options: SemanticModuleOptions) {
 			}
 			continue
 		}
-		const forkable = raw.marked ? validateMarker(raw, id, analysis, options.error) : undefined
+		const providesName = raw.marked ? validateMarker(raw, id, analysis, options.error) : undefined
 		const requires = raw.marked
 			? await constructorRequirements(raw, analysis, id, options, requiredSources)
 			: []
 		owner.requires = requires
-		const provides = raw.marked ? await markerProvider(raw, analysis, id, options) : undefined
+		const provides =
+			raw.marked && providesName
+				? await markerProvider(raw, providesName, analysis, id, options)
+				: undefined
 		definitions.push({
 			className: raw.name,
 			kind: raw.marked ? 'plugin' : 'abstract',
@@ -1459,6 +1509,7 @@ async function analyzeSemanticModule(options: SemanticModuleOptions) {
 			optional,
 			...attachmentFacts,
 			...(provides ? { provides } : {}),
+			...(forkable ? { forkable: true } : {}),
 		})
 		if (raw.marked) {
 			dependencyInventory.push({
@@ -1562,6 +1613,7 @@ async function lowerModule(options: SemanticModuleOptions) {
 					optional: definition.optional,
 					...(definition.attachments && { attachments: definition.attachments }),
 					...(definition.provides ? { provides: definition.provides } : {}),
+					...(definition.forkable ? { forkable: true } : {}),
 				})});\n`,
 			)
 		}
@@ -1732,18 +1784,18 @@ function analyzeModule(ast: Program): ModuleAnalysis {
 	const registerClass = (node: AstNode) => {
 		const name = readIdentifier(node.id)
 		if (!name) return
-		const marker = findPluginMarker(node, imports)
+		const { marker, base, part } = pluginClassBindings(
+			ast as unknown as EstreeNode,
+			node as unknown as EstreeNode,
+			[],
+		)
 		classes.set(name, {
 			node,
 			name,
 			marked: Boolean(marker),
 			abstract: node.abstract === true,
-			basePluginSubclass: Boolean(
-				frameworkBinding(node.superClass as AstNode, 'BasePlugin', imports),
-			),
-			pluginPartSubclass: Boolean(
-				frameworkBinding(node.superClass as AstNode, 'PluginPart', imports),
-			),
+			basePluginSubclass: Boolean(base),
+			pluginPartSubclass: Boolean(part),
 			...(marker ? { marker } : {}),
 		})
 	}
@@ -1875,7 +1927,7 @@ function collectPluginRefs(
 		}
 		if (!targetType) {
 			throw new Error(
-				`[pluxel:plugin-ref] ${name} expects one simple Plugin type from a direct type-only named import, for example definePluginRef<AuditPlugin>()`,
+				`[pluxel:plugin-ref] ${name} expects one simple Plugin type (a local class or a direct type-only named import), for example definePluginRef<AuditPlugin>()`,
 			)
 		}
 		refs.set(name, { name, call, targetType })
@@ -1997,180 +2049,118 @@ async function constructorRequirements(
 	return out
 }
 
+function throwFirstContractIssue(
+	issues: readonly ContractIssue[],
+	id: string,
+	error: (message: string) => never,
+): void {
+	const first = issues[0]
+	if (first) error(`[${first.compilerTag}] ${id} ${first.message}`)
+}
+
+function classRoleOf(raw: RawClass): PluginClassRole {
+	if (raw.abstract) return 'abstract'
+	if (raw.pluginPartSubclass) return 'part'
+	if (raw.marked) return 'plugin'
+	return 'other'
+}
+
 function optionalDeclarations(
 	raw: RawClass,
 	refs: ReadonlyMap<string, PluginDefinitionAddress>,
 	id: string,
 	error: (message: string) => never,
 ): { optional: PluginDefinitionAddress[]; attachments: AttachmentSite[] } {
+	const validated = validatePluginInit(
+		raw.node as unknown as EstreeNode,
+		raw.name,
+		raw.abstract,
+		new Set(refs.keys()),
+	)
+	throwFirstContractIssue(validated.issues, id, error)
 	const optional = new Map<string, PluginDefinitionAddress>()
-	const attachments: AttachmentSite[] = []
-	const accepted = new Set<AstNode>()
-	const directFacades = new Set<AstNode>()
-	const member = arrayOf((raw.node.body as AstNode).body).find((item) => {
-		const method = item as AstNode
-		return (
-			method.type === 'MethodDefinition' && !method.static && propertyName(method.key) === 'init'
-		)
-	}) as AstNode | undefined
-	const body = (member?.value as AstNode | undefined)?.body as AstNode | undefined
-	for (const item of arrayOf(body?.body)) {
-		const statement = item as AstNode
-		const variable = statement.type === 'VariableDeclaration' && statement.kind === 'const'
-		const values = variable
-			? arrayOf(statement.declarations).map((declarator) => (declarator as AstNode).init)
-			: statement.type === 'ExpressionStatement'
-				? [statement.expression]
-				: []
-		for (const value of values) {
-			const call = value as AstNode | undefined
-			if (!call || call.type !== 'CallExpression') continue
-			const method = optionalPluginMethod(call)
-			if (method !== 'optional' && method !== 'attachTo') continue
-			if (method === 'attachTo' && variable) continue
-			const args = arrayOf(call.arguments)
-			const ref = readIdentifier(args[0])
-			const definition = ref && refs.get(ref)
-			if (!definition || args.length !== (method === 'optional' ? 1 : 2))
-				error(
-					`[pluxel:plugin-ref] ${id} ${raw.name} plugins.${method}() requires a module-level PluginRef${method === 'attachTo' ? ' and one callback' : ''}`,
-				)
-			accepted.add(call)
-			directFacades.add((call.callee as AstNode).object as AstNode)
-			if (method === 'optional') {
-				optional.set(definitionKey(definition), definition)
-				continue
-			}
-			const argument = args[1] as AstNode
-			let setup = argument
-			while (setup.type === 'ParenthesizedExpression') setup = setup.expression as AstNode
-			if (
-				(setup.type !== 'ArrowFunctionExpression' && setup.type !== 'FunctionExpression') ||
-				setup.async ||
-				setup.generator
-			)
-				error(
-					`[pluxel:plugin-ref] ${id} ${raw.name} plugins.attachTo() callback must be synchronous`,
-				)
-			attachments.push({
-				definition,
-				start: numberPosition(call.start, error, 'attachTo start'),
-				end: numberPosition(call.end, error, 'attachTo end'),
-				callbackEnd: numberPosition(argument.end, error, 'attachTo callback end'),
-			})
-		}
+	for (const item of validated.optionals) {
+		const definition = refs.get(item.refName)!
+		optional.set(definitionKey(definition), definition)
 	}
-	walkAst(raw.node, (node) => {
-		if (
-			node.type === 'MemberExpression' &&
-			propertyName(node.property) === 'plugins' &&
-			(node.object as AstNode)?.type === 'ThisExpression' &&
-			!directFacades.has(node)
-		)
-			error(`[pluxel:plugin-ref] ${id} ${raw.name} use this.plugins directly in init()`)
-		if (node.type !== 'CallExpression') return
-		const method = optionalPluginMethod(node)
-		if (method === 'use')
-			error(
-				`[pluxel:plugin-ref] ${id} ${raw.name} plugins.use() was removed; choose optional() or attachTo()`,
-			)
-		if (method && !accepted.has(node))
-			error(
-				`[pluxel:plugin-ref] ${id} ${raw.name} plugins.${method}() must be a direct statement in init()${method === 'optional' ? ' or a direct const initializer' : ''}`,
-			)
-	})
+	const attachments: AttachmentSite[] = validated.attachments.map((item) => ({
+		definition: refs.get(item.refName)!,
+		start: item.start,
+		end: item.end,
+		callbackEnd: item.callbackEnd,
+	}))
 	return { optional: [...optional.values()], attachments }
+}
+
+function validateDollarSpecValueReads(
+	ast: Program,
+	id: string,
+	error: (message: string) => never,
+): void {
+	const reads = findDollarSpecValueReads(ast as unknown as EstreeNode, visitorKeys)
+	if (reads.length > 0) {
+		error(
+			`[pluxel:plugin-spec] ${id} $spec is type-only (declare static readonly $spec) and must not be accessed at runtime`,
+		)
+	}
+}
+
+function validateDollarSpec(raw: RawClass, id: string, error: (message: string) => never): void {
+	const validated = validateDollarSpecMember(
+		raw.node as unknown as EstreeNode,
+		raw.name,
+		classRoleOf(raw),
+	)
+	throwFirstContractIssue(validated.issues, id, error)
+}
+
+function extractForkableFlag(
+	raw: RawClass,
+	analysis: ModuleAnalysis,
+	id: string,
+	error: (message: string) => never,
+): boolean {
+	if (
+		!raw.marked &&
+		!raw.pluginPartSubclass &&
+		!raw.basePluginSubclass &&
+		!participatesInPluginInheritance(raw, analysis)
+	) {
+		return false
+	}
+	const validated = validateForkableContract(
+		raw.node as unknown as EstreeNode,
+		raw.name,
+		classRoleOf(raw),
+	)
+	throwFirstContractIssue(validated.issues, id, error)
+	return validated.forkable
 }
 
 async function markerProvider(
 	raw: RawClass,
+	providesName: string,
 	analysis: ModuleAnalysis,
 	id: string,
 	options: Parameters<typeof lowerModule>[0],
-): Promise<PluginDefinitionAddress | undefined> {
-	const expression = raw.marker?.expression as AstNode | undefined
-	if (expression?.type !== 'CallExpression') return undefined
-	const args = arrayOf(expression.arguments)
-	const first = args[0] as AstNode | undefined
-	if (first?.type !== 'Identifier') return undefined
-	const firstName = readIdentifier(first)
-	if (!firstName) return undefined
-	if (!analysis.imports.has(firstName) && !analysis.classes.get(firstName)?.abstract)
-		return undefined
-	return resolveTypeAddress(firstName, analysis, id, options, false)
+): Promise<PluginDefinitionAddress> {
+	if (!analysis.imports.has(providesName) && !analysis.classes.get(providesName)?.abstract) {
+		options.error(
+			`[pluxel:plugin-marker] ${id} ${raw.name} @Plugin({ provides }) target ${providesName} must be an abstract Plugin token`,
+		)
+	}
+	return resolveTypeAddress(providesName, analysis, id, options, false)
 }
 
 function validateMarker(
 	raw: RawClass,
 	id: string,
-	analysis: ModuleAnalysis,
+	_analysis: ModuleAnalysis,
 	error: (message: string) => never,
-): boolean | undefined {
-	const expression = raw.marker?.expression as AstNode | undefined
-	if (!expression || expression.type !== 'CallExpression') return undefined
-	const args = arrayOf(expression.arguments)
-	let optionsNode: AstNode | undefined
-	if (args.length === 1) {
-		const first = args[0] as AstNode
-		if (first.type === 'ObjectExpression') optionsNode = first
-		else if (first.type !== 'Identifier') {
-			error(`[pluxel:plugin-marker] ${id} ${raw.name} has an invalid @Plugin argument`)
-		}
-	} else if (args.length === 2) {
-		if ((args[0] as AstNode).type !== 'Identifier') {
-			error(`[pluxel:plugin-marker] ${id} ${raw.name} provider token must be an identifier`)
-		}
-		optionsNode = args[1] as AstNode
-	} else if (args.length > 2) {
-		error(`[pluxel:plugin-marker] ${id} ${raw.name} has too many @Plugin arguments`)
-	}
-	if (!optionsNode) {
-		if (args.length === 0) return false
-		const first = readIdentifier(args[0])
-		return first && (analysis.imports.has(first) || analysis.classes.get(first)?.abstract)
-			? false
-			: undefined
-	}
-	if (optionsNode.type !== 'ObjectExpression') {
-		error(`[pluxel:plugin-marker] ${id} ${raw.name} options must be an object literal`)
-	}
-	let forkable = false
-	for (const rawProperty of arrayOf(optionsNode.properties)) {
-		const property = rawProperty as AstNode
-		if (property.type !== 'Property' || property.computed === true) {
-			error(`[pluxel:plugin-marker] ${id} ${raw.name} options must use literal fields`)
-		}
-		const key = propertyName(property.key)
-		if (key === 'displayName') {
-			const value = readLiteralString(property.value)
-			if (!value?.trim()) {
-				error(
-					`[pluxel:plugin-marker] ${id} ${raw.name} displayName must be a non-empty string literal`,
-				)
-			}
-			continue
-		}
-		if (key === 'startTimeoutMs') {
-			const value = literalNumber(property.value)
-			if (!isStartTimeoutMs(value)) {
-				error(
-					`[pluxel:plugin-marker] ${id} ${raw.name} startTimeoutMs must be an integer literal from 1 to 2147483647`,
-				)
-			}
-			continue
-		}
-		if (key === 'forkable') {
-			forkable = true
-			if (literalBoolean(property.value) !== true) {
-				error(`[pluxel:plugin-marker] ${id} ${raw.name} forkable must be the literal true`)
-			}
-			continue
-		}
-		error(
-			`[pluxel:plugin-marker] ${id} ${raw.name} unsupported @Plugin option ${JSON.stringify(key)}`,
-		)
-	}
-	return forkable
+): string | undefined {
+	const validated = validatePluginMarker(raw.name, raw.marker as unknown as EstreeNode | undefined)
+	throwFirstContractIssue(validated.issues, id, error)
+	return validated.providesName
 }
 
 async function resolveTypeAddress(
@@ -2191,7 +2181,7 @@ async function resolveTypeAddress(
 	}
 	if (typeOnly && !binding.typeOnly) {
 		options.error(
-			`[pluxel:plugin-ref] ${id} optional Plugin type ${typeName} must use a direct type-only import`,
+			`[pluxel:plugin-ref] ${id} PluginRef target ${typeName} must use a direct type-only import`,
 		)
 	}
 	if (!typeOnly && binding.typeOnly) {
@@ -2525,66 +2515,17 @@ function partOccurrences(
 	id: string,
 	error: (message: string) => never,
 ): readonly Readonly<{ fieldName: string; partName: string }>[] {
-	const members = arrayOf((raw.node.body as AstNode | undefined)?.body)
-	const occurrences: Array<Readonly<{ fieldName: string; partName: string }>> = []
-	const directCalls = new Set<unknown>()
-	const fields = new Set<string>()
-	for (const rawMember of members) {
-		const member = rawMember as AstNode
-		if (member.type !== 'PropertyDefinition') continue
-		const call = partsUse(member.value)
-		if (!call) continue
-		directCalls.add(call.start)
-		if (!raw.marked && !raw.pluginPartSubclass) {
-			error(
-				`[pluxel:plugin-part] ${id} ${raw.name} declares parts.use() but is not a concrete @Plugin or PluginPart`,
-			)
-		}
-		if (member.static === true) {
-			error(`[pluxel:plugin-part] ${id} ${raw.name} parts.use() must be an instance field`)
-		}
-		if ((member.key as AstNode | undefined)?.type === 'PrivateIdentifier') {
-			error(`[pluxel:plugin-part] ${id} ${raw.name} Part field must not use #private syntax`)
-		}
-		const fieldName = propertyName(member.key)
-		if (!fieldName || member.computed === true) {
-			error(`[pluxel:plugin-part] ${id} ${raw.name} Part field name must be static`)
-		}
-		if (fields.has(fieldName)) {
-			error(`[pluxel:plugin-part] ${id} ${raw.name} declares duplicate Part field ${fieldName}`)
-		}
-		fields.add(fieldName)
-		const args = arrayOf(call.arguments)
-		const argument = args[0] as AstNode | undefined
-		const partName = args.length === 1 ? readIdentifier(argument) : undefined
-		if (!partName || argument?.type === 'SpreadElement') {
-			error(
-				`[pluxel:plugin-part] ${id} ${raw.name}.${fieldName} expects parts.use(PluginPartClass) with one value identifier`,
-			)
-		}
-		const binding = analysis.imports.get(partName)
-		if (binding?.typeOnly) {
-			error(
-				`[pluxel:plugin-part] ${id} ${raw.name}.${fieldName} Part ${partName} must use a value import`,
-			)
-		}
-		const local = analysis.classes.get(partName)
-		if (!binding && !local?.pluginPartSubclass) {
-			error(
-				`[pluxel:plugin-part] ${id} ${raw.name}.${fieldName} target ${partName} must be an imported value or direct PluginPart subclass`,
-			)
-		}
-		occurrences.push(Object.freeze({ fieldName, partName }))
-	}
-	walkAst(raw.node, (node) => {
-		if (node.type !== 'CallExpression' || !isPartsUseCall(node)) return
-		if (!directCalls.has(node.start)) {
-			error(
-				`[pluxel:plugin-part] ${id} ${raw.name} parts.use() must be the complete initializer of a normal class field`,
-			)
-		}
-	})
-	return Object.freeze(occurrences)
+	const validated = validateClassPartOccurrences(
+		raw.node as unknown as EstreeNode,
+		raw.name,
+		classRoleOf(raw),
+		indexModule(analysis.ast as unknown as EstreeNode),
+		(name) => Boolean(analysis.classes.get(name)?.pluginPartSubclass),
+	)
+	throwFirstContractIssue(validated.issues, id, error)
+	return Object.freeze(
+		validated.occurrences.map(({ fieldName, partName }) => Object.freeze({ fieldName, partName })),
+	)
 }
 
 function validateLocalPartContainment(
@@ -2593,24 +2534,20 @@ function validateLocalPartContainment(
 	id: string,
 	error: (message: string) => never,
 ): void {
-	const edges = new Map(owners.map((owner) => [owner.className, owner.occurrences]))
-	const visit = (name: string, path: readonly string[], ancestry: Set<string>) => {
-		for (const occurrence of edges.get(name) ?? []) {
-			if (!analysis.classes.get(occurrence.partName)?.pluginPartSubclass) continue
-			const nextPath = [...path, occurrence.fieldName]
-			if (ancestry.has(occurrence.partName)) {
-				error(
-					`[pluxel:plugin-part] ${id} local PluginPart containment cycle at ${nextPath.join('.')}`,
-				)
-			}
-			const next = new Set([...ancestry, occurrence.partName])
-			visit(occurrence.partName, nextPath, next)
-		}
-	}
-	for (const raw of analysis.classes.values()) {
-		if (!raw.marked) continue
-		visit(raw.name, [], new Set([raw.name]))
-	}
+	const cycles = findLocalPartCycles(
+		owners.map((owner) => ({
+			className: owner.className,
+			isPlugin: Boolean(analysis.classes.get(owner.className)?.marked),
+			occurrences: owner.occurrences.map(({ fieldName, partName }) => ({
+				fieldName,
+				partName,
+				member: analysis.classes.get(owner.className)!.node as unknown as EstreeNode,
+				call: analysis.classes.get(owner.className)!.node as unknown as EstreeNode,
+			})),
+		})),
+		(name) => Boolean(analysis.classes.get(name)?.pluginPartSubclass),
+	)
+	throwFirstContractIssue(cycles, id, error)
 }
 
 function validatePluginPartConstructor(
@@ -2623,115 +2560,29 @@ function validatePluginPartConstructor(
 	}
 }
 
-function validateCallerViewPrivateBrand(
+function validateCallerView(
 	raw: RawClass,
 	analysis: ModuleAnalysis,
 	id: string,
 	error: (message: string) => never,
 ): void {
 	if (!participatesInPluginInheritance(raw, analysis)) return
-	for (const value of arrayOf((raw.node.body as AstNode | undefined)?.body)) {
-		const member = value as AstNode
-		if (member.static === true) continue
-		if ((member.key as AstNode | undefined)?.type !== 'PrivateIdentifier') continue
-		error(
-			`[pluxel:plugin-caller-view] plugin_caller_view_private_brand_unsupported: ${id} ${raw.name} declares an ECMAScript instance #private member; Plugin dependency facades require closure-backed or ordinary TypeScript-private state`,
-		)
-	}
-}
-
-function validateCallerViewCallableFields(
-	raw: RawClass,
-	analysis: ModuleAnalysis,
-	id: string,
-	error: (message: string) => never,
-): void {
-	if (!participatesInPluginInheritance(raw, analysis)) return
-	for (const value of arrayOf((raw.node.body as AstNode | undefined)?.body)) {
-		const member = value as AstNode
-		if (member.static === true || member.type !== 'PropertyDefinition') continue
-		const initializer = member.value as AstNode | undefined
-		if (!initializer || !isStaticallyCallableFieldInitializer(initializer)) continue
-		const name = propertyName(member.key) ?? '<computed>'
-		error(
-			`[pluxel:plugin-caller-view] plugin_caller_view_callable_field_unsupported: ${id} ${raw.name}.${name} is a function-valued instance field; Plugin dependency callable surfaces must use prototype methods`,
-		)
-	}
-}
-
-function validateCallerViewDeclaredFields(
-	raw: RawClass,
-	analysis: ModuleAnalysis,
-	id: string,
-	error: (message: string) => never,
-): void {
-	if (!participatesInPluginInheritance(raw, analysis)) return
-	for (const value of arrayOf((raw.node.body as AstNode | undefined)?.body)) {
-		const member = value as AstNode
-		if (member.static === true || member.type !== 'PropertyDefinition' || member.declare !== true) {
-			continue
-		}
-		const name = propertyName(member.key) ?? '<computed>'
-		error(
-			`[pluxel:plugin-caller-view] plugin_caller_view_declared_field_unsupported: ${id} ${raw.name}.${name} is a type-only declared instance field; Plugin dependency facades require construction-time fields or prototype methods`,
-		)
-	}
-}
-
-function isStaticallyCallableFieldInitializer(initializer: AstNode): boolean {
-	if (initializer.type === 'ArrowFunctionExpression' || initializer.type === 'FunctionExpression') {
-		return true
-	}
-	if (initializer.type !== 'CallExpression') return false
-	const callee = initializer.callee as AstNode | undefined
-	return callee?.type === 'MemberExpression' && propertyName(callee.property) === 'bind'
+	const issues = validateCallerViewMembers(raw.node as unknown as EstreeNode, raw.name)
+	throwFirstContractIssue(issues, id, error)
 }
 
 function participatesInPluginInheritance(raw: RawClass, analysis: ModuleAnalysis): boolean {
-	if (raw.marked || raw.basePluginSubclass) return true
-	for (const candidate of analysis.classes.values()) {
-		if (!candidate.marked) continue
-		const seen = new Set<string>()
-		let current: RawClass | undefined = candidate
-		while (current) {
-			const baseName = readIdentifier(current.node.superClass)
-			if (!baseName || seen.has(baseName)) break
-			seen.add(baseName)
-			const base = analysis.classes.get(baseName)
-			if (!base) break
-			if (base === raw) return true
-			current = base
-		}
-	}
-	return false
+	return (
+		raw.basePluginSubclass ||
+		raw.marked ||
+		pluginInheritance(analysis.ast as unknown as EstreeNode).markedHierarchy.has(
+			raw.node as unknown as EstreeNode,
+		)
+	)
 }
 
 function partsUse(value: unknown): AstNode | undefined {
-	const call = value as AstNode | undefined
-	return call?.type === 'CallExpression' && isPartsUseCall(call) ? call : undefined
-}
-
-function isPartsUseCall(expression: AstNode): boolean {
-	const callee = expression.callee as AstNode | undefined
-	if (callee?.type !== 'MemberExpression' || propertyName(callee.property) !== 'use') return false
-	const host = callee.object as AstNode | undefined
-	if (host?.type !== 'MemberExpression' || propertyName(host.property) !== 'parts') return false
-	return (host.object as AstNode | undefined)?.type === 'ThisExpression'
-}
-
-function optionalPluginMethod(call: AstNode): 'optional' | 'attachTo' | 'use' | undefined {
-	const callee = call.callee as AstNode | undefined
-	if (callee?.type !== 'MemberExpression') return undefined
-	const host = callee.object as AstNode | undefined
-	if (
-		host?.type !== 'MemberExpression' ||
-		propertyName(host.property) !== 'plugins' ||
-		(host.object as AstNode | undefined)?.type !== 'ThisExpression'
-	)
-		return undefined
-	const name = propertyName(callee.property)
-	if (name === 'optional' || name === 'attachTo' || name === 'use') return name
-	return undefined
+	return (dollarUseCall(value, 'part') as AstNode | null) ?? undefined
 }
 
 function parameterTypeName(value: unknown): string | undefined {
@@ -2750,7 +2601,7 @@ function simpleTypeReference(value: unknown): string | undefined {
 }
 
 export function semanticHint(code: string): boolean {
-	return /\b(?:Plugin|PluginPart|BasePlugin|definePluginRef|defineServiceRef|installRootService|installScopeService|installOwnerViewService)\b|\.(?:plugins|parts)\.use\s*\(/.test(
+	return /\b(?:Plugin|PluginPart|BasePlugin|forkable|definePluginRef|defineServiceRef|installRootService|installScopeService|installOwnerViewService)\b|\.\$use\s*\.|\$spec\b/.test(
 		code,
 	)
 }
@@ -2899,7 +2750,7 @@ function semanticModuleKey(id: string): string {
 	return resolve(stripQuery(id))
 }
 
-function originKey(id: string, className: string): string {
+export function originKey(id: string, className: string): string {
 	return `${semanticModuleKey(id)}\0${className}`
 }
 
@@ -2912,16 +2763,6 @@ function stripQuery(id: string): string {
 
 function propertyName(value: unknown): string | undefined {
 	return readIdentifier(value) ?? readLiteralString(value)
-}
-
-function literalNumber(value: unknown): number | undefined {
-	const node = value as { type?: unknown; value?: unknown } | undefined
-	return node?.type === 'Literal' && typeof node.value === 'number' ? node.value : undefined
-}
-
-function literalBoolean(value: unknown): boolean | undefined {
-	const node = value as { type?: unknown; value?: unknown } | undefined
-	return node?.type === 'Literal' && typeof node.value === 'boolean' ? node.value : undefined
 }
 
 function arrayOf(value: unknown): unknown[] {

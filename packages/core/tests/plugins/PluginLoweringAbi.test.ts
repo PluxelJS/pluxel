@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import * as v from 'valibot'
 import { BasePlugin } from '../../src/plugins/composition/BasePlugin'
 import { Plugin } from '../../src/plugins/decorators/PluginDecorator'
 import {
@@ -19,13 +20,7 @@ import {
 	PluginLoweringError,
 } from '../../src/toolchain'
 
-const objectSchema = Object.freeze({
-	'~standard': Object.freeze({
-		version: 1 as const,
-		vendor: 'pluxel:test',
-		validate: (value: unknown) => ({ value: value ?? {} }),
-	}),
-})
+const objectSchema = v.object({})
 
 function address(exportName: string) {
 	return {
@@ -44,12 +39,20 @@ function captureLoweringError(action: () => unknown): PluginLoweringError {
 	throw new Error('Expected PluginLoweringError')
 }
 
-describe('Plugin lowering ABI v3', () => {
+describe('Plugin lowering ABI v4', () => {
 	it('ingests one immutable candidate with forkability and a definition-local Part tree', () => {
 		abstract class CacheToken extends BasePlugin {}
-		class CachePart {}
-		class CachePlugin extends CacheToken {}
-		Plugin(CacheToken, { displayName: 'Cache', forkable: true })(CachePlugin)
+		class CachePart {
+			declare static readonly $spec: typeof objectSchema
+		}
+		class CachePlugin extends CacheToken {
+			static readonly forkable = true
+			declare static readonly $spec: {
+				readonly config: typeof objectSchema
+				readonly parts: { readonly cache: typeof CachePart; readonly cacheAgain: typeof CachePart }
+			}
+		}
+		Plugin({ provides: CacheToken, displayName: 'Cache' })(CachePlugin)
 
 		__setPluginDefinition(CacheToken, {
 			abiVersion: PLUGIN_LOWERING_ABI_VERSION,
@@ -64,6 +67,7 @@ describe('Plugin lowering ABI v3', () => {
 			optional: [address('SharedRequired'), address('DirectOptional')],
 			attachments: [address('SharedRequired')],
 			provides: address('CacheToken'),
+			forkable: true,
 		})
 		__setPluginParts(CachePlugin, {
 			abiVersion: PLUGIN_LOWERING_ABI_VERSION,
@@ -150,7 +154,7 @@ describe('Plugin lowering ABI v3', () => {
 		expect(Object.isFrozen(candidate.declaration)).toBe(true)
 		expect(Object.isFrozen(candidate.declaration.parts)).toBe(true)
 		expect(Object.isFrozen(candidate.declaration.parts[0])).toBe(true)
-		expect(CacheToken.address()).toEqual(address('CacheToken'))
+		expect(CacheToken.definitionAddress()).toEqual(address('CacheToken'))
 		expect(CachePlugin.nodeAddress()).toMatchObject({ variant: 'default' })
 		expect(checkPluginDecorator(CachePlugin)).toBe(true)
 
@@ -216,9 +220,15 @@ describe('Plugin lowering ABI v3', () => {
 	})
 
 	it('seals reusable Part facts without a process-wide revision or clone path', () => {
-		class SharedPart {}
-		class FirstPlugin extends BasePlugin {}
-		class SecondPlugin extends BasePlugin {}
+		class SharedPart {
+			declare static readonly $spec: typeof objectSchema
+		}
+		class FirstPlugin extends BasePlugin {
+			declare static readonly $spec: { readonly parts: { readonly shared: typeof SharedPart } }
+		}
+		class SecondPlugin extends BasePlugin {
+			declare static readonly $spec: { readonly parts: { readonly shared: typeof SharedPart } }
+		}
 		Plugin()(FirstPlugin)
 		Plugin()(SecondPlugin)
 		for (const [PluginClass, exportName] of [
@@ -255,17 +265,193 @@ describe('Plugin lowering ABI v3', () => {
 		).toBe('plugin_declaration_invalid')
 	})
 
-	it('rejects non-true runtime forkability values', () => {
-		expect(() => Plugin({ forkable: false } as never)).toThrow('literal true')
+	it('rejects invalid runtime forkability and own runtime $spec properties on plugins, parts, and abstract classes', () => {
+		expect(() => Plugin({ forkable: true } as never)).toThrow('unknown field forkable')
+		class BadForkFlag extends BasePlugin {}
+		expect(
+			captureLoweringError(() =>
+				__setPluginDefinition(BadForkFlag, {
+					abiVersion: PLUGIN_LOWERING_ABI_VERSION,
+					kind: 'plugin',
+					definition: address('BadForkFlag'),
+					forkable: false as never,
+				}),
+			).code,
+		).toBe('plugin_declaration_invalid')
+
+		class MissingForkable extends BasePlugin {}
+		Plugin()(MissingForkable)
+		__setPluginDefinition(MissingForkable, {
+			abiVersion: PLUGIN_LOWERING_ABI_VERSION,
+			kind: 'plugin',
+			definition: address('MissingForkable'),
+			forkable: true,
+		})
+		const missingForkableErr = captureLoweringError(() =>
+			consumePluginDefinitionCandidate(MissingForkable),
+		)
+		expect(missingForkableErr.code).toBe('plugin_declaration_invalid')
+		expect(missingForkableErr.message).toContain('disagrees with lowered forkable declaration')
+
+		class UnexpectedForkable extends BasePlugin {
+			static readonly forkable = true
+		}
+		Plugin()(UnexpectedForkable)
+		__setPluginDefinition(UnexpectedForkable, {
+			abiVersion: PLUGIN_LOWERING_ABI_VERSION,
+			kind: 'plugin',
+			definition: address('UnexpectedForkable'),
+		})
+		const unexpectedForkableErr = captureLoweringError(() =>
+			consumePluginDefinitionCandidate(UnexpectedForkable),
+		)
+		expect(unexpectedForkableErr.code).toBe('plugin_declaration_invalid')
+		expect(unexpectedForkableErr.message).toContain('disagrees with lowered forkable declaration')
+
+		class FalseForkableProp extends BasePlugin {
+			static readonly forkable = false as unknown as true
+		}
+		Plugin()(FalseForkableProp)
+		__setPluginDefinition(FalseForkableProp, {
+			abiVersion: PLUGIN_LOWERING_ABI_VERSION,
+			kind: 'plugin',
+			definition: address('FalseForkableProp'),
+		})
+		const falseForkableErr = captureLoweringError(() =>
+			consumePluginDefinitionCandidate(FalseForkableProp),
+		)
+		expect(falseForkableErr.code).toBe('plugin_declaration_invalid')
+		expect(falseForkableErr.message).toContain('must be the boolean literal true')
+
+		class RuntimeSpecPlugin extends BasePlugin {
+			static readonly $spec = objectSchema
+		}
+		Plugin()(RuntimeSpecPlugin)
+		__setPluginDefinition(RuntimeSpecPlugin, {
+			abiVersion: PLUGIN_LOWERING_ABI_VERSION,
+			kind: 'plugin',
+			definition: address('RuntimeSpecPlugin'),
+		})
+		const runtimeSpecErr = captureLoweringError(() =>
+			consumePluginDefinitionCandidate(RuntimeSpecPlugin),
+		)
+		expect(runtimeSpecErr.code).toBe('plugin_declaration_invalid')
+		expect(runtimeSpecErr.message).toContain('must be type-only')
+
+		class RuntimeSpecPart {
+			static readonly $spec = objectSchema
+		}
+		class OwnerWithRuntimeSpecPart extends BasePlugin {}
+		Plugin()(OwnerWithRuntimeSpecPart)
+		__setPluginDefinition(OwnerWithRuntimeSpecPart, {
+			abiVersion: PLUGIN_LOWERING_ABI_VERSION,
+			kind: 'plugin',
+			definition: address('OwnerWithRuntimeSpecPart'),
+		})
+		__setPluginParts(OwnerWithRuntimeSpecPart, {
+			abiVersion: PLUGIN_LOWERING_ABI_VERSION,
+			occurrences: [{ fieldName: 'badPart', Part: RuntimeSpecPart as never }],
+		})
+		const partSpecErr = captureLoweringError(() =>
+			consumePluginDefinitionCandidate(OwnerWithRuntimeSpecPart),
+		)
+		expect(partSpecErr.code).toBe('plugin_declaration_invalid')
+		expect(partSpecErr.message).toContain('PluginPart RuntimeSpecPart.$spec must be type-only')
+
+		class ForkablePart {
+			static readonly forkable = true
+		}
+		class OwnerWithForkablePart extends BasePlugin {}
+		Plugin()(OwnerWithForkablePart)
+		__setPluginDefinition(OwnerWithForkablePart, {
+			abiVersion: PLUGIN_LOWERING_ABI_VERSION,
+			kind: 'plugin',
+			definition: address('OwnerWithForkablePart'),
+		})
+		__setPluginParts(OwnerWithForkablePart, {
+			abiVersion: PLUGIN_LOWERING_ABI_VERSION,
+			occurrences: [{ fieldName: 'badPart', Part: ForkablePart as never }],
+		})
+		const partForkableErr = captureLoweringError(() =>
+			consumePluginDefinitionCandidate(OwnerWithForkablePart),
+		)
+		expect(partForkableErr.code).toBe('plugin_declaration_invalid')
+		expect(partForkableErr.message).toContain(
+			'PluginPart ForkablePart cannot declare static forkable',
+		)
+
+		abstract class AbstractWithForkable extends BasePlugin {
+			static readonly forkable = true
+		}
+		const abstractForkableErr = captureLoweringError(() =>
+			__setPluginDefinition(AbstractWithForkable, {
+				abiVersion: PLUGIN_LOWERING_ABI_VERSION,
+				kind: 'abstract',
+				definition: address('AbstractWithForkable'),
+			}),
+		)
+		expect(abstractForkableErr.code).toBe('plugin_declaration_invalid')
+		expect(abstractForkableErr.message).toContain(
+			'Abstract Plugin declaration cannot declare static forkable',
+		)
+
+		abstract class AbstractWithRuntimeSpec extends BasePlugin {
+			static readonly $spec = objectSchema
+		}
+		const abstractSpecErr = captureLoweringError(() =>
+			__setPluginDefinition(AbstractWithRuntimeSpec, {
+				abiVersion: PLUGIN_LOWERING_ABI_VERSION,
+				kind: 'abstract',
+				definition: address('AbstractWithRuntimeSpec'),
+			}),
+		)
+		expect(abstractSpecErr.code).toBe('plugin_declaration_invalid')
+		expect(abstractSpecErr.message).toContain(
+			'Abstract Plugin declaration cannot assign runtime static $spec',
+		)
+	})
+
+	it('rejects non-Valibot Standard Schema declarations for Plugin and PluginPart configs', () => {
+		const foreignSchema = {
+			'~standard': {
+				version: 1 as const,
+				vendor: 'foreign',
+				validate: (value: unknown) => ({ value: value ?? {} }),
+			},
+		}
+		class ForeignConfigPlugin extends BasePlugin {}
+		const pluginErr = captureLoweringError(() =>
+			__setPluginConfig(ForeignConfigPlugin, {
+				abiVersion: PLUGIN_LOWERING_ABI_VERSION,
+				fieldName: 'config',
+				schema: foreignSchema,
+			}),
+		)
+		expect(pluginErr.code).toBe('plugin_declaration_invalid')
+		expect(pluginErr.message).toContain('Plugin config must be a Valibot schema')
+
+		class ForeignConfigPart {}
+		const partErr = captureLoweringError(() =>
+			__setPluginPartConfig(ForeignConfigPart, {
+				abiVersion: PLUGIN_LOWERING_ABI_VERSION,
+				fieldName: 'config',
+				schema: foreignSchema,
+			}),
+		)
+		expect(partErr.code).toBe('plugin_declaration_invalid')
+		expect(partErr.message).toContain('PluginPart config must be a Valibot schema')
 	})
 
 	it('reuses one lowered candidate identity across independent hosts and node variants', async () => {
-		class CrossHostPlugin extends BasePlugin {}
-		Plugin({ forkable: true })(CrossHostPlugin)
+		class CrossHostPlugin extends BasePlugin {
+			static readonly forkable = true
+		}
+		Plugin()(CrossHostPlugin)
 		__setPluginDefinition(CrossHostPlugin, {
 			abiVersion: PLUGIN_LOWERING_ABI_VERSION,
 			kind: 'plugin',
 			definition: address('CrossHostPlugin'),
+			forkable: true,
 		})
 		const candidate = consumePluginDefinitionCandidate(CrossHostPlugin)
 		const first = createCoreInternalTestHost()

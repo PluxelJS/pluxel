@@ -1,5 +1,6 @@
 import type { RpcTarget } from 'capnweb'
 
+export const MAX_TITLE_LENGTH = 80
 export const SHOWCASE_ENGINES = [
 	'echarts',
 	'canvas',

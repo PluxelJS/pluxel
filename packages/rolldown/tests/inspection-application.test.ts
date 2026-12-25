@@ -26,8 +26,12 @@ function inspect(body: string) {
 			import { BasePlugin, Plugin } from '@pluxel/core'
 			import * as v from 'valibot'
 			export const Settings = v.object({ endpoint: v.string() })
-			@Plugin({ forkable: true })
-			export class Mail extends BasePlugin { readonly settings = this.configs.use(Settings) }
+			@Plugin()
+			export class Mail extends BasePlugin {
+				static readonly forkable = true
+				declare static readonly $spec: typeof Settings
+				readonly settings = this.$use.config(Settings)
+			}
 			throw new Error('Do not execute')
 		`,
 		],
@@ -50,11 +54,14 @@ function inspect(body: string) {
 	})
 }
 
-it('reports default, inherited and independent fork bindings with the original schema location', async () => {
-	const section = await inspect(`plugins: [plugin(Mail, {
-		config: [fromFile('mail.json'), { endpoint: fromEnv('MAIL_ENDPOINT') }],
-		forks: { east: {}, west: { config: { endpoint: fromEnv('WEST_ENDPOINT') } } },
-	})]`)
+it('reports default and independent fork bindings without silent fork config inheritance', async () => {
+	const section = await inspect(`plugins: [
+		plugin(Mail, {
+			config: [fromFile('mail.json'), { endpoint: fromEnv('MAIL_ENDPOINT') }],
+		}),
+		Mail.fork('east'),
+		plugin(Mail.fork('west'), { config: { endpoint: fromEnv('WEST_ENDPOINT') } }),
+	]`)
 	expect(section.status).toBe('complete')
 	if (section.status !== 'complete') throw Error('Expected complete input information')
 	expect(section.value.bindings).toMatchObject([
@@ -63,9 +70,7 @@ it('reports default, inherited and independent fork bindings with the original s
 			schema: { declaration: { file: source } },
 			source: { kind: 'file', path: 'mail.json' },
 		},
-		{ configPath: [], forkId: 'east', source: { kind: 'file' } },
 		{ configPath: ['endpoint'], source: { kind: 'env', name: 'MAIL_ENDPOINT' } },
-		{ configPath: ['endpoint'], forkId: 'east', source: { kind: 'env', name: 'MAIL_ENDPOINT' } },
 		{ configPath: ['endpoint'], forkId: 'west', source: { kind: 'env', name: 'WEST_ENDPOINT' } },
 	])
 })

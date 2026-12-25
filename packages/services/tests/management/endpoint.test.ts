@@ -73,6 +73,7 @@ it('closes pending authentication and handoffs without owning the Host', async (
 		submit: vi.fn(),
 		logout: async () => undefined,
 		release,
+		[Symbol.dispose]: release,
 	})
 	await opening
 	expect(release).toHaveBeenCalledOnce()
@@ -100,6 +101,7 @@ it('borrows the authenticated artifact handler and retains its provider lease th
 			},
 			signal: input.signal,
 			release,
+			[Symbol.dispose]: release,
 		})),
 	}
 	using endpoint = createManagementEndpoint({

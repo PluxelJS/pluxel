@@ -4,7 +4,7 @@ import { readSourceExportEntries } from '../source-exports'
 import { safeReadManifest } from '../workspace/manifest'
 import { applicationCatalogHash } from './application-hash'
 import { createDistributionManifest } from '../distribution'
-import { resolveLintGroups } from '../lint/rule-set'
+import { resolveLintGroups } from '../lint/manifest'
 import { resolveWithOxc } from '../resolver/oxc'
 import { targetResolvePlugin } from '../targets/resolve-plugin'
 import { cp, mkdir } from 'node:fs/promises'
@@ -18,6 +18,11 @@ import {
 } from './pipeline'
 import { validateWorkbenchCapnwebPeer } from './workbench-peer'
 import { deployEnvPlugin } from '../compiler/deploy-env/plugin'
+import {
+	createPrebuildPlugin,
+	validatePrebuildContributors,
+	type PluxelPrebuildContributor,
+} from '../prebuild'
 import {
 	renderStaticApplicationEnvironmentExample,
 	writeStaticConfigEnvironmentExample,
@@ -33,11 +38,15 @@ export async function createModulesApplicationConfig(options: {
 	variant?: 'headless' | 'workbench'
 	minify?: boolean
 	sourcemap?: boolean
-	commandSdk?: PluginBuildPipelineOptions['commandSdk']
 	lint?: PluginBuildPipelineOptions['lint']
+	prebuild?: readonly PluxelPrebuildContributor[]
 	tsconfigDecorators?: PluginBuildPipelineOptions['tsconfigDecorators']
 }): Promise<Omit<UserConfig, 'inputOptions'> & Pick<PluginBuildPipeline, 'inputOptions'>> {
 	const root = resolve(options.cwd ?? process.cwd())
+	const prebuildContributors = validatePrebuildContributors(
+		options.prebuild,
+		'[pluxel:modules] prebuild',
+	)
 	const entry = resolve(root, options.entry)
 	const outDir = resolve(root, options.outDir ?? 'dist')
 	const manifest = (await safeReadManifest(root)) ?? {}
@@ -90,8 +99,8 @@ export async function createModulesApplicationConfig(options: {
 	})
 	const pipeline = createPluginBuildPipeline({
 		root,
-		commandSdk: options.commandSdk,
 		lint,
+		runtime: { target: 'node', catalog: 'open' },
 		tsconfigDecorators: options.tsconfigDecorators,
 		artifactBuildDir: relative(root, outDir),
 		workbench:
@@ -333,6 +342,21 @@ export default application;`
 				},
 			}),
 			...pipeline.plugins,
+			...(prebuildContributors
+				? [
+						createPrebuildPlugin({
+							instanceId: 'modules',
+							getRoot: () => root,
+							runtime: { target: 'node', catalog: 'open' },
+							contributors: prebuildContributors,
+							getPlugins: () =>
+								pipeline.semantics
+									.definitions()
+									.filter((d) => d.kind === 'plugin')
+									.map((d) => d.definition),
+						}) as Plugin,
+					]
+				: []),
 			assembly,
 		],
 	}

@@ -147,7 +147,8 @@ export function targetResolvePlugin(
 				continue
 			inspected.add(id)
 			watch(id)
-			for (const { specifier, require } of readTargetImports(id)) {
+			for (const { specifier, require, reachableTargets } of readTargetImports(id)) {
+				if (reachableTargets && !reachableTargets.has(target)) continue
 				const resolved = installedEntry(specifier, id, require ? requireResolver : importResolver)
 				if (resolved && !externalFiles.has(resolved)) queue.push({ file: resolved, importer: id })
 			}

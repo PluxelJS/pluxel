@@ -14,4 +14,4 @@ logs/
 # Machine-local tool and hook overrides
 mise.local.toml
 pitchfork.local.toml
-hk.local.pkl
+.vite-hooks/_/

@@ -6,7 +6,7 @@ import type { ManagementHttpOptions } from './management/http'
 import type { WorkbenchServiceOptions } from '@pluxel/workbench/service'
 import type { WorkbenchShellOptions } from '@pluxel/workbench/shell'
 import { elysia } from './elysia'
-import { commands } from '@pluxel/commands/pluxel'
+import { commands, type CommandsOptions } from '@pluxel/commands/pluxel'
 import { nodeModules, type NodeModulesOptions } from './node'
 import { workers, type WorkersOptions } from './workers'
 
@@ -16,6 +16,7 @@ type PresetInstallerOptions<Options, Owned extends keyof Options> = Options exte
 
 export type ServicesPresetOptions = Readonly<{
 	product?: ProductDescriptor
+	commands?: CommandsOptions
 	nodeModules?: PresetInstallerOptions<NodeModulesOptions, 'root'>
 	workers?: WorkersOptions
 	management?: PresetInstallerOptions<ManagementOptions, 'application' | 'workbench'>
@@ -36,6 +37,7 @@ export async function servicesPreset(
 ): Promise<HostService[]> {
 	assertOptionKeys(options, 'options', [
 		'product',
+		'commands',
 		'nodeModules',
 		'workers',
 		'management',
@@ -56,6 +58,7 @@ export async function servicesPreset(
 		options.product === undefined
 			? undefined
 			: readProductDescriptor(options.product, 'options.product')
+	const commandsOptions = installerOptions(options.commands, 'options.commands')
 	const nodeModuleOptions = installerOptions(options.nodeModules, 'options.nodeModules', ['root'])
 	const workersOptions = installerOptions(options.workers, 'options.workers')
 	const managementOptions = installerOptions(options.management, 'options.management', [
@@ -75,7 +78,7 @@ export async function servicesPreset(
 	])
 	const base = [
 		elysia(),
-		commands(),
+		commands(commandsOptions),
 		nodeModules(
 			deployment?.delivery === 'standalone' && nodeModuleOptions?.resolve === undefined
 				? { ...nodeModuleOptions, root: resolve(deployment.root, 'artifacts/node') }

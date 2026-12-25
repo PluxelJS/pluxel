@@ -1,4 +1,4 @@
-import { BasePlugin, parsePluginNodeAddress, Plugin } from '@pluxel/core'
+import { BasePlugin, parsePluginNodeAddress, Plugin, type PluginInit } from '@pluxel/core'
 import { requirePluginService } from '@pluxel/core/internal'
 import { plugin, createHost } from '@pluxel/host'
 import { requirePluginHostCoordinator } from '@pluxel/host/internal'
@@ -12,10 +12,12 @@ import { createHostManagementTarget } from '@pluxel/services/management/endpoint
 
 abstract class Queue extends BasePlugin {}
 
-@Plugin(Queue, { forkable: true })
-class LocalQueue extends Queue {}
+@Plugin({ provides: Queue })
+class LocalQueue extends Queue {
+	static readonly forkable = true
+}
 
-@Plugin(Queue)
+@Plugin({ provides: Queue })
 class BackupQueue extends Queue {}
 
 @Plugin()
@@ -23,24 +25,26 @@ class Reporter extends BasePlugin {}
 
 const config = v.object({ endpoint: v.optional(v.pipe(v.string(), v.trim()), 'default') })
 
-@Plugin({ forkable: true })
+@Plugin()
 class Dispatcher extends BasePlugin {
-	readonly config = this.configs.use(config)
+	static readonly forkable = true
+	declare static readonly $spec: typeof config
+	readonly config = this.$use.config(config)
 
 	constructor(readonly queue: Queue) {
 		super()
 	}
 
-	override init() {
+	override init(setup: PluginInit) {
 		if (this.config.endpoint === 'offline') throw new Error('queue connection failed')
-		this.configs.onUpdate(this.config, ({ desired }) => {
+		setup.onConfigUpdate(this.config, ({ desired }) => {
 			if (desired.endpoint === 'offline') throw new Error('queue connection failed')
 		})
 	}
 }
 
 const primary = parsePluginNodeAddress(LocalQueue.nodeAddress())
-const canary = LocalQueue.nodeAddress('canary')
+const canary = LocalQueue.fork('canary').nodeAddress()
 const dispatcher = parsePluginNodeAddress(Dispatcher.nodeAddress())
 const startDispatcher = { address: dispatcher, command: 'start' } as const
 const conflict = { ok: false, code: 'revision_conflict', state: 'unchanged' }
@@ -51,16 +55,18 @@ function application() {
 			plugin(LocalQueue),
 			plugin(BackupQueue),
 			plugin(Reporter),
-			plugin(Dispatcher, {
-				forks: { canary: { configMode: 'saved-first', config: { endpoint: 'offline' } } },
+			Dispatcher,
+			plugin(Dispatcher.fork('canary'), {
+				configMode: 'saved-first',
+				config: { endpoint: 'offline' },
 			}),
 		],
 		services: [managementAccess(), management()],
 		policy: {
 			modes: { providerDefaults: 'saved-first' },
-			providerDefaults: [{ token: Queue.address(), provider: primary }],
+			providerDefaults: [{ token: Queue.definitionAddress(), provider: LocalQueue }],
 		},
-		document: false,
+		document: 'session',
 	})
 }
 
@@ -69,7 +75,7 @@ it('reports a failed fork start, keeps its diagnostic across unrelated work, and
 	await host.start()
 	using remote = new RpcStub(createHostManagementTarget(host.ctx))
 	const client = createRuntimeManagementClient(remote)
-	const fork = Dispatcher.nodeAddress('canary')
+	const fork = Dispatcher.fork('canary').nodeAddress()
 	const command = { address: fork, command: 'start' } as const
 	const failed = await client.plugins.applyLifecycleCommands([command])
 	expect(failed).toMatchObject({
@@ -246,7 +252,7 @@ it('selects the provider and persists its default before the next queued read', 
 		({ graphPolicy }) => graphPolicy.snapshot.providerDefaults,
 	)
 	expect(await change).toMatchObject({ ok: true })
-	expect(await nextRead).toContainEqual({ token: Queue.address(), provider: backup })
+	expect(await nextRead).toContainEqual({ token: Queue.definitionAddress(), provider: backup })
 	expect(
 		await target.setPluginProviderPolicyDefaultDto(
 			{ policyOwner: primary, provider: null },
@@ -287,8 +293,8 @@ it('switches a running consumer to one named fork and requires clearing its refe
 	using remote = new RpcStub(createHostManagementTarget(host.ctx))
 	const client = createRuntimeManagementClient(remote)
 	await client.plugins.applyLifecycleCommands([startDispatcher])
-	const requirement = Queue.address()
-	const selectFor = { consumer: dispatcher, requirement }
+	const requirement = Queue.definitionAddress()
+	const selectFor = { consumer: dispatcher, token: requirement }
 	const backup = parsePluginNodeAddress(BackupQueue.nodeAddress())
 	expect(await client.dependencies.inspectConsumerRequirements(dispatcher)).toMatchObject({
 		ok: true,
@@ -298,7 +304,7 @@ it('switches a running consumer to one named fork and requires clearing its refe
 		await client.forks.ensure({
 			fork: canary,
 			autoStart: true,
-			selectFor: { consumer: dispatcher, requirement: BackupQueue.address() },
+			selectFor: { consumer: dispatcher, token: BackupQueue.definitionAddress() },
 		}),
 	).toMatchObject({ ok: false, code: 'requirement_not_found', state: 'unchanged' })
 	expect(await client.plugins.status(canary)).toEqual({ ok: true, value: null })
@@ -353,7 +359,11 @@ it('switches a running consumer to one named fork and requires clearing its refe
 		references: [selectFor],
 	})
 	expect(
-		await client.dependencies.setConsumerOverride({ ...selectFor, provider: null }),
+		await client.dependencies.setConsumerOverride({
+			consumer: dispatcher,
+			requirement,
+			provider: null,
+		}),
 	).toMatchObject({ ok: true })
 	expect(await client.forks.remove(canary)).toMatchObject({
 		ok: true,
@@ -412,7 +422,7 @@ it('checks both the policy and configuration baselines before creating or stoppi
 	const client = createRuntimeManagementClient(remote)
 	const policy = await client.policy.get()
 	if (policy.ok === false) throw new Error(policy.message)
-	const fork = Dispatcher.nodeAddress('night')
+	const fork = Dispatcher.fork('night').nodeAddress()
 	expect(await client.plugins.status(fork)).toEqual({ ok: true, value: null })
 	const configBefore = await client.deployment.status(fork)
 	await expect(
@@ -423,11 +433,22 @@ it('checks both the policy and configuration baselines before creating or stoppi
 		expectedManagedRevision: policy.managedRevision,
 		expectedConfigManagedRevision: configBefore.managedRevision,
 	}
-	for (const stale of [
-		{ expectedManagedRevision: 'stale' },
-		{ expectedConfigManagedRevision: 'stale' },
-	])
-		expect(await client.forks.ensure(input, { ...options, ...stale })).toMatchObject(conflict)
+	expect(
+		await client.forks.ensure(input, { ...options, expectedManagedRevision: 'stale' }),
+	).toMatchObject({
+		ok: false,
+		code: 'policy_revision_conflict',
+		state: 'unchanged',
+		managedRevision: policy.managedRevision,
+	})
+	expect(
+		await client.forks.ensure(input, { ...options, expectedConfigManagedRevision: 'stale' }),
+	).toMatchObject({
+		ok: false,
+		code: 'config_revision_conflict',
+		state: 'unchanged',
+		managedRevision: configBefore.managedRevision,
+	})
 	const afterConflicts = await client.deployment.status(fork)
 	expect(afterConflicts.managedRevision).toBe(configBefore.managedRevision)
 	expect(await client.forks.ensure(input, options)).toMatchObject({ ok: true, status: 'deferred' })
@@ -448,7 +469,12 @@ it('checks both the policy and configuration baselines before creating or stoppi
 			...options,
 			expectedManagedRevision: latestPolicy.managedRevision,
 		}),
-	).toMatchObject(conflict)
+	).toMatchObject({
+		ok: false,
+		code: 'config_revision_conflict',
+		state: 'unchanged',
+		managedRevision: latestConfig.managedRevision,
+	})
 	expect(await client.config.get(fork)).toMatchObject({
 		application: 'applied',
 		managedInput: input.config,

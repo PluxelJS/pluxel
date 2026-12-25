@@ -22,10 +22,13 @@ it('owns startup failure cleanup and rejects conflicting production configuratio
 			'dir',
 		)
 		await Promise.all([
-			writeFile(resolve(root, 'app.mjs'), 'export default () => ({plugins:[],document: false})'),
+			writeFile(
+				resolve(root, 'app.mjs'),
+				"export default () => ({plugins:[],document: 'session'})",
+			),
 			writeFile(
 				resolve(root, 'app-fail.mjs'),
-				'export default () => ({plugins:[],document: false,prepare({host}){host.ctx.effects.defer(()=>console.log("DRAINED"));throw new Error("STARTUP_REJECTED")}})',
+				'export default () => ({plugins:[],document: "session",prepare({host}){host.ctx.effects.defer(()=>console.log("DRAINED"));throw new Error("STARTUP_REJECTED")}})',
 			),
 			writeConfig('vite.config.mjs', '[hostVite({entry:"app.mjs"})]'),
 			writeConfig('vite.config.empty.mjs', '[]'),
@@ -116,7 +119,7 @@ export default {logLevel:'silent',plugins:[hostVite({entry:'app.mjs'}),{
 		await writeFile(
 			resolve(root, 'app.mjs'),
 			`
-export default (startup)=>({plugins:[],document: false,prepare({host}){
+export default (startup)=>({plugins:[],document: 'session',prepare({host}){
  host.ctx.effects.defer(()=>console.log('HOST_DRAINED_AFTER_FAILURE'));
  host.ctx.effects.defer(()=>{console.log('HOST_DRAINED_FAILURE');throw new Error('HOST_CLOSE_FAILED')});
  if(startup.env.FAIL_STARTUP==='yes')throw new Error('STARTUP_FAILED');
@@ -181,7 +184,7 @@ export default {logLevel:'silent',plugins}`,
 				resolve(root, 'app.mjs'),
 				`
 if(process.env.SHOULD_EVALUATE!=='yes')throw new Error('ABORTED_APPLICATION_EVALUATED');
-export default()=>({plugins:[],document: false,prepare({host}){host.ctx.effects.defer(()=>console.log('APP_DRAINED'))}})`,
+export default()=>({plugins:[],document: 'session',prepare({host}){host.ctx.effects.defer(()=>console.log('APP_DRAINED'))}})`,
 			)
 			const result = await promisify(execFile)(
 				process.execPath,

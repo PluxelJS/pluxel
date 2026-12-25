@@ -18,15 +18,22 @@ const WorkbenchRef = defineServiceRef<Workbench>()
 throw new Error('OWNER_MUST_NOT_EXECUTE')
 `
 const views = `
+import { definePluginRef } from '@pluxel/core'
 import { workbench } from '@pluxel/workbench'
+import type { Editor } from './editor'
 import type { SelectionApi as Selection } from './api'
 import { picker } from './helper'
-export const Tools = workbench.define(import.meta.url, {
-	picker: picker(),
-	local: workbench.attachment<Catalog, Selection>({ renderer: './ui.tsx' }),
-	explicit: workbench.attachment<Catalog, never>({ renderer: './ui.tsx' }),
-	guide: workbench.content({ document: './not-needed.md', placement: { kind: 'tab' } }),
-	editor: workbench.view<EditorApi>({ renderer: './ui.tsx', placement: { kind: 'route', title: 'Edit', path: '/edit/:item' } }),
+const EditorRef = definePluginRef<Editor>()
+export const Tools = workbench.define({
+	owner: EditorRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		picker: picker(),
+		local: workbench.attachment<Catalog, Selection>({ renderer: './ui.tsx' }),
+		explicit: workbench.attachment<Catalog, never>({ renderer: './ui.tsx' }),
+		guide: workbench.content({ document: './not-needed.md', placement: { kind: 'tab' } }),
+		editor: workbench.view<EditorApi>({ renderer: './ui.tsx', placement: { kind: 'route', title: 'Edit', path: '/edit/:item' } }),
+	},
 })
 export type { Tools as ATypeOnlyName }
 throw new Error('DEFINITION_MUST_NOT_EXECUTE')
@@ -152,13 +159,13 @@ describe('Workbench source inspection', () => {
 				{
 					code: 'unresolved_attachment_consumer',
 					file: fixture.getPath('views.ts'),
-					location: { start: { line: 7 } },
+					location: { start: { line: 13 } },
 				},
 			],
 		})
 		await writeFile(
 			fixture.getPath('views.ts'),
-			views.replace('workbench.define(import.meta.url, {', 'buildTopology({'),
+			views.replace('workbench.define({', 'buildTopology({'),
 		)
 		const invalid = await inspectPlugin(target, options)
 		expect(invalid.data.sections.workbench).toMatchObject({

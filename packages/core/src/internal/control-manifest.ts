@@ -5,11 +5,12 @@ import {
 	type PluginDefinitionAddress,
 } from '../plugins/runtime/identity'
 
-export const PLUGIN_CONTROL_MANIFEST_FORMAT = 4 as const
+export const PLUGIN_CONTROL_MANIFEST_FORMAT = 5 as const
 
 export type PluginControlDescriptorData = Readonly<{
-	format: 2
+	format: 3
 	definition: PluginDefinitionAddress
+	forkable: boolean
 	contracts: Readonly<{ config: string | null; instance: string }>
 }>
 
@@ -21,6 +22,7 @@ export type PluginControlManifest = Readonly<{
 		definition: PluginDefinitionAddress
 		module: string
 		exportName: string
+		forkable: boolean
 		contracts: PluginControlDescriptorData['contracts']
 		source: string
 	}>[]
@@ -285,8 +287,14 @@ function record(value: unknown, keys: readonly string[], label: string): Record<
 }
 
 export function parsePluginControlDescriptor(value: unknown): PluginControlDescriptorData {
-	const item = record(value, ['format', 'definition', 'contracts'], 'Control descriptor')
-	if (item.format !== 2) throw new TypeError('Unsupported control descriptor format')
+	const item = record(
+		value,
+		['format', 'definition', 'forkable', 'contracts'],
+		'Control descriptor',
+	)
+	if (item.format !== 3) throw new TypeError('Unsupported control descriptor format')
+	if (typeof item.forkable !== 'boolean')
+		throw new TypeError('Control descriptor forkable must be a boolean')
 	const contracts = record(item.contracts, ['config', 'instance'], 'Control contracts')
 	if (
 		(contracts.config !== null && !isContract(contracts.config)) ||
@@ -294,8 +302,9 @@ export function parsePluginControlDescriptor(value: unknown): PluginControlDescr
 	)
 		throw new TypeError('Invalid control contract digest')
 	return Object.freeze({
-		format: 2,
+		format: 3,
 		definition: parsePluginDefinitionAddress(item.definition),
+		forkable: item.forkable,
 		contracts: Object.freeze({
 			config: contracts.config as string | null,
 			instance: contracts.instance as string,
@@ -372,12 +381,13 @@ export function parsePluginControlManifest(value: unknown, source?: string): Plu
 	const definitions = item.definitions.map((raw) => {
 		const entry = record(
 			raw,
-			['definition', 'module', 'exportName', 'contracts', 'source'],
+			['definition', 'module', 'exportName', 'forkable', 'contracts', 'source'],
 			'Control definition',
 		)
 		const descriptor = parsePluginControlDescriptor({
-			format: 2,
+			format: 3,
 			definition: entry.definition,
+			forkable: entry.forkable,
 			contracts: entry.contracts,
 		})
 		const module = entry.module
@@ -398,6 +408,7 @@ export function parsePluginControlManifest(value: unknown, source?: string): Plu
 			definition: descriptor.definition,
 			module,
 			exportName: entry.exportName,
+			forkable: descriptor.forkable,
 			contracts: descriptor.contracts,
 			source: entry.source,
 		})
@@ -518,7 +529,12 @@ export function verifyPluginControlMaterialSync(
 				renderPluginDescriptors(
 					(definitions ?? []).map((entry) => ({
 						exportName: entry.exportName,
-						descriptor: { format: 2, definition: entry.definition, contracts: entry.contracts },
+						descriptor: {
+							format: 3,
+							definition: entry.definition,
+							forkable: entry.forkable,
+							contracts: entry.contracts,
+						},
 					})),
 					services.map((entry) => ({
 						exportName: entry.exportName,

@@ -120,7 +120,9 @@ it('enforces root and owner access for optional references as well as required d
 	const root = host.createRoot()
 	const owner = host.createScope(root, 'owner')
 	expect(() => owner.service(createServiceRef(RootValue))).toThrow(ContextServiceAccessError)
+	// @ts-expect-error owner-only optional references are rejected on root at compile time too.
 	expect(() => root.service(createServiceRef(OwnerOnly))).toThrow(ContextServiceAccessError)
+	// @ts-expect-error owner-only declarations cannot be installed as root services.
 	expect(() => installRootService(OwnerOnly, { create: () => ({ value: 0 }) })).toThrow(
 		'incompatible installation scope',
 	)

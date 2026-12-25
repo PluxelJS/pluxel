@@ -1,11 +1,19 @@
 export { checkPluxelWorkspace, type CheckPluxelWorkspaceOptions } from './governance'
-export { pluxelOxlintConfig } from './oxlint'
+export { pluxelOxlintConfig, type PluxelOxlintConfigOptions } from './oxlint'
 export {
 	lazyPackPlugins,
 	pluxelApplication,
 	pluginPackage,
 	type PluxelApplicationOptions,
+	type PluxelEvaluateDeclarationsOptions,
+	type PluxelEvaluateTransform,
 	type PluxelLintGroups,
+	type PluxelPackagePrebuildContext,
+	type PluxelPackagePrebuildContributor,
+	type PluxelPrebuildContext,
+	type PluxelPrebuildContributor,
+	type PluxelPrebuildPackage,
+	type PluxelPrebuildPackageFragment,
 	type PluginPackageOptions,
 } from './pack'
 export {

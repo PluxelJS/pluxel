@@ -21,6 +21,9 @@ export function createCoreContextHost(
 	assertCoreConfigObject(config, '[core] Host configuration')
 	const {
 		name,
+		runtime,
+		prebuild,
+		rawPrebuild,
 		execution,
 		executionBinding,
 		createConfigService,
@@ -31,7 +34,17 @@ export function createCoreContextHost(
 	if (preparedFacilities !== undefined && Object.keys(facilities).length > 0)
 		throw new TypeError('[core] Core facilities must be supplied once')
 	return createCoreContextHostWithFacilities(
-		{ name, execution, executionBinding, createConfigService, createLifecycleHooks, services },
+		{
+			name,
+			runtime,
+			prebuild,
+			rawPrebuild,
+			execution,
+			executionBinding,
+			createConfigService,
+			createLifecycleHooks,
+			services,
+		},
 		preparedFacilities === undefined
 			? snapshotCoreFacilitiesConfig(facilities)
 			: preparedFacilities,

@@ -561,8 +561,9 @@ describe('DatabaseService', () => {
 					migrations: [migration(1000, 'CREATE TABLE items (id citext PRIMARY KEY)')],
 				},
 			)
-			@Plugin({ forkable: true })
+			@Plugin()
 			class ExtensionOwner extends BasePlugin {
+				static readonly forkable = true
 				open() {
 					return this.ctx.service(Pg).use(definition)
 				}
@@ -570,9 +571,9 @@ describe('DatabaseService', () => {
 			lowerTestPlugin(ExtensionOwner)
 			await using host = await createTestHost({ services: [pg(pglite(client))] })
 			const [owner, fork, another] = await host.start([
-				ExtensionOwner.nodeAddress(),
-				ExtensionOwner.nodeAddress('tenant'),
-				ExtensionOwner.nodeAddress('another'),
+				ExtensionOwner,
+				ExtensionOwner.fork('tenant'),
+				ExtensionOwner.fork('another'),
 			])
 			const primary = await owner.open()
 			for (const handle of [primary, await fork.open()]) {
@@ -854,6 +855,7 @@ describe('DatabaseService', () => {
 			const entered = Promise.withResolvers<void>()
 			const release = Promise.withResolvers<void>()
 			try {
+				await host.start()
 				expect(setup).toHaveBeenCalledTimes(0)
 				const started = await host.startNode(HostOwner.nodeAddress())
 				expect(started.core).toMatchObject({
@@ -942,6 +944,7 @@ describe('DatabaseService', () => {
 			services: [pg(pglite(sharedPglite))],
 		})
 		try {
+			await relationHost.start()
 			await relationHost.startNode(RelationOwner.nodeAddress())
 			await relationHost.startNode(RelationDeferredOwner.nodeAddress())
 			const other = await pgService.use(
@@ -1018,6 +1021,7 @@ describe('DatabaseService', () => {
 				services: [pg(pglite(client ?? { extensions: { probe: { name: 'probe', setup } } }))],
 			})
 			try {
+				await host.start()
 				await host.startNode(RetryOwner.nodeAddress())
 				const failures = await Promise.allSettled([
 					pgService.use(retryDef),

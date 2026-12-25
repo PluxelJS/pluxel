@@ -8,3 +8,5 @@ dist/
 .env.local
 .env.*.local
 !.env.example
+mise.local.toml
+.vite-hooks/_/

@@ -16,7 +16,17 @@ export default defineConfig({
 			externalConditions,
 		},
 	},
-	plugins: [pluxelVite({ exclude: ['**/node_modules/**', '**/dist/**', '**/.*/**'] })],
+	plugins: [
+		pluxelVite({
+			exclude: [
+				'**/node_modules/**',
+				'**/dist/**',
+				'**/.*/**',
+				// Tests raw runtime lowering ABI rejection on manually constructed, intentionally malformed classes.
+				'**/tests/plugins/PluginLoweringAbi.test.ts',
+			],
+		}),
+	],
 	test: {
 		environment: 'node',
 		exclude: ['node_modules/**', 'dist/**', '**/*.d.ts', '.*/**'],

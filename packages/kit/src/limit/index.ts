@@ -32,6 +32,8 @@ export interface Limiter {
 	run<T>(task: (context: LimitTaskContext) => T, options?: LimitRunOptions): Promise<Awaited<T>>
 	/** Stop admission and wait for all admitted work, including queued work. Never rejects. */
 	close(): Promise<void>
+	/** Alias of `close()` for `await using` and `AsyncDisposable` ownership. */
+	[Symbol.asyncDispose](): Promise<void>
 }
 
 export interface KeyedLimiter<K> {
@@ -43,6 +45,8 @@ export interface KeyedLimiter<K> {
 	): Promise<Awaited<T>>
 	/** Stop admission across all keys and gracefully drain admitted work. Never rejects. */
 	close(): Promise<void>
+	/** Alias of `close()` for `await using` and `AsyncDisposable` ownership. */
+	[Symbol.asyncDispose](): Promise<void>
 }
 
 interface Pending {
@@ -93,6 +97,17 @@ function createLimiter(concurrency: number, onIdle: () => void): Limiter {
 			next.start()
 		}
 		checkIdle()
+	}
+
+	function close(): Promise<void> {
+		if (!closing) {
+			closed = true
+			closing = new Promise<void>((resolve) => {
+				resolveClose = resolve
+			})
+			checkIdle()
+		}
+		return closing
 	}
 
 	return {
@@ -149,16 +164,8 @@ function createLimiter(concurrency: number, onIdle: () => void): Limiter {
 				signal?.addEventListener('abort', abort, { once: true })
 			})
 		},
-		close() {
-			if (!closing) {
-				closed = true
-				closing = new Promise<void>((resolve) => {
-					resolveClose = resolve
-				})
-				checkIdle()
-			}
-			return closing
-		},
+		close,
+		[Symbol.asyncDispose]: close,
 	}
 }
 
@@ -183,6 +190,12 @@ export function keyedLimit<K>(options: LimitOptions): KeyedLimiter<K> {
 	validateConcurrency(concurrency)
 	const keys = new Map<K, Limiter>()
 	let closing: Promise<void> | undefined
+	function close(): Promise<void> {
+		closing ??= Promise.all(Array.from(keys.values(), (queue) => queue.close())).then(
+			() => undefined,
+		)
+		return closing
+	}
 	return {
 		run(key, task, runOptions) {
 			if (closing) return Promise.reject(new LimiterClosedError())
@@ -196,11 +209,7 @@ export function keyedLimit<K>(options: LimitOptions): KeyedLimiter<K> {
 			}
 			return queue.run(task, runOptions)
 		},
-		close() {
-			closing ??= Promise.all(Array.from(keys.values(), (queue) => queue.close())).then(
-				() => undefined,
-			)
-			return closing
-		},
+		close,
+		[Symbol.asyncDispose]: close,
 	}
 }

@@ -162,9 +162,9 @@ async function assertOwnerVersion(
 	if (!ownerVersion || !supportedRange) return
 	if (supportedRange.startsWith('workspace:')) return
 
-	const semver = await import('semver')
-	if (!semver.valid(ownerVersion) || !semver.validRange(supportedRange)) return
-	if (semver.satisfies(ownerVersion, supportedRange)) return
+	const { isValid, isValidRange, satisfies } = await import('verkit')
+	if (!isValid(ownerVersion) || !isValidRange(supportedRange)) return
+	if (satisfies(ownerVersion, supportedRange)) return
 
 	throw new OfficialCapabilityError({
 		code: 'pluxel_capability_owner_incompatible',

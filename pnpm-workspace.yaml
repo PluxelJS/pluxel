@@ -14,9 +14,7 @@ packages:
 allowBuilds:
   # Places the pinned platform binary at the PNPR executable entry.
   '@pnpm/pnpr@0.1.0-alpha.17': true
-  '@google/genai': false
   '@parcel/watcher': false
-  better-sqlite3: false
   esbuild: false
   protobufjs: false
   workerd: true
@@ -29,8 +27,6 @@ overrides:
   fumadocs-ui: catalog:docs
   # Fumapress and direct Waku imports must share one RSC renderer.
   waku: catalog:docs
-  # This declaration tool still requires the classic JS Compiler API.
-  'dts-bundle-generator>typescript': 6.0.3
   typebox: catalog:dev
 
 # Vite+ Core uses the Vite+ release number while exposing its bundled Vite 8 API.
@@ -57,7 +53,7 @@ catalogs:
   # The vendored demo uses the same toolchain as Pluxel when run in this workspace.
   tooling:
     '@vitejs/plugin-react': ^6.2.1
-    typescript: ^7.0.2
+    typescript: 7.0.2
     vite: npm:@voidzero-dev/vite-plus-core@1.4.0
   backend:
     '@libsql/client': ^0.18.0
@@ -71,7 +67,7 @@ catalogs:
     '@wxt-dev/module-react': 1.2.2
     '@cloudflare/vite-plugin': 1.70.1
     '@module-federation/vite': 1.23.9
-    '@tailwindcss/vite': ^4.3.4
+    '@tailwindcss/vite': ^4.3.5
     '@vitejs/plugin-react': ^6.2.1
     esbuild: 0.28.2
     pacote: ^22.0.1
@@ -84,7 +80,6 @@ catalogs:
     unplugin-preprocessor-directives: ^1.2.0
     vite: npm:@voidzero-dev/vite-plus-core@1.4.0
   dev:
-    '@inlang/plugin-m-function-matcher': 2.4.3
     electron: 44.7.1
     eventemitter2: ^6.4.9
     eventemitter3: ^5.0.4
@@ -100,9 +95,6 @@ catalogs:
     '@tanstack/router-plugin': ^1.168.48
     # Referenced by the vendored split-like-vscode submodule.
     capnweb: 0.13.1
-    cross-env: ^10.1.0
-    dts-bundle-generator: ^9.5.1
-    fdir: ^6.5.0
     fs-fixture: ^2.16.0
     jsdom: ^30.1.3
     miniflare: 5.20261117.0-beta
@@ -113,25 +105,26 @@ catalogs:
     sass-embedded: ^1.107.1
     tinybench: ^6.2.5
     tsx: ^4.23.15
-    typescript: ^7.0.2
+    # @pluxel/rolldown imports typescript/unstable/ast, which is absent from TypeScript 7.1.
+    typescript: 7.0.2
     typescript-legacy: npm:typescript@^6.0.3
     wrangler: 4.164.0
     # Elysia rc.5 declarations use the five-argument StaticType from TypeBox 1.4.4.
     typebox: 1.4.4
     playwright: 1.64.1
   docs:
-    fumadocs-core: ^16.17.10
-    fumadocs-mdx: ^15.4.10
-    fumadocs-twoslash: ^4.0.4
-    fumadocs-ui: npm:@fumadocs/base-ui@^16.17.10
+    fumadocs-core: ^17.0.1
+    fumadocs-mdx: ^16.1.4
+    fumadocs-twoslash: ^4.0.7
+    fumadocs-ui: npm:@fumadocs/base-ui@^17.0.1
     # Fumapress generates router declarations against its own Waku release.
-    waku: 1.0.0-rc.4
+    waku: 1.0.0-rc.7
   frontend:
     '@fontsource-variable/geist': ^5.3.0
     '@fontsource-variable/jetbrains-mono': ^5.3.0
     '@heroui/react': 3.2.7
     '@heroui/styles': 3.2.7
-    '@tailwindcss/node': ^4.3.4
+    '@tailwindcss/node': ^4.3.5
     '@base-ui/react': ^1.9.0
     '@codemirror/autocomplete': ^6.20.4
     '@codemirror/commands': ^6.11.2
@@ -182,16 +175,15 @@ catalogs:
     react: 19.3.1
     react-dom: 19.3.1
     mutative: ^2.0.2
-    tailwindcss: ^4.3.4
+    tailwindcss: ^4.3.5
     flexlayout-react: 0.11.1
-    shiki: 4.6.0
+    shiki: 4.6.1
   icons:
     '@tabler/icons-react': ^3.50.0
     lucide-react: ^1.67.0
   node:
     chokidar: ^6.0.0
     pathe: ^2.0.3
-    pkg-types: ^2.4.0
   internal:
     '@worksplit/split-view': workspace:*
   peer:
@@ -215,14 +207,13 @@ catalogs:
     kerium: ^1.5.0
     playwright-core: 1.64.1
     validate-npm-package-name: ^8.0.0
-    '@antfu/utils': ^9.3.0
     '@chenglou/pretext': ^1.0.0
     '@clack/prompts': ^1.8.1
     '@dagrejs/dagre': ^3.1.3
     '@electric-sql/pglite': ^0.6.0
-    '@fumapress/ai': ^1.2.1
-    '@fumapress/language': ^1.1.3
-    '@fumapress/tegami': ^1.1.4
+    '@fumapress/ai': ^2.1.0
+    '@fumapress/language': ^1.1.5
+    '@fumapress/tegami': ^2.0.3
     '@grpc/grpc-js': ^1.14.7
     '@inlang/paraglide-js': ^3.5.0
     '@inlang/sdk': 4.3.1
@@ -257,23 +248,16 @@ catalogs:
     '@sinclair/typebox': ^0.34.52
     '@standard-schema/spec': ^1.1.0
     age-encryption: ^0.3.1
-    ansis: ^4.5.0
     better-result: ^3.0.1
     cac: ^7.1.0
     capnweb: 0.13.1
-    cnfast: ^0.2.0
     crossws: ^0.4.17
-    deepmerge: ^4.3.1
-    detect-indent: ^7.0.2
     diff: ^9.0.0
     echarts: ^6.1.0
     elysia: 2.0.0-rc.5
     exact-mirror: ^1.2.8
-    find-up: ^8.0.0
-    fumapress: ^1.6.2
-    get-npm-meta: ^0.3.0
+    fumapress: ^2.2.0
     gunshi: ^0.37.3
-    jiti: ^2.7.0
     jose: ^6.2.18
     jsonc-parser: ^3.3.1
     mdast-util-directive: ^3.2.0
@@ -281,10 +265,9 @@ catalogs:
     mdast-util-gfm: ^3.1.0
     micromark-extension-directive: ^4.0.0
     micromark-extension-gfm: ^3.0.0
-    modern-monaco: ^0.4.2
+    modern-monaco: ^0.5.0
     next-themes: ^0.4.6
     nf3: ^0.4.2
-    ohash: ^2.0.12
     oxc-parser: ^0.157.0
     oxc-resolver: ^11.24.2
     package-manager-detector: ^1.9.0
@@ -294,16 +277,11 @@ catalogs:
     s3mini: ^1.0.3
     satteri: ^0.11.6
     resolve-pkg-maps: ^1.0.0
-    semver: ^7.8.6
     srvx: ^1.0.8
     std-env: ^4.3.0
-    '@takumi-rs/core': 2.19.0
-    '@takumi-rs/helpers': 2.19.0
-    takumi-js: 2.19.0
-    tildify: ^3.0.0
-    tinyexec: ^1.3.1
-    tinyglobby: ^0.2.17
-    unconfig: ^7.5.0
+    '@takumi-rs/core': 2.23.2
+    '@takumi-rs/helpers': 2.23.2
+    takumi-js: 2.23.2
     verkit: ^0.5.0
     wretch: ^3.0.9
     js-yaml: ^5.5.0
@@ -333,11 +311,9 @@ catalogs:
     '@types/picomatch': ^4.0.3
     '@types/react': ^19.3.0
     '@types/react-dom': ^19.3.0
-    '@types/semver': ^7.8.0
     '@types/ws': ^8.18.2
   validation:
     '@valibot/to-json-schema': ^1.8.0
-    option-t: ^56.1.2
     valibot: ^1.5.0
   workflow:
     '@tanstack/pacer': ^0.23.1
@@ -349,3 +325,10 @@ patchedDependencies:
   '@zenfs/dom@1.2.14': patches/@zenfs__dom@1.2.14.patch
   '@zenfs/streams@1.0.2': patches/@zenfs__streams@1.0.2.patch
   flexlayout-react@0.11.1: vendor/split-like-vscode/patches/flexlayout-react@0.11.1.patch
+minimumReleaseAgeExclude:
+  - '@fumapress/ai@2.1.0'
+  - '@fumapress/core@0.4.0'
+  - '@fumapress/tegami@2.0.3'
+  - fumapress@2.2.0
+  - modern-monaco@0.5.0
+  - waku@1.0.0-rc.7

@@ -1,4 +1,4 @@
-import { fromSecret, plugin } from '@pluxel/host'
+import { inlineSecret, plugin } from '@pluxel/host'
 import { parseDeploymentDocument } from '@pluxel/host/internal'
 import { ElysiaApp, elysia } from '@pluxel/services/elysia'
 import { pluginDefinitionIndexKey, parsePluginNodeAddress, BasePlugin, Plugin } from '@pluxel/core'
@@ -33,8 +33,10 @@ class DependencyConsumer extends BasePlugin {
 	}
 }
 
-@Plugin({ displayName: 'Forkable fixture', forkable: true })
-class ForkableFixture extends BasePlugin {}
+@Plugin({ displayName: 'Forkable fixture' })
+class ForkableFixture extends BasePlugin {
+	static readonly forkable = true
+}
 
 @Plugin()
 class ForkConsumer extends BasePlugin {
@@ -67,7 +69,8 @@ const SeedConfig = v.object({
 })
 @Plugin()
 class SeedFixture extends BasePlugin {
-	readonly config = this.configs.use(SeedConfig)
+	declare static readonly $spec: typeof SeedConfig
+	readonly config = this.$use.config(SeedConfig)
 }
 
 describe('service test host', () => {
@@ -75,13 +78,10 @@ describe('service test host', () => {
 		await using host = await createTestHost({
 			coreConfig: { vault: { backend: 'bindings' } },
 			plugins: [
-				plugin(ForkableFixture, { vault: { primary: fromSecret({ token: 'test-token' }) } }),
+				plugin(ForkableFixture, { vault: { primary: inlineSecret({ token: 'test-token' }) } }),
 			],
 		})
-		const [owner, fork] = await host.start([
-			ForkableFixture.nodeAddress(),
-			ForkableFixture.nodeAddress('east'),
-		])
+		const [owner, fork] = await host.start([ForkableFixture, ForkableFixture.fork('east')])
 		expect(await owner.ctx.vault.kv().get('primary')).toMatchObject({
 			exists: true,
 			value: { token: 'test-token' },
@@ -96,21 +96,21 @@ describe('service test host', () => {
 
 	it('requires source implementation evidence rather than generated or portable addresses', async () => {
 		await using host = await createTestHost()
-		const source = ForkableFixture.nodeAddress('east')
+		const source = ForkableFixture.fork('east')
 		const generated = createPluginControlReference({
-			format: 2,
-			definition: ForkableFixture.address(),
+			format: 3,
+			forkable: true,
+			definition: ForkableFixture.definitionAddress(),
 			contracts: { config: null, instance: `sha256:${'a'.repeat(64)}` },
 		})
 		for (const target of [
+			generated,
 			generated.nodeAddress(),
-			generated.nodeAddress('east'),
-			parsePluginNodeAddress(source),
-			JSON.parse(JSON.stringify(source)),
+			ForkableFixture.nodeAddress(),
+			parsePluginNodeAddress(source.nodeAddress()),
+			JSON.parse(JSON.stringify(source.nodeAddress())),
 		]) {
-			await expect(host.start(target as never)).rejects.toThrow(
-				/original concrete Plugin class nodeAddress/,
-			)
+			await expect(host.start(target as never)).rejects.toThrow(/Plugin class|source|fork|target/i)
 		}
 		expect(host.isRunning(source)).toBe(false)
 		const instance = await host.start(source)
@@ -120,35 +120,33 @@ describe('service test host', () => {
 	it('accepts repeated equal fork overrides while rejecting different implementation evidence', async () => {
 		await using host = await createTestHost()
 		await host.commit((change) => {
-			change.start([
-				ForkableFixture.nodeAddress(),
-				ForkableFixture.nodeAddress('east'),
-				ForkConsumer.nodeAddress(),
-			])
+			change.start([ForkableFixture, ForkableFixture.fork('east'), ForkConsumer])
 			for (let index = 0; index < 2; index++) {
 				change.dependencies.setOverride({
-					consumer: ForkConsumer.nodeAddress(),
-					requirement: ForkableFixture,
-					provider: ForkableFixture.nodeAddress('east'),
+					consumer: ForkConsumer,
+					token: ForkableFixture,
+					provider: ForkableFixture.fork('east'),
 				})
 			}
 		})
-		expect(host.require(ForkConsumer.nodeAddress()).dependency.ctx.pluginInfo.nodeAddress).toEqual(
-			parsePluginNodeAddress(ForkableFixture.nodeAddress('east')),
+		expect(host.require(ForkConsumer).dependency.ctx.pluginInfo.nodeAddress).toEqual(
+			parsePluginNodeAddress(ForkableFixture.fork('east').nodeAddress()),
 		)
 		class Replacement extends ForkableFixture {}
-		lowerTestReplacement(ForkableFixture, Replacement, { plugin: { forkable: true } })
+		const ForkableReplacement = lowerTestReplacement(ForkableFixture, Replacement, {
+			forkable: true,
+		})
 		await expect(
 			host.commit((change) => {
 				change.dependencies.setOverride({
-					consumer: ForkConsumer.nodeAddress(),
-					requirement: ForkableFixture,
-					provider: ForkableFixture.nodeAddress('east'),
+					consumer: ForkConsumer,
+					token: ForkableFixture,
+					provider: ForkableFixture.fork('east'),
 				})
 				change.dependencies.setOverride({
-					consumer: ForkConsumer.nodeAddress(),
-					requirement: ForkableFixture,
-					provider: Replacement.nodeAddress('east'),
+					consumer: ForkConsumer,
+					token: ForkableFixture,
+					provider: ForkableReplacement.fork('east'),
 				})
 			}),
 		).rejects.toThrow(/Conflicting dependencies.setOverride/)
@@ -156,7 +154,7 @@ describe('service test host', () => {
 
 	it('persists initialConfig as raw input while publishing normalized config and schema defaults', async () => {
 		await using host = await createServiceInternalTestHost({ services: [] })
-		const instance = await host.start(SeedFixture.nodeAddress(), {
+		const instance = await host.start(SeedFixture, {
 			initialConfig: { text: ' seeded ' },
 		})
 		expect(instance.config).toEqual({ text: 'seeded', fallback: 'default' })
@@ -166,42 +164,77 @@ describe('service test host', () => {
 		})
 	})
 
-	it('uses the explicit service list without adding default services', async () => {
+	it('uses the explicit service list without adding default services and fails fast on missing drivers', async () => {
 		await using bare = await createTestHost({ services: [] })
-		await bare.start(PublicFixture.nodeAddress())
-		expect(bare.isRunning(PublicFixture.nodeAddress())).toBe(true)
-		expect(() => bare.commands.snapshot()).toThrow(/commands/i)
+		await bare.start(PublicFixture)
+		expect(bare.isRunning(PublicFixture)).toBe(true)
+		expect(() => bare.commands.snapshot()).toThrow(/\[pluxel\/test\].*commands/i)
+		await expect(bare.http.fetch('/probe')).rejects.toThrow(/\[pluxel\/test\].*elysia/i)
 
 		await using httpOnly = await createTestHost({ services: [elysia()] })
-		await httpOnly.start(HttpOnlyFixture.nodeAddress())
+		await httpOnly.start(HttpOnlyFixture)
 		const response = await httpOnly.http.fetch(new URL('/test-composition', httpOnly.http.origin))
 		expect(await response.text()).toBe('http-only')
-		expect(() => httpOnly.commands.snapshot()).toThrow(/commands/i)
+		expect(() => httpOnly.commands.snapshot()).toThrow(/\[pluxel\/test\].*commands/i)
+
+		await using workbenchNoHttp = await createTestHost({ workbench: true, services: [] })
+		await workbenchNoHttp.start(PublicFixture)
+		expect(workbenchNoHttp.isRunning(PublicFixture)).toBe(true)
+		await expect(workbenchNoHttp.http.fetch('/probe')).rejects.toThrow(/\[pluxel\/test\].*elysia/i)
+	})
+
+	it('rejects autoStart: true and policy.defaultAutoStart: true honestly instead of silently dropping them', async () => {
+		await expect(
+			createTestHost({ plugins: [plugin(PublicFixture, { autoStart: true })] }),
+		).rejects.toThrow(/\[pluxel\/test\].*autoStart/)
+		await expect(
+			createTestHost({
+				plugins: [ForkableFixture, plugin(ForkableFixture.fork('east'), { autoStart: true })],
+			}),
+		).rejects.toThrow(/\[pluxel\/test\].*autoStart/)
+		await expect(
+			createTestHost({
+				policy: { defaultAutoStart: true },
+				plugins: [PublicFixture],
+			}),
+		).rejects.toThrow(/\[pluxel\/test\].*defaultAutoStart/)
+	})
+
+	it('accepts bare plugin constructors and bare forks in options.plugins without auto-starting them', async () => {
+		await using host = await createTestHost({
+			plugins: [PublicFixture, ForkableFixture, ForkableFixture.fork('east')],
+		})
+		expect(host.isRunning(PublicFixture)).toBe(false)
+		expect(host.isRunning(ForkableFixture)).toBe(false)
+		expect(host.isRunning(ForkableFixture.fork('east'))).toBe(false)
+		const [pub, fork] = await host.start([PublicFixture, ForkableFixture.fork('east')])
+		expect(pub).toBeInstanceOf(PublicFixture)
+		expect(fork).toBeInstanceOf(ForkableFixture)
 	})
 
 	it('starts a typed dependency closure without exposing root authority', async () => {
 		await using host = await createTestHost()
 		expect('ctx' in host).toBe(false)
 
-		const consumer = await host.start(DependencyConsumer.nodeAddress(), {
+		const consumer = await host.start(DependencyConsumer, {
 			catalog: [RequiredDependency],
 		})
 		expect(consumer).toBeInstanceOf(DependencyConsumer)
 		expect(consumer.dependency).toBeInstanceOf(RequiredDependency)
-		expect(host.require(DependencyConsumer.nodeAddress())).toBe(consumer)
-		expect(host.isRunning(RequiredDependency.nodeAddress())).toBe(true)
+		expect(host.require(DependencyConsumer)).toBe(consumer)
+		expect(host.isRunning(RequiredDependency)).toBe(true)
 	})
 
 	it('stops and restarts immediately without changing durable auto-start policy', async () => {
 		await using host = await createServiceInternalTestHost({ services: [] })
 
-		const first = await host.start(PublicFixture.nodeAddress())
+		const first = await host.start(PublicFixture)
 		expect(host.stateStore.snapshot().autoStart).toEqual([])
-		await host.stop(PublicFixture.nodeAddress())
-		expect(host.isRunning(PublicFixture.nodeAddress())).toBe(false)
-		const second = await host.start(PublicFixture.nodeAddress())
+		await host.stop(PublicFixture)
+		expect(host.isRunning(PublicFixture)).toBe(false)
+		const second = await host.start(PublicFixture)
 		expect(second).not.toBe(first)
-		const third = await host.restart(PublicFixture.nodeAddress())
+		const third = await host.restart(PublicFixture)
 		expect(third).not.toBe(second)
 		expect(host.stateStore.snapshot().autoStart).toEqual([])
 	})
@@ -209,15 +242,15 @@ describe('service test host', () => {
 	it('rejects an implicit catalog change on an already-running high-frequency start', async () => {
 		await using host = await createServiceInternalTestHost({ services: [] })
 
-		await host.start(PublicFixture.nodeAddress())
-		await expect(
-			host.start(PublicFixture.nodeAddress(), { catalog: [SupportingFixture] }),
-		).rejects.toThrow(/already-running.*host\.commit/i)
+		await host.start(PublicFixture)
+		await expect(host.start(PublicFixture, { catalog: [SupportingFixture] })).rejects.toThrow(
+			/already-running.*host\.commit/i,
+		)
 		const key = pluginDefinitionIndexKey(host.coordinator.catalogSnapshot().entries[0]!.address)
 		expect(
 			host.coordinator
 				.catalogSnapshot()
-				.byDefinition.has(pluginDefinitionIndexKey(SupportingFixture.address())),
+				.byDefinition.has(pluginDefinitionIndexKey(SupportingFixture.definitionAddress())),
 		).toBe(false)
 		expect(host.coordinator.catalogSnapshot().byDefinition.has(key)).toBe(true)
 		expect(host.coordinator.catalogSnapshot().entries).toHaveLength(1)
@@ -237,12 +270,12 @@ describe('service test host', () => {
 			escaped = change
 			change.catalog.add(PublicFixture)
 		})
-		expect(() => escaped!.stop(PublicFixture.nodeAddress())).toThrow(/cannot escape/i)
+		expect(() => escaped!.stop(PublicFixture)).toThrow(/cannot escape/i)
 	})
 
 	it('requires durable fork removal to be the only callback command', async () => {
 		await using host = await createTestHost()
-		const fork = ForkableFixture.nodeAddress('east')
+		const fork = ForkableFixture.fork('east')
 
 		await host.start(fork)
 		await expect(
@@ -266,19 +299,17 @@ describe('service test host', () => {
 		)
 		await using host = await createTestHost()
 
-		await host.start(ReplacementV1.nodeAddress())
+		await host.start(ReplacementV1)
 		await host.replaceDefinition(ReplacementV1, ReplacementV2)
-		expect(host.require(ReplacementV2.nodeAddress()).version).toBe(2)
-		expect(() => host.isRunning(ReplacementV1.nodeAddress())).toThrow(/stale/i)
+		expect(host.require(ReplacementV2).version).toBe(2)
+		expect(() => host.isRunning(ReplacementV1)).toThrow(/stale/i)
 	})
 
 	it('drains an expected lifecycle failure and accepts the next operation after its requested intent is cleared', async () => {
 		await using host = await createTestHost()
 		rollbackCleanup.mockClear()
 
-		const failure = await host.commitExpectFail((change) =>
-			change.start(RollbackFixture.nodeAddress()),
-		)
+		const failure = await host.commitExpectFail((change) => change.start(RollbackFixture))
 
 		expect(failure.lifecycleReport.issues).toHaveLength(1)
 		expect(failure.lifecycleReport.issues[0]).toMatchObject({
@@ -286,11 +317,11 @@ describe('service test host', () => {
 			message: 'expected public host rollback',
 		})
 		expect(rollbackCleanup).toHaveBeenCalledOnce()
-		expect(host.isRunning(RollbackFixture.nodeAddress())).toBe(false)
+		expect(host.isRunning(RollbackFixture)).toBe(false)
 
-		await host.stop(RollbackFixture.nodeAddress())
-		await host.start(PublicFixture.nodeAddress())
-		expect(host.isRunning(PublicFixture.nodeAddress())).toBe(true)
+		await host.stop(RollbackFixture)
+		await host.start(PublicFixture)
+		expect(host.isRunning(PublicFixture)).toBe(true)
 	})
 
 	it('shares concurrent disposal settlement and rejects later operations', async () => {
@@ -298,7 +329,7 @@ describe('service test host', () => {
 		const first = host.close()
 		const second = host.close()
 		expect(second).toBe(first)
-		await expect(host.start(PublicFixture.nodeAddress())).rejects.toThrow(/closing or closed/i)
+		await expect(host.start(PublicFixture)).rejects.toThrow(/closing or closed/i)
 		await expect(host.http.fetch('/probe')).rejects.toThrow(/closing or closed/i)
 		await first
 	})

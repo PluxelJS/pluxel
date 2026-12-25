@@ -6,9 +6,8 @@ import {
 	createHost,
 	defineHostApplication,
 	HostApplicationStartupError,
-	resolveHostApplication,
 } from '../../src/index'
-import { startHostApplication } from '../../src/internal'
+import { resolveHostApplication, startHostApplication } from '../../src/internal'
 
 @Plugin()
 class Healthy extends BasePlugin {}
@@ -125,9 +124,9 @@ describe('production application startup', () => {
 			defineHostApplication(() => ({
 				plugins: [plugin(Healthy)],
 				launch,
-				pluginNodes: [
+				externalPlugins: [
 					{
-						definition: Failing.address(),
+						target: Failing.nodeAddress(),
 						autoStart: true,
 					},
 				],

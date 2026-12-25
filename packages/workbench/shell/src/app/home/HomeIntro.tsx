@@ -379,13 +379,14 @@ function OptionalRecentProblemLogs() {
 }
 
 /** Pull concise structured root-cause hints (plugin / error message / reason) from a log entry. */
-function extractLogDetail(line: RuntimeLogLine): string | null {
+export function extractLogDetail(line: RuntimeLogLine, primary = ''): string | null {
 	const parts: string[] = []
 	const props =
 		line.props && typeof line.props === 'object' ? (line.props as Record<string, unknown>) : null
+	const attributedPlugin = line.pluginLabel ?? line.pluginReference
 	const pluginHint =
-		typeof props?.plugin === 'string'
-			? props.plugin
+		attributedPlugin && (!line.name || !line.name.includes(attributedPlugin))
+			? attributedPlugin
 			: typeof props?.pluginName === 'string'
 				? props.pluginName
 				: typeof props?.target === 'string'
@@ -393,7 +394,7 @@ function extractLogDetail(line: RuntimeLogLine): string | null {
 					: typeof props?.operation === 'string'
 						? props.operation
 						: null
-	if (pluginHint) parts.push(pluginHint)
+	if (pluginHint && !primary.includes(pluginHint)) parts.push(pluginHint)
 
 	const errObj =
 		line.error && typeof line.error === 'object' ? (line.error as Record<string, unknown>) : null
@@ -407,7 +408,8 @@ function extractLogDetail(line: RuntimeLogLine): string | null {
 					: typeof props?.error === 'string'
 						? props.error
 						: null
-	if (errMessage) parts.push(oneLine(stripAnsi(errMessage)))
+	const normalizedError = errMessage ? oneLine(stripAnsi(errMessage)) : null
+	if (normalizedError && !primary.includes(normalizedError)) parts.push(normalizedError)
 
 	return parts.length > 0 ? parts.join(': ') : null
 }
@@ -496,9 +498,8 @@ function RecentProblemLogs() {
 					<div className="plx-home__logSummaryList">
 						{recentProblems.map(({ line, bucket }) => {
 							const primary = oneLine(stripAnsi(messageToText(line)))
-							const detail = extractLogDetail(line)
-							const summaryText =
-								detail && !primary.includes(detail) ? `${primary} — ${detail}` : primary
+							const detail = extractLogDetail(line, primary)
+							const summaryText = detail ? `${primary} — ${detail}` : primary
 							return (
 								<RouterLinkAdapter
 									key={`${line.epoch}:${line.seq}`}

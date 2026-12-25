@@ -45,7 +45,8 @@ const PluginConfig = v.object({
 
 @Plugin()
 export class PluginCompositionConfigDemo extends BasePlugin {
-	readonly config = this.configs.use(PluginConfig)
+	declare static readonly $spec: typeof PluginConfig
+	readonly config = this.$use.config(PluginConfig)
 
 	override init(): void {
 		this.ctx.logger.info('plugin composition config demo', this.config)

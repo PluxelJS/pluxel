@@ -46,3 +46,8 @@ const withoutSummary = createKeyedReconciler(ctx, {
 	},
 })
 expectTypeOf(withoutSummary).toEqualTypeOf<KeyedReconciler<Spec, string, unknown>>()
+
+export async function reconcilerSignalTypes(signal: AbortSignal): Promise<void> {
+	await withSummary.reconcile({ a: { url: 'https://example.test' } }, { signal })
+	await withSummary.retry('a', { signal })
+}

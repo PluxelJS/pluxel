@@ -14,6 +14,7 @@ export interface ResourceLoadOptions<V> {
 	readonly signal?: AbortSignal | undefined
 	/** Operation deadline and fallback belong to the first loader for a key. */
 	readonly timeoutMs?: number | undefined
+	/** Fallback value resolved on timeout instead of rejecting with `TimeoutError`. Omit or pass `undefined` to reject on timeout. */
 	readonly timeoutValue?: V | undefined
 	/** Override expiry at publication. A function sees the retained result once. Zero disables expiry. */
 	readonly ttlMs?: number | ((value: V) => number)
@@ -29,11 +30,13 @@ export interface ResourcePool<K, V> {
 		key: K,
 		load: (signal: AbortSignal) => Promise<V>,
 		options?: ResourceLoadOptions<V>,
-	): Promise<V | undefined>
+	): Promise<V>
 	/** Detach matching work without interrupting readers that hold an older snapshot. */
 	invalidate(matches: (key: K) => boolean): void
 	/** Drop retained results and cancel all active readers. The pool remains reusable. */
 	clear(): void
+	/** Alias of `clear()` for `using` and `Disposable` ownership. */
+	[Symbol.dispose](): void
 }
 
 /**
@@ -47,6 +50,13 @@ export function createResourcePool<K, V>(
 	const { retain } = options
 	const cache = options.cache && createCache<K, V>(options.cache)
 	const pending = new Map<K, SharedRequest<V>>()
+	function clear(): void {
+		cache?.clear()
+		const active = Array.from(pending.values())
+		pending.clear()
+		for (const request of active) request.cancel()
+	}
+
 	return {
 		get size() {
 			return cache?.size ?? 0
@@ -61,7 +71,7 @@ export function createResourcePool<K, V>(
 			return pending.has(key)
 		},
 		load(key, load, { signal, timeoutMs, timeoutValue, ttlMs } = {}) {
-			if (signal?.aborted) return Promise.resolve(undefined)
+			if (signal?.aborted) return Promise.reject(signal.reason)
 			if (
 				ttlMs !== undefined &&
 				typeof ttlMs !== 'function' &&
@@ -105,11 +115,7 @@ export function createResourcePool<K, V>(
 			if (cache) for (const key of cache.keys()) if (matches(key)) cache.delete(key)
 			for (const key of pending.keys()) if (matches(key)) pending.delete(key)
 		},
-		clear() {
-			cache?.clear()
-			const active = Array.from(pending.values())
-			pending.clear()
-			for (const request of active) request.cancel()
-		},
+		clear,
+		[Symbol.dispose]: clear,
 	}
 }

@@ -25,7 +25,7 @@ const services = [
 ]
 ```
 
-官方的 `servicesPreset()` 默认已经包含了这套管理服务。当在预设中设置 `workbench: false` 时，Workbench 前端界面将被禁用，但底层轻量的 Management API 仍可用于自动化脚本和远程管理。
+官方的 `servicesPreset()` 默认已经包含了这套管理服务。当在预设中设置 `workbench: false` 时，Workbench 前端界面将被禁用，但底层轻量的 Management API 仍可用于自动化脚本和远程管理。若需要在非 Elysia HTTP/WebSocket 服务器上承载同一套管理会话，可从 `@pluxel/services/management/endpoint` 导入 `createManagementEndpoint`（返回的端点实现 TC39 `Disposable`）。
 
 ## 开启上传脚本
 

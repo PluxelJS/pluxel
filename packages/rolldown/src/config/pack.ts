@@ -1,12 +1,38 @@
 import type { TsdownPlugin, TsdownPluginOption } from 'vite-plus/pack'
 import { validateExplicitLintGroups, type PluxelLintGroups } from '../lint/lint-groups'
+import {
+	validatePackagePrebuildContributors,
+	validatePrebuildContributors,
+} from '../prebuild/validate'
+import type {
+	PluxelEvaluateDeclarationsOptions,
+	PluxelEvaluateTransform,
+	PluxelPackagePrebuildContext,
+	PluxelPackagePrebuildContributor,
+	PluxelPrebuildContext,
+	PluxelPrebuildContributor,
+	PluxelPrebuildPackage,
+	PluxelPrebuildPackageFragment,
+} from '../prebuild/types'
 import type { PluxelApplicationOptions } from '../tsdown/application'
 import type { PluginPackageOptions } from '../tsdown/package'
 import { flattenPlugins, replacePlugin } from '../tsdown/plugins'
 import { resolveResidualDependencies } from '../tsdown/residual-deps'
 import { loadPackRuntime } from './runtime'
 
-export type { PluxelApplicationOptions, PluginPackageOptions, PluxelLintGroups }
+export type {
+	PluxelApplicationOptions,
+	PluxelEvaluateDeclarationsOptions,
+	PluxelEvaluateTransform,
+	PluxelLintGroups,
+	PluxelPackagePrebuildContext,
+	PluxelPackagePrebuildContributor,
+	PluxelPrebuildContext,
+	PluxelPrebuildContributor,
+	PluxelPrebuildPackage,
+	PluxelPrebuildPackageFragment,
+	PluginPackageOptions,
+}
 
 export const PACKAGE_PLUGIN_NAME = 'pluxel:plugin-package'
 export const APPLICATION_PLUGIN_NAME = 'pluxel:application'
@@ -22,6 +48,9 @@ export const LAZY_PACK_PLUGINS_NAME = 'pluxel:lazy-pack-plugins'
 export function pluginPackage(options: PluginPackageOptions = {}): TsdownPlugin {
 	if (options.lint !== undefined) {
 		validateExplicitLintGroups(options.lint, 'lint')
+	}
+	if (options.prebuild !== undefined) {
+		validatePackagePrebuildContributors(options.prebuild, '[pluxel:plugin-package] prebuild')
 	}
 	const plugin: TsdownPlugin = {
 		name: PACKAGE_PLUGIN_NAME,
@@ -45,7 +74,7 @@ export function pluxelApplication(options: PluxelApplicationOptions): TsdownPlug
 		throw new TypeError('[pluxel:application] options must be an object with explicit delivery')
 	}
 	for (const key of Object.keys(options)) {
-		if (!['delivery', 'variant', 'residualDependencies', 'commandSdk', 'lint'].includes(key)) {
+		if (!['delivery', 'variant', 'residualDependencies', 'lint', 'prebuild'].includes(key)) {
 			throw new TypeError(`[pluxel:application] unsupported ${key}`)
 		}
 	}
@@ -67,19 +96,20 @@ export function pluxelApplication(options: PluxelApplicationOptions): TsdownPlug
 		)
 	}
 	const lint = validateExplicitLintGroups(options.lint, 'lint')
+	const prebuild = validatePrebuildContributors(options.prebuild, '[pluxel:application] prebuild')
 	const validated: PluxelApplicationOptions =
 		options.delivery === 'modules'
 			? Object.freeze({
 					delivery: 'modules',
 					...(options.variant !== undefined ? { variant: options.variant } : {}),
-					...(options.commandSdk !== undefined ? { commandSdk: options.commandSdk } : {}),
 					lint,
+					...(prebuild ? { prebuild } : {}),
 				})
 			: Object.freeze({
 					delivery: 'standalone',
 					...(options.variant !== undefined ? { variant: options.variant } : {}),
-					...(options.commandSdk !== undefined ? { commandSdk: options.commandSdk } : {}),
 					lint,
+					...(prebuild ? { prebuild } : {}),
 					...(options.residualDependencies !== undefined
 						? {
 								residualDependencies: Object.freeze(

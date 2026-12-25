@@ -10,7 +10,12 @@ import {
 	PluginPackageTargetError,
 	type CheckedPluginPackage,
 } from '../lint/package'
-import { resolveLintGroups } from '../lint/rule-set'
+import { resolveLintGroups } from '../lint/manifest'
+import {
+	createPackagePrebuildPlugin,
+	validatePackagePrebuildContributors,
+	type PluxelPackagePrebuildContributor,
+} from '../prebuild'
 import { packageTargetsPlugin } from '../targets/package-plugin'
 import { resolveTsconfigDecoratorOptions } from '../typescript/tsconfig'
 import { preparePluginDtsCache, type DtsCacheController } from './dts-cache'
@@ -25,6 +30,8 @@ export type PluginPackageOptions = Omit<
 > & {
 	/** Package root. Defaults to the tsdown working directory. */
 	root?: string
+	/** Package-stage AOT prebuild contributors emitting verified fragments under `<outDir>/prebuild/manifest.json`. */
+	prebuild?: readonly PluxelPackagePrebuildContributor[]
 	log?: BuildLogger
 }
 
@@ -58,8 +65,12 @@ export async function applyPluginPackage(
 	inline: InlineConfig,
 	options: PluginPackageOptions = {},
 ): Promise<void> {
-	const { root: packageRoot, log = console.log, ...pipelineOptions } = options
+	const { root: packageRoot, prebuild, log = console.log, ...pipelineOptions } = options
 	const lintOverride = resolveLintGroups({ lint: pipelineOptions.lint })
+	const packagePrebuildContributors = validatePackagePrebuildContributors(
+		prebuild,
+		'[pluxel:plugin-package] prebuild',
+	)
 	assertNoDeprecatedTsdownKeys(config, '[pluxel:plugin-package]')
 	if (!hasExplicitEntry(config.entry)) {
 		throw new TypeError(
@@ -181,19 +192,34 @@ export async function applyPluginPackage(
 				resolved,
 				ownedPlugins,
 				rawDeps: rawDepsSnapshot,
-				...(pipelineOptions.commandSdk ? { excludedDtsFiles: ['commands.d.mts'] } : {}),
 			})
 			if (dtsCache) dtsCacheByConfig.set(resolved, dtsCache)
 		},
 	}
+	const packagePrebuildPlugin = packagePrebuildContributors
+		? (createPackagePrebuildPlugin({
+				getRoot: () => root,
+				contributors: packagePrebuildContributors,
+				getPlugins: () =>
+					semantics
+						.definitions()
+						.filter((d) => d.kind === 'plugin')
+						.map((d) => d.definition),
+			}) as TsdownPlugin)
+		: undefined
 	const ownedPlugins = new Set<unknown>([
 		prepare,
+		...(packagePrebuildPlugin ? [packagePrebuildPlugin] : []),
 		...flattenedPipeline.filter((entry) => !extraUserPlugins.has(entry)),
 	])
 	config.deps = { ...config.deps, neverBundle: externalizePluxel(config.deps?.neverBundle) }
 	rawDepsSnapshot = config.deps
 	config.inputOptions = applyCompilerInputOptions(config.inputOptions, pipeline.inputOptions)
-	config.plugins = await replacePlugin(config.plugins, selfPlugin, [prepare, ...pipeline.plugins])
+	config.plugins = await replacePlugin(config.plugins, selfPlugin, [
+		prepare,
+		...pipeline.plugins,
+		...(packagePrebuildPlugin ? [packagePrebuildPlugin] : []),
+	])
 
 	const userHooks = config.hooks
 	config.hooks = async (hooks) => {

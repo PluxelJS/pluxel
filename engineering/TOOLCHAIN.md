@@ -16,8 +16,8 @@ Rolldown 拥有 Plugin 源码分析、lowering ABI、静态查询和插件包构
 
 - [`compiler/semantics.ts`](../packages/rolldown/src/compiler/semantics.ts) 的 `analyzeSemanticModule` 生成 definition、direct dependency、Part/mount 和源码范围，`lowerModule` 生成注入代码。
 - [`compiler/config-schema.ts`](../packages/rolldown/src/compiler/config-schema.ts) 的 `extractConfigDeclarationFacts` 校验声明并确定 field/schema 范围，构建时生成运行时元数据。
-- [`compiler/deploy-env/analyze.ts`](../packages/rolldown/src/compiler/deploy-env/analyze.ts) 解析 application factory、shadowing、binding helper 和 mapping。构建以原始表达式及引用出处解析目标路径，再用 `projectRawInput` 投影 transport。
-- Workbench 源码查询沿当前插件的 `publish` 追踪定义与条目。查询结果属于作者源码，实际被绑定的节点由 Workbench 在消费方发布时校验。见[查询 Workbench 入口](../docs/development/inspection.md#workbench-entries)。
+- [`compiler/deploy-env/analyze.ts`](../packages/rolldown/src/compiler/deploy-env/analyze.ts) 解析 `@pluxel/host` 的 `defineHostApplication` 与 `@pluxel/host/{application,embedded,cloudflare}` 的 `defineApplication`（含兼容 `isolatedDeclarations: true` 的 `const app = ...; export default app`）、shadowing、binding helper、平铺 `plugins` 节点与 `externalPlugins[].target`（支持 `PluginRef.nodeAddress(id?)`、`/control` 描述符与类标识符）。构建以原始表达式及引用出处解析目标路径，再用 `projectRawInput` 投影 transport。
+- Workbench 源码查询沿 `workbench.define({ owner, moduleUrl, entries })` 与当前插件的 `publish` 追踪定义与条目。查询结果属于作者源码，实际被绑定的节点由 Workbench 在消费方发布时校验。见[查询 Workbench 入口](../docs/development/inspection.md#查询-workbench-入口)。
 
 有 application 的查询在单次调用中固定 root/entry/sourceSpaces。package target 按该 entry 的上下文解析；source target 按正式 package、最具体 source root、native realpath/containment 选择。无 application 时 workspace 包优先。同 canonical definition 的物理来源冲突使查询失败；离线 resolver 不运行 Vite/custom hooks，定向 source-entry 查询也不扩张 plugins/file 的 workspace 发现范围。
 
@@ -53,11 +53,11 @@ Vite 和生产 compiler 都从声明所在包读取迁移，将 `readMigrationFi
 
 ## Versioned Plugin lowering ABI
 
-生成模块只从 `@pluxel/core/toolchain` 导入 ABI v3：`__setPluginDefinition`、`__setPluginConfig`、`__setPluginParts`、`__setPluginPartConfig`、`__setPluginPartRequires`、`__setPluginPartOptional`，payload 均携带相同 numeric `abiVersion`。Core/Host/Rolldown 需成套升级并重构 Plugin；v1 缺 Part constructor facts，按不支持版本拒绝。
+生成模块只从 `@pluxel/core/toolchain` 导入 ABI v4：`__setPluginDefinition`、`__setPluginConfig`、`__setPluginParts`、`__setPluginPartConfig`、`__setPluginPartRequires`、`__setPluginPartOptional`，payload 均携带相同 numeric `abiVersion`。ABI v4 在 `PluginDefinitionLoweringPayload` 中携带 `forkable?: true`，在 `consumePluginDefinitionCandidate` 时以 `(Object.hasOwn(ctor, 'forkable') && ctor.forkable === true) === facts.forkable` 核对一致性（并拒绝抽象类 `forkable` 与自有运行期 `$spec` 属性），在服务定义上通过 `[SERVICE_ACCESS]` 传递访问级别。Core/Host/Rolldown 需成套升级并重构 Plugin；旧版本 ABI 按不支持版本拒绝。
 
 helper 将 sealed immutable facts 放入求值期 WeakMap staging。canonical namespace 求值后，route 调 `consumePluginDefinitionCandidate`，一次合并 marker/definition/config/reachable Part，验证、删除 staging 并缓存唯一 frozen candidate。后续读取返回同对象，HMR 由新 constructor 创建新 candidate。Part facts 可跨 definition 复用，候选接纳后不可再修改。
 
-ABI v3 分开 constructor 顺序与 graph：root `constructorRequires` 只含 direct ordered 参数，`candidate.requires` 是 root 后接 Part depth-first first-seen 的 definition 去重全集，每个 `PartNode.requires` 保留该 Part direct order。Part 参与 occurrence 构造与诊断，共用 owning Plugin 的图和 override。
+ABI v4 分开 constructor 顺序与 graph：root `constructorRequires` 只含 direct ordered 参数，`candidate.requires` 是 root 后接 Part depth-first first-seen 的 definition 去重全集，每个 `PartNode.requires` 保留该 Part direct order。Part 参与 occurrence 构造与诊断，共用 owning Plugin 的图和 override。
 
 | 诊断                                          | 拒绝条件                                                                   |
 | --------------------------------------------- | -------------------------------------------------------------------------- |
@@ -73,7 +73,7 @@ accessor 可返回普通数据或有独立 receiver/撤回规则的 handle；无
 
 `@pluxel/rolldown/config` 的 `pluginPackage()` 原生懒加载并直接注册在 `vite.config.ts` 的 `pack.plugins` 数组中，使 `vp pack` 成为插件包的唯一构建入口。它强制要求显式 `pack.entry`（不省略、不扫描磁盘猜测）、默认关闭自动 `pack.exports` 改写并拒绝已废弃的旧 tsdown 依赖键，固定 `legacy: true` 装饰器不变量，默认从 `tsconfig` 继承 `emitDecoratorMetadata` 并允许调用方通过 `inputOptions.transform` 覆盖默认 transform 选项，同时保留调用方的其他选项与钩子。预设以包根的 `package.json` 为包身份，在 `tsdownConfigResolved` 中执行只读包检查，核对 `@pluxel/hmr` JS/TS 导出、`hasAuthorTypeExports` 与 `pack.dts`、`pluxel.artifactRoot` 与实际 `outDir`，并验证控制导出。预检出错早于 tsdown 清理旧输出。[插件包构建](../docs/development/plugin-package.md#构建与发布检查清单)
 
-`pluginPackage()` 同时负责生成前的目标分析、每项输出的最终 chunk 审计和 `build:done` 的制品声明核对。一次性构建的多个输出共用预检得到的源码引用链。静态 import 或 require 引入不兼容目标时，报告 chunk 并阻止成功钩子。制品核对失败时本轮输出可能已写入。直接使用预设的调用方通过 tsdown 观察相同失败阶段。
+`pluginPackage()` 同时负责生成前的目标分析（按目标模拟 `import.meta.pluxel.target` OXC 常量折叠剪枝并识别分支内受保护的动态 `import('node:...')`，作者侧由强制规则 `plugin-runtime-meta` 校验并自动修复 `(import.meta.pluxel?.target ?? 'node')` 与 `(import.meta.pluxel?.catalog ?? 'open')`）、保留目标中立的 `import.meta.pluxel` 表达式、可选包级 AOT 预构建片段产出（`pluginPackage({ prebuild })` 在 `generateBundle` 保持目标中立——若顶层声明直接依赖 `import.meta.pluxel` 则快速失败——并生成带 sha256 完整性校验的 `<outDir>/prebuild/manifest.json` 与纯 JSON 片段）、每项输出的最终 chunk 目标审计和 `build:done` 的制品声明核对。下游应用构建（`pluxelVite({ target, catalog?, prebuild })` 与 `pluxelApplication({ delivery, prebuild })`）及 `vite dev`（`pluxel:runtime-meta-dev`）按环境注入 `import.meta.pluxel`（同时定义叶子键与对象字面量以支持可选链在 `resolveId` 前折叠消除）；`pluxel:prebuild` 在 Vite 下通过 `perEnvironmentPlugin` 按环境隔离，仅对全部从 `<artifactRoot>` 已构建产物加载的依赖包经 `readPackageFragments` 直接读取纯 JSON 片段（避免 monorepo 源码联调时被陈旧 `dist/` 片段遮蔽，且按发起方目录解析传递外部依赖），再对剩余本地或源码包在带超时保护的隔离 Node `Worker` 中经 `evaluateDeclarations`（支持跨模块与 `export *` 桶文件工厂传播、纯声明模块零切片与非静态调用 fail-fast 诊断，按完整 `HostRuntime` 折叠）求值；经 `PrebuildKey.parse`、JSON 往返校验与 HTML 安全转义后，以 `/*#__PURE__*/ __decodePrebuildPayload(...)` 按键惰性 `JSON.parse` 绑定应用工厂，并通过 `augmentChunkHash` 保证 chunk 哈希随预构建产物确定性失效。一次性构建的多个输出共用预检得到的源码引用链。未被目标分支剪除的静态 import 或 require 引入不兼容目标时，报告 chunk 并阻止成功钩子。制品核对失败时本轮输出可能已写入。直接使用预设的调用方通过 tsdown 观察相同失败阶段。
 
 watch 启动和配置重载时先做完整包检查。每轮构建用当前清单和可达源码重算目标，在读取时登记 watch 路径。tsdown 看到已监听清单变更会重载配置。如果由清单触发的重载只遇到目标检查失败，本轮在重新登记引用图后报告冲突，保留下一次更新的机会。首次启动的预检失败，以及配置或本包清单无法加载，修正输入后须重新启动。本轮加载的作者源码由 transform 检查。修复已监听文件会触发重建，变更安装或新增监听外的解析候选后需要重启。要检查模块图之外的作者文件，可运行完整包检查。[目标平台](../docs/development/plugin-package.md#插件目标平台)
 
@@ -83,24 +83,28 @@ watch 启动和配置重载时先做完整包检查。每轮构建用当前清�
 
 semantic pass 在 TS 擦除前建立 root named export table并提取：
 
-- concrete Plugin 地址、displayName/startTimeoutMs marker、literal forkable（与 runtime marker 交叉验证）；
-- root/Part constructor direct value-import 的 ordered required，以及 module-level non-exported definePluginRef 的 direct type-import；
-- `init()` 顶层 `plugins.optional(Ref)` 的重启边，`plugins.attachTo(Ref, setup)` 的目标与声明区间，以及字段中 `parts.use` 的有序挂载关系；
+- concrete Plugin 地址、`@Plugin({ provides?, displayName?, startTimeoutMs? })` 单对象 marker（拒绝修饰 `abstract class`），以及 `extractForkableFlag` 提取的 `static readonly forkable = true`（拒绝 `false`、非 `readonly`、`abstract` 与 `PluginPart`）；同时拒绝类上的运行时 `$spec` 赋值与值表达式读取 `<Class>.$spec`；
+- root/Part constructor direct value-import 的 ordered required，以及 module-level non-exported `definePluginRef` 的 direct type-import；
+- `init(setup: PluginInit)` 第一参数词法追踪下的顶层 `setup.optional(Ref)` 重启边与 `setup.attachTo(Ref, cb)` 目标及声明区间（允许 `super.init(setup)`），以及类字段中 `this.$use.config(...)` 与 `this.$use.part(...)` 的有序挂载关系；
 - 唯一 object config/source、Part config path、abstract token/provider 关系。
 
 同一 pass 服务插件包、静态应用和 Vite。Part 参数采用与 Plugin 相同的 simple type/direct import/order/duplicate 规则，多个 occurrence 请求同 definition 合法。无法证明 provenance、多根名称、非法 subpath/re-export、条件分支中的可选声明或异步 attachTo setup、动态/abstract/inherited Part、@Plugin Part 和 containment cycle 在构建时拒绝。普通 dynamic import 不建立 Plugin 语义；Part 变化沿静态图失效全部 owner，不独立 replacement。
 
 package plan 将可信根映为 package entry，其余源码用 native realpath、最具体 containing source root 和 POSIX 相对路径。越界、symlink escape、重复 physical root、缺 mapping 失败；Core codec 仅解析身份，见 [Entry canonicalization](PLUGIN_IDENTITY.md#entry-canonicalization)。
 
-provider 按同次 facts 保持 external peer。optional type import 不生成实现 import，缺 provider 的 catalog 仍可加载 consumer。生成 `pluxel.pluginPackages` mapping 只遍历具体 Plugin 可达的本地 Part：多个来源去重、required 优先；外部/预编译 Part 的 peers 由它自己的包拥有。包级依赖将接入目标归为 optional peer。control 的 `attachments` 单列这些目标，源码 inspect 保留每次声明及 Part 路径。ABI v3 把接入声明的源码偏移传给 Core，用于区分同目标的多次注册并定位失败。
+provider 按同次 facts 保持 external peer。optional type import 不生成实现 import，缺 provider 的 catalog 仍可加载 consumer。生成 `pluxel.pluginPackages` mapping 只遍历具体 Plugin 可达的本地 Part：多个来源去重、required 优先；外部/预编译 Part 的 peers 由它自己的包拥有。包级依赖将接入目标归为 optional peer。control 的 `attachments` 单列这些目标，源码 inspect 保留每次声明及 Part 路径。ABI v4 把接入声明的源码偏移传给 Core，用于区分同目标的多次注册并定位失败。
 
 ### 作者规则
 
-`pluxel lint` 和源码 transform 共用 14 条规则，默认全量执行。`correctness` 的 11 条规则始终执行，`logging` 的 3 条规则可按组关闭。各入口用同一配置解析器校验 `package.json#pluxel.lint` 和编译选项，显式选项覆盖清单的同名组。Vite 按注册范围选择清单，工作区检查按包选择，并支持 `--scope plugins|applications|all` 筛选。非 watch 构建的预检已验证精确源码，未改写的模块在 transform 中跳过重复规则检查。规则分发接收只读 `Program`，用 visitor keys 驱动一次主遍历。从同一份树提取导入、类和配置声明，配置降阶继续消费同版本的结构事实。解析缓存按文件、语言、解析模式保留每模块至多两份修订并用原文引用核对，改写后的源码和最终输出分别取树。[规则策略](../packages/rolldown/src/lint/rule-set.ts) · [共享检查](../packages/rolldown/src/lint/checker.ts) · [解析入口](../packages/rolldown/src/compiler/ast.ts)
+[规则目录](../packages/rolldown/src/lint/lint-groups.ts)定义 ID、分组和可配置项。[公开规则参考](../docs/reference/oxlint.md)列出各规则的检查范围与修复能力。同步配置入口只读目录，按需解析 Oxlint 插件路径，加载配置不引入编译器。[清单解析](../packages/rolldown/src/lint/manifest.ts)分别校验 `package.json#pluxel.lint` 和显式选项，同名组以显式值为准。Vite 按注册范围选择清单，工作区检查按包选择。
 
-工作区模式按 `pnpm-workspace.yaml` 发现成员。公开运行时导出含 `@pluxel/hmr` 的包执行源码和插件清单检查。其余直接依赖 Core、Host 或 Host Vite 且无 `@pluxel/source` 导出的应用包执行源码检查。包检查排除依赖、嵌套包、软链接、生成目录、声明和 typecheck 文件，再按 `.gitignore` 选择作者文件。清单指定的源码入口及依赖图由解析条件决定。编译期处理进入 transform 的源码，应用 include/exclude 和模块用途过滤。
+工作区模式按 `pnpm-workspace.yaml` 发现成员，支持 `--scope plugins|applications|all`。公开运行时导出含 `@pluxel/hmr` 且不直接依赖 Host 的包检查源码和插件清单。其余无 `@pluxel/source` 导出、依赖 Host 或 Host Vite 的包，以及无 exports 且依赖 Core 的包按应用检查。目录枚举排除依赖、嵌套包、软链接、生成目录、声明和 typecheck 文件，并遵守 `.gitignore`。清单入口的依赖图按解析条件展开。非 watch 构建只跳过预检已验证且原文完全相同的模块。
 
-`lint --fix` 将已启用的可修复规则交给包内私有 Oxlint 适配器，使用原生作用域、token 和补丁信息修正可证明的源码改动。原生 checker 以新文本复检，再用现有原子写入协议修复插件清单。只读 lint、包构建、应用编译、Vite 和 Vitest 直接调用同一 checker。[公开规则参考](../docs/reference/oxlint.md)
+[规则注册表](../packages/rolldown/src/lint/rule-set.ts)将每个 ID 映射到实现。`pluxel lint` 对所选文件做语法检查，[解析器](../packages/rolldown/src/compiler/ast.ts)按需取出 JS AST。transform 可在解析前按启用规则的 `hints` 跳过无关文件。含反斜杠的输入可能藏有转义标识符或字符串，跳过文本筛选。[共享检查器](../packages/rolldown/src/lint/checker.ts)再按模块绑定筛选规则，只有需要子节点或配置声明时才执行主遍历。[规则测试](../packages/rolldown/tests/lint-rules.test.ts)用未筛选的同一规则集核对诊断、编辑与建议。
+
+单文件事实绑定到只读 `Program`，缓存按文件、语言、解析模式和原文区分修订。插件规则和语义编译共享[类契约](../packages/rolldown/src/compiler/plugin-contracts.ts)。两条应用规则在同一轮调用表达式遍历中共享[工厂及装配条目](../packages/rolldown/src/compiler/application-ast.ts)。部署分析复用工厂来源和 Core 的 `readForkId`，独立处理默认导出与跨文件解析。[Oxlint 适配器](../packages/rolldown/src/lint/oxlint-plugin.ts)在 `Program` 收集实际启用的规则，在首次 `Program:exit` 运行一次检查，再按 ID 报告诊断和修复。
+
+[原生修复器](../packages/rolldown/src/lint/fixer.ts)按组应用互不冲突的编辑，逐轮重解析并检查重复状态、无进展和轮数上限。候选文本语法有效且收敛后，[写入器](../packages/rolldown/src/cli/write-checked-file.ts)复核原文、保留权限并逐文件原子替换。插件包另用 `inspectPluginPackage()` 解析挂载目标。[`$spec` 检查](../packages/rolldown/src/lint/rules/plugin-spec-sync.ts)从导出根标记可达节点，再从直接声明配置的节点沿反向挂载边传播到所有上游，单文件和包级共用图算法与编辑逻辑。包级只写已通过本包源码检查且版本一致的文件，写后只读复检，最后独立校验并提交清单。
 
 多格式输出共用一次 facts snapshot，buildStart 才重置；连续构建与 ESM/CJS 保持幂等，metadata transaction 失败则整次失败。
 
@@ -129,7 +133,7 @@ production macro evaluator 只用于 Rolldown。当前 unplugin-macros serve ada
 根 tsconfig 维护共用 noEmit 选项；包配置包含 src/tests/benchmark/config，工作区 vite 配置/helper 由 scripts/tsconfig 检查。框架实现以 `@pluxel/source` 检查源码，具体插件默认 `@pluxel/hmr`，仅将其他插件切到源码，Core/Host/toolchain 用公开 dist 声明。声明输出按三层分治：
 
 - **框架核心包与仓内 vendor 库（`packages/*`、`vendor/eventure`、`vendor/split-like-vscode`）**：通过 `tsconfig.build.json`（及内联跨包源码的根 `tsconfig.cli-build.json`、`tsconfig.rolldown-build.json`）启用 `isolatedDeclarations: true`，由 `rolldown-plugin-dts` 自动选择进程内 Oxc 生成器（毫秒级、无 `tsgo` 子进程），不输出未发布的 `.d.mts.map`。
-- **对外发布的插件包（显式设置 `dts: true`）**：不强制插件作者启用 `isolatedDeclarations`（保留为零配置可选快车道）；用 `tsconfig.build.json` 收窄到生产源码并排除独立的 `src/ui/` 与测试，`vp pack` 在 `tsdownConfigResolved` 先准备 Paraglide 翻译产物再在非 watch ESM 构建中经共享 `JsonArtifactStore`（`.pluxel/plugin-artifacts/{control,dts,i18n}/`，FIFO 写入顺序裁剪并清理超时残留 `.tmp-*`，可用 `PLUXEL_DISABLE_ARTIFACT_CACHE=1` 统一关闭）按内容寻址缓存声明、控制面与翻译产物，命中时直接回放验证过的资产并跳过冷启动编译；当配置包含自定义 Rolldown 插件或 `fromVite` 时自动旁路 DTS 缓存，且始终跳过 `commands.d.mts` 等伴生产物。`workspace:build`、`ci:build` 与 `plugins:build`（及独立任务 `emitted-declarations:check`）通过 `scripts/check-emitted-declarations.mjs --scope <scope>` 单遍校验全部已构建公开发布包的 `dist` 声明并拒绝缺失的声明目标。
+- **对外发布的插件包（显式设置 `dts: true`）**：不强制插件作者启用 `isolatedDeclarations`（但官方作者面 `declare static readonly $spec`、`static readonly forkable = true`、`const app: HostApplicationFactory = defineHostApplication(...); export default app` 及各契约工厂返回类型均已全链路兼容 `isolatedDeclarations: true`，可作为零阻碍毫秒级 Oxc 快车道）；用 `tsconfig.build.json` 收窄到生产源码并排除独立的 `src/ui/` 与测试，`vp pack` 在 `tsdownConfigResolved` 先准备 Paraglide 翻译产物再在非 watch ESM 构建中经共享 `JsonArtifactStore`（`.pluxel/plugin-artifacts/{control,dts,i18n}/`，FIFO 写入顺序裁剪并清理超时残留 `.tmp-*`，可用 `PLUXEL_DISABLE_ARTIFACT_CACHE=1` 统一关闭）按内容寻址缓存声明、控制面与翻译产物，命中时直接回放验证过的资产并跳过冷启动编译；当配置包含自定义 Rolldown 插件或 `fromVite` 时自动旁路 DTS 缓存。`workspace:build`、`ci:build` 与 `plugins:build`（及独立任务 `emitted-declarations:check`）通过 `scripts/check-emitted-declarations.mjs --scope <scope>` 单遍校验全部已构建公开发布包的 `dist` 声明并拒绝缺失的声明目标。
 - **应用内部私有插件与内部共享库（`"private": true`）**：工作区消费方直接经 `@pluxel/hmr` 或 `exports["."].types: "./src/index.ts"` 读取源码，`pluginPackage()` 默认 `dts: false`（`./control` 声明仍由 `pluxel:control` 独立维护）；若 `package.json` 声明了非 `./control` 的已构建类型导出而未显式设置 `dts: true`，预检阶段直接报错。
 
 [Core 构建](../packages/core/vite.config.ts)给直接导入 `node:*` 或 `buffer` 的声明块补充 Node 类型引用。多个入口可以共用一份 ZenFS 声明，消费者只导入主入口时也能解析类型。[独立消费测试](../packages/rolldown/tests/permissions-published-contract.test.ts)在 `types: []` 下检查 NodeNext 声明。[入口身份测试](../packages/rolldown/tests/packaging-invariants.test.ts)在同一个 Node 进程中用 `import` 和 `require()` 加载发布入口，检查服务是否共享同一个 Context 内核。

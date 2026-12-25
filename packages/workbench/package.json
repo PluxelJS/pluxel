@@ -165,6 +165,7 @@
 		"@worksplit/react": "workspace:*",
 		"capnweb": "catalog:prod",
 		"flexlayout-react": "catalog:frontend",
+		"jsdom": "catalog:dev",
 		"postcss": "catalog:dev",
 		"postcss-preset-mantine": "catalog:dev",
 		"postcss-simple-vars": "catalog:dev",

@@ -3,16 +3,16 @@ import { verifyStaticSecretPlacement } from './deploy-env/schema.ts'
  * Extracts the single Plugin config declaration before TypeScript class fields are lowered.
  *
  * The authoring contract is intentionally narrow: a concrete marked Plugin may declare at most
- * one non-#private class field initialized by `this.configs.use(ObjectSchema)`. A PluginPart uses
+ * one non-#private class field initialized by `this.$use.config(ObjectSchema)`. A PluginPart uses
  * the same authoring shape and lowers to Part-owned metadata. The runtime helper
  * performs the final Standard Schema/ObjectSchema validation while this pass owns declaration
- * shape, cardinality and source capture.
+ * shape, cardinality, secret placement and source capture.
  */
 import { readFile } from 'node:fs/promises'
 import MagicString from 'magic-string'
 import { visitorKeys, type Program } from 'oxc-parser'
-import { analyzeConfigDeclarations, configUse, mayUseConfigs } from './config-declarations.ts'
-import { frameworkBinding, importsOf } from './plugin-ast.ts'
+import { analyzeConfigDeclarations, mayUseConfigs, partUse } from './config-declarations.ts'
+import { pluginClassBindings } from './plugin-ast.ts'
 import type { TransformPluginContext } from 'rolldown'
 import { PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
 import { normalizeSchemaSource } from './config-handler.ts'
@@ -20,6 +20,7 @@ import { allowOptionalQuerySuffix, type ViteCompatPlugin } from './compat.ts'
 import { sourceMemberPath, unwrapStaticExpression } from './config-scope.ts'
 import {
 	type AstNode,
+	getNodeArrayField,
 	normalizePatterns,
 	parseStandaloneWithLang,
 	readIdentifier,
@@ -68,6 +69,7 @@ export type ConfigSchemaModule = {
 	readonly code: string
 	readonly ast: Program
 	readonly imports: ReadonlyMap<string, ConfigImportBinding>
+	readonly typeImports: ReadonlyMap<string, ConfigImportBinding>
 	readonly classes: ReadonlyMap<string, AstNode>
 	readonly declarations: ReadonlyMap<string, AstNode>
 	readonly mutableBindings: ReadonlySet<string>
@@ -114,7 +116,10 @@ export type ConfigSchemaSourceResolver = {
 		module: ConfigSchemaModule,
 		expression: AstNode,
 	): Promise<ConfigSourceSymbol | undefined>
-	partHasConfig(module: ConfigSchemaModule, target: AstNode): Promise<boolean | undefined>
+	resolveTypeSymbol(
+		module: ConfigSchemaModule,
+		name: string,
+	): Promise<ConfigSourceSymbol | undefined>
 	resolveArray(
 		module: ConfigSchemaModule,
 		expression: AstNode,
@@ -144,11 +149,11 @@ export function configSchemaPlugin(options: ConfigSchemaPluginOptions = {}): Vit
 		transform: {
 			filter: {
 				id: { include, exclude },
-				code: /configs|CONFIG_SCHEMA|\\/,
+				code: /\$use|\\/,
 			},
 			async handler(this: TransformPluginContext, code, rawId) {
 				if (code.includes('// [pluxel:config-schema] Injected definition')) return null
-				if (!mayUseConfigs(code) && !code.includes('CONFIG_SCHEMA')) {
+				if (!mayUseConfigs(code)) {
 					return null
 				}
 				const id = stripQuery(rawId)
@@ -218,110 +223,15 @@ export async function assertConfigDeclarationContracts(
 	facts: readonly ConfigDeclarationFact[],
 	resolver: ConfigSchemaSourceResolver,
 ): Promise<void> {
-	const imports = importsOf(module.ast as unknown as EstreeNode)
-	const source = (node: AstNode) => module.code.slice(Number(node.start), Number(node.end))
-	for (const [name, declaration] of module.classes) {
-		for (const member of classMembers(declaration)) {
-			if (member.type !== 'PropertyDefinition' || !member.computed) continue
-			const key = member.key as AstNode
-			if (!frameworkBinding(key, 'CONFIG_SCHEMA', imports)) continue
-			const label = `${module.id}: ${name} [CONFIG_SCHEMA]`
-			const annotation = memberAnnotation(member)
-			if (!annotation || !member.static || !member.declare || !member.readonly || member.optional)
-				throw new TypeError(
-					`${label} must use declare static readonly [CONFIG_SCHEMA] with typeof its configs.use() schema, CompositeConfigSchema, or never.`,
-				)
-			const config = facts.find((fact) => fact.className === name)
-			const parts = partTargets(module, declaration)
-			const typeName = annotation.typeName as AstNode | undefined
-			const qualified = typeName?.type === 'TSQualifiedName'
-			const local = readIdentifier(qualified ? typeName.left : typeName)
-			const binding = local && imports.get(local)
-			const composite =
-				annotation.type === 'TSTypeReference' &&
-				binding?.source === '@pluxel/core' &&
-				binding.namespace === qualified &&
-				(qualified ? readIdentifier(typeName.right) : binding.imported) === 'CompositeConfigSchema'
-
-			let owner = annotation
-			if (composite) {
-				const params = (annotation.typeArguments as AstNode | undefined)?.params as AstNode[]
-				const [ownerType, partsType] = params ?? []
-				if (!ownerType || partsType?.type !== 'TSTypeLiteral' || params.length !== 2)
-					throw new TypeError(
-						`${label} CompositeConfigSchema requires an owner schema or never and an object type of Part fields.`,
-					)
-				owner = ownerType
-				for (const part of partsType.members as AstNode[]) {
-					const field = !part.computed && propertyName(part.key)
-					const target = field && parts.get(field)
-					const reference = typeQuery(memberAnnotation(part))
-					if (part.type !== 'TSPropertySignature' || !target || !reference)
-						throw new TypeError(
-							`${label} Part field ${JSON.stringify(field || source(part))} must name a this.parts.use() field and use typeof its Part class.`,
-						)
-					if (source(reference) !== source(target)) {
-						const [expected, actual] = await Promise.all([
-							resolver.resolveSymbol(module, target),
-							resolver.resolveSymbol(module, reference),
-						])
-						if (!expected || !actual || symbolKey(expected) !== symbolKey(actual))
-							throw new TypeError(
-								`${label} Part field ${JSON.stringify(field)} must reference the Part class passed to this.parts.use().`,
-							)
-					}
-					parts.delete(field)
-				}
-			}
-
-			if (owner.type === 'TSNeverKeyword') {
-				if (config)
-					throw new TypeError(`${label} owner type never requires no configs.use() declaration.`)
-			} else {
-				const reference = typeQuery(owner)
-				if (!config || !reference)
-					throw new TypeError(
-						`${label} must reference the schema passed to configs.use(), or use never for an owner without config.`,
-					)
-				if (source(reference) !== source(config.schema.reference)) {
-					const [left, right] = await Promise.all([
-						resolver.resolveValue({ module, node: reference }),
-						resolver.resolveValue({ module, node: config.schema.reference }),
-					])
-					if (
-						left?.kind !== 'expression' ||
-						right?.kind !== 'expression' ||
-						left.module.id !== right.module.id ||
-						left.node.start !== right.node.start ||
-						left.node.end !== right.node.end
-					)
-						throw new TypeError(`${label} must reference the schema passed to configs.use().`)
-				}
-			}
-
-			for (const [field, part] of parts) {
-				const configured = await resolver.partHasConfig(module, part)
-				if (configured === undefined)
-					throw new TypeError(
-						`${label} cannot determine the configuration of Part field ${JSON.stringify(field)}.`,
-					)
-				if (configured)
-					throw new TypeError(
-						`${label} ${composite ? 'is missing configured PluginPart' : 'must use CompositeConfigSchema for configured PluginPart'} ${JSON.stringify(field)}.`,
-					)
-			}
-		}
+	const program = module.ast as unknown as EstreeNode
+	for (const declaration of module.classes.values()) {
+		const estreeClass = declaration as unknown as EstreeNode
+		const { marker, part } = pluginClassBindings(program, estreeClass, [])
+		if (declaration.abstract === true || (!marker && !part)) continue
+		partTargets(module, declaration)
 	}
 	for (const config of facts)
 		await verifyStaticSecretPlacement(resolver, { module, node: config.schema.reference })
-}
-
-function memberAnnotation(member: AstNode): AstNode | undefined {
-	return (member.typeAnnotation as AstNode | undefined)?.typeAnnotation as AstNode | undefined
-}
-
-function typeQuery(annotation: AstNode | undefined): AstNode | undefined {
-	return annotation?.type === 'TSTypeQuery' ? (annotation.exprName as AstNode) : undefined
 }
 
 function classMembers(owner: AstNode): readonly AstNode[] {
@@ -333,25 +243,15 @@ function partTargets(module: ConfigSchemaModule, owner: AstNode): Map<string, As
 	for (const field of classMembers(owner)) {
 		if (field.type !== 'PropertyDefinition' || field.static || field.computed) continue
 		const name = propertyName(field.key)
-		const call = field.value as AstNode | undefined
-		if (!name || call?.type !== 'CallExpression') continue
-		const callee = call.callee as AstNode
-		const host = callee.object as AstNode | undefined
-		if (
-			callee.type !== 'MemberExpression' ||
-			propertyName(callee.property) !== 'use' ||
-			host?.type !== 'MemberExpression' ||
-			propertyName(host.property) !== 'parts' ||
-			(host.object as AstNode | undefined)?.type !== 'ThisExpression'
-		)
-			continue
-		const args = call.arguments as AstNode[]
+		const call = partUse(field.value)
+		if (!name || !call) continue
+		const args = getNodeArrayField(call, 'arguments')
 		const [target] = args
 		if (args.length !== 1 || !target || !readIdentifier(target))
 			throw new TypeError(
-				`[pluxel:plugin-part] ${module.id} ${readIdentifier(owner.id)}.${name} expects parts.use(PluginPartClass) with one value identifier`,
+				`[pluxel:plugin-part] ${module.id} ${readIdentifier(owner.id)}.${name} expects this.$use.part(PluginPartClass) with one value identifier`,
 			)
-		parts.set(name, target)
+		parts.set(name, target as AstNode)
 	}
 	return parts
 }
@@ -409,6 +309,7 @@ export function collectConfigSchemaModule(
 	const mutableBindings = new Set<string>()
 	const locals = new Set<string>()
 	const imports = new Map<string, ConfigImportBinding>()
+	const typeImports = new Map<string, ConfigImportBinding>()
 	const exports = new Map<string, SourceExport>()
 	const exportAll: string[] = []
 	const collectVariables = (declaration: AstNode | undefined, exported: boolean) => {
@@ -439,22 +340,25 @@ export function collectConfigSchemaModule(
 	for (const statement of ast.body ?? []) {
 		const node = statement as unknown as AstNode
 		if (node.type === 'ImportDeclaration') {
-			if (node.importKind === 'type') continue
 			const source = readLiteralString(node.source)
 			if (!source) continue
 			for (const rawSpecifier of arrayOf(node.specifiers)) {
 				const specifier = rawSpecifier as AstNode
-				if (specifier.importKind === 'type') continue
 				const local = readIdentifier(specifier.local)
 				if (!local) continue
-				imports.set(local, {
+				const binding: ConfigImportBinding = {
 					source,
 					imported:
 						specifier.type === 'ImportDefaultSpecifier'
 							? 'default'
 							: (propertyName(specifier.imported) ?? local),
 					namespace: specifier.type === 'ImportNamespaceSpecifier',
-				})
+				}
+				if (node.importKind === 'type' || specifier.importKind === 'type') {
+					typeImports.set(local, binding)
+				} else {
+					imports.set(local, binding)
+				}
 			}
 			continue
 		}
@@ -511,6 +415,7 @@ export function collectConfigSchemaModule(
 		code,
 		ast,
 		imports,
+		typeImports,
 		classes,
 		declarations,
 		mutableBindings,
@@ -908,49 +813,37 @@ export function createConfigSchemaSourceResolver(
 		return declaration && { module, node: declaration.schema.reference, path }
 	}
 
-	async function resolveSymbol(module: ConfigSchemaModule, expression: AstNode) {
-		if (expression.type === 'TSQualifiedName') {
-			const namespace = readIdentifier(expression.left)
-			const name = readIdentifier(expression.right)
+	async function resolveSymbol(
+		module: ConfigSchemaModule,
+		expression: AstNode,
+	): Promise<ConfigSourceSymbol | undefined> {
+		const unwrapped = unwrapStaticExpression(expression)
+		if (unwrapped.type === 'TSQualifiedName') {
+			const namespace = readIdentifier(unwrapped.left)
+			const name = readIdentifier(unwrapped.right)
 			const binding = namespace && module.imports.get(namespace)
 			if (!name || !binding?.namespace) return undefined
 			const imported = await resolveModule(binding.source, module.id)
 			return imported && symbols.exported(imported, name)
 		}
-		const name = readIdentifier(expression)
+		const name = readIdentifier(unwrapped)
 		return name ? symbols.local(module, name) : undefined
 	}
 
-	async function partHasConfig(
+	async function resolveTypeSymbol(
 		module: ConfigSchemaModule,
-		target: AstNode,
-		ancestors: ReadonlySet<string> = new Set(),
-	): Promise<boolean | undefined> {
-		const symbol = await resolveSymbol(module, target)
-		if (!symbol) return undefined
-		const key = symbolKey(symbol)
-		if (ancestors.has(key)) return undefined
-		const ownerModule = module.id === symbol.moduleId ? module : await loadModule(symbol.moduleId)
-		const owner = ownerModule?.classes.get(symbol.local)
-		if (!ownerModule || !owner) return undefined
-		if (
-			classMembers(owner).some(
-				(member) => member.type === 'PropertyDefinition' && configUse(member.value),
-			)
-		)
-			return true
-		const next = new Set(ancestors).add(key)
-		const nested = await Promise.all(
-			[...partTargets(ownerModule, owner).values()].map((child) =>
-				partHasConfig(ownerModule, child, next),
-			),
-		)
-		return nested.includes(true) ? true : nested.includes(undefined) ? undefined : false
+		name: string,
+	): Promise<ConfigSourceSymbol | undefined> {
+		const valueSymbol = await symbols.local(module, name)
+		if (valueSymbol) return valueSymbol
+		const typeBinding = module.typeImports.get(name)
+		if (!typeBinding || typeBinding.namespace) return undefined
+		const target = await resolveModule(typeBinding.source, module.id)
+		return target ? symbols.exported(target, typeBinding.imported) : undefined
 	}
 
 	return {
 		configDeclaration,
-		partHasConfig,
 		async resolveValue({ module, node }) {
 			return (await resolveValueExpression(module, node, new Set())) ?? undefined
 		},
@@ -968,6 +861,7 @@ export function createConfigSchemaSourceResolver(
 			)
 		},
 		resolveSymbol,
+		resolveTypeSymbol,
 		async resolveArray(module, expression) {
 			const resolved = await resolveValueExpression(module, expression, new Set())
 			return resolved?.kind === 'expression' && resolved.node.type === 'ArrayExpression'

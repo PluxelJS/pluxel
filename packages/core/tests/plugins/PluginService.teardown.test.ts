@@ -21,8 +21,9 @@ class Provider extends BasePlugin {
 	}
 }
 
-@Plugin({ forkable: true })
+@Plugin()
 class Consumer extends BasePlugin {
+	static readonly forkable = true
 	constructor(readonly provider: Provider) {
 		super()
 	}
@@ -56,7 +57,7 @@ it('leaves a rejected graph running and drains a committed cascade consumer firs
 	await expect(host.commit()).rejects.toMatchObject({
 		code: 'graph_verification_failed',
 		message: expect.stringContaining(
-			`[missing_dependency] ${formatPluginNodeReference(target)} -> ${formatPluginDefinitionReference(Provider.address())}`,
+			`[missing_dependency] ${formatPluginNodeReference(target)} -> ${formatPluginDefinitionReference(Provider.definitionAddress())}`,
 		),
 		cause: expect.objectContaining({ code: 'graph_build_failed' }),
 		issues: [
@@ -92,8 +93,9 @@ it('leaves a rejected graph running and drains a committed cascade consumer firs
 
 let drainTogether: () => Promise<void>
 
-@Plugin({ forkable: true })
+@Plugin()
 class IndependentWorker extends BasePlugin {
+	static readonly forkable = true
 	override init() {
 		return drainTogether
 	}

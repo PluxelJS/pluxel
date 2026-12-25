@@ -1,14 +1,21 @@
 import {
-	parsePluginDefinitionAddress,
-	parsePluginNodeAddress,
+	DetachedPluginTargetError,
 	pluginDefinitionIndexKey,
 	pluginNodeIndexKey,
+	type PluginDefaultNodeAddress,
 	type PluginDefinitionAddress,
+	type PluginDefinitionTarget,
 	type PluginForkNodeAddress,
 	type PluginNodeAddress,
+	type PluginNodeTarget,
 } from '@pluxel/core'
-import { assertStartTimeoutMs, isConfigKey, MAX_CONFIG_DEPTH } from '@pluxel/core/internal'
-import { readPluginNodeAddressEvidence } from '@pluxel/core/internal/plugin-address-evidence'
+import {
+	assertStartTimeoutMs,
+	isConfigKey,
+	MAX_CONFIG_DEPTH,
+	resolveDefinitionTarget,
+	resolveNodeTarget,
+} from '@pluxel/core/internal'
 import { parseHostInputMode, type HostInputMode } from './input-mode'
 import {
 	HOST_EXECUTION_POLICY_FIELDS,
@@ -31,7 +38,7 @@ import {
 
 export class HostPolicyInputError extends TypeError {
 	override readonly name = 'HostPolicyInputError'
-	readonly code = 'invalid_host_policy'
+	readonly code = 'invalid_host_policy' as const
 }
 
 export type ResolvedHostPolicy = Readonly<{
@@ -40,18 +47,43 @@ export type ResolvedHostPolicy = Readonly<{
 	nodeModes: readonly HostNodePolicyMode[]
 }>
 
+export type CanonicalHostPolicyPatch = HostPolicyInput &
+	Readonly<{ reset?: readonly HostPolicyResetTarget[] }>
+
 export function snapshotHostPolicy(
 	input: HostPolicyOptions = {},
 	choices: Pick<HostPolicyInput, 'autoStart' | 'forks' | 'dependencyOverrides'> = {},
 	nodeModes: readonly HostNodePolicyMode[] = [],
 ): ResolvedHostPolicy {
-	assertPolicyRecord(input, ['mode', 'modes', 'providerDefaults', 'execution'], 'policy')
-	const { mode, modes = {}, execution = {}, providerDefaults } = input
+	assertPolicyRecord(
+		input,
+		['defaultAutoStart', 'mode', 'modes', 'providerDefaults', ...HOST_EXECUTION_POLICY_FIELDS],
+		'policy',
+	)
+	const {
+		defaultAutoStart,
+		mode,
+		modes = {},
+		providerDefaults,
+		startTimeoutMs,
+		drainTimeoutMs,
+		startConcurrency,
+		stopConcurrency,
+	} = input
+	if (defaultAutoStart !== undefined && typeof defaultAutoStart !== 'boolean') {
+		throw new HostPolicyInputError('[host] policy.defaultAutoStart must be a boolean')
+	}
 	assertPolicyRecord(modes, HOST_POLICY_FIELDS, 'policy.modes')
-	assertPolicyRecord(execution, HOST_EXECUTION_POLICY_FIELDS, 'policy.execution')
 	const fallback = parseHostInputMode(mode, 'policy.mode')
 	return Object.freeze({
-		declared: canonicalHostPolicyInput({ ...choices, ...execution, providerDefaults }),
+		declared: canonicalHostPolicyInput({
+			...choices,
+			...(providerDefaults !== undefined ? { providerDefaults } : {}),
+			...(startTimeoutMs !== undefined ? { startTimeoutMs } : {}),
+			...(drainTimeoutMs !== undefined ? { drainTimeoutMs } : {}),
+			...(startConcurrency !== undefined ? { startConcurrency } : {}),
+			...(stopConcurrency !== undefined ? { stopConcurrency } : {}),
+		}),
 		mode: Object.freeze(
 			Object.fromEntries(
 				HOST_POLICY_FIELDS.map((field) => [
@@ -68,7 +100,7 @@ export function snapshotHostPolicy(
 }
 
 export function canonicalHostPolicyInput(
-	input: HostPolicyInput,
+	input: HostPolicyInput | Omit<HostPolicyPatch, 'reset'>,
 	optionalUndefined = true,
 ): HostPolicyInput {
 	assertPolicyRecord(input, HOST_POLICY_FIELDS, 'policy input')
@@ -115,11 +147,11 @@ export function canonicalHostPolicyInput(
 export function nodePolicyKey(
 	target:
 		| Readonly<{ node: PluginNodeAddress }>
-		| Pick<HostDependencyOverrideChoice, 'consumer' | 'requirement'>,
+		| Pick<HostDependencyOverrideChoice, 'consumer' | 'token'>,
 ): string {
 	return 'node' in target
 		? pluginNodeIndexKey(target.node)
-		: `${pluginNodeIndexKey(target.consumer)}:${pluginDefinitionIndexKey(target.requirement)}`
+		: `${pluginNodeIndexKey(target.consumer)}:${pluginDefinitionIndexKey(target.token)}`
 }
 
 export function sortChoices<T>(input: readonly T[], key: (choice: T) => string): readonly T[] {
@@ -137,7 +169,7 @@ export function indexChoices<T extends Parameters<typeof nodePolicyKey>[0]>(
 	return new Map(input?.map((choice) => [nodePolicyKey(choice), choice]))
 }
 
-export function canonicalHostPolicyPatch(input: HostPolicyPatch): HostPolicyPatch {
+export function canonicalHostPolicyPatch(input: HostPolicyPatch): CanonicalHostPolicyPatch {
 	assertPolicyRecord(input, [...HOST_POLICY_FIELDS, 'reset'], 'policy patch')
 	const { reset, ...values } = input
 	const choices = canonicalHostPolicyInput(values)
@@ -164,7 +196,7 @@ export function canonicalHostPolicyPatch(input: HostPolicyPatch): HostPolicyPatc
 
 export function applyHostPolicyPatch(
 	current: HostPolicyInput,
-	patch: HostPolicyPatch,
+	patch: CanonicalHostPolicyPatch,
 ): HostPolicyInput {
 	const { reset = [], ...values } = patch
 	const removed: Record<HostNodePolicyField, string[]> = {
@@ -211,15 +243,15 @@ function parseResetTarget(value: unknown): HostPolicyResetTarget {
 	assertPolicyRecord(value, undefined, 'policy reset target')
 	const field = value.field
 	if (field === 'dependencyOverrides') {
-		const { consumer, requirement } = closedRecord(value, 'policy reset target', [
+		const { consumer, token } = closedRecord(value, 'policy reset target', [
 			'field',
 			'consumer',
-			'requirement',
+			'token',
 		])
 		return Object.freeze({
 			field,
 			consumer: parseNode(consumer, 'policy reset consumer'),
-			requirement: parseDefinition(requirement, 'policy reset requirement'),
+			token: parseDefinition(token, 'policy reset token'),
 		})
 	}
 	if (field !== 'autoStart' && field !== 'forks') throw invalidState('invalid policy reset field')
@@ -239,7 +271,6 @@ function parseChoices<T>(
 	key: (choice: T) => string,
 ): readonly T[] {
 	if (Array.isArray(input) && canonicalChoices.get(input) === label) return input
-	assertPortablePolicy(input)
 	const entries = snapshotPolicyArray(input as readonly unknown[], `policy.${label}`)
 	const seen = new Set<string>()
 	const choices = sortChoices(
@@ -276,14 +307,10 @@ function parseForkNode(value: unknown, path: string): PluginForkNodeAddress {
 }
 
 function parseOverride(value: unknown, path: string): HostDependencyOverrideChoice {
-	const { consumer, requirement, provider } = closedRecord(value, path, [
-		'consumer',
-		'requirement',
-		'provider',
-	])
+	const { consumer, token, provider } = closedRecord(value, path, ['consumer', 'token', 'provider'])
 	return {
 		consumer: parseNode(consumer, `${path}.consumer`),
-		requirement: parseDefinition(requirement, `${path}.requirement`),
+		token: parseDefinition(token, `${path}.token`),
 		provider: provider === null ? null : parseNode(provider, `${path}.provider`),
 	}
 }
@@ -292,7 +319,7 @@ function parseProviderDefault(value: unknown, path: string): HostProviderDefault
 	const { token, provider } = closedRecord(value, path, ['token', 'provider'])
 	return {
 		token: parseDefinition(token, `${path}.token`),
-		provider: parseNode(provider, `${path}.provider`),
+		provider: parseNode(provider, `${path}.provider`) as PluginDefaultNodeAddress,
 	}
 }
 
@@ -347,20 +374,6 @@ function assertPortablePolicy(value: unknown, seen = new Set<object>(), depth = 
 		(typeof value === 'number' && Number.isFinite(value))
 	)
 		return
-	if (value && typeof value === 'object') {
-		let evidence: unknown
-		try {
-			evidence = readPluginNodeAddressEvidence(value as PluginNodeAddress)
-		} catch (cause) {
-			throw new HostPolicyInputError('[host] Plugin address evidence was copied or detached', {
-				cause,
-			})
-		}
-		if (evidence !== undefined) {
-			assertPortablePolicy(parsePluginNodeAddress(value), seen, depth)
-			return
-		}
-	}
 	if (
 		!value ||
 		typeof value !== 'object' ||
@@ -385,20 +398,39 @@ function assertPortablePolicy(value: unknown, seen = new Set<object>(), depth = 
 		throw new HostPolicyInputError('[host] policy arrays must be dense')
 	seen.delete(value)
 }
+
+export function parsePolicyDefinitionTarget(value: unknown, at: string): PluginDefinitionAddress {
+	return parseDefinition(value, at)
+}
+
+export function parsePolicyNodeTarget(value: unknown, at: string): PluginNodeAddress {
+	return parseNode(value, at)
+}
+
 function parseDefinition(value: unknown, at: string): PluginDefinitionAddress {
 	try {
-		return parsePluginDefinitionAddress(value)
+		return resolveDefinitionTarget(value as PluginDefinitionTarget)
 	} catch (error) {
+		if (error instanceof DetachedPluginTargetError) throw error
 		throw invalidState(`${at}: ${error instanceof Error ? error.message : String(error)}`)
 	}
 }
 
 function parseNode(value: unknown, at: string): PluginNodeAddress {
 	try {
-		return parsePluginNodeAddress(value)
+		return resolveNodeTarget(value as PluginNodeTarget).address
 	} catch (error) {
+		if (error instanceof DetachedPluginTargetError) throw error
 		throw invalidState(`${at}: ${error instanceof Error ? error.message : String(error)}`)
 	}
+}
+
+export function parsePolicyRecord(
+	value: unknown,
+	at: string,
+	keys: readonly string[],
+): Record<string, unknown> {
+	return closedRecord(value, at, keys)
 }
 
 function closedRecord(
@@ -406,28 +438,11 @@ function closedRecord(
 	at: string,
 	keys: readonly string[],
 ): Record<string, unknown> {
-	if (!value || typeof value !== 'object' || Array.isArray(value)) {
-		throw invalidState(`${at} must be an object`)
-	}
-	const record = value as Record<string, unknown>
-	assertClosedRecord(record, keys, at)
-	return record
-}
-
-function assertClosedRecord(
-	record: object,
-	keys: readonly string[],
-	at: string,
-	requireAll = true,
-): void {
-	const expected = new Set(keys)
-	for (const key of Object.keys(record)) {
-		if (!expected.has(key)) throw invalidState(`${at} has unknown field ${key}`)
-	}
-	if (!requireAll) return
+	assertPolicyRecord(value, keys, at)
 	for (const key of keys) {
-		if (!Object.hasOwn(record, key)) throw invalidState(`${at} is missing field ${key}`)
+		if (!Object.hasOwn(value, key)) throw invalidState(`${at} is missing field ${key}`)
 	}
+	return value
 }
 
 function invalidState(message: string): Error {

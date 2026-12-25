@@ -2,7 +2,7 @@ import { Link } from 'fumapress/client'
 import { MarketCatalog } from '../components/market-catalog'
 
 function developmentMarketUrl() {
-	const docs = process.env.PITCHFORK_URL
+	const docs = process.env.PLUXEL_PUBLIC_ORIGIN ?? process.env.PITCHFORK_URL
 	if (docs) {
 		const origin = new URL(docs)
 		if (origin.hostname.startsWith('docs.')) {

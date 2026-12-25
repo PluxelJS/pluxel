@@ -1,6 +1,5 @@
 import type { ScriptSdk } from '@pluxel/agent-sdk/host'
-import type { PortableApplication } from '@pluxel/host/application'
-import { fromEnv, plugin } from '@pluxel/host/bindings'
+import { fromEnv, plugin, type PortableApplication } from '@pluxel/host/application'
 import { Consumer, Provider } from './index'
 import { HostCapabilities } from './capabilities'
 
@@ -10,9 +9,7 @@ export { HostCapabilities }
 export const probeEnvironment = { HOST_PROBE: 'fixture-binding' } as const
 
 /** The Provider receives configuration and is started through the Consumer's constructor edge. */
-export function probePlugins(
-	sourceUrl: string,
-): NonNullable<Awaited<ReturnType<PortableApplication>>['plugins']> {
+export function probePlugins(sourceUrl: string): NonNullable<PortableApplication['plugins']> {
 	return [
 		plugin(Provider, { config: { source: sourceUrl } }),
 		plugin(Consumer, { autoStart: true }),
@@ -32,7 +29,7 @@ export async function inspectHost(
 		sessionFiles?: 'read-write' | 'ENOTSUP'
 	},
 ) {
-	const { instance: probe } = await sdk.plugin(HostCapabilities.nodeAddress()).instance()
+	const { instance: probe } = await sdk.plugin(HostCapabilities).instance()
 	const capabilities = await probe.inspect(options.sourceUrl)
 	const expected = {
 		fetchSource: options.expectedSource,
@@ -54,7 +51,7 @@ export async function inspectHost(
 		}
 	}
 
-	const { instance: consumer } = await sdk.plugin(Consumer.nodeAddress()).instance()
+	const { instance: consumer } = await sdk.plugin(Consumer).instance()
 	const first = await consumer.greet()
 	const second = await consumer.greet()
 	if (first.source !== options.expectedSource || second.source !== options.expectedSource)

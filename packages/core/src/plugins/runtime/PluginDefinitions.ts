@@ -1,5 +1,5 @@
 import type { Context, PluginContext } from '../../context/Context'
-import { createErr, createOk, type Result } from 'option-t/plain_result'
+import { createErr, createOk, type Result } from '../../internal/plain-result'
 import {
 	DraftGraph,
 	type ProviderDecl,
@@ -40,6 +40,7 @@ export type ConcretePluginDefinitionRecord = Readonly<{
 	implementation: PluginConstructor
 	revision: number
 	displayName: string
+	category?: string
 	startTimeoutMs?: number
 	constructorRequires: readonly PluginDefinitionSlot[]
 	requires: readonly PluginDefinitionSlot[]
@@ -460,6 +461,7 @@ export class PluginDefinitions {
 			implementation: candidate.implementation,
 			revision,
 			displayName: declaration.displayName,
+			...(declaration.category === undefined ? {} : { category: declaration.category }),
 			...(declaration.startTimeoutMs === undefined
 				? {}
 				: { startTimeoutMs: declaration.startTimeoutMs }),
@@ -565,6 +567,7 @@ export class PluginDefinitions {
 					this.slots.definitionAddress(requirement),
 				),
 				resolveRequirement,
+				resolvedByRequirement,
 				partContexts,
 			)
 		} catch (cause) {
@@ -645,7 +648,7 @@ export class PluginDefinitions {
 				)
 				if (requests.length === 0) continue
 				const sources = requests.map((request) => {
-					const location = request.mode === 'required' ? 'constructor' : 'init plugins.optional()'
+					const location = request.mode === 'required' ? 'constructor' : 'init.optional()'
 					const source =
 						request.partPath.length === 0
 							? `owner ${location}`

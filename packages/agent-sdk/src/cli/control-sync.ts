@@ -39,11 +39,17 @@ export const controlSyncCommand: Command<{ args: typeof controlSyncDefinition.ar
 			let out = ctx.values.out
 			if (target.endpoint === undefined && out === undefined) {
 				const dev = await resolveDevSelection(target)
-				target = {
-					root: target.root ?? dev.project.workspace,
-					profile: target.profile,
-					instance: target.instance,
-				}
+				target =
+					dev.project.profile !== undefined
+						? {
+								root: dev.project.workspace,
+								profile: dev.project.profile,
+								instance: target.instance,
+							}
+						: {
+								root: dev.root,
+								instance: target.instance,
+							}
 				out = resolve(dev.root, '.pluxel/control')
 			}
 			const value = await syncControl({ ...selection, target, out: out ?? '.pluxel/control' })

@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -253,6 +254,15 @@ describe('@pluxel/rolldown/config task, cache, oxlint, and governance helpers', 
 		expect(lint.rules?.['react/rules-of-hooks']).toBe('error')
 		expect(lint.rules?.['react/set-state-in-effect']).toBe('off')
 		expect(lint.rules?.['eslint/no-console']).toBe('error')
+		expect(lint.jsPlugins).toBeUndefined()
+
+		const withPluxel = pluxelOxlintConfig({ pluxel: { logging: false } })
+		expect(withPluxel.jsPlugins).toEqual([
+			{ name: 'pluxel', specifier: expect.stringMatching(/oxlint-plugin\.(?:ts|mjs)$/) },
+		])
+		expect(withPluxel.rules?.['pluxel/plugin-declaration']).toBe('error')
+		expect(withPluxel.rules?.['pluxel/log-no-rendered-error']).toBe('off')
+		expect('pluxel' in withPluxel).toBe(false)
 	})
 
 	it('follows bundled relative import() helpers without treating deferred packages as static imports', async () => {
@@ -423,10 +433,29 @@ export const resolved = () => import(import.meta.resolve('./heavy.ts'))`,
 		expect(await checkPluxelWorkspace(root)).toBe(5)
 	})
 
-	it('keeps built dist/config.mjs free of static heavy compiler imports', async () => {
-		const built = await readFile(new URL('../dist/config.mjs', import.meta.url), 'utf8')
-		expect(built).not.toMatch(
-			/from\s*["'](?:oxc-parser|oxc-resolver|typescript|nf3|rolldown|vite)["']/,
+	it('loads built config and resolves the Oxlint plugin without loading any compiler', () => {
+		const config = new URL('../dist/config.mjs', import.meta.url).href
+		const output = execFileSync(
+			process.execPath,
+			[
+				'--input-type=module',
+				'-e',
+				`
+			import { registerHooks } from 'node:module'
+			const heavy = new Set(['oxc-parser', 'oxc-resolver', 'typescript', 'nf3', 'rolldown', 'vite'])
+			registerHooks({
+				resolve(specifier, context, next) {
+					if (heavy.has(specifier.split('/')[0])) throw new Error('Loaded compiler: ' + specifier)
+					return next(specifier, context)
+				}
+			})
+			const { pluxelOxlintConfig } = await import(${JSON.stringify(config)})
+			const lint = pluxelOxlintConfig({ pluxel: true })
+			process.stdout.write(lint.rules['pluxel/plugin-declaration'])
+		`,
+			],
+			{ encoding: 'utf8' },
 		)
+		expect(output).toBe('error')
 	})
 })

@@ -53,7 +53,7 @@ const state: HostGraphPolicySnapshot = Object.freeze({
 		consumers.map((consumer) =>
 			Object.freeze({
 				consumer,
-				requirement: Requirement,
+				token: Requirement,
 				provider: provider,
 			}),
 		),

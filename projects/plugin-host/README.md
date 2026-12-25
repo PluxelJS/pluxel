@@ -21,7 +21,7 @@ Memory is the explicit default for both backend tokens.
 vp run dev
 ```
 
-Pitchfork manages the development service. `prepare-dev` builds the CLI, Services, Workbench and
+Pitchfork manages the development service (`vp run dev`, or `vp run dev:local` for foreground execution). `prepare-dev` builds the CLI, Services, Workbench and
 report card CSS, prepares the Typst native compiler and checks Worksplit. Vite loads workspace
 plugins through their `@pluxel/hmr` source entries. Add a build prerequisite to `prepare-dev` when
 a new plugin needs generated assets or native code during development.
@@ -108,7 +108,7 @@ The same application Plugin also registers:
 
 - HTTP: `GET /showcase/status`, `POST /showcase/generate/:engine/:title`,
   `GET /showcase/artifacts/:id`;
-- The Report Studio node publishes `generate` for `{ title, engine }` and `clearCache` for `{}`. Generation returns artifact metadata. Clearing the cache returns `null`. To invoke either through the Host directory, pass `{ definition: ReportStudioPlugin.address(), name }` and the input. [Host business commands](../../docs/plugin-development/commands.md#在-host-发布业务命令)
+- The Report Studio node publishes `generate` for `{ title, engine }` and `clearCache` for `{}`. Generation returns artifact metadata. Clearing the cache returns `null`. To invoke either through the Host directory, pass `{ definition: ReportStudioPlugin, name }` and the input. [Host business commands](../../docs/plugin-development/commands.md#在-host-发布业务命令)
 - Workbench: one view with an engine selector, status/artifact panels and observer. Open **出站 HTTP**
   in the plugin details to edit its outbound settings. **受管出站 HTTP** in the sidebar shows activity.
 - one object config for admission, preview caching, output prefixes and outbound HTTP.

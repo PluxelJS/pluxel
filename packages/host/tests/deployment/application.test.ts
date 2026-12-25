@@ -5,14 +5,16 @@ import {
 	createHost,
 	defineHostApplication,
 	plugin,
-	prepareHostApplication,
-	resolveHostApplication,
-	type NodeApplication,
+	type HostApplicationFactory,
 	type HostStartupContext,
 } from '../../src/index'
-import { definePortableApplication, portablePlugin } from '../../src/application'
-import { portablePlugin as embeddedPlugin } from '../../src/embedded'
-import { portablePlugin as workerPlugin } from '../../src/cloudflare'
+import { prepareHostApplication, resolveHostApplication } from '../../src/internal'
+import {
+	defineApplication as definePortableApplication,
+	plugin as portablePlugin,
+} from '../../src/application'
+import { plugin as embeddedPlugin } from '../../src/embedded'
+import { plugin as workerPlugin } from '../../src/cloudflare'
 import { runNodeModule } from '../support/node'
 import { createWorkspace, hostPackage } from '../support/workspace'
 
@@ -60,7 +62,7 @@ export default async ({env,bindings}) => {
 }`,
 		)
 		const result = await runNodeModule(
-			`import assert from 'node:assert/strict'; const {runHostApplication}=await import(${JSON.stringify(new URL('dist/index.mjs', hostPackage).href)}); const events=[];const startup={root:${JSON.stringify(root)},mode:'test',env:{VALUE:'one'},bindings:{events}};{await using host=await runHostApplication(${JSON.stringify(entry)},{startup});}await assert.rejects(runHostApplication(${JSON.stringify(entry)},{startup:{...startup,env:{VALUE:'fail'}}}),/application prerequisite failed/);console.log(JSON.stringify(events))`,
+			`import assert from 'node:assert/strict'; const {runHostApplication}=await import(${JSON.stringify(new URL('dist/index.mjs', hostPackage).href)}); const events=[];const startup={root:${JSON.stringify(root)},mode:'test',env:{VALUE:'one'},bindings:{events}};{await using host=await runHostApplication({entry:${JSON.stringify(entry)},startup});}await assert.rejects(runHostApplication({entry:${JSON.stringify(entry)},startup:{...startup,env:{VALUE:'fail'}}}),/application prerequisite failed/);console.log(JSON.stringify(events))`,
 		)
 		expect(JSON.parse(result.stdout)).toEqual([
 			'factory:one',
@@ -136,7 +138,7 @@ export default async ({env,bindings}) => {
 			plugins: [] as [],
 			services: [original],
 			sources: [{ directory: 'selected', include: ['*.mjs'] }],
-			policy: { execution: { startTimeoutMs: 1500 } },
+			policy: { startTimeoutMs: 1500 },
 		}
 		const application = defineHostApplication(() => {
 			// Mutate after the factory result is received, while input resolution yields.
@@ -144,7 +146,7 @@ export default async ({env,bindings}) => {
 				queueMicrotask(() => {
 					declaration.services[0] = changed
 					declaration.sources[0]!.directory = 'changed'
-					declaration.policy.execution.startTimeoutMs = 2000
+					declaration.policy.startTimeoutMs = 2000
 				}),
 			)
 			return declaration
@@ -181,7 +183,7 @@ export default async ({env,bindings}) => {
 		[() => ({ plugins: [] as const, config: { base: [] as const } }), 'unsupported'],
 	])('rejects invalid JavaScript declarations at the boundary', async (application, message) => {
 		await expect(
-			resolveHostApplication(application as unknown as NodeApplication, startup),
+			resolveHostApplication(application as unknown as HostApplicationFactory, startup),
 		).rejects.toThrow(message as string)
 	})
 })

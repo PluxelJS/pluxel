@@ -4,8 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-    paths-ignore:
-      - '.vscode/**'
   workflow_dispatch:
 
 concurrency:
@@ -44,7 +42,8 @@ jobs:
         if: github.event_name == 'pull_request'
         uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          # The PR merge commit and its parents are enough to compare with the tested base.
+          fetch-depth: 2
 
       - name: Classify changed paths
         id: filter
@@ -58,9 +57,8 @@ jobs:
             exit 0
           fi
 
-          base_ref="${{ github.base_ref }}"
-          git fetch --no-tags origin "$base_ref"
-          mapfile -t changed < <(git diff --name-only "origin/${base_ref}...HEAD")
+          git diff --name-only --no-renames -z HEAD^1 HEAD > "$RUNNER_TEMP/changed-paths"
+          mapfile -d '' -t changed < "$RUNNER_TEMP/changed-paths"
 
           core=false
           browser=false
@@ -88,7 +86,7 @@ jobs:
                 enable_all
                 break
                 ;;
-              hk.pkl|pitchfork.toml|.tegami/*|LICENSE)
+              .vite-hooks/*|pitchfork.toml|.tegami/*|LICENSE)
                 core=true
                 ;;
               packages/context/*|packages/core/*|packages/host/*)
@@ -247,9 +245,7 @@ jobs:
             packages/*/.pluxel/plugin-artifacts
 
       - name: Validate workspace tool configuration
-        run: |
-          hk validate
-          pitchfork daemons --json
+        run: pitchfork daemons --json
 
       - name: Verify Core, CLI & Workbench
         id: run

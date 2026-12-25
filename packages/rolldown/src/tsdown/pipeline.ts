@@ -1,16 +1,16 @@
+import type { HostRuntime } from '@pluxel/core/plugin-targets'
 import type { OutputChunk, Plugin } from 'rolldown'
 import Macros from 'unplugin-macros/rolldown'
 import PreprocessorDirectives from 'unplugin-preprocessor-directives/rollup'
 import type { InlineConfig, TsdownPluginOption } from 'vite-plus/pack'
 import { artifactBuildPlugin } from '../artifacts/build-plugin'
-import { createCommandSdkPlugin, type CommandSdkOptions } from '../commands/sdk'
 import { parseStandaloneWithLang } from '../compiler/ast'
 import { configSchemaPlugin } from '../compiler/config-schema'
 import { createSemanticsPlugin } from '../compiler/semantics'
 import { sourceLintPlugin } from '../compiler/source-lint'
 import { controlPlugin } from '../control/plugin'
 import { i18nRolldownPlugin } from '../i18n/rolldown-plugin'
-import type { PluxelLintGroups } from '../lint/rule-set'
+import type { PluxelLintGroups } from '../lint/lint-groups'
 import type { TsconfigDecoratorOptions } from '../typescript/tsconfig'
 import {
 	createPluginTransformOptions,
@@ -21,10 +21,11 @@ import {
 export type PluginBuildPipelineOptions = {
 	root: string
 	lint?: PluxelLintGroups
+	/** @internal Compile-time `import.meta.pluxel` facts injected for application bundles (omitted for target-neutral plugin packages). */
+	runtime?: HostRuntime
 	/** @internal Resolved tsconfig decorator facts used to inherit metadata emission and silence redundant conflict logs. */
 	tsconfigDecorators?: TsconfigDecoratorOptions
 	artifactBuildDir?: string
-	commandSdk?: CommandSdkOptions
 	node?: {
 		minify?: boolean
 		/** @internal Standalone deployment root owning traced native dependencies. */
@@ -87,9 +88,6 @@ export function createPipeline(
 			}),
 			semantics.plugin,
 			configSchemaPlugin(),
-			options.commandSdk === undefined
-				? undefined
-				: createCommandSdkPlugin({ ...options.commandSdk, root: options.root }),
 			controlPlugin({
 				root: options.root,
 				semantics,
@@ -116,6 +114,7 @@ export function createPipeline(
 		inputOptions: {
 			transform: createPluginTransformOptions({
 				emitDecoratorMetadata: options.tsconfigDecorators?.emitDecoratorMetadata,
+				runtime: options.runtime,
 			}),
 		},
 	}

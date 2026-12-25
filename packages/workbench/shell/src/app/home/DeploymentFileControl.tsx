@@ -57,7 +57,7 @@ function DeploymentFileReview() {
 	})
 	const preview = useQuery({
 		queryKey: [...managementQueryKeys.configState(), 'pending'],
-		queryFn: deployment.previewPendingDeployment,
+		queryFn: deployment.previewPending,
 		staleTime: 0,
 	})
 	const adoption = useMutation({

@@ -9,7 +9,7 @@ import type {
 	WorkbenchInternalOpenEntryResult,
 	WorkbenchInternalSessionApi,
 } from '../../workbench/client-protocol.ts'
-import { assertWorkbenchPortableValue } from '../../workbench/portable-value.ts'
+import { validateWorkbenchPortableValue } from '../../workbench/portable-value.ts'
 import { OpenedEntryLease, WorkbenchRegistry } from './WorkbenchRegistry.ts'
 
 const sessionControls = new WeakMap<
@@ -41,8 +41,7 @@ export class WorkbenchSessionTarget extends RpcTarget implements WorkbenchIntern
 			...this.registry.getLayout(parseLayoutInput(input).target),
 			initialShortcuts: this.initialShortcuts,
 		})
-		assertWorkbenchPortableValue(layout, 'Workbench layout')
-		return layout
+		return validateWorkbenchPortableValue(layout, 'Workbench layout')
 	}
 
 	async openEntry(input: WorkbenchOpenEntryInput): Promise<WorkbenchInternalOpenEntryResult> {

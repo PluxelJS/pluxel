@@ -33,6 +33,11 @@ it('relocates an explicit native residual and its runtime-only data under the Pl
 	const deployed = join(temporary, 'delivery')
 	try {
 		await linkPublishedWorkspacePackages(root, ['core', 'host'])
+		await symlink(
+			new URL('../node_modules/valibot', import.meta.url),
+			join(root, 'node_modules/valibot'),
+			'dir',
+		)
 		await mkdir(join(library, 'dist'), { recursive: true })
 		await symlink(library, join(root, 'node_modules/@pluxel/native-fixture'), 'dir')
 		await writeFile(
@@ -61,28 +66,18 @@ it('relocates an explicit native residual and its runtime-only data under the Pl
 		const appSource = `import {createRequire} from 'node:module';
 import {BasePlugin,Plugin} from '@pluxel/core';
 import {plugin, defineHostApplication} from '@pluxel/host';
-const ProbeConfig = {
- '~standard': {
-  version: 1 as const,
-  vendor: 'fixture',
-  validate(value: unknown) {
-   if (typeof value === 'object' && value !== null && typeof (value as { answer?: unknown }).answer === 'number') {
-    return { value: { answer: (value as { answer: number }).answer } };
-   }
-   return { issues: [{ message: 'expected answer number' }] };
-  },
-  types: undefined as unknown as { input: { answer: number }; output: { answer: number } },
- },
-};
+import * as v from 'valibot';
+const ProbeConfig = v.object({ answer: v.number() });
 @Plugin()
 class Probe extends BasePlugin {
- private readonly config = this.configs.use(ProbeConfig);
+ declare static readonly $spec: typeof ProbeConfig;
+ private readonly config = this.$use.config(ProbeConfig);
  protected init(){if(this.config.answer!==42) throw new Error('Standalone config was lost'); console.log('STANDALONE_CONFIG_AND_AUTOSTART_OK')}
 }
 export default defineHostApplication(() => ({
  plugins:[plugin(Probe, {autoStart:true,config:{answer:42}})],
  sources:[],
- policy:{execution:{startTimeoutMs:12345}},
+ policy:{startTimeoutMs:12345},
  async prepare({host}) {
   const policy=await host.policy.get();
   if(!policy.ok || policy.effective.startTimeoutMs!==12345) throw new Error('Standalone execution policy was lost');
@@ -188,7 +183,7 @@ import {BasePlugin,Plugin} from '@pluxel/core';
 import {__setPluginDefinition} from '@pluxel/core/toolchain';
 import {Commands} from '@pluxel/commands/pluxel';
 class Dynamic extends BasePlugin { init(){ if (!Array.isArray(this.ctx.service(Commands).snapshot().descriptors)) throw new Error('MISSING_COMMANDS'); if (Commands !== globalThis.__frameworkCommands) throw new Error('COMMANDS_IDENTITY_MISMATCH'); process.stdout.write('DYNAMIC_STARTED\\n') } }
-Plugin()(Dynamic); __setPluginDefinition(Dynamic,{abiVersion:3,kind:'plugin',definition:${JSON.stringify(address.definition)}}); export {Dynamic};
+Plugin()(Dynamic); __setPluginDefinition(Dynamic,{abiVersion:4,kind:'plugin',definition:${JSON.stringify(address.definition)}}); export {Dynamic};
 `,
 		)
 		await writeFile(join(sources, 'installed.mjs'), "export * from 'installed'")
@@ -206,7 +201,7 @@ export default defineHostApplication(startup => {
   name: 'production-bridge',
   plugins: [],
   sources: directories.map(directory => ({ directory: resolve(startup.root, directory), include: ['*.mjs'] })),
-  pluginNodes: [{ definition: ${JSON.stringify(address.definition)}, autoStart: true }],
+  externalPlugins: [{ target: { definition: ${JSON.stringify(address.definition)}, variant: 'default' }, autoStart: true }],
   prepare: () => { globalThis.__frameworkCommands = Commands },
   services: [elysia(), commands(), nodeModules()],
  }
@@ -231,7 +226,7 @@ import assert from 'node:assert/strict';
 
 try {
  const { runHostApplication } = await import(${JSON.stringify(new URL('../../host/dist/index.mjs', import.meta.url).href)});
- globalThis.runtime = await runHostApplication(${JSON.stringify(join(deployed, 'app.mjs'))}, { startup: { root: ${JSON.stringify(root)}, mode: 'production', env: { SOURCE_DIRECTORIES: 'mutable/entries' }, bindings: {} }, sharedPackages: ['@pluxel/services','@pluxel/commands'] });
+ globalThis.runtime = await runHostApplication({ entry: ${JSON.stringify(join(deployed, 'app.mjs'))}, startup: { root: ${JSON.stringify(root)}, mode: 'production', env: { SOURCE_DIRECTORIES: 'mutable/entries' }, bindings: {} }, sharedPackages: ['@pluxel/services','@pluxel/commands'] });
 } finally { await globalThis.runtime?.close(); }
 await assert.rejects(import(${JSON.stringify(pathToFileURL(join(root, 'mutable/node_modules/@pluxel/core/wrong.mjs')).href)}), /WRONG_CORE_COPY/);
 console.log('NATIVE_MODULES_IDENTITY_OK');

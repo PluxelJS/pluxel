@@ -149,7 +149,7 @@ ActivityRail 独立于可收起工具区，展示 `navigationItems.ts` 按当前
 
 ### 文档内编辑和滚动
 
-`DocumentTabs` 通过当前文档的 Router 接纳分区切换。标题、操作栏和标签栏留在文档顶部，内容在分区面板内滚动。插件详情的 `DocumentTabs` 直接承载「插件配置」、该插件声明的全部 `kind: 'tab'` 扩展标签页与「出站 HTTP」，保持插件上下文与操作栏不丢失；单条业务 route 提供直达按钮。出站 HTTP 和认证与安全由父路由持有标签栏，子路由渲染面板内容。只有选中的面板挂载内容，离开时释放该面板拥有的编辑器和订阅。
+`DocumentTabs` 通过当前文档的 Router 接纳分区切换。标题、操作栏和标签栏留在文档顶部，内容在分区面板内滚动。插件详情的 `DocumentTabs` 直接承载可选的默认扩展标签页（`placement: { kind: 'tab', default: true }`，每份定义最多一个，排在「插件配置」之前并在裸路径 `/plugins/<node>` 默认选中）、「插件配置」（有默认标签页时显式路由到 `/plugins/<node>/config`，同一节点共用 `documentKey`）、其余 `kind: 'tab'` 扩展标签页与「出站 HTTP」，保持插件上下文与操作栏不丢失；单条业务 route 提供直达按钮。出站 HTTP 和认证与安全由父路由持有标签栏，子路由渲染面板内容。只有选中的面板挂载内容，离开时释放该面板拥有的编辑器和订阅。
 
 配置编辑器归详情文档。`FormToc` / `ContentOutline` 读取本实例 anchors/headings，目录可用性取决于实际 anchors，滚动容器受所属文档尺寸约束；配置目录常驻为滚区上方的粘性横向条，完整目录树与跨分区搜索在浮层中按需展开；Markdown/Content 文档通过独立的 `.plx-documentOutline` 侧栏与 `.plx-workbenchContent__viewport` 正文滚区分别滚动，并在窄容器（`<= 780px`）自动收起侧栏目录。提交、baseline 和晚到结果见[配置实现](../packages/workbench/shell/src/app/plugins/config/README.md)，视觉状态见[视觉规则](../packages/workbench/shell/color-design.md)。
 

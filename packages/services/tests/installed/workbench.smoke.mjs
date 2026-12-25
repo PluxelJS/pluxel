@@ -101,8 +101,8 @@ await using host = await createServiceInternalTestHost({
   workbench: true,
   services: [elysia(), commands(), nodeModules(), workers()],
 })
-await host.start(VaultAdminPlugin.nodeAddress())
-const backend = host.require(VaultAdminPlugin.nodeAddress()).ctx.root.service(WorkbenchHost)
+const plugin = await host.start(VaultAdminPlugin)
+const backend = plugin.ctx.root.service(WorkbenchHost)
 const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
 await once(server, 'listening')
 server.on('connection', socket => {

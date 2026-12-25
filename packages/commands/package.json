@@ -15,6 +15,7 @@
 		"!**/*.tsbuildinfo"
 	],
 	"type": "module",
+	"sideEffects": false,
 	"types": "./dist/index.d.mts",
 	"exports": {
 		".": {
@@ -41,6 +42,10 @@
 			"@pluxel/source": "./src/pluxel.ts",
 			"default": "./dist/pluxel.mjs"
 		},
+		"./prebuild": {
+			"@pluxel/source": "./src/prebuild.ts",
+			"default": "./dist/prebuild.mjs"
+		},
 		"./typebox": {
 			"@pluxel/source": "./src/typebox.ts",
 			"default": "./dist/typebox.mjs"
@@ -60,6 +65,7 @@
 			"./manifest": "./dist/manifest.mjs",
 			"./mcp": "./dist/mcp.mjs",
 			"./pluxel": "./dist/pluxel.mjs",
+			"./prebuild": "./dist/prebuild.mjs",
 			"./typebox": "./dist/typebox.mjs",
 			"./package.json": "./package.json",
 			"./control": {
@@ -72,7 +78,7 @@
 	},
 	"scripts": {
 		"test": "vp run check-tests",
-		"bench": "vp test bench bench/commands.bench.ts",
+		"bench": "vp test bench bench/",
 		"typecheck": "vp run check-types",
 		"build": "vp run compile"
 	},

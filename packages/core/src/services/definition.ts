@@ -5,7 +5,13 @@ import {
 	getServiceDefinitionAccess,
 	isServiceRef,
 } from '@pluxel/context/internal'
-import type { ServiceAccess, ServiceClass, ServiceDefinition, ServiceRef } from '@pluxel/context'
+import type {
+	ServiceAccess,
+	ServiceAccessOf,
+	ServiceClass,
+	ServiceDefinition,
+	ServiceRef,
+} from '@pluxel/context'
 import {
 	parsePluginDefinitionAddress,
 	pluginDefinitionIndexKey,
@@ -31,7 +37,10 @@ const records = new WeakMap<
 >()
 
 /** Optional service reference. The semantic compiler resolves T before TypeScript erases it. */
-export function defineServiceRef<T>(): ServiceRef<T> {
+export function defineServiceRef<T, A extends ServiceAccess = ServiceAccessOf<T>>(): ServiceRef<
+	T,
+	A
+> {
 	throw new TypeError(
 		'[pluxel/core] Service ref was not lowered. defineServiceRef<T>() must be processed by the Pluxel semantic pass.',
 	)
@@ -54,7 +63,7 @@ export function __defineServiceDefinition<C extends ServiceClass<any, ServiceAcc
 	)
 	return service
 }
-export function __defineServiceRef<T, A extends ServiceAccess = ServiceAccess>(
+export function __defineServiceRef<T, A extends ServiceAccess = 'all'>(
 	input: ServiceRefLoweringPayload,
 ): ServiceRef<T, A> {
 	const definition = address(input)
@@ -87,7 +96,7 @@ export function createServiceDefinition<T, A extends ServiceAccess = ServiceAcce
 }
 /** Read original evidence only; copying or asserting a reference cannot recreate it. */
 export function readServiceDefinition(
-	target: ServiceDefinition<any, ServiceAccess> | ServiceRef<any>,
+	target: ServiceDefinition<any, ServiceAccess> | ServiceRef<any, ServiceAccess>,
 ): ServiceDefinitionMetadata {
 	const access = getServiceDefinitionAccess(target)
 	const record = records.get(target)

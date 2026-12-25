@@ -9,6 +9,7 @@ import { PluginScopeProvider } from './context'
 import { RightPane } from './RightPane'
 import { useCurrentPathname } from '../../router/useCurrentRoute'
 import { parsePluginDetailHref } from '../../../workbench/paths'
+import { useOptionalWorkbenchTargetSnapshot } from '../../../workbench/runtime'
 import { usePluginDetailSearch } from './pluginDetailSearchState'
 import {
 	useDocumentPlugin,
@@ -46,9 +47,27 @@ export const PluginScreen = memo(function PluginScreen({ pluginRoute }: PluginSc
 		usePluginDetail(pluginRoute)
 	const document = useOptionalWorkbenchDocument()
 	const session = useOptionalWorkspaceSession()
-	useDocumentPlugin(status?.address ?? parsedDetail?.target, isConfig ? search.entry : undefined)
+	const targetAddress = status?.address ?? parsedDetail?.target
+	const workbenchSnapshot = useOptionalWorkbenchTargetSnapshot(
+		isConfig && targetAddress ? targetAddress : null,
+	)
+	const defaultTabEntry =
+		isConfig && restPath === '' && !search.entry && targetAddress && workbenchSnapshot
+			? workbenchSnapshot.tabs.find(
+					(candidate) => candidate.placement.kind === 'tab' && candidate.placement.default === true,
+				)
+			: undefined
+	const waitingForDefaultTab = Boolean(
+		isConfig &&
+		restPath === '' &&
+		!search.entry &&
+		status?.lifecycleState === 'running' &&
+		workbenchSnapshot?.state === 'loading',
+	)
+	const activeEntryKey = isConfig ? (search.entry ?? defaultTabEntry?.descriptor.key) : undefined
+	useDocumentPlugin(targetAddress, activeEntryKey)
 	const configState = usePluginConfig(
-		!search.entry && isConfig && restPath !== PLUGIN_OUTBOUND_HTTP_PATH
+		!activeEntryKey && !waitingForDefaultTab && isConfig && restPath !== PLUGIN_OUTBOUND_HTTP_PATH
 			? status?.address
 			: undefined,
 	)

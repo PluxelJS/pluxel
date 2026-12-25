@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
 import {
 	nativeConsumerPackages,
 	repositoryPackages,
@@ -319,18 +320,14 @@ export async function runEmittedDeclarationCheck({
 }
 
 function parseCliScope(argv) {
-	let scope = 'workspace'
-	for (let index = 0; index < argv.length; index++) {
-		const arg = argv[index]
-		if (arg === '--scope' && argv[index + 1]) {
-			scope = argv[++index]
-		} else if (arg.startsWith('--scope=')) {
-			scope = arg.slice('--scope='.length)
-		} else {
-			throw new Error(`Unknown argument: ${arg}`)
-		}
-	}
-	return scope
+	const { values } = parseArgs({
+		args: argv,
+		options: {
+			scope: { type: 'string', default: 'workspace' },
+		},
+		allowPositionals: false,
+	})
+	return values.scope
 }
 
 const isEntryPoint =

@@ -194,7 +194,7 @@ export function createControlInspector(options: {
 			},
 			inspect({ declaration, instanceExport, kind = 'plugin', member }) {
 				const type = exportedType(declaration, instanceExport)
-				if (!type.getSymbol()) {
+				if (!type.getSymbol() && !type.isIntersectionType()) {
 					throw new Error(
 						`Cannot resolve ${instanceExport}; check the material and its declaration dependencies`,
 					)
@@ -313,11 +313,17 @@ function inspectInstance(
 			...(doc && { documentation: doc }),
 		})
 	}
-	const owner =
-		instance
-			.getSymbol()
-			?.declarations.map((handle) => handle.resolve())
-			.filter((node) => node !== undefined) ?? []
+	const ownerSymbols = instance.isIntersectionType()
+		? instance.getTypes().flatMap((part) => {
+				const symbol = part.getSymbol()
+				return symbol ? [symbol] : []
+			})
+		: instance.getSymbol()
+			? [instance.getSymbol()!]
+			: []
+	const owner = ownerSymbols.flatMap((symbol) =>
+		symbol.declarations.map((handle) => handle.resolve()).filter((node) => node !== undefined),
+	)
 	const doc = readDocumentation(owner, true)
 	return {
 		...(doc && { documentation: doc }),

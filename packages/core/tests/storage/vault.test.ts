@@ -14,7 +14,7 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { plugin as declarePlugin, createHost, fromSecret } from '@pluxel/host'
+import { plugin as declarePlugin, createHost, inlineSecret } from '@pluxel/host'
 import { BasePlugin, Plugin, formatPluginNodeReference } from '@pluxel/core'
 import {
 	generateVaultDeployKey,
@@ -119,6 +119,7 @@ describe('Vault structured records', () => {
 			coreConfig: { zenfs: backend, vault: { backend: 'encrypted' } },
 		})
 		try {
+			await host.start()
 			await host.startNode(Owner.nodeAddress())
 			const vault = owners.get('one')!
 			expect(vault.kv()).toBeDefined()
@@ -485,6 +486,7 @@ describe('Vault structured records', () => {
 				},
 				{ owner: Owner.nodeAddress(), key: 'missing', value: undefined, source: 'env' },
 			])
+			await host.start()
 			await host.startNode(Owner.nodeAddress())
 			await host.startNode(OtherOwner.nodeAddress())
 			const first = owners.get('one')!.kv()
@@ -524,7 +526,9 @@ describe('Vault structured records', () => {
 			true,
 		)
 		const host = await createHost({
-			plugins: [declarePlugin(Owner, { vault: { primary: fromSecret({ token: 'deployment' }) } })],
+			plugins: [
+				declarePlugin(Owner, { vault: { primary: inlineSecret({ token: 'deployment' }) } }),
+			],
 			coreConfig: { zenfs: backend, vault: { backend: 'encrypted' } },
 		})
 		try {
@@ -563,6 +567,7 @@ describe('Vault structured records', () => {
 			coreConfig: { vault: { backend: 'encrypted' } },
 		})
 		try {
+			await host.start()
 			await host.startNode(Owner.nodeAddress())
 			await host.startNode(OtherOwner.nodeAddress())
 			const one = owners.get('one')!.kv({ namespace: 'accounts' })
@@ -662,7 +667,7 @@ describe('Vault structured records', () => {
 		const host = await setup(backend)
 		await requireVaultHost(host.ctx).forOwner(host.ctx).kv().set('token', 'secret')
 		const before = await readFile(vaultPath(backend, 'mount/' + nsFile))
-		const pair = await requireVaultHost(host.ctx).admin.generateVaultDeployKey()
+		const pair = await requireVaultHost(host.ctx).admin.generateDeployKey()
 		await requireVaultHost(host.ctx).admin.setDeployRecipients([pair.publicKey])
 		await requireVaultHost(host.ctx).admin.rekey()
 		expect(await readFile(vaultPath(backend, 'mount/' + nsFile))).toEqual(before)
@@ -759,6 +764,7 @@ describe('Vault release and scope persistence', () => {
 			coreConfig: { vault: { backend: 'sealed', ciphertext, deployIdentity: privateKey } },
 		})
 		ciphertext.fill(0)
+		await host.start()
 		await host.startNode(owner)
 		const store = owners.get('one')!
 		const admin = requireVaultHost(host.ctx).admin
@@ -952,9 +958,10 @@ describe('Vault release and scope persistence', () => {
 	it('resolves exact bindings without opening the encrypted backend', async () => {
 		const backend = await diskConfig()
 		await using host = await createHost({
-			plugins: [declarePlugin(Owner, { vault: { primary: fromSecret('bound') } })],
+			plugins: [declarePlugin(Owner, { vault: { primary: inlineSecret('bound') } })],
 			coreConfig: { zenfs: backend, vault: { backend: 'encrypted' } },
 		})
+		await host.start()
 		await host.startNode(owner)
 		const kv = owners.get('one')!.kv()
 		const dir = await requireFs(host.ctx).directory('services/vault')
@@ -1030,6 +1037,7 @@ describe('Vault release and scope persistence', () => {
 		})
 		expect(nativeFs.existsSync(vaultPath(backend, 'mount'))).toBe(false)
 		interrupted.mockRestore()
+		await first.start()
 		await first.startNode(owner)
 		const storage = owners.get('one')!
 		expect(await storage.kv().get('token')).toMatchObject({ value: 'deployed', revision: 3 })
@@ -1069,6 +1077,7 @@ describe('Vault release and scope persistence', () => {
 		await expect(b.readBytes()).rejects.toMatchObject({ code: 'decrypt_failed' })
 		await first.close()
 		await using next = await open()
+		await next.start()
 		await next.startNode(owner)
 		expect(await owners.get('one')!.kv().get('token')).toMatchObject({
 			value: 'rotated',

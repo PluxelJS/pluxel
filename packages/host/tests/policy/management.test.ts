@@ -1,4 +1,4 @@
-import { formatPluginNodeReference, BasePlugin, Plugin, parsePluginNodeAddress } from '@pluxel/core'
+import { formatPluginNodeReference, BasePlugin, Plugin } from '@pluxel/core'
 import { requirePluginService } from '@pluxel/core/internal'
 import {
 	hostGraphPolicyPatch,
@@ -10,8 +10,10 @@ import { describe, expect, it, vi } from 'vitest'
 import { plugin, createHost, defineHostService, HostPolicyPersistenceError } from '../../src/index'
 import { createDocumentStorage } from '../support/document-storage'
 
-@Plugin({ forkable: true })
-class Managed extends BasePlugin {}
+@Plugin()
+class Managed extends BasePlugin {
+	static readonly forkable = true
+}
 
 @Plugin()
 class Delayed extends BasePlugin {
@@ -23,8 +25,11 @@ class Delayed extends BasePlugin {
 describe('Host public policy management', () => {
 	it('reads policy and config availability without projecting unrelated runtime nodes', async () => {
 		await using host = await createHost({
-			plugins: [plugin(Managed, { autoStart: true, forks: { east: { autoStart: true } } })],
-			document: false,
+			plugins: [
+				plugin(Managed, { autoStart: true }),
+				plugin(Managed.fork('east'), { autoStart: true }),
+			],
+			document: 'session',
 		})
 		await host.start()
 		const registry = requirePluginService(host.ctx)
@@ -32,14 +37,16 @@ describe('Host public policy management', () => {
 		using running = vi.spyOn(registry, 'isRunning')
 		expect(await host.policy.get()).toMatchObject({ ok: true })
 		expect(await host.policy.validate({ startConcurrency: 3 })).toMatchObject({ ok: true })
-		expect(await lookupPluginConfig(host.ctx, Managed.nodeAddress('east'))).toMatchObject({
+		expect(await lookupPluginConfig(host.ctx, Managed.fork('east').nodeAddress())).toMatchObject({
 			ok: false,
 			code: 'config_not_found',
 		})
-		expect(await lookupPluginConfig(host.ctx, Managed.nodeAddress('missing'))).toMatchObject({
-			ok: false,
-			code: 'node_unavailable',
-		})
+		expect(await lookupPluginConfig(host.ctx, Managed.fork('missing').nodeAddress())).toMatchObject(
+			{
+				ok: false,
+				code: 'node_unavailable',
+			},
+		)
 		expect(running).not.toHaveBeenCalled()
 		expect(await host.status()).toMatchObject({ summary: { running: 2 } })
 		expect(running).toHaveBeenCalledTimes(2)
@@ -49,8 +56,9 @@ describe('Host public policy management', () => {
 	it('preserves cancellation identity when the reason is a recoverable policy error', async () => {
 		await using host = await createHost({
 			plugins: [],
-			document: false,
+			document: 'session',
 		})
+		await host.start()
 		const before = await host.policy.get()
 		const reason = new HostPolicyPersistenceError(new Error('caller stopped waiting'))
 		const options = { signal: AbortSignal.abort(reason) }
@@ -66,9 +74,10 @@ describe('Host public policy management', () => {
 	it('previews raw edits, retains shadowed values, resets inheritance and detects stale tokens', async () => {
 		await using host = await createHost({
 			plugins: [],
-			document: false,
-			policy: { execution: { startConcurrency: 3 } },
+			document: 'session',
+			policy: { startConcurrency: 3 },
 		})
+		await host.start()
 		const initial = await host.policy.get()
 		if (initial.ok === false) throw new Error(initial.message)
 		const preview = await host.policy.validate({ startConcurrency: 5 })
@@ -117,7 +126,7 @@ describe('Host public policy management', () => {
 			plugins: [plugin(Delayed, { autoStart: true })],
 			document: { storage: () => storage },
 			policy: {
-				execution: { startTimeoutMs: 5 },
+				startTimeoutMs: 5,
 				modes: { startTimeoutMs: 'saved-first' as const },
 			},
 			services: [
@@ -160,8 +169,9 @@ describe('Host public policy management', () => {
 
 	it('validates mixed graph columns atomically and preserves running intent when autoStart changes', async () => {
 		await using host = await createHost({ plugins: [plugin(Managed)] })
+		await host.start()
 		const node = Managed.nodeAddress(),
-			fork = Managed.nodeAddress('tenant')
+			fork = Managed.fork('tenant')
 		await host.startNode(node)
 		await expect(
 			host.policy.patch({ autoStart: [{ node: fork, autoStart: true }] }),
@@ -191,6 +201,7 @@ describe('Host public policy management', () => {
 			plugins: [],
 			document: { storage: () => storage },
 		})
+		await host.start()
 		const initial = await host.policy.get()
 		storage.put = async () => {
 			throw new Error('write acknowledgement lost')
@@ -210,6 +221,7 @@ describe('Host public policy management', () => {
 			plugins: [],
 			document: { readOnly: true },
 		})
+		await Promise.all([first.start(), second.start()])
 		const snapshot = await first.policy.get()
 		if (snapshot.ok === false) throw new Error(snapshot.message)
 		await expect(
@@ -245,8 +257,8 @@ describe('Host public policy management', () => {
 
 it('persists independent choices and restores missing records in one revision', async () => {
 	const storage = createDocumentStorage()
-	const disabled = parsePluginNodeAddress(Managed.nodeAddress())
-	const savedNode = parsePluginNodeAddress(Delayed.nodeAddress())
+	const disabled = Managed.nodeAddress()
+	const savedNode = Delayed.nodeAddress()
 	await storage.put(
 		'pluxel.yaml',
 		JSON.stringify({
@@ -261,11 +273,16 @@ it('persists independent choices and restores missing records in one revision', 
 	} as const
 	{
 		await using host = await createHost(options)
+		await host.start()
 		const before = await host.policy.get()
 		if (before.ok === false) throw new Error(before.message)
 		expect(before.effective.autoStart).toEqual([savedNode])
-		await expect(host.setAutoStart(disabled, true)).rejects.toMatchObject({
-			code: 'policy_shadowed',
+		await expect(
+			host.policy.setAutoStart({ node: disabled, autoStart: true }),
+		).resolves.toMatchObject({
+			ok: false,
+			code: 'validation_failed',
+			state: 'unchanged',
 		})
 		expect(await host.policy.get()).toEqual(before)
 		const changed = await host.policy.patch(
@@ -317,37 +334,30 @@ it('persists independent choices and restores missing records in one revision', 
 	})
 })
 
-@Plugin({ forkable: true, startTimeoutMs: 10 })
+@Plugin({ startTimeoutMs: 10 })
 class TimedFork extends BasePlugin {
+	static readonly forkable = true
 	async init() {
 		await new Promise((resolve) => setTimeout(resolve, 60))
 	}
 }
 
 it('selects a concrete generation timeout per node and per Host before resource preparation', async () => {
-	const defaultNode = parsePluginNodeAddress(TimedFork.nodeAddress())
-	const inherited = parsePluginNodeAddress(TimedFork.nodeAddress('inherited'))
-	const overridden = parsePluginNodeAddress(TimedFork.nodeAddress('overridden'))
-	const delayedNode = parsePluginNodeAddress(Delayed.nodeAddress())
+	const defaultNode = TimedFork.nodeAddress()
+	const inherited = TimedFork.fork('inherited').nodeAddress()
+	const overridden = TimedFork.fork('overridden').nodeAddress()
+	const delayedNode = Delayed.nodeAddress()
 	const plugins = [
-		plugin(TimedFork, {
-			autoStart: true,
-			startTimeoutMs: 500,
-			forks: {
-				inherited: { autoStart: true },
-				overridden: { autoStart: true, startTimeoutMs: 500 },
-			},
-		}),
+		plugin(TimedFork, { autoStart: true, startTimeoutMs: 500 }),
+		plugin(TimedFork.fork('inherited'), { autoStart: true }),
+		plugin(TimedFork.fork('overridden'), { autoStart: true, startTimeoutMs: 500 }),
 		plugin(Delayed, { autoStart: true }),
 	] as const
-	await using first = await createHost({ plugins, policy: { execution: { startTimeoutMs: 15 } } })
+	await using first = await createHost({ plugins, policy: { startTimeoutMs: 15 } })
 	await using second = await createHost({
 		plugins: [
-			plugin(TimedFork, {
-				autoStart: true,
-				startTimeoutMs: 20,
-				forks: { overridden: { autoStart: true, startTimeoutMs: 500 } },
-			}),
+			plugin(TimedFork, { autoStart: true, startTimeoutMs: 20 }),
+			plugin(TimedFork.fork('overridden'), { autoStart: true, startTimeoutMs: 500 }),
 			plugin(Delayed, { autoStart: true }),
 		],
 	})
@@ -407,18 +417,19 @@ class ManagedConsumer extends BasePlugin {
 it('keeps untouched policy choices and distinguishes explicit clears from inherited values', async () => {
 	await using host = await createHost({
 		plugins: [plugin(Managed), plugin(ManagedConsumer)],
-		document: false,
+		document: 'session',
 	})
+	await host.start()
 	const consumer = ManagedConsumer.nodeAddress()
-	const requirement = Managed.address()
+	const token = Managed.definitionAddress()
 	const saved = await host.policy.patch({
 		autoStart: [
 			{ node: consumer, autoStart: false },
-			{ node: Managed.nodeAddress(), autoStart: false },
+			{ node: Managed, autoStart: false },
 		],
-		forks: [{ node: Managed.nodeAddress('east'), deploy: false }],
+		forks: [{ node: Managed.fork('east'), deploy: false }],
 		providerDefaults: [],
-		dependencyOverrides: [{ consumer, requirement, provider: null }],
+		dependencyOverrides: [{ consumer, token, provider: null }],
 	})
 	if (saved.ok === false) throw new Error(saved.message)
 	const edited = await host.policy.patch({ startConcurrency: 3 })
@@ -436,10 +447,7 @@ it('keeps untouched policy choices and distinguishes explicit clears from inheri
 		persistence: { status: 'unchanged' },
 	})
 	await expect(
-		host.policy.reset([
-			'providerDefaults',
-			{ field: 'dependencyOverrides', consumer, requirement },
-		]),
+		host.policy.reset(['providerDefaults', { field: 'dependencyOverrides', consumer, token }]),
 	).resolves.toMatchObject({
 		ok: true,
 		effective: edited.effective,
@@ -449,53 +457,55 @@ it('keeps untouched policy choices and distinguishes explicit clears from inheri
 })
 
 it('applies only the choices after the last consumer reset when preparing a batch', async () => {
-	const consumer = parsePluginNodeAddress(ManagedConsumer.nodeAddress())
-	const requirement = Managed.address()
-	const provider = parsePluginNodeAddress(Managed.nodeAddress())
-	const fork = parsePluginNodeAddress(Managed.nodeAddress('east'))
+	const consumer = ManagedConsumer.nodeAddress()
+	const token = Managed.definitionAddress()
+	const provider = Managed.nodeAddress()
+	const fork = Managed.fork('east').nodeAddress()
 	await using host = await createHost({
 		plugins: [
-			plugin(Managed, { forks: { east: {} } }),
+			Managed,
+			Managed.fork('east'),
 			plugin(ManagedConsumer, {
 				autoStart: true,
 				policyMode: 'saved-first',
-				dependencyOverrides: [{ requirement, provider: fork }],
+				dependencyOverrides: [{ token, provider: fork }],
 			}),
 		],
-		document: false,
+		document: 'session',
 	})
 	await host.start()
 	const catalog = requirePluginHostCoordinator(host.ctx).catalogSnapshot()
 	const store = requireHostPolicyStore(host.ctx)
 	const reset = { type: 'remove-node-policy', node: consumer } as const
-	const replace = { type: 'set-dependency-override', consumer, requirement, provider } as const
+	const replace = { type: 'set-dependency-override', consumer, token, provider } as const
 	const enable = { type: 'set-auto-start', node: consumer, autoStart: true } as const
 	expect(store.prepareAction(catalog, hostGraphPolicyPatch(replace, reset, enable))).toEqual({
 		autoStart: [{ node: consumer, autoStart: true }],
-		dependencyOverrides: [{ consumer, requirement, provider: null }],
+		dependencyOverrides: [{ consumer, token, provider: null }],
 	})
 	expect(
 		store.prepareAction(catalog, hostGraphPolicyPatch(reset, replace, reset, enable, replace)),
 	).toEqual({
 		autoStart: [{ node: consumer, autoStart: true }],
-		dependencyOverrides: [{ consumer, requirement, provider }],
+		dependencyOverrides: [{ consumer, token, provider }],
 	})
 	expect(store.managedSnapshot()).toEqual({})
 })
 
 it('persists a cleared consumer override and restores the declared provider on reset', async () => {
 	const storage = createDocumentStorage()
-	const consumer = parsePluginNodeAddress(ManagedConsumer.nodeAddress())
-	const requirement = Managed.address()
-	const fork = parsePluginNodeAddress(Managed.nodeAddress('east'))
-	const original = parsePluginNodeAddress(Managed.nodeAddress())
+	const consumer = ManagedConsumer.nodeAddress()
+	const token = Managed.definitionAddress()
+	const fork = Managed.fork('east').nodeAddress()
+	const original = Managed.nodeAddress()
 	const options = {
 		plugins: [
-			plugin(Managed, { forks: { east: {} } }),
+			Managed,
+			Managed.fork('east'),
 			plugin(ManagedConsumer, {
 				autoStart: true,
 				policyMode: 'saved-first',
-				dependencyOverrides: [{ requirement, provider: fork }],
+				dependencyOverrides: [{ token, provider: fork }],
 			}),
 		],
 		document: { storage: () => storage },
@@ -507,12 +517,14 @@ it('persists a cleared consumer override and restores the declared provider on r
 		await using host = await createHost(options)
 		await host.start()
 		expect(edges(host)).toContainEqual({ consumer: consumer, provider: fork })
-		await host.setDependencyOverride(consumer, requirement, null)
+		await expect(
+			host.policy.setDependencyOverride({ consumer, token, provider: null }),
+		).resolves.toMatchObject({ ok: true })
 		expect(edges(host)).toContainEqual({ consumer: consumer, provider: original })
 		expect(await host.policy.get()).toMatchObject({
 			ok: true,
 			managedInput: {
-				dependencyOverrides: [{ consumer, requirement, provider: null }],
+				dependencyOverrides: [{ consumer, token, provider: null }],
 			},
 		})
 	}
@@ -521,7 +533,7 @@ it('persists a cleared consumer override and restores the declared provider on r
 	await reopened.start()
 	expect(edges(reopened)).toContainEqual({ consumer: consumer, provider: original })
 	await expect(
-		reopened.policy.reset([{ field: 'dependencyOverrides', consumer, requirement }]),
+		reopened.policy.reset([{ field: 'dependencyOverrides', consumer, token }]),
 	).resolves.toMatchObject({ ok: true, managedInput: {} })
 	expect(edges(reopened)).toContainEqual({ consumer: consumer, provider: fork })
 })

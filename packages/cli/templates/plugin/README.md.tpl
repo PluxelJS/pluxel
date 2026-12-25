@@ -11,11 +11,11 @@ vp add {{packageName}} @pluxel/core
 Register the public named export in your application's plugin list.
 
 ```ts
-import { defineHostApplication, plugin } from '@pluxel/host'
+import { defineHostApplication } from '@pluxel/host'
 import { {{className}}Plugin } from '{{packageName}}'
 
 export default defineHostApplication(() => ({
-	plugins: [plugin({{className}}Plugin)],
+	plugins: [{{className}}Plugin],
 }))
 ```
 
@@ -29,7 +29,9 @@ vp run setup
 vp run check-tests tests/{{pluginName}}.test.ts
 ```
 
-For Git source development or archive CI, follow the installation procedure for that source. Archive jobs set `PLUXEL_SOURCE_MODE=archive` before installing. To enable commit hooks in a Git checkout, install hk and run `vp run hooks:install`. [Source workspaces](https://github.com/PluxelJS/pluxel/blob/main/docs/development/source-workspaces.md)
+For Git source development or archive CI, follow the installation procedure for that source. Archive jobs set `PLUXEL_SOURCE_MODE=archive` before installing. [Source workspaces](https://github.com/PluxelJS/pluxel/blob/main/docs/development/source-workspaces.md)
+
+If this package is the Git repository root, run `vp run hooks:install` to check staged files on commit. Inspect the installation with `vp hooks status`. Inside a monorepo, use the repository's hooks.
 
 Export concrete `BasePlugin` classes with `@Plugin()`. The generated control entry uses the same Core peer. For required and optional providers, follow the [dependency example](./docs/pluxel/development/plugin-package.md#声明插件与依赖).
 

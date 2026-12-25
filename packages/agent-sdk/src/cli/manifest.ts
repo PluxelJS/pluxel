@@ -21,7 +21,7 @@ export const devCommonArgs = {
 	root: {
 		type: 'string',
 		description:
-			'Project directory from which to find dev profiles (defaults to current directory)',
+			'Target Vite root or package directory declaring pluxel.dev (defaults to searching from current directory)',
 	},
 	instance: {
 		type: 'string',

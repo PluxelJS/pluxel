@@ -2,10 +2,12 @@ import { BasePlugin, Plugin } from '@pluxel/core/internal/test'
 import { Result, TaggedError } from '@pluxel/core/better-result'
 import { createArgvRouter } from '@pluxel/commands/argv'
 import {
-	createCommandEndpoint,
+	createCommandClient,
+	openCapnwebSession,
 	readCommandFailure,
-	type CapnwebCommandApi,
-	type CapnwebCommandErrors,
+	type CommandApiErrors,
+	type CommandGatewayCatalogRpc,
+	type CommandGatewayRpc,
 } from '@pluxel/commands/capnweb'
 import { Type, type Static } from '@pluxel/commands/typebox'
 import {
@@ -13,6 +15,7 @@ import {
 	DependencyError,
 	ForbiddenError as CommandForbiddenError,
 	commands,
+	createCommandGateway,
 	defineCommandSpec,
 	definePluginCommands,
 	defineCallContext,
@@ -33,14 +36,14 @@ import {
 } from '@pluxel/services/permissions'
 import { createServiceInternalTestHost } from '@pluxel/services/internal/test'
 import { newMessagePortRpcSession } from 'capnweb'
-import { expect, expectTypeOf, it, vi } from 'vitest'
-import { lowerTestPlugin } from '../helpers/lowered-plugin'
+import { expect, it, vi } from 'vitest'
+import { lowerTestPlugin, lowerTestPluginRef } from '../helpers/lowered-plugin'
 
 const input = Type.Object({ project: Type.String() })
 const output = Type.String()
 it('admits each call against a live policy and generation, preserving CLI source across the asynchronous check', async () => {
 	const onInvoke = vi.fn<(event: CommandInvocationEvent) => void>()
-	const tenant = defineRootPermissionScope('request.tenant', String)
+	const tenant = defineRootPermissionScope({ key: 'request.tenant', type: String })
 	await using host = await createServiceInternalTestHost({
 		services: [commands({ onInvoke }), permissions({ scopes: [tenant] })],
 	})
@@ -65,24 +68,12 @@ it('admits each call against a live policy and generation, preserving CLI source
 
 	@Plugin()
 	class Reports extends BasePlugin {
-		static readonly perms = definePluginPermissions(Reports, {
-			scopes: {
-				project: { type: String },
-			},
-			actions: {
-				read: {
-					description: 'Read project reports',
-					defaultEffect: 'deny',
-					scopes: ['project', tenant],
-				},
-			},
-		})
 		private readonly perm = this.ctx.service(Perm)
 		private readonly generation = ++generation
 		async read(project: string, caller: Perm.Context, cliSource?: string | readonly string[]) {
-			const scoped = caller.with(Reports.perms.scopes.project, project)
+			const scoped = caller.with(reportPerms.scopes.project, project)
 			const view = await this.perm.access(scoped)
-			const allowed = view.can(Reports.perms.actions.read)
+			const allowed = view.can(reportPerms.actions.read)
 			caller.signal?.throwIfAborted()
 			if (!view.isFresh)
 				throw new PermissionEngineError({
@@ -94,7 +85,7 @@ it('admits each call against a live policy and generation, preserving CLI source
 			return Result.ok(String(cliSource ?? this.generation) + '/' + project)
 		}
 		override init() {
-			this.perm.register(Reports.perms)
+			this.perm.register(reportPerms)
 			this.ctx
 				.service(Commands)
 				.register(reportCommands.read, ({ project }, ctx) =>
@@ -102,11 +93,25 @@ it('admits each call against a live policy and generation, preserving CLI source
 				)
 		}
 	}
-	const reportCommands = definePluginCommands(Reports, {
+	const ReportsRef = lowerTestPluginRef(Reports)
+	const reportPerms = definePluginPermissions(ReportsRef, {
+		scopes: {
+			project: { type: String },
+		},
+		actions: {
+			read: {
+				description: 'Read project reports',
+				defaultEffect: 'deny',
+				scopes: ['project', tenant],
+			},
+		},
+	})
+	const reportCommands = definePluginCommands(ReportsRef, {
 		read: defineCommandSpec({
 			description: 'Read the project',
 			input,
 			output,
+			annotations: { effect: 'read' },
 			context: { caller: permContext },
 		}),
 	})
@@ -116,7 +121,7 @@ it('admits each call against a live policy and generation, preserving CLI source
 		override init() {
 			const snapshot = (caller: Perm.Context): PermissionEngine.View => {
 				const at = revision
-				const resource = caller.get(Reports.perms.scopes.project)
+				const resource = caller.get(reportPerms.scopes.project)
 				const grant = grants.get(caller.subjectKey)
 				return {
 					policyRevision: at,
@@ -149,31 +154,29 @@ it('admits each call against a live policy and generation, preserving CLI source
 		}
 	}
 	lowerTestPlugin(Policy)
-	lowerTestPlugin(Reports)
-	const [, reports] = await host.start([Policy.nodeAddress(), Reports.nodeAddress()] as const)
+	const [, reports] = await host.start([Policy, Reports] as const)
 	const catalog = host.ctx.service(Commands)
-	const target = { definition: Reports.address(), name: 'read' }
+	const descriptor = catalog.snapshot().descriptors.find((d) => d.name === readReport.name)!
 	const alice = createPermContext('user:alice', { scopes: [tenant.of('north')] })
 	const bob = createPermContext('user:bob', { scopes: [tenant.of('north')] })
 	const aliceEntries = [permContext.of(alice)] as const
 	const bobEntries = [permContext.of(bob)] as const
 	const invokeAsAlice = (candidate: { project: string }, call?: HostCommandCallOptions) =>
 		catalog.execute(readReport, candidate, { ...call, context: aliceEntries })
-	expect(await catalog.execute(target, { project: 'A' })).toMatchObject({
+	expect(await catalog.execute(descriptor, { project: 'A' })).toMatchObject({
 		error: { _tag: 'ContextRequiredError', missing: ['permissions.context'] },
 	})
 	const otherKey = defineCallContext<Perm.Context>(permContext.name)
 	expect(
-		await catalog.execute(target, { project: 'A' }, { context: [otherKey.of(alice)] }),
+		await catalog.execute(descriptor, { project: 'A' }, { context: [otherKey.of(alice)] }),
 	).toMatchObject({ error: { _tag: 'ContextRequiredError' } })
 	expect(checks).toEqual([])
 	expect(reads).toEqual([])
-	const descriptor = catalog.snapshot().descriptors.find((d) => d.name === target.name)!
 	expect(descriptor.requiredContexts).toEqual([permContext.name])
 	const router = createArgvRouter<HostCommandCallOptions>()
 	using _mount = router.bind(
 		{
-			name: target.name,
+			name: descriptor.name,
 			descriptor,
 			execute: (data: Static<typeof input>, run) =>
 				catalog.execute(readReport, data, { ...run, context: aliceEntries }),
@@ -186,6 +189,10 @@ it('admits each call against a live policy and generation, preserving CLI source
 		cli: { raw: match.raw, route: match.route },
 	})
 	await wait.entered.promise
+	// Same command, same caller, opposite outcome. The second invocation finishes first.
+	await expect(invokeAsAlice({ project: 'B' })).resolves.toMatchObject({
+		error: { _tag: 'ForbiddenError' },
+	})
 	expect(
 		await catalog.execute(readReport, { project: 'B' }, { context: bobEntries }),
 	).toMatchObject({
@@ -199,35 +206,43 @@ it('admits each call against a live policy and generation, preserving CLI source
 	})
 	wait.release.resolve()
 	expect(await first).toMatchObject({ status: 'ok', value: 'report --project A/A' })
-	const finished = onInvoke.mock.calls.find(
-		([event]) =>
-			event.phase === 'finish' && event.get(permContext) === alice && event.outcome === 'ok',
-	)
-	expect(finished?.[0].get(permContext)).toBe(alice)
+	const events = onInvoke.mock.calls
+		.map(([event]) => event)
+		.filter((event) => event.get(permContext) === alice)
+	const [firstStart, secondStart] = events
+	expect(firstStart!.invocationId).not.toBe(secondStart!.invocationId)
+	expect(events).toMatchObject([
+		{ phase: 'start' },
+		{ phase: 'start' },
+		{ phase: 'finish', invocationId: secondStart!.invocationId, outcome: 'ForbiddenError' },
+		{ phase: 'finish', invocationId: firstStart!.invocationId, outcome: 'ok' },
+	])
 
 	const api = defineCommandApi({ reports: { read: readReport } })
-	const endpoint = await createCommandEndpoint(api, { discovery: true })
-	expect(endpoint.manifest.commands[0]?.requiredContexts).toEqual(descriptor.requiredContexts)
+	const gateway = await createCommandGateway(api, { catalog: true })
+	expect(gateway.manifest.commands[0]?.requiredContexts).toEqual(descriptor.requiredContexts)
 	const { port1, port2 } = new MessageChannel()
 	try {
-		using root = endpoint.openSession(catalog, { context: aliceEntries })
+		using root = openCapnwebSession(gateway, catalog, { context: aliceEntries })
 		using _server = newMessagePortRpcSession(port1, root)
-		using rpc = newMessagePortRpcSession<CapnwebCommandApi<typeof api>>(port2)
-		using retained = await rpc.reports
-		const sibling = await rpc.reports
+		using rpc = createCommandClient<typeof api>(
+			newMessagePortRpcSession<CommandGatewayCatalogRpc>(port2),
+		)
+		using retained = rpc.dup()
+		const sibling = rpc.dup()
 		sibling[Symbol.dispose]()
-		expect(await retained.read({ project: 'A' })).toBe('1/A')
+		expect(await retained.invoke('reports.read', { project: 'A' })).toBe('1/A')
 		const count = reads.length
 		const revoking = pauseNextCheck()
-		const pending = retained.read({ project: 'A' }).then(
+		const pending = retained.invoke('reports.read', { project: 'A' }).then(
 			(value) => value,
-			(error) => readCommandFailure(error)?._tag,
+			(error) => readCommandFailure(error),
 		)
 		await revoking.entered.promise
 		grants.delete('user:alice')
 		revision++
 		revoking.release.resolve()
-		expect(await pending).toBe('ForbiddenError')
+		expect(await pending).toMatchObject({ path: 'reports.read', _tag: 'ForbiddenError' })
 		const denied = await invokeAsAlice({ project: 'A' })
 		expect(denied.isErr() && CommandForbiddenError.is(denied.error)).toBe(true)
 		expect(reads).toHaveLength(count)
@@ -271,18 +286,17 @@ it('admits each call against a live policy and generation, preserving CLI source
 		expect(await cancelledByCaller).toMatchObject({ error: { _tag: 'AbortedError' } })
 		expect(reads).toHaveLength(count)
 
-		vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
-		try {
-			const timing = pauseNextCheck()
-			const timed = invokeAsAlice({ project: 'A' }, { deadlineMs: Date.now() + 1_000 })
-			const timedSignal = await timing.entered.promise
-			await vi.advanceTimersByTimeAsync(1_000)
-			timing.release.resolve()
-			expect(timedSignal.aborted).toBe(true)
-			expect(await timed).toMatchObject({ error: { _tag: 'TimeoutError' } })
-		} finally {
-			vi.useRealTimers()
-		}
+		const timing = pauseNextCheck()
+		const timed = invokeAsAlice({ project: 'A' }, { signal: AbortSignal.timeout(20) })
+		const timedSignal = await timing.entered.promise
+		await new Promise<void>((resolve) =>
+			timedSignal.aborted
+				? resolve()
+				: timedSignal.addEventListener('abort', () => resolve(), { once: true }),
+		)
+		timing.release.resolve()
+		expect(timedSignal.aborted).toBe(true)
+		expect(await timed).toMatchObject({ error: { _tag: 'TimeoutError' } })
 		expect(reads).toHaveLength(count)
 
 		const changing = pauseNextCheck()
@@ -299,7 +313,7 @@ it('admits each call against a live policy and generation, preserving CLI source
 		const aborted = new Promise<void>((resolve) =>
 			stopSignal.addEventListener('abort', () => resolve(), { once: true }),
 		)
-		const stopped = host.stop(Reports.nodeAddress())
+		const stopped = host.stop(Reports)
 		await aborted
 		stopping.release.resolve()
 		expect(await inFlight).toMatchObject({ error: { _tag: 'AbortedError' } })
@@ -308,10 +322,10 @@ it('admits each call against a live policy and generation, preserving CLI source
 			error: { _tag: 'CommandNotFoundError' },
 		})
 		await expect(reports.read('A', alice)).rejects.toMatchObject({ reason: 'not_ready' })
-		await host.start(Reports.nodeAddress())
+		await host.start(Reports)
 		expect(await invokeAsAlice({ project: 'A' })).toMatchObject({ status: 'ok', value: '2/A' })
-		expect(await retained.read({ project: 'A' })).toBe('2/A')
-		await host.stop(Policy.nodeAddress())
+		expect(await retained.invoke('reports.read', { project: 'A' })).toBe('2/A')
+		await host.stop(Policy)
 		expect(await invokeAsAlice({ project: 'A' })).toMatchObject({
 			error: { _tag: 'DependencyError', cause: { reason: 'not_ready' } },
 		})
@@ -325,11 +339,15 @@ it('keeps static command registration with the declaring plugin', async () => {
 	await using host = await createServiceInternalTestHost({ services: [commands()] })
 	@Plugin()
 	class Issuer extends BasePlugin {}
-	const issued = definePluginCommands(Issuer, {
-		read: defineCommandSpec({ description: 'Read', input, output }),
+	const issued = definePluginCommands(lowerTestPluginRef(Issuer), {
+		read: defineCommandSpec({
+			description: 'Read',
+			input,
+			output,
+			annotations: { effect: 'read' },
+		}),
 	})
-	lowerTestPlugin(Issuer)
-	await host.start(Issuer.nodeAddress())
+	await host.start(Issuer)
 	@Plugin()
 	class Republisher extends BasePlugin {
 		override init() {
@@ -339,7 +357,7 @@ it('keeps static command registration with the declaring plugin', async () => {
 		}
 	}
 	lowerTestPlugin(Republisher)
-	await host.start(Republisher.nodeAddress())
+	await host.start(Republisher)
 	expect(host.commands.snapshot().descriptors).toHaveLength(0)
 })
 
@@ -363,42 +381,44 @@ it('shares a scoped business method and its domain errors across direct and comm
 
 	@Plugin()
 	class MultiScopeReports extends BasePlugin {
-		static readonly perms = definePluginPermissions(MultiScopeReports, {
-			scopes: {
-				workspace: { type: String },
-				project: { type: String },
-			},
-			actions: {
-				read: {
-					description: 'Read scoped report',
-					defaultEffect: 'deny',
-					scopes: ['workspace', 'project'],
-				},
-			},
-		})
 		private readonly perm = this.ctx.service(Perm)
 		async read(workspace: string, project: string, caller: Perm.Context) {
 			const scoped = caller.with(
-				MultiScopeReports.perms.scopes.workspace.of(workspace),
-				MultiScopeReports.perms.scopes.project.of(project),
+				multiPerms.scopes.workspace.of(workspace),
+				multiPerms.scopes.project.of(project),
 			)
-			const allowed = await this.perm.can(MultiScopeReports.perms.actions.read, scoped)
+			const allowed = await this.perm.can(multiPerms.actions.read, scoped)
 			if (!allowed) return Result.err(new ForbiddenError({ message: 'Permission denied' }))
 			if (project === missing.project) return Result.err(missing)
 			return Result.ok(`${workspace}/${project}`)
 		}
 		override init() {
-			this.perm.register(MultiScopeReports.perms)
+			this.perm.register(multiPerms)
 			this.ctx.service(Commands).register(multiCommands, {
 				read: ({ workspace, report }, ctx) => this.read(workspace, report.project, ctx.caller),
 			})
 		}
 	}
-	const multiCommands = definePluginCommands(MultiScopeReports, {
+	const MultiScopeReportsRef = lowerTestPluginRef(MultiScopeReports)
+	const multiPerms = definePluginPermissions(MultiScopeReportsRef, {
+		scopes: {
+			workspace: { type: String },
+			project: { type: String },
+		},
+		actions: {
+			read: {
+				description: 'Read scoped report',
+				defaultEffect: 'deny',
+				scopes: ['workspace', 'project'],
+			},
+		},
+	})
+	const multiCommands = definePluginCommands(MultiScopeReportsRef, {
 		read: defineCommandSpec({
 			description: 'Read report with two scopes',
 			input: multiInput,
 			output,
+			annotations: { effect: 'read' },
 			context: { caller: permContext },
 			errors: [ProjectNotFound],
 		}),
@@ -409,8 +429,8 @@ it('shares a scoped business method and its domain errors across direct and comm
 		override init() {
 			this.ctx.service(PermissionEngine).provide({
 				can: async (action, caller) => {
-					const workspace = caller.get(MultiScopeReports.perms.scopes.workspace)
-					const project = caller.get(MultiScopeReports.perms.scopes.project)
+					const workspace = caller.get(multiPerms.scopes.workspace)
+					const project = caller.get(multiPerms.scopes.project)
 					seen.push({ workspace, project })
 					return action.action === 'read' && workspace === 'hq' && project !== 'beta'
 				},
@@ -422,11 +442,7 @@ it('shares a scoped business method and its domain errors across direct and comm
 	}
 
 	lowerTestPlugin(MultiPolicy)
-	lowerTestPlugin(MultiScopeReports)
-	const [, reports] = await host.start([
-		MultiPolicy.nodeAddress(),
-		MultiScopeReports.nodeAddress(),
-	] as const)
+	const [, reports] = await host.start([MultiPolicy, MultiScopeReports] as const)
 
 	const alice = createPermContext('user:alice')
 	const context = [permContext.of(alice)] as const
@@ -454,26 +470,24 @@ it('shares a scoped business method and its domain errors across direct and comm
 	)
 	expect(absent.isErr() && absent.error).toBe(missing)
 	const api = defineCommandApi({ reports: { read: definition } })
-	const endpoint = await createCommandEndpoint(api)
+	const gateway = await createCommandGateway(api)
 	const { port1, port2 } = new MessageChannel()
 	try {
-		using root = endpoint.openSession(host.ctx.service(Commands), { context })
+		using root = openCapnwebSession(gateway, host.ctx.service(Commands), { context })
 		using _server = newMessagePortRpcSession(port1, root)
-		using rpc = newMessagePortRpcSession<CapnwebCommandApi<typeof api>>(port2)
-		type Failures = CapnwebCommandErrors<typeof api>['reports']['read']
-		const error = await rpc.reports
-			.read({ workspace: 'hq', report: { project: 'absent' } })
+		using rpc = createCommandClient<typeof api>(newMessagePortRpcSession<CommandGatewayRpc>(port2))
+		type Failures = CommandApiErrors<typeof api>['reports.read']
+		const error = await rpc
+			.invoke('reports.read', { workspace: 'hq', report: { project: 'absent' } })
 			.catch((caught: unknown): unknown => caught)
-		const failure = readCommandFailure<Failures>(error)
+		const failure = readCommandFailure(error)
 		expect(failure).toEqual({
-			_tag: 'CommandDomainError',
+			path: 'reports.read',
+			_tag: 'CommandRejectedError',
 			reason: 'project_not_found',
 			message: missing.message,
 			details: { project: 'absent' },
-		})
-		if (failure?._tag !== 'CommandDomainError' || failure.reason !== 'project_not_found')
-			throw new Error('Expected a declared ProjectNotFound failure')
-		expectTypeOf(failure.details.project).toEqualTypeOf<string>()
+		} satisfies Failures)
 	} finally {
 		port1.close()
 		port2.close()

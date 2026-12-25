@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { pluginDefinitionIndexKey, type PluginDefinitionAddress } from '@pluxel/core'
 import {
@@ -22,6 +21,7 @@ import { gfmFromMarkdown } from 'mdast-util-gfm'
 import { directive } from 'micromark-extension-directive'
 import { gfm } from 'micromark-extension-gfm'
 import { isAbsolute, relative, resolve } from 'pathe'
+import { sha256 } from '../internal/fs-utils.ts'
 import type { Root, RootContent, PhrasingContent, Definition } from 'mdast'
 import type {
 	WorkbenchSemanticContentCompilation,
@@ -551,10 +551,6 @@ async function canonicalMarkdownFile(root: string, input: string): Promise<strin
 	const pathStat = await stat(path)
 	if (!pathStat.isFile()) throw contentError(path, 'Markdown source is not a regular file')
 	return path
-}
-
-function sha256(input: Uint8Array | string): string {
-	return createHash('sha256').update(input).digest('hex')
 }
 
 function nodeError(

@@ -1,9 +1,9 @@
 ---
 title: Host 宿主配置
-description: 使用 defineHostApplication 统一组装插件、挂载服务、配置存储与构建生产制品。
+description: 使用 defineHostApplication（及跨平台 defineApplication）统一组装插件、挂载服务、配置存储与构建生产制品。
 ---
 
-在应用工厂 `defineHostApplication(factory)` 中声明插件、配置和服务。Node 托管项目默认导出工厂，供 Vite 与生产加载器读取。随应用发布的插件如何接入设置页，见[启停和配置内置插件](./fixed-plugins.md)。
+在 Node 应用工厂 `defineHostApplication(factory)`（或跨平台应用工厂 `defineApplication(factory)`）中声明插件、配置和服务。Node 托管项目默认导出工厂，供 Vite 与生产加载器读取。随应用发布的插件如何接入设置页，见[启停和配置内置插件](./fixed-plugins.md)。
 
 ## 目录速查
 
@@ -14,17 +14,17 @@ description: 使用 defineHostApplication 统一组装插件、挂载服务、�
 | [应用入口配置](#应用入口)                         | 插件声明、节点配置、启动意图与应用生命周期              |
 | [Vite 开发模式](#vite-开发)                       | 开发期间的 HMR 热更新与控制台支持                       |
 | [动态插件来源](#动态来源)                         | 监听本地目录动态装载插件                                |
-| [环境变量与配置绑定](#绑定部署环境与-json-文件)   | 将系统环境变量映射到插件的 Valibot 配置                 |
+| [环境变量与配置绑定](#声明配置与凭据)             | 将系统环境变量映射到插件的 Valibot 配置                 |
 | [文件系统后端](#选择文件后端)                     | 挂载纯内存、本地磁盘或浏览器存储后端                    |
 | [配置与策略持久化](#保存配置和运行策略)           | 配置的 `declared-first`、`saved-first` 模式与热应用机制 |
-| [凭据后端](#部署凭据与-vault-绑定)                | 配置内建 Vault 的加密后端或只读部署绑定                 |
+| [凭据后端](#配置凭据与-vault)                     | 配置内建 Vault 的加密后端或只读部署绑定                 |
 | [受管出站 HTTP](#受管出站-http)                   | 共享请求预算及按节点收紧的访问范围                      |
-| [日志系统配置](#host-logging)                     | 接入 LogTape 控制台与远程传输 Sink                      |
+| [日志系统配置](#日志配置host-logging)             | 接入 LogTape 控制台与远程传输 Sink                      |
 | [数据库服务装配](#数据库服务后端选择)             | 为 `Pg` 或 `Sqlite` 选择驱动                            |
-| [独立轻量 Host](#独立-http-host)                  | 纯脚本或轻量进程中快速创建 Host                         |
+| [独立轻量 Host](#独立轻量-host)                   | 纯脚本或轻量进程中快速创建 Host                         |
 | [嵌入式 Host](#嵌入式-host)                       | 在页面、Worker、LLRT 或 React Native 中运行插件图       |
 | [Cloudflare Worker Host](#cloudflare-worker-host) | 在同一 isolate 内跨请求和 Cron 复用插件与服务           |
-| [生产构建与启动判定](#生产启动判定)               | 打包生产静态制品与严格就绪检查                          |
+| [生产构建与启动判定](#生产构建与启动判定)         | 打包生产静态制品与严格就绪检查                          |
 
 ---
 
@@ -61,7 +61,7 @@ Vault 是 Core 内建能力，通过 `coreConfig.vault` 配置。应用按所用
 
 ## 应用入口
 
-Node 托管应用使用 `defineHostApplication(factory)`。工厂可以读取 `startup.env`、部署路径、模式和启动 bindings，用普通 TypeScript 选择插件、服务、配置和策略。Node 加载器在每次新的应用装配时求值默认导出的工厂。嵌入式和 Cloudflare 应用使用 `definePortableApplication(({ env }) => …)` 声明同样的插件、服务和配置。
+Node 托管应用从 `@pluxel/host` 导入 `defineHostApplication(factory)`（支持泛型 `defineHostApplication<TBindings>(factory)` 透传 `startup.bindings`）。工厂可以读取 `startup.env`、部署路径、模式和启动 bindings，用普通 TypeScript 选择插件、服务、配置和策略。Node 加载器在每次新的应用装配时求值默认导出的工厂。开启 `isolatedDeclarations: true` 时，可写为显式类型声明后再默认导出：`const app: HostApplicationFactory = defineHostApplication(...); export default app`。嵌入式和 Cloudflare 应用从 `@pluxel/host/application`（或 `/embedded`、`/cloudflare`）导入 `defineApplication(({ env }) => …)` 与 `plugin(...)` 声明同样的插件、服务和配置（编译期自动禁止 `fromFile`），所得 `PortableApplicationFactory` 也可以直接传给 Node 的 `startHost()` / `runHostApplication()`。
 
 ```ts no-twoslash
 import * as nativeFs from 'node:fs'
@@ -106,49 +106,52 @@ export default defineHostApplication(async (startup) => {
 
 ### 核心属性说明
 
-| 字段               | 职责                                                             |
-| ------------------ | ---------------------------------------------------------------- |
-| `plugins`          | 固定构造器及其默认节点和 fork 声明                               |
-| `sources`          | 发现并接纳动态实现                                               |
-| `pluginNodes`      | 通过定义地址预置动态节点的配置与策略                             |
-| `coreConfig`       | Core 的 `logtape`、`zenfs`、`state`、`vault`、`http` 与 `events` |
-| `services`         | 额外服务，由官方预设或单项安装器提供                             |
-| `config`、`policy` | 输入优先级、文档接线与应用级运行策略                             |
+| 字段               | 职责                                                                                |
+| ------------------ | ----------------------------------------------------------------------------------- |
+| `plugins`          | 固定构造器及其默认节点和 fork 声明                                                  |
+| `sources`          | 发现并接纳动态实现                                                                  |
+| `externalPlugins`  | 通过平铺节点目标（如 `Ref.nodeAddress(id?)` 或 `/control`）预置动态节点的配置与策略 |
+| `coreConfig`       | Core 的 `logtape`、`zenfs`、`state`、`vault`、`http` 与 `events`                    |
+| `services`         | 额外服务，由官方预设或单项安装器提供                                                |
+| `config`、`policy` | 输入优先级、文档接线与应用级运行策略                                                |
 
 `name` 命名应用及根实例。`prepare` 在节点启动前执行，`acceptStartup` 判定启动结果，`launch` 在结果获接受后发布应用。
 
 ### 插件装配与地址选择
 
-按定义选择一次实现，默认节点的 `config`、`autoStart`、`configMode`、`policyMode`、`startTimeoutMs`、绑定和 `dependencyOverrides` 均写在同一项。允许 fork 的插件通过 `forks` 表声明额外节点。
+`plugins` 数组采用平铺节点模型：无单节点选项时直接写裸插件类 `FooPlugin` 或裸 fork `QueuePlugin.fork('standby')`，需要单节点配置/策略时用 `plugin(target, options)` 包装。`config`、`autoStart`、`category`、`configMode`、`policyMode`、`startTimeoutMs`、绑定和 `dependencyOverrides` 均写在该节点的选项中。声明了 `static readonly forkable = true` 的插件可通过 `QueuePlugin.fork('id')` 平铺声明额外节点（未声明 `static readonly forkable = true` 的插件在编译期拒绝 `.fork()`）。静态 `plugins` 中若声明了 `P.fork(id)`，必须同时显式声明其默认节点 `P`（若只想自动启动 fork，可显式写 `plugin(P, { autoStart: false })`）。
 
 ```ts no-twoslash
 import { defineHostApplication, plugin } from '@pluxel/host'
 import { QueuePlugin } from './queue'
 
+const sharedQueue = { concurrency: 4 }
+
 export default defineHostApplication(() => ({
+	policy: { defaultAutoStart: true },
 	plugins: [
-		plugin(QueuePlugin, {
-			autoStart: true,
-			config: { queue: 'main' },
-			forks: {
-				east: { autoStart: true, config: { queue: 'east' } },
-				standby: {},
-				future: { deploy: false, config: { queue: 'future' } },
-			},
+		plugin(QueuePlugin, { config: [sharedQueue, { queue: 'main' }] }),
+		plugin(QueuePlugin.fork('east'), { config: [sharedQueue, { queue: 'east' }] }),
+		plugin(QueuePlugin.fork('standby'), { autoStart: false, config: sharedQueue }),
+		plugin(QueuePlugin.fork('future'), {
+			deploy: false,
+			config: [sharedQueue, { queue: 'future' }],
 		}),
 	],
 }))
 ```
 
-standalone 和 modules 构建从源码静态解析 `plugins` 和 `pluginNodes`。把插件集合写成构建时可确定的声明，`autoStart` 和服务选择可以在启动时求值。[动态来源](#动态来源)
+插件可用 `@Plugin({ category: '消息队列' })` 声明管理页的默认分组。宿主可用 `plugin(QueuePlugin, { category: '基础设施' })` 覆盖同一插件及其所有 fork 的分组。多个节点显式指定的分组必须一致。名称限 1 到 64 个字符，不能含首尾空白或控制字符。管理页手动调整的分组优先，重置布局后恢复自动分组。
 
-`standby` 采用默认节点的代码配置。显式 `config: {}` 从空的代码输入开始。各节点自己解析绑定、保存输入、mode、启动期限和依赖选择。管理端创建的 fork 如无对应代码条目，使用其自己的输入。省略 `deploy` 会声明可用的 fork，`deploy: false` 预置输入，保存策略可以按其 mode 部署该节点。代码只预置的 fork 可以写 `autoStart: false`，必须省略 consumer override。
+standalone 和 modules 构建从源码静态解析 `plugins` 和 `externalPlugins`。把插件集合写成构建时可确定的声明，`autoStart` 和服务选择可以在启动时求值。[动态来源](#动态来源)
 
-`autoStart: true` 请求宿主启动时主动拉起节点。`false` 只关闭主动启动，依赖仍可拉起它。启动顺序由依赖图决定。
+fork 不会隐式继承默认节点的 `config`，避免凭据或默认设置意外泄漏；需要共享公共配置层时显式写成 `config: [shared, override]`。各节点自己解析绑定、保存输入、mode、启动期限和依赖选择。管理端创建的 fork 如无对应代码条目，使用其自己的输入。省略 `deploy` 会声明可用的 fork，`deploy: false` 预置输入，保存策略可以按其 mode 部署该节点。代码只预置的 fork 可以写 `autoStart: false`，必须省略 consumer override。
 
-插件类和生成控制引用使用 `address()` 得到定义地址，使用 `nodeAddress()` 或 `nodeAddress('east')` 选择具体节点。应用的 `policy.providerDefaults` 接收 `{ token, provider }`，token 使用抽象插件的定义地址。节点的 consumer override 使用 `{ requirement, provider }`。传入 `null` 恢复正常的 provider 选择。显式选择的提供者不可用时，直接或间接需要它的节点都会保持阻断。恢复该提供者或清除选择后，Host 会按当前策略重新决定启动哪些节点。
+`autoStart: true` 请求宿主启动时主动拉起节点。`false` 只关闭主动启动，依赖仍可拉起它。启动顺序由依赖图决定。应用也可以设置声明期策略 `policy: { defaultAutoStart: true }`，让 `plugins` 中省略显式 `autoStart` 且未设置 `deploy: false` 的静态节点默认自启；该项仅在声明快照阶段展开，不持久化，也不会自动拉起 `sources` 动态发现的包或 `externalPlugins`。
 
-脚本通过 `sdk.plugins.list({ packageName })` 或 `{ definition }` 定向分页，并把返回的节点地址交给 `sdk.plugin(address)`。详见[插件发现与控制](../development/plugin-control.md#动态安装后的发现与操作)。
+插件类和生成控制描述符提供纯数据地址方法 `.definitionAddress()` 与 0 参 `.nodeAddress()`，可分叉插件提供带证据的 `.fork('east')` 目标（`PluginFork<typeof P>`；泛型代码可用 `isForkablePlugin(ctor)` 做编译期与运行期收窄）；零加载 `PluginRef` 提供 `.definitionAddress()`、`.nodeAddress()`（默认节点）和 `.nodeAddress('east')`（fork 节点）。应用的 `policy.providerDefaults` 和节点的 `dependencyOverrides` 均使用统一的 `{ token, provider }` 键名，并直接接收目标对象（如类、`.fork('east')`、`/control` 描述符、`PluginRef` 或纯地址；`providerDefaults.provider` 仅接受默认节点目标，`dependencyOverrides.provider` 传入 `null` 恢复正常选择）。显式选择的提供者不可用时，直接或间接需要它的节点都会保持阻断。恢复该提供者或清除选择后，Host 会按当前策略重新决定启动哪些节点。
+
+脚本通过 `sdk.plugins.list({ packageName })` 或 `{ definition }` 定向分页，并把插件类、`.fork('east')`、`/control` 描述符或列表返回的纯节点地址交给 `sdk.plugin(target)`。详见[插件发现与控制](../development/plugin-control.md#动态安装后的发现与操作)。
 
 <span id="vite-开发"></span>
 
@@ -180,9 +183,9 @@ export default defineConfig({
 
 开发机上的 Vite 调用 Pluxel 编译器提取插件声明与依赖，Host 把定义交给 Core 构建运行图。可以通过命令行控制台调试 Node Host 中的插件状态。
 
-只修改插件实现时，Vite 可以保留 Host、已安装的服务和无关插件实例。把每个插件类作为具名导入，只在内联箭头工厂返回的 `plugins` 数组中直接写一次 `plugin(MyPlugin, options)`。同一条导入里的其他值如果要给工厂使用，请单独导入。节点配置、自动启动和 fork 仍按原声明生效。
+只修改插件实现时，Vite 可以保留 Host、已安装的服务和无关插件实例。把每个插件类作为具名导入，在内联箭头工厂（或 `const app: HostApplicationFactory = defineHostApplication(...); export default app`）返回的 `plugins` 数组中写 `MyPlugin`、`MyPlugin.fork('east')`、`plugin(MyPlugin, options)` 或 `plugin(MyPlugin.fork('east'), options)`（包括工厂顶层局部 `const east = MyPlugin.fork('east')`）；在工厂直接返回对象字面量的纯身份声明槽位（`dependencyOverrides[*].{token, provider}`、`policy.providerDefaults[*].{token, provider}`、`externalPlugins[*].target`、`vaultInventory[*].owner`）中直接引用已装配的插件类（或其 `.fork()` / `*Address()`）同样保持局部热替换。抽象令牌以及 `services`（如 `initialShortcuts`）、`prepare` 等非声明字面量位置推荐使用独立的 `import type` + `definePluginRef<T>().nodeAddress()`，避免触发局部 HMR 退化（开发日志会在退化时输出类名、行列号和修改建议）。
 
-如果 `prepare` 等回调也引用了插件类，或者插件列表由运行时代码计算，修改实现会重新装配 Host。应用入口、服务或工厂依赖的共享模块变更也会重新装配。插件有按配置类型解析的外部输入或凭据时，更新它需要重新读取这些绑定。实际更新范围和生命周期问题可在[开发控制台](../development/dev-console.md#hmr-批次控制)查看。
+如果 `prepare` 等回调或工厂外顶层变量直接引用了插件类，或者插件列表由运行时代码计算，修改实现会重新装配 Host。应用入口、服务或工厂依赖的共享模块变更也会重新装配。插件有按配置类型解析的外部输入或凭据时，更新它需要重新读取这些绑定。实际更新范围和生命周期问题可在[开发控制台](../development/dev-console.md#hmr-批次控制)查看。
 
 ---
 
@@ -194,8 +197,11 @@ export default defineConfig({
 
 ```ts no-twoslash
 import { resolve } from 'node:path'
-import { Counter } from '@acme/pluxel-plugin-counter/control'
+import { definePluginRef } from '@pluxel/core'
 import { defineHostApplication } from '@pluxel/host'
+import type { CounterPlugin } from '@acme/pluxel-plugin-counter'
+
+const CounterRef = definePluginRef<CounterPlugin>()
 
 export default defineHostApplication((startup) => {
 	const root = startup.deployment?.root ?? startup.root
@@ -205,12 +211,15 @@ export default defineHostApplication((startup) => {
 			{ file: './entries/local.mjs' },
 			{ directory: resolve(dataRoot, 'managed-plugins', 'entries'), include: ['*.mjs'] },
 		],
-		pluginNodes: [{ definition: Counter.address(), autoStart: true, config: { count: 2 } }],
+		externalPlugins: [
+			{ target: CounterRef.nodeAddress(), autoStart: true, config: { count: 2 } },
+			{ target: CounterRef.nodeAddress('east'), config: { count: 5 } },
+		],
 	}
 })
 ```
 
-同一定义只写一份代码声明。固定类与发现的实现使用同一 catalog。控制引用提供身份，动态入口加载后才提供实现。预置目标在实现缺失时显示为 unavailable。生产默认要求预期运行的节点已运行，应用可用 `acceptStartup` 判定是否接受等待后续发布的状态。
+同一节点只写一份代码声明。`externalPlugins` 采用平铺的 `{ target, ... }` 条目（默认节点用 `Ref.nodeAddress()` 或 `/control` 描述符，fork 节点用 `Ref.nodeAddress('east')` 或 `Descriptor.fork('east')`），推荐使用 `import type` + `definePluginRef<T>()`（或无实现的 `/control` 描述符），`pluxel lint` 的 `app-external-plugins` 规则会拦截对未装配动态插件的值导入，防止把动态实现误打进主应用 bundle；`app-assembly-contract` 同时检查 `plugins` 中 fork 必配默认节点、重复目标与 `deploy: false` 选项约束。固定类与发现的实现使用同一 catalog；预置目标在实现缺失时显示为 unavailable。生产默认要求预期运行的节点已运行，应用可用 `acceptStartup` 判定是否接受等待后续发布的状态。
 
 Vite 观察匹配的 TypeScript 和预编译 ESM 入口。Node 原生启动和 modules 交付在启动时发现预编译 `.js` 和 `.mjs`。standalone 构建采用固定清单，`sources` 可以省略或填写 `[]`。
 
@@ -268,7 +277,7 @@ process.once('SIGINT', shutdown)
 
 ## 声明配置与凭据
 
-在应用工厂用 `plugin(PluginClass, options?)` 声明固定节点。插件通过 `declare static readonly [CONFIG_SCHEMA]: typeof Config` 提供类型推导，宿主直接使用同一个 `configs.use()` 的输入契约。
+在应用工厂用裸插件类或 `plugin(target, options?)` 声明固定节点。插件通过纯类型 `declare static readonly $spec: typeof Config` 提供类型推导，宿主与 `host.config.*`、`host.forks.ensure` 直接使用同一个 `this.$use.config()` 的输入契约。
 
 ```ts no-twoslash
 import { defineHostApplication, fromEnv, fromFile, plugin } from '@pluxel/host'
@@ -291,9 +300,9 @@ export default defineHostApplication(() => ({
 }))
 ```
 
-`config` 接受对象、JSON 文件或按从左到右顺序合并的数组。普通对象递归合并，数组和 `secret()` 节点整项覆盖。托管 Node 相对应用根读取文件，直接 Node 入口相对当前目录读取。叶子字段按 schema 推断文本或 JSON，也可指定 `format`。二进制字段使用 `fromFile(path, { format: 'binary' })`，字段可选时也适用。文本文件默认去除末尾一个换行。可用 `trimTrailingNewline: false` 保留它，该选项只适用于文本或省略格式的文件引用。缺失默认报 `missing_input` 或 `file_read_failed`，可用 `optional: true` 保留前一层。解码失败报 `invalid_input`。
+`config` 接受对象、JSON 文件（不接受带 `trimTrailingNewline` 的文件引用）或按从左到右顺序合并的数组。普通对象递归合并，数组和 `secret()` 节点整项覆盖。托管 Node 相对应用根读取文件，直接 Node 入口相对当前目录读取。叶子字段省略 `format` 时按 schema 推断文本或 JSON；显式 `format` 支持 `fromEnv` 的 `'text' | 'json'` 与 `fromFile` 的 `'text' | 'json' | 'binary'`。文本文件默认去除末尾一个换行，可用 `trimTrailingNewline: false` 保留（仅适用于文本或省略格式的叶子文件引用）。缺失默认报 `missing_input` 或 `file_read_failed`，可用 `optional: true` 保留前一层。解码失败报 `invalid_input`。
 
-`createHost({ env })` 和 `startHost(application, { env })` 读取显式部署变量，Cloudflare 在 `worker.run` 的事件选项传递 `env`。未传入时使用空环境。Embedded 和 Cloudflare 支持 `fromEnv()` 和 `fromSecret()`；Node 另提供 `fromFile()`。
+`createHost({ env })` 和 `startHost(application, { env })` 读取显式部署变量，Cloudflare 在 `worker.run` 的事件选项传递 `env`。未传入时使用空环境。Embedded 和 Cloudflare 支持 `fromEnv()` 和 `inlineSecret()`；Node 另提供 `fromFile()`。
 
 <span id="可选管理页面与服务配套插件"></span>
 <span id="部署凭据"></span>
@@ -301,9 +310,9 @@ export default defineHostApplication(() => ({
 
 ### 配置凭据与 Vault
 
-配置中的 `secret()` 字段用 `fromEnv()`、`fromFile()` 或 `fromSecret()` 提供。整个外部 JSON 文件层中的凭据同样进入配置 Vault。对象声明中的裸凭据触发 `literal_secret_in_config`，部署 YAML 中的凭据键触发 `secret_in_plaintext_config`。
+配置中的 `secret()` 字段用 `fromEnv()`、`fromFile()` 或 `inlineSecret()` 提供。整个外部 JSON 文件层中的凭据同样进入配置 Vault。对象声明中的裸凭据触发 `literal_secret_in_config`，部署 YAML 中的凭据键触发 `secret_in_plaintext_config`。
 
-节点的 `vault` 声明供 `ctx.vault.kv()` 使用的独立业务键。文件和环境变量默认读作文本，对象可显式选择 `{ format: 'json' }`。测试和自定义密钥服务可用 `fromSecret(value)` 注入已取得的值。值缺失时省略该绑定，传入 `undefined` 会在声明时抛出 `InputBindingError`。fork 省略 `config` 时继承默认节点的声明层，显式写 `config: {}` 时从空层起算。每个 fork 持有自己的 Vault，`vault` 声明需要逐节点提供。
+节点的 `vault` 声明供 `ctx.vault.kv()` 使用的独立业务键。文件和环境变量默认读作文本，对象可显式选择 `{ format: 'json' }`。测试和自定义密钥服务可用 `inlineSecret(value)` 注入已取得的值。值缺失时省略该绑定，传入 `undefined` 会在声明时抛出 `InputBindingError`。每个 fork 各自独立声明 `config` 与 `vault`（不隐式继承默认节点配置；需要共享公共层时显式写成 `config: [shared, override]`）。
 
 [配置凭据的编辑、优先级与离线校验](../plugin-development/configuration.md#配置凭据) · [Vault 后端](../plugin-development/vault.md#host-后端与部署输入)
 
@@ -366,12 +375,6 @@ export default defineHostApplication(() => ({
 
 通过 `headers` 声明 `User-Agent`、`Accept` 等非敏感默认头。节点默认值优先于宿主保存值及部署值，插件在每个请求中显式提供的头优先。认证和 Cookie 由插件提供，连接、长度等传输头由 Fetch 管理。
 
-### 从 Wretch 插件迁移
-
-将原 Wretch 节点的 `allowedOrigins`、`timeoutMs`、`maxConcurrentRequests` 和 `maxQueuedRequests` 移至 `coreConfig.http`。原有 `allowedOrigins: []` 表示不限地址，迁移时省略该字段。调用方直接使用 `ctx.wretch`，并移除原来的 Wretch 节点和构造参数。迁移时核对与请求同名的已保存默认头。迁移后的请求显式值优先于保存值。
-
-旧 provider Store 的 `consumerSettings` 表有记录时，在停机期间读取各行的 `owner` 和 `settings` JSON 字符串。按完整节点地址核对对应关系和冲突，再把每个值作为 `{ owner, settings }` 放入新文档的 `nodes` 数组，保留 fork 标识。新文档位于 Core FS 的 `services/host/outbound-http/policy.json`，首次创建使用 `version: 1`、`revision: 1` 及 `defaults: {}`。已有文档时合并到现有 `nodes` 并递增 `revision`。保存后通过 Workbench 核对实际采用的设置。 [受管出站设置与活动](../workbench/operations.md#查看受管出站-http)
-
 ---
 
 <span id="选择文件后端"></span>
@@ -399,7 +402,7 @@ export const zenfs = {
 
 ## 保存配置和运行策略
 
-`config.mode` 决定插件业务配置采用代码还是保存值，`policy.mode` 决定运行策略。两者分别默认为 `declared-first`。已有应用若曾统一设置优先级，迁移时把原值分别填入这两个字段。
+`config.mode` 决定插件业务配置采用代码还是保存值，`policy.mode` 决定运行策略。两者分别默认为 `declared-first`。
 
 | 输入         | 从高到低的优先级                                                  |
 | ------------ | ----------------------------------------------------------------- |
@@ -411,7 +414,7 @@ export const zenfs = {
 
 ### 离线部署文件与在线采用
 
-Host 用一份 `pluxel.yaml` 保存稀疏部署输入。Node/嵌入式 Host 通过 Core FS 读写 `services/host/deployment/pluxel.yaml`，实际磁盘位置取决于挂载。Cloudflare 默认使用根寿命内的会话文档。应用的顶层 `document` 接受 `false`（关闭文档 I/O）、`{ readOnly: true }`，或 `{ storage: root => storage }`。文件缺失时使用声明输入。运行中读到坏内容会保留原文件和上次接纳的配置。
+Host 用一份 `pluxel.yaml` 保存稀疏部署输入。Node/嵌入式 Host 通过 Core FS 读写 `services/host/deployment/pluxel.yaml`，实际磁盘位置取决于挂载。Cloudflare 默认使用根寿命内的会话文档。应用的顶层 `document` 接受 `'session'`（关闭持久化文档 I/O，仅在当前会话内存中保留）、`{ readOnly: true }`，或 `{ storage: root => storage }`。文件缺失时使用声明输入。运行中读到坏内容会保留原文件和上次接纳的配置。
 
 请将部署文件保存为 UTF-8，可带 BOM。内建文件存储遇到无效 UTF-8 会报告读取失败，修正文件编码后可以重新采用。
 
@@ -442,30 +445,30 @@ vp exec pluxel agent show-config-schema --application ./dist/app.mjs --node 'pac
 
 文件保存原始输入，Valibot 的默认值和 transform 只进入运行快照。可用 `!!timestamp`、`!!omap`、`!!set`、`!!binary`、`!bigint`、`!undefined`、`!blob`、`!file` 表达原生值。配置的输入、监听与条件写入见[插件配置](../plugin-development/configuration.md)。
 
-创建 fork 时需要同时保存初始配置，可把 `host.policy.get()` 成功回执的 `managedRevision` 和 `host.config.status(fork).managedRevision` 分别作为 `host.forks.ensure(fork, { config, expectedManagedRevision, expectedConfigManagedRevision })` 的两项基线。管理客户端用 `deployment.status(fork)` 读取该节点的基线，支持尚未部署的 fork。移除 fork 也可传入这两个基线。任一过期时在保存或停止实例前返回 `revision_conflict`。
+创建 fork 时需要同时保存初始配置，可把 `host.policy.get()` 成功回执的 `managedRevision` 和 `host.deployment.status(fork).managedRevision` 分别作为 `host.forks.ensure(fork, { config, expectedManagedRevision, expectedConfigManagedRevision })` 的两项基线。管理客户端用 `deployment.status(fork)` 读取该节点的基线，支持尚未部署的 fork。移除 fork 也可传入这两个基线。任一过期时在保存或停止实例前返回 `policy_revision_conflict` 或 `config_revision_conflict`（带对应 `managedRevision`），配置冲突时返回 `fork_config_mismatch`。
 
 Workbench、SDK 和插件业务方法通过拥有该节点的 Host 写入。管理查询展示保存输入、有效输入、覆盖来源和采用结果。插件自写入口只返回本声明的有效配置与提交状态。修改携带读取时的 `expectedManagedRevision`；`persistence` 表示保存结果，`application` 表示当前运行代是否采用。仅配置变化可由插件在当前实例接纳，缺少监听器或监听器失败会得到 `saved-not-applied`，停止中的节点为 `deferred`。已保存目标可用 `host.config.apply(owner, desiredRevision)` 重试采用。 [共享文件与外部修改](#共享文件与外部修改)
 
-应用声明可设置 `vaultInventory: [{ owner: Bot.nodeAddress(), kv: true, blobs: true }]`。解锁后 Host 把已授权范围的现存名称写入与 `pluxel.yaml` 同目录的 `vault-inventory.json`，格式为 `{ version: 1, observedAt, entries }`。可以调用 `await host.vaultInventory?.refresh()`，并用 `status()` 核对发布结果。名称集合相同时保留上次的文件和时间戳。缩小公开范围后刷新会撤回对应条目，`vaultInventory: []` 会清空清单。升级时从 `pluxel.yaml` 移除旧的根级 `vaultInventory` 块，再在可写的文档目录刷新。
+应用声明可设置 `vaultInventory: [{ owner: Bot, kv: true, blobs: true }]`（接收任意 `PluginNodeTarget`）。解锁后 Host 把已授权范围的现存名称写入与 `pluxel.yaml` 同目录的 `vault-inventory.json`，格式为 `{ version: 1, observedAt, entries }`。可以调用 `await host.vaultInventory?.refresh()`，并用 `status()` 核对发布结果。名称集合相同时保留上次的文件和时间戳。缩小公开范围后刷新会撤回对应条目，`vaultInventory: []` 会清空清单。
 
 已认证的管理会话可用 `management.security.vault.metadata({ owner: Bot.nodeAddress(), namespace: 'chat', kv: true, blobs: true })` 查询指定范围。KV 元数据包含键名及 `exists`、`revision`、`source`、`writable`，包括已声明但缺少值的绑定。Blob 元数据包含名称。第二个参数支持 `prefix`、`after` 和 `limit`，每页最多 50 项。继续读取时选择一个类别，并以该页末尾名称作为 `after`。在可写 Vault 中，`management.security.vault.provision(change)` 或 Workbench 的 Vault 页可预置、覆盖和删除指定凭据，回执只确认操作。移除 fork 会保留其 Vault 范围，运维可用该 fork 的 canonical 地址导出或删除需要处理的记录。 [Vault](../plugin-development/vault.md)
 
 ### 八项运行策略
 
-| 策略                         | 选择单位                                               |
-| ---------------------------- | ------------------------------------------------------ |
-| `autoStart`                  | 节点。显式 `false` 保留禁用选择                        |
-| `forks`                      | fork 节点。保存条目可选择部署或移除                    |
-| `dependencyOverrides`        | consumer 节点与 requirement 地址。显式 `null` 清除选择 |
-| `providerDefaults`           | 完整列表，显式 `[]` 清空该列表                         |
-| `execution.startTimeoutMs`   | Host 默认启动期限                                      |
-| `execution.drainTimeoutMs`   | Host 排空期限                                          |
-| `execution.startConcurrency` | Host 启动并发预算                                      |
-| `execution.stopConcurrency`  | Host 停止并发预算                                      |
+| 策略                  | 选择单位                                           |
+| --------------------- | -------------------------------------------------- |
+| `autoStart`           | 节点。显式 `false` 保留禁用选择                    |
+| `forks`               | fork 节点。保存条目可选择部署或移除                |
+| `dependencyOverrides` | consumer 节点与 `token` 地址。显式 `null` 清除选择 |
+| `providerDefaults`    | 完整列表，显式 `[]` 清空该列表                     |
+| `startTimeoutMs`      | Host 默认启动期限                                  |
+| `drainTimeoutMs`      | Host 排空期限                                      |
+| `startConcurrency`    | Host 启动并发预算                                  |
+| `stopConcurrency`     | Host 停止并发预算                                  |
 
-代码只给 A 设置自动启动时，B 的保存选择继续按 B 的 mode 生效。原始策略编辑可以保存被遮盖的值，要求实际生效的命令会在副作用前以 `policy_shadowed` 拒绝。`host.policy.reset([{ field: 'autoStart', node }])` 删除一个保存键，恢复继承。fork 的停止与元数据清理由 `host.forks.remove()` 完成。
+代码只给 A 设置自动启动时，B 的保存选择继续按 B 的 mode 生效。原始策略编辑可以保存被遮盖的值，要求实际生效的命令会在副作用前以 `policy_shadowed` 拒绝。策略单点修改与重置统一经由 `host.policy`：`host.policy.setAutoStart({ node, autoStart })`、`host.policy.setProviderDefault({ token, provider })`、`host.policy.setDependencyOverride({ consumer, token, provider })` 与 `host.policy.reset([{ field: 'autoStart', node }])`。fork 的停止与元数据清理由 `host.forks.remove()` 完成。
 
-启动时，每个 generation 依次采用节点的 `startTimeoutMs`、插件 `@Plugin({ startTimeoutMs })`、Host 的 `policy.execution.startTimeoutMs` 和 Core 默认值。显式期限必须是 1 到 2,147,483,647 毫秒的整数。Workbench 保存的 Host 执行参数在重建 Host 时采用，保存结果用 `requires-host-recreation` 标记待采用的参数。
+启动时，每个 generation 依次采用节点的 `startTimeoutMs`、插件 `@Plugin({ startTimeoutMs })`、Host 的 `policy.startTimeoutMs` 和 Core 默认值。显式期限必须是 1 到 2,147,483,647 毫秒的整数。Workbench 保存的 Host 执行参数在重建 Host 时采用，保存结果用 `requires-host-recreation` 标记待采用的参数。
 
 <span id="host-logging"></span>
 
@@ -543,19 +546,18 @@ export default defineHostApplication(() => ({
 
 ### Cloudflare D1
 
-为每个托管插件或 fork 配置独立的 D1 数据库。用插件完整地址把 Worker 的原生绑定传给 `d1(...)`。这里的 `NOTES_DB` 是 Wrangler 的 D1 binding 名称。
+为每个托管插件或 fork 配置独立的 D1 数据库。直接将 `{ owner, database }` 绑定列表传给 `d1([...])`（`owner` 接收 `PluginNodeTarget`，如插件类、`.fork('east')` 或纯节点地址）。这里的 `NOTES_DB` 是 Wrangler 的 D1 binding 名称。
 
 ```ts
 import { env } from 'cloudflare:workers'
-import { formatPluginNodeReference } from '@pluxel/core'
-import { definePortableApplication, portablePlugin } from '@pluxel/host/application'
+import { defineApplication, plugin } from '@pluxel/host/application'
 import { sqlite } from '@pluxel/services/sqlite'
 import { d1 } from '@pluxel/services/sqlite/d1'
 import { NotesPlugin } from './notes-plugin'
 
-export default definePortableApplication(() => ({
-	plugins: [portablePlugin(NotesPlugin, { autoStart: true })],
-	services: [sqlite(d1({ [formatPluginNodeReference(NotesPlugin.nodeAddress())]: env.NOTES_DB }))],
+export default defineApplication(() => ({
+	plugins: [plugin(NotesPlugin, { autoStart: true })],
+	services: [sqlite(d1([{ owner: NotesPlugin, database: env.NOTES_DB }]))],
 }))
 ```
 
@@ -563,7 +565,6 @@ export default definePortableApplication(() => ({
 
 ```ts
 import type { D1Database } from '@cloudflare/workers-types'
-import { formatPluginNodeReference } from '@pluxel/core'
 import { migrateD1 } from '@pluxel/services/sqlite/d1/migrate'
 import { getPlatformProxy } from 'wrangler'
 import { NotesPlugin } from './dist/notes-plugin.mjs'
@@ -571,7 +572,7 @@ import { NotesPlugin } from './dist/notes-plugin.mjs'
 const proxy = await getPlatformProxy<{ NOTES_DB: D1Database }>({ remoteBindings: false })
 try {
 	await migrateD1(proxy.env.NOTES_DB, {
-		owner: formatPluginNodeReference(NotesPlugin.nodeAddress()),
+		owner: NotesPlugin,
 		migrationsFolder: './dist/database/migrations',
 	})
 } finally {
@@ -596,9 +597,9 @@ D1 始终启用外键。生成的迁移若依赖 `PRAGMA foreign_keys=OFF` 重�
 
 ## 独立轻量 Host
 
-在现有 Node 程序中，从 `@pluxel/host` 导入 `startHost`。用 `await using host = await startHost(application, { env })` 启动已声明的应用，作用域结束时释放 Host。启动等待 `prepare`、插件启动验收和 `launch` 完成。默认验收要求预期运行的节点都已就绪，失败时关闭 Host 并抛出含 report 和 status 的 `HostApplicationStartupError`。框架仓库中的 `projects/host-targets/src/node-main.ts` 展示了从启动到调用插件的完整入口。
+在现有 Node 程序中，从 `@pluxel/host` 导入 `startHost`。用 `await using host = await startHost(application, { env?, root?, mode?, bindings?, signal? })` 启动已声明的应用（`HostApplicationFactory` 与跨平台 `PortableApplicationFactory` 均可直接传入），作用域结束时释放 Host。从预编译入口文件直接启动则使用 `runHostApplication({ entry, startup, sharedPackages?, signal? })`。启动等待 `prepare`、插件启动验收和 `launch` 完成。默认验收要求预期运行的节点都已就绪，失败时关闭 Host 并抛出含 report 和 status 的 `HostApplicationStartupError`。框架仓库中的 `projects/host-targets/src/node-main.ts` 展示了从启动到调用插件的完整入口。
 
-工厂读取冻结的部署变量 `env` 并为这次启动返回完整的 `coreConfig`。第二个参数接收 `env`。Host 在创建根时解析每个节点声明的输入来源。需要在插件启动前接入诊断时，使用工厂声明的 `prepare({ host })`。底层装配工具也可通过 `createHost(options)` 准备根，再执行 `host.start()`。[部署输入](#绑定部署环境与-json-文件) · [生产启动判定](#生产启动判定)
+工厂读取冻结的部署变量 `env` 并为这次启动返回完整的 `coreConfig`。Host 在创建根时解析每个节点声明的输入来源。需要在插件启动前接入诊断时，使用工厂声明的 `prepare({ host })`。底层装配工具也可通过 `createHost(options)` 准备根：在 `await host.start()` 完成之前，只读查询（`status`、`catalog`、`policy.get`、`config.get`、`config.validate`、`deployment.status`、`deployment.previewPending`）仅读取已准备的初始状态，绝不静默启动插件；变更与节点控制方法则要求先调用 `host.start()`。[部署输入](#声明配置与凭据) · [生产启动判定](#生产构建与启动判定)
 
 ---
 
@@ -625,7 +626,7 @@ const worker = await startWorkerHost(application, { env: { REGION: 'east' } })
 export default {
 	fetch(request, _env, ctx) {
 		return worker.run({ ctx, signal: request.signal }, async (sdk) => {
-			const { instance } = await sdk.plugin(Catalog.nodeAddress()).instance()
+			const { instance } = await sdk.plugin(Catalog).instance()
 			return instance.fetch(request)
 		})
 	},
@@ -646,7 +647,7 @@ import { marketEnvironment, type MarketBindings } from './bindings'
 export default {
 	fetch(request, env, ctx) {
 		return host.run({ ctx, signal: request.signal, env: marketEnvironment(env) }, async (sdk) => {
-			const { instance } = await sdk.plugin(market.nodeAddress()).instance()
+			const { instance } = await sdk.plugin(market).instance()
 			return instance.fetch(request, env)
 		})
 	},
@@ -687,8 +688,8 @@ JSON 和可直接转交的原生响应在回调结束时释放作用域。如果
 
 ## 共享文件与外部修改
 
-Host 在启动时读取部署文档，向支持 `subscribe` 的后端订阅后再补读一次。内建 ZenFS 文档适配器先检查大文件的元数据。通常在下一次 250 ms 检查时发现编辑，覆写保留元数据时通过每 2 秒的全文复核发现。当前 Host 确认的本地写入会同步观察基线。自定义存储可以实现 `subscribe` 主动通知 Host，也可由应用显式调用 `host.config.reload()`。
+Host 在启动时读取部署文档，向支持 `subscribe` 的后端订阅后再补读一次。内建 ZenFS 文档适配器先检查大文件的元数据。通常在下一次 250 ms 检查时发现编辑，覆写保留元数据时通过每 2 秒的全文复核发现。当前 Host 确认的本地写入会同步观察基线。自定义存储可以实现 `subscribe` 主动通知 Host，也可由应用显式调用 `host.deployment.reload()`。
 
-仅配置变化时，Host 验证整批可用节点后通知相应运行代。候选涉及策略、fork 或依赖选择时，文档状态为 `pending-policy`。在 Workbench 查看待定部署，或用 `host.config.previewPendingDeployment()` 读取修订、策略字段的保存前后值以及配置变更的节点和路径。将预览的 `revision` 作为 `host.config.reload({ expectedRevision: revision })` 的条件可防止采纳后来修改的文件。返回的图报告与节点采用结果可用于核对生效范围。启用或关闭自启影响下次创建 Host，当前会话保留已有的启停意图。`rejected` 带诊断，已接纳输入继续生效。`readOnly: true` 的 Host 也可采用外部编辑。
+仅配置变化时，Host 验证整批可用节点后通知相应运行代。候选涉及策略、fork 或依赖选择时，文档状态为 `pending-policy`。在 Workbench 查看待定部署，或用 `host.deployment.previewPending()` 读取修订、策略字段的保存前后值以及配置变更的节点和路径。将预览的 `revision` 作为 `host.deployment.reload({ expectedRevision: revision })` 的条件可防止采纳后来修改的文件。返回的图报告与节点采用结果可用于核对生效范围。启用或关闭自启影响下次创建 Host，当前会话保留已有的启停意图。`rejected` 带诊断，已接纳输入继续生效。`readOnly: true` 的 Host 也可采用外部编辑。
 
 需要多实例读取同一文件时，把各 Host 的部署文档目录挂载到同一个后端。原子替换保证读取完整文件，`expectedManagedRevision` 检查单个 Host 的保存基线。多个 Host、编辑器或自定义后端共写时，由部署方安排单一写入者或提供存储侧并发控制。多个离线脚本通过 SDK 的 `writeDeploymentFile` 共写同一文件时，写入冲突会以 `revision_conflict` 返回。 [离线脚本的写入与恢复](../development/agent-sdk.md#预览校验和保存一批修改)

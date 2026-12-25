@@ -1,5 +1,4 @@
-import { availableParallelism } from 'node:os'
-import { definePluxelVitestConfig } from '@pluxel/test/vitest'
+import { definePluxelVitestConfig, resolvePluxelVitestMaxWorkers } from '@pluxel/test/vitest'
 
 const BASE_EXCLUDE = ['node_modules/**', 'dist/**', '**/*.d.ts', '.*/**', 'tests/installed/**']
 
@@ -20,29 +19,11 @@ const INTEGRATION_TESTS = [
 	'tests/node-compiler.test.ts',
 ]
 
-function isUnitOnlyInvocation(argv = process.argv): boolean {
-	const selected: string[] = []
-	for (let index = 0; index < argv.length; index++) {
-		const arg = argv[index]!
-		if (arg === '--project' && argv[index + 1]) selected.push(argv[++index]!)
-		else if (arg.startsWith('--project=')) selected.push(arg.slice('--project='.length))
-	}
-	return selected.length > 0 && selected.every((name) => name === 'unit')
-}
-
-function resolveMaxWorkers(): number {
-	const explicit = Number.parseInt(process.env.PLUXEL_TEST_MAX_WORKERS ?? '', 10)
-	if (Number.isInteger(explicit) && explicit > 0) return explicit
-	const cores = availableParallelism()
-	if (isUnitOnlyInvocation()) return Math.max(1, Math.min(4, cores))
-	return process.env.CI ? Math.max(1, Math.min(2, cores)) : 1
-}
-
 export default definePluxelVitestConfig({
 	oxc: { decorator: { legacy: true } },
 	test: {
 		pool: 'forks',
-		maxWorkers: resolveMaxWorkers(),
+		maxWorkers: resolvePluxelVitestMaxWorkers({ unitProjects: ['unit'] }),
 		passWithNoTests: false,
 		projects: [
 			{

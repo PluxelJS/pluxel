@@ -50,7 +50,7 @@
 	},
 	"scripts": {
 		"setup": "pluxel workspace setup",
-		"hooks:install": "hk install",
+		"hooks:install": "vp hooks enable",
 		"check": "vp run check-workspace",
 		"fix": "vp run fix-workspace",
 		"verify": "vp run workspace:verify",

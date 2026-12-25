@@ -7,33 +7,23 @@ import {
 	Plugin,
 	PluginPart,
 	secret,
-	type CompositeConfigSchema,
+	type ConfigControl,
+	type PluginInit,
 	type PluginNodeAddress,
 } from '@pluxel/core'
-import {
-	CONFIG_SCHEMA,
-	PLUGIN_LOWERING_ABI_VERSION,
-	__setPluginDefinition,
-	__setPluginConfig,
-} from '@pluxel/core/toolchain'
+import { PLUGIN_LOWERING_ABI_VERSION, __setPluginConfig } from '@pluxel/core/toolchain'
 import { requirePluginService } from '@pluxel/core/internal'
-import { lowerTestReplacement } from '@pluxel/test/unsafe'
 
 import * as v from 'valibot'
 import { expect, it } from 'vitest'
-import {
-	plugin,
-	createHost,
-	fromEnv,
-	fromFile,
-	fromSecret,
-	resolveHostApplication,
-} from '../../src/index'
+import { plugin, createHost, fromEnv, fromFile, inlineSecret } from '../../src/index'
+import { resolveHostApplication } from '../../src/internal'
 import { createResolvedHost } from '../../src/host'
 import { shadowedConfigPaths } from '../../src/config-store'
 import { createDocumentStorage } from '../support/document-storage'
 import { renderPluginDescriptors } from '../../src/control-manifest'
 import { runNodeModule } from '../support/node'
+import { lowerHostReplacement } from '../support/test-replacement'
 import { createWorkspace, hostPackage } from '../support/workspace'
 
 const DeploymentConfig = v.object({
@@ -44,24 +34,29 @@ const DeploymentConfig = v.object({
 	savedOnly: v.optional(v.string()),
 })
 
-@Plugin({ forkable: true })
+@Plugin()
 class DeploymentOwner extends BasePlugin {
-	readonly config = this.configs.use(DeploymentConfig)
+	static readonly forkable = true
+	declare static readonly $spec: typeof DeploymentConfig
+	readonly config = this.$use.config(DeploymentConfig)
 }
 
 const PrivateSchema = v.object({ value: v.optional(secret(v.string())) })
 
 @Plugin()
 class PrivateConfig extends BasePlugin {
-	readonly config = this.configs.use(PrivateSchema)
+	declare static readonly $spec: typeof PrivateSchema
+	readonly config = this.$use.config(PrivateSchema)
 }
 
 it('withdraws secret metadata when a replacement schema uses an ordinary field', async () => {
-	const PublicConfig = lowerTestReplacement(PrivateConfig, class extends BasePlugin {})
+	const publicSchema = v.object({ value: v.optional(v.string(), 'public default') })
+	class PublicConfigImpl extends BasePlugin {}
+	const PublicConfig = lowerHostReplacement(PrivateConfig, PublicConfigImpl)
 	__setPluginConfig(PublicConfig, {
 		abiVersion: PLUGIN_LOWERING_ABI_VERSION,
 		fieldName: 'config',
-		schema: v.object({ value: v.optional(v.string(), 'public default') }),
+		schema: publicSchema,
 	})
 	const owner = PrivateConfig.nodeAddress()
 	await using host = await createHost({
@@ -133,7 +128,7 @@ it('reads all four config layers at a deployed fork and falls back to environmen
 				fileOnly: 'from-file',
 			}),
 		)
-		const owner = DeploymentOwner.nodeAddress('deployment')
+		const owner = DeploymentOwner.fork('deployment').nodeAddress()
 		const storage = createDocumentStorage()
 		const document = JSON.stringify({
 			version: 1,
@@ -145,17 +140,14 @@ it('reads all four config layers at a deployed fork and falls back to environmen
 		const resolved = await resolveHostApplication(
 			() => ({
 				plugins: [
-					plugin(DeploymentOwner, {
-						forks: {
-							deployment: {
-								config: [
-									{ value: 'code', codeOnly: 'from-code' },
-									fromFile('deployment.json'),
-									{ value: fromEnv('VALUE'), envOnly: fromEnv('ENV_ONLY') },
-								],
-								configMode: 'saved-first',
-							},
-						},
+					DeploymentOwner,
+					plugin(DeploymentOwner.fork('deployment'), {
+						config: [
+							{ value: 'code', codeOnly: 'from-code' },
+							fromFile('deployment.json'),
+							{ value: fromEnv('VALUE'), envOnly: fromEnv('ENV_ONLY') },
+						],
+						configMode: 'saved-first',
 					}),
 				],
 				document: { storage: () => storage },
@@ -163,6 +155,7 @@ it('reads all four config layers at a deployed fork and falls back to environmen
 			{ root, mode: 'test', env: { VALUE: 'environment', ENV_ONLY: 'from-env' }, bindings: {} },
 		)
 		await using host = await createResolvedHost(resolved)
+		await host.start()
 		await host.startNode(owner)
 		const result = await host.config.get(owner)
 		expect(result).toMatchObject({
@@ -203,26 +196,31 @@ const PartConfig = v.object({
 const RootConfig = v.object({ title: v.optional(v.string(), 'schema-default') })
 
 class ConfiguredPart extends PluginPart<PartOwner> {
-	declare static readonly [CONFIG_SCHEMA]: typeof PartConfig
-	readonly config = this.configs.use(PartConfig)
+	declare static readonly $spec: typeof PartConfig
+	readonly config = this.$use.config(PartConfig)
+	private control!: ConfigControl<typeof PartConfig>
+	protected init(init: PluginInit) {
+		this.control = init.configControl(this.config)
+	}
 	getConfig() {
-		return this.configs.get(this.config)
+		return this.control.get()
 	}
 }
 
-@Plugin({ forkable: true })
+@Plugin()
 class PartOwner extends BasePlugin {
-	declare static readonly [CONFIG_SCHEMA]: CompositeConfigSchema<
-		typeof RootConfig,
-		{ part: typeof ConfiguredPart }
-	>
-	readonly part = this.parts.use(ConfiguredPart)
-	readonly config = this.configs.use(RootConfig)
+	static readonly forkable = true
+	declare static readonly $spec: {
+		readonly config: typeof RootConfig
+		readonly parts: { readonly part: typeof ConfiguredPart }
+	}
+	readonly part = this.$use.part(ConfiguredPart)
+	readonly config = this.$use.config(RootConfig)
 }
 
 it('selects and validates Part subtrees within each default or fork owner record', async () => {
 	const owner = PartOwner.nodeAddress()
-	const fork = PartOwner.nodeAddress('tenant')
+	const fork = PartOwner.fork('tenant').nodeAddress()
 	const storage = createDocumentStorage()
 	await storage.put(
 		'pluxel.yaml',
@@ -240,16 +238,15 @@ it('selects and validates Part subtrees within each default or fork owner record
 		plugins: [
 			plugin(PartOwner, {
 				config: { part: { value: 'declared-default' } },
-				forks: {
-					tenant: {
-						config: { part: { value: 'declared-fork' } },
-						configMode: 'saved-first',
-					},
-				},
+			}),
+			plugin(PartOwner.fork('tenant'), {
+				config: { part: { value: 'declared-fork' } },
+				configMode: 'saved-first',
 			}),
 		],
 		document: { storage: () => storage },
 	})
+	await host.start()
 	await host.startNode(owner)
 	await host.startNode(fork)
 	expect(await host.config.get(owner)).toMatchObject({
@@ -316,8 +313,9 @@ it('applies global and exact-node modes to a later directory publication with mu
 			[nodes.later, nodes.separate].map(({ definition }) => ({
 				exportName: definition.exportName,
 				descriptor: {
-					format: 2,
+					format: 3,
 					definition,
+					forkable: true,
 					contracts: {
 						config: `sha256:${'a'.repeat(64)}`,
 						instance: `sha256:${'b'.repeat(64)}`,
@@ -333,12 +331,18 @@ import { __setPluginConfig, __setPluginDefinition } from '@pluxel/core/toolchain
 import * as v from 'valibot';
 globalThis.configLayerModuleLoads = (globalThis.configLayerModuleLoads ?? 0) + 1;
 const schema = v.object({value:v.string()});
-class Later extends BasePlugin { config = this.configs.use(schema) }
-class Separate extends BasePlugin { config = this.configs.use(schema) }
+class Later extends BasePlugin {
+ static forkable = true;
+ config = this.$use.config(schema);
+}
+class Separate extends BasePlugin {
+ static forkable = true;
+ config = this.$use.config(schema);
+}
 for (const [plugin, definition] of [[Later,${JSON.stringify(nodes.later.definition)}],[Separate,${JSON.stringify(nodes.separate.definition)}]]) {
- Plugin({forkable:true})(plugin);
+ Plugin()(plugin);
  __setPluginConfig(plugin,{abiVersion:${PLUGIN_LOWERING_ABI_VERSION},fieldName:'config',schema});
- __setPluginDefinition(plugin,{abiVersion:${PLUGIN_LOWERING_ABI_VERSION},kind:'plugin',definition});
+ __setPluginDefinition(plugin,{abiVersion:${PLUGIN_LOWERING_ABI_VERSION},kind:'plugin',forkable:true,definition});
 }
 export { Later, Separate };
 `,
@@ -348,12 +352,11 @@ export { Later, Separate };
 		`import {Later,Separate} from './control.mjs';
 export default ({bindings}) => ({
  sources:[{directory:'entries',include:['*.mjs']}],
- pluginNodes:[
-  {definition:Later.address(),autoStart:Boolean(bindings.activate),forks:{
-   east:{configMode:'declared-first',config:{value:'declared-east'}},
-   absent:{deploy:false,configMode:'declared-only',config:{value:'never-materialized'}}
-  }},
-  {definition:Separate.address(),configMode:'declared-only',config:{value:'declared-separate'}}
+ externalPlugins:[
+  {target:Later,autoStart:Boolean(bindings.activate)},
+  {target:Later.fork('east'),configMode:'declared-first',config:{value:'declared-east'}},
+  {target:Later.fork('absent'),deploy:false,configMode:'declared-only',config:{value:'never-materialized'}},
+  {target:Separate,configMode:'declared-only',config:{value:'declared-separate'}}
  ],
  document:{storage:()=>bindings.storage}, config:{mode:'saved-first'},
  policy:{modes:{autoStart:'declared-only'}}
@@ -371,7 +374,7 @@ const document=JSON.stringify({version:1,pluginNodes:Object.fromEntries(Object.v
 let writes=0;
 const storage={async getText(){return document},async put(){writes++},async stat(){return {}}};
 const options={startup:{root,mode:'production',env:{},bindings:{storage}}};
-const initial=await runHostApplication('app.mjs',options);
+const initial=await runHostApplication({entry:'app.mjs',...options});
 try {
  assert.equal(initial.catalog().entries.length,0);
  assert.equal(globalThis.configLayerModuleLoads,undefined);
@@ -379,7 +382,7 @@ try {
  await writeFile(root+'/entries/published.mjs',"export {Later,Separate} from '../package/index.mjs'");
  assert.equal(initial.catalog().entries.length,0,'native source publications take effect at the next Host');
 } finally {await initial.close()}
-const host=await runHostApplication('app.mjs',{startup:{...options.startup,bindings:{storage,activate:true}}});
+const host=await runHostApplication({entry:'app.mjs',startup:{...options.startup,bindings:{storage,activate:true}}});
 try {
  assert.equal(globalThis.configLayerModuleLoads,1);
  assert.equal(host.catalog().entries.length,2);
@@ -392,9 +395,9 @@ try {
  const policy=await host.policy.get();assert.equal(policy.ok,true);assert.deepEqual(policy.managedInput,{});assert.deepEqual(policy.effective.forks,[nodes.east]);
  assert.equal(writes,0,'loading and reading must not seed managed records');
  const {Later}=await import(root+'/package/index.mjs');
- await assert.rejects(createHost({plugins:[plugin(Later)],pluginNodes:[{definition:nodes.later.definition}]}),
-  error=>error.message.includes('pluginNodes[0] duplicates plugins[0]'));
- await assert.rejects(createHost({pluginNodes:[{definition:Later,config:{value:'constructor'}}]}),/must be a Plugin definition address/);
+ await assert.rejects(createHost({plugins:[plugin(Later)],externalPlugins:[{target:nodes.later}]}),
+  error=>error.message.includes('externalPlugins[0] duplicates plugins[0]'));
+ await assert.rejects(createHost({externalPlugins:[{target:{invalid:true},config:{value:'bad'}}]}),/must be a Plugin node target/);
  console.log('CONFIG_LAYERS_NATIVE_OK');
 } finally {await host.close()}
 `,
@@ -415,7 +418,9 @@ import { __setPluginConfig, __setPluginDefinition } from '@pluxel/core/toolchain
 import { plugin } from '@pluxel/host';
 import * as v from 'valibot';
 const schema = v.object({ count: v.number(), token: secret(v.string()) });
-class Credentials extends BasePlugin { config = this.configs.use(schema) }
+class Credentials extends BasePlugin {
+ config = this.$use.config(schema);
+}
 Plugin()(Credentials);
 __setPluginConfig(Credentials,{abiVersion:${PLUGIN_LOWERING_ABI_VERSION},fieldName:'config',schema});
 __setPluginDefinition(Credentials,{abiVersion:${PLUGIN_LOWERING_ABI_VERSION},kind:'plugin',definition:${JSON.stringify(owner.definition)}});
@@ -455,27 +460,24 @@ console.log('PREFLIGHT_OK');
 
 it('projects Part credential paths relative to the current occurrence and fork', async () => {
 	await using host = await createHost({
-		document: false,
+		document: 'session',
 		plugins: [
 			plugin(PartOwner, {
 				autoStart: true,
-				config: { part: { value: 'default', token: fromSecret('default-credential') } },
-				forks: {
-					tenant: {
-						autoStart: true,
-						config: { part: { value: 'tenant', token: fromSecret('fork-credential') } },
-					},
-				},
+				config: { part: { value: 'default', token: inlineSecret('default-credential') } },
+			}),
+			plugin(PartOwner.fork('tenant'), {
+				autoStart: true,
+				config: { part: { value: 'tenant', token: inlineSecret('fork-credential') } },
 			}),
 		],
 	})
 	await host.start()
 	const service = requirePluginService(host.ctx)
-	for (const [forkId, token] of [
-		[undefined, 'default-credential'],
-		['tenant', 'fork-credential'],
+	for (const [node, token] of [
+		[PartOwner.nodeAddress(), 'default-credential'],
+		[PartOwner.fork('tenant').nodeAddress(), 'fork-credential'],
 	] as const) {
-		const node = PartOwner.nodeAddress(forkId)
 		const instance = service.getInstance(node) as PartOwner
 		const snapshot = await host.config.get(node)
 		expect(snapshot).toMatchObject({

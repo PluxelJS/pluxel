@@ -266,3 +266,48 @@ test('settlement notifies signalled waiters and removes every abort listener', a
 		await flights.close()
 	}
 })
+
+test('Singleflight supports Symbol.asyncDispose and await using', async () => {
+	const flights = singleflight<string, number>()
+	const gate = deferred<number>()
+	const pending = flights.run('a', () => gate.promise)
+	const disposing = flights[Symbol.asyncDispose]()
+	assert.equal(flights.close(), disposing)
+	let disposed = false
+	void disposing.then(() => {
+		disposed = true
+		return undefined
+	})
+	await assert.rejects(
+		flights.run('b', () => 2),
+		SingleflightClosedError,
+	)
+	await tick()
+	assert.equal(disposed, false)
+	gate.resolve(99)
+	assert.equal(await pending, 99)
+	await disposing
+	assert.equal(disposed, true)
+
+	let leaked!: ReturnType<typeof singleflight<string, number>>
+	const scopeGate = deferred<number>()
+	let completed = false
+	const scope = (async () => {
+		await using scoped = singleflight<string, number>()
+		leaked = scoped
+		void scoped.run('k', async () => {
+			const value = await scopeGate.promise
+			completed = true
+			return value
+		})
+	})()
+	await tick()
+	assert.equal(completed, false)
+	scopeGate.resolve(7)
+	await scope
+	assert.equal(completed, true)
+	await assert.rejects(
+		leaked.run('k', () => 1),
+		SingleflightClosedError,
+	)
+})

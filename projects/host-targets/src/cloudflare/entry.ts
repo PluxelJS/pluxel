@@ -25,7 +25,7 @@ const fetchGreeting: OutboundFetch = (input, init) =>
 	workerExports.GreetingSource.fetch(input, init)
 let current = {
 	application: demoApplication(plugins, fetchGreeting),
-	consumerAddress: plugins.Consumer.nodeAddress(),
+	consumer: plugins.Consumer,
 }
 const worker = createWorkerHost((startup) => current.application(startup))
 
@@ -40,12 +40,12 @@ if (import.meta.hot) {
 					{ Provider: next.Provider, Consumer: next.Consumer },
 					fetchGreeting,
 				),
-				consumerAddress: next.Consumer.nodeAddress(),
+				consumer: next.Consumer,
 			}
 			const report = await worker.updateCatalog(
 				async (startup) => {
-					const declaration = await candidate.application(startup)
-					return declaration.plugins.map(({ plugin }) => plugin)
+					await candidate.application(startup)
+					return [next.Provider, next.Consumer]
 				},
 				{
 					onGraphCommitted() {
@@ -77,7 +77,7 @@ export default {
 		return worker.run({ env, signal: request.signal, ctx }, async (sdk) =>
 			Response.json(
 				await readDemo(sdk, {
-					address: current.consumerAddress,
+					consumer: current.consumer,
 					target: 'cloudflare',
 					signal: request.signal,
 				}),

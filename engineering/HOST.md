@@ -2,17 +2,19 @@
 
 Host 拥有服务安装、应用启动、catalog、运行意图和资源关闭，复用 Core 的 graph/lifecycle。应用用法见 [Host services](../docs/host/services.md)，整体分层与 Core 设施 / Host Service / Plugin 的选型边界见 [Plugin 系统](PLUGIN_SYSTEM.md#能力归属边界)。
 
-`defineHostApplication(factory)` 返回工厂本身，由驱动在启动时求值。Node 应用可用 `servicesPreset()` 和 `vitePreset()` 组合运行时服务及开发附件，使用 `@pluxel/rolldown` 的 `pluxelApplication()` 构建交付。
+`defineHostApplication(factory)`（Node 入口）与 `defineApplication(factory)`（跨平台入口）返回工厂本身，由驱动在启动时求值。Node 应用可用 `servicesPreset()` 和 `vitePreset()` 组合运行时服务及开发附件，使用 `@pluxel/rolldown` 的 `pluxelApplication()` 构建交付。
 
 嵌入式应用拥有 JS 引擎和插件文件，Host 拥有一次启动的 catalog、服务与根。宿主先排空并关闭根，再释放引擎；下一次冷启动从已安装制品重建 catalog。示例同时验收内建能力和通过服务借用的原生能力。 [示例索引](../projects/README.md#cross-platform-host-examples)
 
 ## 权限目录与引擎
 
-`permissions({ scopes })` 在 Host 装配时安装权限目录和全局维度。业务插件在初始化期间一次登记该代的动作与维度，Part 和 caller-view 使用同一运行代的 `Perm`。登记和目录以声明表的属性名作为所属插件下的稳定标识。`Perm.register` 将静态动作与范围声明登记到当前代。可信入口用静态维度定义构造 `Perm.Context`，业务方法用它裁决。上下文保存规范维度与原生值，各提交目录按 `scopeId` 和类型投影自己的维度序号，并复用共享作用域值的查表结果。[权限用法](../docs/plugins/permissions.md)
+[`definePluginPermissions`](../packages/services/src/permissions/define.mts) 与 [Commands](COMMANDS.md) 共用 Core 的 `PluginRef` 作为静态归属（经 `owner.definitionAddress()` 读取）。声明表按属性描述符读取，拒绝访问器和隐藏字段。声明、动作、插件维度和模式共用冻结的 `definition` 地址，维度在声明时确定 `scopeId`（`formatPermissionScopeId(address)` 与 `parsePermissionScopeId` 严格互逆）。私有 WeakMap 记录声明和动作的归属键、维度的身份与 codec。登记仍须核对当前运行代的归属。管理查询和 `PermissionEngine.Catalog` 接收任意 `PluginDefinitionTarget`，独立于声明入口。[构建产物隔离回归](../packages/rolldown/tests/permissions-published-contract.test.ts) · [契约入口](../docs/plugin-development/contracts.md#只导入插件契约)
+
+`permissions({ scopes })` 在 Host 装配时安装权限目录和全局维度（`defineRootPermissionScope({ key, type, label?, description? })`）。`Perm` 与 `PermissionEngine` 均声明 `static readonly access = 'owner' as const`。`Perm.register` 与 `PermissionEngine.provide` 均强制校验 `isPluginInitializing(owner)`（仅允许在 `init()` 窗口内调用）；`Perm.register` 支持同代 `init()` 内跨 Plugin 与多个 `PluginPart` 增量合并互不相交的动作与维度（重复定义报错），Part 和 caller-view 使用同一运行代的 `Perm`。登记和目录以声明表的属性名作为所属插件下的稳定标识。可信入口用静态维度定义构造 `Perm.Context`（`ScopeCatalog.contextFromDto(subjectKey, { scopes?, signal? })` 对齐 `createPermContext`），业务方法用它裁决。上下文保存规范维度与原生值，各提交目录按 `scopeId` 和类型投影自己的维度序号，并复用共享作用域值的查表结果。[权限用法](../docs/plugins/permissions.md)
 
 目录按 Core 最终提交的 `started`、`stopped` 发布，撤回未接纳候选的登记。冲突检查限于候选涉及的定义，发布只重建贡献方有变化的动作分组。公开目录变化时，每次提交递增一次 `catalogRevision`。维度序号在提交时分配，已提交的维度类型和序号在 root 寿命内稳定。插件替换可在提交时更新维度的展示文字，并存的声明必须一致。动作在 owner 开始停止时关闭接纳，最后一个贡献方停止后下线。[目录实现](../packages/services/src/permissions/directory.ts) · [Core 提交钩子](CORE_LIFECYCLE_SEMANTICS.md#transition-边界)
 
-`provider` 模式安装仅 owner 可用的 `PermissionEngine`。提供方调用 `slot.provide(runtime)` 预留插槽，激活策略后随运行代提交。返回的 `PermissionEngine.Decisions` 可在本代引擎活动时按地址裁决。停止引擎会取消并排空本代在途读取。官方插件持有 SQLite 策略、写入恢复、解释和 Workbench 管理。[策略提供方](../plugins/permissions/DESIGN.md)
+`provider` 模式安装仅 owner 可用的 `PermissionEngine`。提供方调用 `slot.provide(runtime)` 预留插槽，激活策略后随运行代提交。返回的 `PermissionEngine.Decisions` 可在本代引擎活动时按地址裁决。停止引擎会取消并排空本代在途读取。权限服务统一校验动作名和通配符语法。官方插件负责模式匹配、SQLite 策略、写入恢复、解释和 Workbench 管理。[策略提供方](../plugins/permissions/DESIGN.md)
 
 业务检查以静态动作定义解析当前目录。管理入口还可用结构化地址查询。调用者运行代撤回或目标动作离线时，业务检查返回拒绝，静态定义会在目标重新提交后解析到最新登记。引擎实现 `can` 和 `access`，也可通过 `cached.can` 或 `cached.access` 在原始上下文中同步裁决。`false` 表示拒绝，`undefined` 才回到常规异步读取并合并调用方、消费插件和提供方的取消信号。同步缓存命中在复核取消、运行代和目录后直接交付结果，无需额外微任务或排空租约；未注册的合法管理地址直接返回 `false`。同步接口返回非法值会抛 `TypeError`，误返 Promise 的拒绝由 Host 接收。[引擎契约](../packages/services/src/permissions/token.ts)
 
@@ -20,7 +22,7 @@ Host 拥有服务安装、应用启动、catalog、运行意图和资源关闭�
 
 ## 应用工厂与运行寿命
 
-`@pluxel/host/application` 提供 `definePortableApplication(({ env }) => …)` 和服务安装函数。工厂为每个根返回插件、服务与完整的 `coreConfig`。直接启动的输入是部署变量与已解析的 Vault 记录。每个根用冻结的部署变量选择插件和服务，完成 catalog、fork 和服务依赖校验。`@pluxel/host` 的 Node 入口提供 `defineHostApplication`，其工厂参数为 `HostStartupContext`，可直接读取启动路径、模式和部署信息。Node 托管加载器另外解析动态来源、文件与环境绑定。Node 的 `startHost(application, inputs?)` 和嵌入式的 `startEmbeddedHost(application, inputs?)` 返回已验收的根，调用方持有并关闭它。三端共用准备、启动验收和发布钩子。默认验收只在失败时投影完整状态，自定义 `acceptStartup` 始终收到完整快照。 [应用工厂](../packages/host/src/application.ts) · [直接启动](../packages/host/src/embedded-application.ts) · [启动判定](../packages/host/src/application-start.ts)
+`@pluxel/host/application`（及 `/embedded`、`/cloudflare`）统一导出 `defineApplication(({ env }) => …)` 与 `plugin(...)`（编译期禁止 `fromFile`）及服务安装函数，类型名为 `PortableApplication` / `PortableApplicationFactory`。工厂为每个根返回插件、服务与完整的 `coreConfig`。直接启动的输入是部署变量与已解析的 Vault 记录。每个根用冻结的部署变量选择插件和服务，完成 catalog、fork 和服务依赖校验。`@pluxel/host` 的 Node 入口导出 `defineHostApplication<TBindings>`（类型名为 `HostApplication` / `HostApplicationFactory`），其工厂参数为 `HostStartupContext<TBindings>`（`env` 接通 `HostEnvironmentVariables`），可直接读取启动路径、模式和部署信息；Node、Embedded 与 Cloudflare 三入口通过内部 `shared-exports.ts` 统一共享公共类型与错误类导出。`PortableApplicationFactory` 是 `HostApplicationFactory` 的严格子类型，Node 的 `startHost` / `runHostApplication` 直接兼容两者。Node 托管加载器另外解析动态来源、文件与环境绑定。Node 的 `startHost(application, { env?, root?, mode?, bindings?, signal? })` 和嵌入式的 `startEmbeddedHost(application, inputs?)` 返回已验收的根，调用方持有并关闭它。三端共用准备、启动验收和发布钩子。默认验收只在失败时投影完整状态，自定义 `acceptStartup` 始终收到完整快照。 [应用工厂](../packages/host/src/application.ts) · [直接启动](../packages/host/src/embedded-application.ts) · [启动判定](../packages/host/src/application-start.ts)
 
 Cloudflare 的两个入口共用 `startApplicationRoot` 和事件驱动。`await startWorkerHost(application, { env })` 在模块求值期间启动固定内存根。平台在此期间持有执行期限，覆盖验收和失败回滚。驱动发布前恢复本根的生命周期计时，其他根始终按各自策略执行。配置和策略存储首次读取管理版本号时才创建随机命名空间。初始文档采用和文件观察跳过管理回执构造。
 
@@ -30,11 +32,13 @@ Cloudflare 的两个入口共用 `startApplicationRoot` 和事件驱动。`await
 
 ## 服务与资源
 
-`createHost({ plugins, policy, config, services, coreConfig })` 的准备顺序：
+`createHost({ plugins, externalPlugins, policy, config, services, coreConfig })` 的准备顺序：
 
 1. 捕获输入，校验 root 创建前的固定安装计划。
 2. 创建唯一 root，解析文档 factory，读取保存输入，组合八项 policy，一次绑定四项执行参数。
 3. 创建 PluginService/coordinator，按 `requires` 顺序准备服务。
+
+`PluginHost` 严格区分预启动（`pre-start`）与已启动（`started`）阶段：在 `host.start()` 完成之前，只读查询（`status`、`catalog`、`policy.get`、`config.get`、`config.validate`、`deployment.status`、`deployment.previewPending`）直接读取已准备的初始状态，绝不静默启动插件；变更与节点控制操作（`startNode` / `stopNode` / `restartNode` / `updateCatalog` / `config.patch|apply|reset` / `policy.patch|reset|set*` / `forks.*` / `deployment.reload`）则明确 fail-fast 报错提示先执行 `host.start()`。异步生命周期方法统一支持 `{ signal?: AbortSignal }`。`host.config.*` 与 `host.forks.ensure` 在传入具体类、`PluginFork` 或 `/control` 描述符时按目标泛型推导强类型配置。策略单点修改收口为 `host.policy.{setAutoStart, setProviderDefault, setDependencyOverride}` 并统一返回 `HostPolicyResult`；声明期策略 `policy.defaultAutoStart` 仅在 `snapshotHostDeclarations` 阶段展开为 `plugins` 中省略 `autoStart` 且未设 `deploy: false` 条目的默认自启（不持久化，不作用于 `sources` 或 `externalPlugins`）。部署文档状态与重载配套类型统一为 `HostDeploymentState` / `HostDeploymentReloadOptions` / `HostDeploymentReloadResult` / `HostDeploymentReloadApplication`。
 
 Core 直接装配时立即绑定执行配置；Host 的内部延迟绑定保持 Context shape 不变。同步 service factory 惰性构造 view，异步资源通常由 `prepare({ ctx, dependencies, effects })` 获取。内建 FS/托管状态/Vault 首次操作共享各自准备任务，独立于服务顺序。准备失败沿同一个 root 清理路径，保留原错误和清理错误。
 
@@ -66,7 +70,7 @@ Native 与 Vite 将每个动态入口的物理路径登记在提交的 catalog p
 
 Vite 和生产 launcher 共用应用解析。开发时，[Vite 装配边界](HMR.md)把可独立替换的固定插件与来源插件一起提交给当前 Host。变更涉及装配时先求值新工厂，求值失败保留旧 Host。切换失败可用最近接纳的声明和启动快照创建补偿 Host，旧实例保持退役。启动前的配置观察和 start 共用初始 catalog，提交后读取当前 catalog 并释放初始实现。Services 和 Workbench 分别拥有自己的附件，database lowering 属于工具插件。
 
-modules launcher 在全新 Node 进程、业务闭包首次求值前，调用 `runHostApplication(entry, { startup, sharedPackages })`：先建立共享绑定，再求值工厂和 imports。standalone bootstrap 已内联闭包，无需再次发现模块。两者完成 Host/附件接线后共用 `startHostApplication`。应用在自身闭包静态导入 HTTP 服务并在 launch 调用，保持 Host 与 服务声明身份 一致。构建 variant 只选择资源交付方式；原生启动的求值前提见[生产构建](../docs/host/configuration.md#生产构建)。
+modules launcher 在全新 Node 进程、业务闭包首次求值前，调用 `runHostApplication({ entry, startup, sharedPackages?, signal? })`：先建立共享绑定，再求值工厂和 imports。standalone bootstrap 已内联闭包，无需再次发现模块。两者完成 Host/附件接线后共用 `startHostApplication`。应用在自身闭包静态导入 HTTP 服务并在 launch 调用，保持 Host 与服务声明身份一致。构建 variant 只选择资源交付方式；原生启动的求值前提见[生产构建](../docs/host/configuration.md#生产构建与启动判定)。
 
 native loader 在本 scope 复用通过 owner/exports/ABI 检查的 namespace，新模块继续检查；失败或 owner 未确认时不缓存成功。共享包版本准入读取实际 manifest，不用跨 Host manifest cache。pending namespace 集合属于 loader；成功 entry 的累计闭包以本次 URL 顺序数组和前缀长度表示，后续加载不延长旧 entry 的范围，关闭后冻结数组供 Node cache 保留。
 
@@ -78,7 +82,7 @@ native loader 在本 scope 复用通过 owner/exports/ABI 检查的 namespace，
 
 `ElysiaApp` 是 generation 拥有的真实 Elysia application，Plugin 与 Parts 共用。init 成功后 HTTP lifecycle 完成 finalize、settle、prepare、publish，再原子交换 directory；失败候选不发布路由。
 
-公共 `/elysia` 提供 `ElysiaApp`、`elysia()` 和 `createElysiaHandler()`。Fetch 入口从 `@pluxel/host/application` 取得服务安装能力，`/elysia/node` 单独提供 srvx `listenElysia()`。`ElysiaRuntime` 是内部 root-only dispatcher。Node listener 登记到 root effects，公开 close 与 Host close 共用清理。Vite 自己拥有 listener。generation stop 只排空自身请求、stream、WebSocket lease。
+公共 `/elysia` 提供 `ElysiaApp`、`elysia()` 和 `createElysiaHandler()`。Fetch 入口从 `@pluxel/host/application` 取得服务安装能力，`/elysia/node` 单独提供 srvx `listenElysia(host, { signals? })`（`signals` 默认 `true`，可关闭全局 `SIGINT`/`SIGTERM` 绑定）。`ElysiaRuntime` 是内部 root-only dispatcher。Node listener 登记到 root effects，公开 close 与 Host close 共用清理。Vite 自己拥有 listener。generation stop 只排空自身请求、stream、WebSocket lease。
 
 每个提交快照用一个原生 Elysia HTTP 匹配器按声明的 method 和路径选出 owner，再交给该代插件的 `app.fetch` 执行 hooks、schema 和业务处理器。WebSocket 升级独立匹配。根服务 `ElysiaDirectory.matchesHttpRoute(pathname, method?)` 查询同一快照，省略 method 时检查已发布的方法。跨 owner 发布冲突按种类、method 和原始声明路径比较。
 
@@ -88,7 +92,7 @@ carrier `url` 保存物理监听地址；显式 `publicOrigin` 用于管理会�
 
 Node 客户端断线由 srvx 原生 `request.signal` 传播，owner lease 合成关闭取消。Host handler 接收 root lease signal，同时保留原 ingress 的地址和 upgrade identity。
 
-Management 拥有认证、状态投影和 RPC session；Workbench 拥有 publication、Shell 和页面。`managementHttp()` 唯一安装管理 endpoint，`workbenchShellHttp()` 只安装 Shell fallback。preset 用既有 bindings 组合 session/artifact handler，并以 `requires: { workbench: WorkbenchHost }` 声明准备顺序。业务 HTTP 的认证由业务自己选择。插件启停和状态查询通过 Management 或 Script SDK。
+Management 拥有认证、状态投影和 RPC session（`ManagementAccess` 声明 `access = 'owner' as const` 且无公开 `.ctx`，`ManagementAccessRegistration` / `ManagementAccessAdmission` / `ManagementAuthenticationSession` 均实现 `Disposable`，端点使用唯一工厂 `createManagementEndpoint` + `type ManagementEndpoint`）；Workbench 拥有 publication、Shell 和页面。`managementHttp()` 唯一安装管理 endpoint，`workbenchShellHttp()` 只安装 Shell fallback。preset 用既有 bindings 组合 session/artifact handler，并以 `requires: { workbench: WorkbenchHost }` 声明准备顺序。业务 HTTP 的认证由业务自己选择。插件启停和状态查询通过 Management 或 Script SDK。
 
 `pluginApplyReportOutcome()` 统一归约 Host 操作报告，保留持久化未知、生命周期/协调失败或完成结论及原报告。Script SDK 直接返回成功值，失败抛出携带领域信息的 `ScriptError`；Management 映射 DTO。生命周期失败仍返回操作后的 control 和 report，UI 据此刷新与展示诊断。配置、policy、fork 删除分别保留保存、采用和排空结果。Services `web/control-batch.ts` 共用于执行和 wire 校验；任一项 persistence unknown 使批量摘要为 unknown，逐项结果完整保留。
 
@@ -152,22 +156,22 @@ Node srvx/Vite 接线已有覆盖；Bun、Deno、Worker adapter、published Elys
 
 ## Vault 记录与宿主输入
 
-插件通过 `ctx.vault` 读取本节点的 KV 和 blob。默认来源为部署绑定，`sealed` 读取可内嵌的 age 密文，`encrypted` 在选定的 Core FS 后端按命名空间提交。Host 在 admission 前解析并安装由 `plugin(..., { config, vault })` 声明的 env、file 和 code 输入。精确命中绑定可跳过密钥、磁盘和解锁事件。Worker 支持绑定和只读密文。 [部署输入](../docs/host/configuration.md#绑定部署环境与-json-文件)
+插件通过 `ctx.vault` 读取本节点的 KV 和 blob。默认来源为部署绑定，`sealed` 读取可内嵌的 age 密文，`encrypted` 在选定的 Core FS 后端按命名空间提交。Host 在 admission 前解析并安装由 `plugin(..., { config, vault })` 声明的 env、file 和 code 输入。精确命中绑定可跳过密钥、磁盘和解锁事件。Worker 支持绑定和只读密文。 [部署输入](../docs/host/configuration.md#声明配置与凭据)
 
 ### 部署绑定的类型契约
 
-`fromEnv()` 和 `fromFile()` 在引用类型中保留格式字面量。省略 `format` 得到 `'auto'`，由目标位置推断读取方式。文件的 `trimTrailingNewline` 适用于自动和文本选项，JSON 和二进制选项禁止该字段。
+`fromEnv()` 和 `fromFile()` 在引用类型中保留格式字面量。公开格式类型为 `EnvInputFormat = 'text' | 'json'` 与 `FileInputFormat = 'text' | 'json' | 'binary'`；省略 `format` 时由目标位置按 schema 推断读取方式（`'auto'` 不作为公开格式选项）。`fromFile` 的 `trimTrailingNewline` 仅适用于文本或省略格式的叶子引用，JSON 配置层和 `'json'` / `'binary'` 格式均禁止该字段。
 
-| 绑定目标         | Env 格式               | File 格式              |
-| ---------------- | ---------------------- | ---------------------- |
-| 顶层文件配置层   | —                      | `auto`、`json`         |
-| 字符串           | `auto`、`text`、`json` | `auto`、`text`、`json` |
-| Uint8Array       | —                      | `binary`               |
-| 其他已知配置字段 | `auto`、`json`         | `auto`、`json`         |
-| 开放值、vault 键 | 任意合法格式           | 任意合法格式           |
+| 绑定目标         | Env 格式                 | File 格式                                  |
+| ---------------- | ------------------------ | ------------------------------------------ |
+| 顶层文件配置层   | —                        | 省略（无 `trimTrailingNewline`）、`'json'` |
+| 字符串           | 省略、`'text'`、`'json'` | 省略、`'text'`、`'json'`                   |
+| Uint8Array       | —                        | `'binary'`                                 |
+| 其他已知配置字段 | 省略、`'json'`           | 省略、`'json'`                             |
+| 开放值、vault 键 | 任意合法格式             | 任意合法格式                               |
 
-可选字段的绑定格式由它接受的实际值决定。仅接受 `undefined` 的字段没有外部绑定格式。凭据字段按 `secret()` 内层输入类型选择格式，也可通过 `fromSecret(value)` 提供完整值。`fromSecret()` 在声明时拒绝 `undefined` 实参和凭据值中的绑定引用。实际文件内容和解码值由 Host 和 schema 校验。
+可选字段的绑定格式由它接受的实际值决定。仅接受 `undefined` 的字段没有外部绑定格式。凭据字段按 `secret()` 内层输入类型选择格式，也可通过 `inlineSecret(value)` 提供完整值。`inlineSecret()` 在声明时拒绝 `undefined` 实参和凭据值中的绑定引用。实际文件内容和解码值由 Host 和 schema 校验。
 
-Node 入口的 `plugin()` 通过两个重载区分可移植声明和允许文件的声明。两个重载均按插件的 schema 检查对象字面量。应用、Embedded 与 Cloudflare 入口导出同一个 `plugin()` 函数，只接受可移植选项。`PortableApplication`、Embedded Host 和 Worker Host 也只接纳可移植声明。配置层、嵌套字段、fork 与 vault 的文件绑定由 Node 入口接纳。 [Plugin 与 Part 的配置类型](CONFIG.md#typescript-声明与路径)
+`plugins` 数组采用平铺形态，接受裸 `PluginConstructor`、裸 `PluginFork` 或 `plugin(target, options?)`（静态 `plugins` 中若声明 `P.fork(id)` 必须同时显式声明默认节点 `P`，拒绝重复同节点声明）；`externalPlugins` 同步平铺为 `{ target: PluginDefaultNodeTarget | PluginForkNodeTarget, ... }`。Node 入口的 `plugin()` 通过两个重载区分可移植声明和允许文件的声明，均按目标类或 `PluginFork<P>` 上的纯类型 `declare static readonly $spec` 检查配置对象（`PluginFork` 目标额外开放 `deploy?: boolean` 选项）。应用、Embedded 与 Cloudflare 入口导出同一个 `plugin()` 函数，只接受可移植选项。`PortableApplication`、Embedded Host 和 Worker Host 也只接纳可移植声明。配置层、嵌套字段、fork 与 vault 的文件绑定由 Node 入口接纳。 [Plugin 与 Part 的配置类型](CONFIG.md#typescript-声明与路径)
 
-根管理入口 `requireVaultHost(root).admin` 提供解锁、范围元数据和解锁通知。一次根打开由所有调用方共享。管理面可按 owner、namespace、类别查询名称；KV 元数据只包含 key、存在性、来源、可写性和修订。`$` 前缀命名空间保留给框架，插件访问和 Vault inventory 拒绝该前缀。配置凭据使用 `$config`，由节点配置协调队列读写和投影。 [配置凭据](CONFIG.md#配置凭据)事务、订阅、格式和恢复的实现约束见 [Core Vault](../packages/core/src/vault/加密实现规范.md)，发布和运行用法见[插件指南](../docs/plugin-development/vault.md)。
+根管理入口 `requireVaultHost(root).admin` 提供解锁、范围元数据、`generateDeployKey` 和解锁通知（`VaultKvTransaction` 同步提供 `tx.read(key, schema)`，`blobs.list()` 返回冻结只读数组，订阅句柄实现 `Disposable`，`@pluxel/core/vault` 导出 `VaultErrorCode`）。一次根打开由所有调用方共享。管理面可按 owner（接受 `PluginNodeTarget`）、namespace、类别查询名称；KV 元数据只包含 key、存在性、来源、可写性和修订。`$` 前缀命名空间保留给框架，插件访问和 Vault inventory 拒绝该前缀。配置凭据使用 `$config`，由节点配置协调队列读写和投影。 [配置凭据](CONFIG.md#配置凭据)事务、订阅、格式和恢复的实现约束见 [Core Vault](../packages/core/src/vault/加密实现规范.md)，发布和运行用法见[插件指南](../docs/plugin-development/vault.md)。

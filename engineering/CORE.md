@@ -14,13 +14,13 @@ catalog 来源、配置层合并与保存策略由 Host 拥有；HTTP、RPC 等�
 
 ## Context service kernel
 
-Core 直接提供固定的 `ctx.logger`、`ctx.effects`、`ctx.events`。Plugin Context 另有 `ctx.fs()`、`ctx.state`、`ctx.vault`、`ctx.wretch` 和 `ctx.fetch`。配置日志后，根 Context 提供 `root.logging`。这些固定能力由 Core 构造、缓存并管理生命周期。 [出站 HTTP](OUTBOUND_HTTP.md)
+Core 直接提供固定的 `ctx.logger`、`ctx.effects`、`ctx.events`（`channel`、`group`、`bus`）。Plugin Context 另有 `ctx.signal`（整代寿命取消信号，复用 `ownerInvocationSignal`）、`ctx.caller?: PluginContext`、`ctx.fs()`、`ctx.state`、`ctx.vault`、`ctx.wretch` 和 `ctx.fetch`。配置日志后，根 Context 提供 `root.logging`。这些固定能力由 Core 构造、缓存并管理生命周期。 [出站 HTTP](OUTBOUND_HTTP.md)
 
-Core 的组合入口是 `createCoreContextHost()`：它固定内建能力，并将应用选择的 `services` 交给 Context kernel 编译。Pg、HTTP、Workbench 等由应用显式安装，插件通过 `ctx.service()` 声明对它们的依赖。required 声明直接使用普通 class 或 abstract class；`defineServiceRef<T>()` 是指向同一声明的 optional 引用，由源码工具链从具名导入生成。Pluxel 的跨编译身份来自 canonical entry + exportName，standalone kernel 也可直接以声明对象作为进程内 key。没有手写 service ID、property projection 或运行期安装入口。
+Core 的组合入口是 `createCoreContextHost()`：它固定内建能力，并将应用选择的 `services` 交给 Context kernel 编译。Pg、HTTP、Workbench 等由应用显式安装，插件通过 `ctx.service()` 声明对它们的依赖。required 声明直接使用普通 class 或 abstract class；`defineServiceRef<T>()` 是指向同一声明的 optional 引用，由源码工具链从具名导入生成，并通过 `SERVICE_ACCESS` / `ServiceAccessOf<T>` 在编译期完整保留服务的 `ServiceAccess`。Pluxel 的跨编译身份来自 canonical entry + exportName，standalone kernel 也可直接以声明对象作为进程内 key。没有手写 service ID、property projection 或运行期安装入口。
 
 `CoreFacilitiesConfig` 统一声明 LogTape、ZenFS、托管状态、Vault、出站 HTTP 与 events。直接创建 Core 时将这些字段和 `name`、`execution` 一起传入。应用 Host 在处理部署输入前调用 Core 校验并快照 `coreConfig`，编译 Context 时使用该快照。配置捕获保留原生 callback 与借用资源的引用，资源获取由各设施的准备阶段负责。
 
-`ctx.service(Declaration)` 返回 T，未安装抛出 `ContextServiceMissingError`；`ctx.service(ref)` 返回 T | undefined，仅缺失返回 undefined。声明与安装访问权限都要通过校验，access、construction、stale contract 错误不能被可选引用吞掉。
+`ctx.service(Declaration)` 返回 T，未安装抛出 `ContextServiceMissingError`；`ctx.service(ref)` 返回 T | undefined，仅缺失返回 undefined。声明与安装访问权限在编译期与运行期双闭合（`installRootService` 收紧为 `'all' | 'root'`，`installScopeService` / `installOwnerViewService` 收紧为 `'all' | 'owner'`，`Context.service(ref)` 对 `'all' | 'root' | 'owner'` 执行与 `ServiceDefinition` 对称的编译期守卫），access、construction、stale contract 错误不能被可选引用吞掉。
 
 Core 将 kernel 缓存范围映射到 Plugin 生命周期：
 
@@ -42,7 +42,7 @@ Core effects/commit hooks 管理固定 FS、托管状态与 Vault：首次操作
 
 身份与 codec 由 [Plugin Identity](PLUGIN_IDENTITY.md) 维护。Core intern address 后以 slot object 查图；展示名称和 constructor object 不作 graph key。
 
-required edges 只来自 semantic lowering 的 constructor value-import provenance。root direct requirements 保持参数顺序，reachable Part requirements 按 definition 聚合到 owner graph；Part 不创建 node。`plugins.optional(Ref)` 的重启边同样聚合到 owner。`plugins.attachTo(Ref, setup)` 按目标索引声明，独立追踪每个声明和每次 Part 挂载，只在实际建立接入时创建子 Context。[生命周期](CORE_LIFECYCLE_SEMANTICS.md)
+required edges 只来自 semantic lowering 的 constructor value-import provenance。root direct requirements 保持参数顺序，reachable Part requirements 按 definition 聚合到 owner graph；Part 不创建 node。`setup.optional(Ref)` 的重启边同样聚合到 owner。`setup.attachTo(Ref, cb)` 按目标索引声明，独立追踪每个声明和每次 Part 挂载，只在实际建立接入时创建子 Context。[生命周期](CORE_LIFECYCLE_SEMANTICS.md)
 
 `isRunning/getInstance/resolvedDependencies/resolvePluginNode/isMaterialized/watch` 使用 non-creating lookup；未知地址、constructor 或拒绝的 restart/remove/binding 不留下 slot。只有 materialize 和显式 internal intern 创建 slot。未 lowering 的 Plugin 明确失败。
 
@@ -85,7 +85,9 @@ Core 开始 generation 时先取 Host 按节点声明的 `startTimeoutMs`，再�
 
 [Worker 模块启动](../docs/host/configuration.md#在模块顶层启动固定应用)期间，Host 的执行绑定用 `hasPlatformDeadline` 标记平台代管期限。生命周期和接入回滚仍等待实际结算，计时器从模块启动结束后恢复。
 
-同步 construction stack 向原始 implementation 注入 node Context。default/fork 的 `new.target` 相同。root constructor 只取有序 direct requirements；provider factory 从聚合 graph 建立只读 requirement-to-running-provider map。Part frame 创建 child Context，按其 direct requirements 取 facade，不查询 catalog、加载代码或绕过 committed override。
+同步 construction stack 向原始 implementation 注入 node Context，并在 generation state 上保留 `declaredRequirements` 与 `resolvedByRequirement` 映射。default/fork 的 `new.target` 相同。root constructor 只取有序 direct requirements；provider factory 从聚合 graph 建立只读 requirement-to-running-provider map。Part frame 创建 child Context，按其 direct requirements 取 facade，不查询 catalog、加载代码或绕过 committed override。
+
+`pluginMethodDecorator(DepToken, fn | { setup, invoke })` 严格遵守 DI 契约：穿透 `CallReceiver` 还原真 owner（Plugin 或 `PluginPart`）generation `Context`，核验 `DepToken` 已声明在所属类构造函数必需依赖中，按该 generation 留存的 committed binding 返回缓存的 caller facade（自动遵循 `dependencyOverrides` / `providerDefaults`），并在调用 `handler.setup(...)` 前校验 `ownerCtx.signal.aborted` 以防止已销毁 generation 泄漏资源，按 `(ownerCtx, method)` 惰性托管每代状态槽（绑定到 `ownerCtx.effects`，`setup` 抛错不缓存失败态）。
 
 required/optional 请求共用以 consumer Context/provider generation 为 key 的 facade cache。同一 occurrence 可复用，不同 root/Part occurrence 各有 facade，底层委托同一 raw provider。method/getter invocation 的独立 receiver 固定 caller Context，field 读写委托 raw provider，保持单一状态。method/getter/write 均检查 provider 和 consumer admission，任一 generation 撤回后旧 facade 失效。
 
@@ -107,16 +109,16 @@ semantic pass 拒绝以下 Plugin inheritance 成员：
 
 Part 是 generation-local containment。definition 保留各 occurrence 的 direct requirement 顺序，owner graph 对 root/Part requirements 去重；provider override 作用于全部 occurrence。Part 没有独立 selection、blocked 或 running 状态。
 
-module-private occurrence state 保存 child Context、immediate parent、partPath 和 DSL runtime。Context shape 不增加归属字段。Part 的 `ctx/parent/parts/plugins/configs` 与 BasePlugin 的组成 DSL 只对 subclass 可见，`BasePlugin.ctx` 保留 public caller/inspection 用途。owner-view 按 Part Context 惰性缓存，scope service 保持 owning Plugin generation backing，root service 保留根访问限制。dependency facade 向 provider 传播 caller scope 和 partPath。Part constructor/init/cleanup 失败归入 owner lifecycle report 并带 partPath；teardown 关闭全部 Part admission，统一 drain generation effects。
+module-private occurrence state 保存 child Context、immediate parent、partPath 与 `PluginUse` 运行时。Context shape 不增加归属字段。`BasePlugin` 与 `PluginPart` 采用四层正交作者面：类级声明 `static readonly forkable = true`（仅可分叉具体 Plugin）与纯类型 `declare static readonly $spec`（配置/Part 类型桥，零运行期值）、纯必需 DI `constructor`、构造期字段组合入口 `this.$use`（`config` / `part`，构造结束即闭闸并从 `captureCallerSurface` 排除 `$use` 与 `init`）、以及一次性启动装配窗口 `init(setup: PluginInit)`（`signal`、`optional`、`attachTo`、`onConfigUpdate`、`configControl`，每个 Plugin 与 Part 独立维护一次性 `initActive` 闸门）。`BasePlugin.ctx` 保留 public caller/inspection 用途。owner-view 按 Part Context 惰性缓存，scope service 保持 owning Plugin generation backing，root service 保留根访问限制。dependency facade 向 provider 传播 caller scope 和 partPath。Part constructor/init/cleanup 失败归入 owner lifecycle report 并带 partPath；teardown 关闭全部 Part admission，统一 drain generation effects。`Effects.own` 与 `PluginCleanup` 均兼容 TC39 `Disposable` / `AsyncDisposable` 及 `{ dispose() }`，`OwnerInvocationLease` 亦实现 `[Symbol.dispose]()`。
 
-固定 dependency 事件使用 Plugin 上的具名 `EventChannel` 属性。`ctx.events.channel()` 和 `ctx.events.group(define)` 在当前 Context 创建独立通道，订阅归属注入依赖的消费方或当前 attachment，见[事件服务](../packages/core/src/services/events/README.md)。无需 graph dependency 的广播使用 module-augmented `ctx.events.emit(name, ...)`，订阅绑定 owner effects。Core lifecycle/route invalidation 使用专门内部 subscription。
+固定 dependency 事件使用 Plugin 上的具名 `EventChannel` 属性。`ctx.events.channel()` 和 `ctx.events.group(define)` 在当前 Context 创建独立通道，订阅归属注入依赖的消费方或当前 attachment，见[事件服务](../packages/core/src/services/events/README.md)。无需 graph dependency 的全局广播集中在 `ctx.events.bus`（`on/once/many/at/when/waitFor/emit/emitAll/emitSettled/off`），按 `ctx.caller ?? ctx` 归属 owner effects。Core lifecycle/route invalidation 使用专门内部 subscription。
 
 ## 实现入口
 
-- `packages/core/src/plugins/runtime/{identity,definition,part-definition}.ts`、`toolchain.ts`：声明与身份。
+- `packages/core/src/plugins/runtime/{identity,definition,part-definition,lowering-abi}.ts`、`internal/plugin-target*.ts`、`toolchain.ts`：声明、目标证据与身份。
 - `packages/core/src/internal/di/`、`plugins/runtime/PluginService.ts`：graph 和 commit。
 - `packages/core/src/plugins/runtime/PluginActor.ts`、`plugin-service/LifecycleManager.ts`：generation 状态。
-- `packages/core/src/plugins/composition/`，尤其 `caller-view.ts`：construction、Part、caller surface。
-- `packages/core/src/services/effects/EffectsService.ts`、`services/config/`：effects 和配置。
+- `packages/core/src/plugins/composition/{BasePlugin,PluginPart,PluginInit,ConfigUpdate,caller-view}.ts`、`plugins/decorators/{PluginDecorator,decoratorRuntime}.ts`：construction、Part、init 窗口、caller surface 与方法装饰器。
+- `packages/core/src/services/effects/EffectsService.ts`、`services/config/`、`plugins/keyed-reconciler.ts`：effects、配置与按键收敛器。
 
 普通 Plugin 回归使用 `@pluxel/test` 并显式选择 services；图语义白盒使用 `@pluxel/core/internal/test`。测试 Plugin 仍经过 semantic lowering，unsafe facts helper 仅用于明确的内部测试。

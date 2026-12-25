@@ -54,6 +54,7 @@
 	},
 	"devDependencies": {
 		"@platformatic/vfs": "catalog:dev",
+		"@pluxel/commands": "workspace:*",
 		"@pluxel/core": "workspace:*",
 		"capnweb": "catalog:prod",
 		"fs-fixture": "catalog:dev",

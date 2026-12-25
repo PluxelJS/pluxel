@@ -1,3 +1,4 @@
+import type { BasePlugin, PluginRef } from '@pluxel/core'
 import type { RpcTarget } from 'capnweb'
 import { consumeWorkbenchValue, type WorkbenchSnapshot } from './client.ts'
 import { workbench } from './definition.ts'
@@ -38,16 +39,21 @@ interface OtherApi extends RpcTarget {
 	inspect(): Promise<Readonly<{ value: string }>>
 }
 
+declare const ProbeRef: PluginRef<BasePlugin>
 const renderer = './renderer-scope.type-probes.tsx'
-const ProbeWorkbench = workbench.define(import.meta.url, {
-	settings: workbench.view<SettingsApi>({
-		renderer,
-		placement: { kind: 'tab' },
-	}),
-	other: workbench.view<OtherApi>({
-		renderer,
-		placement: { kind: 'tab' },
-	}),
+const ProbeWorkbench = workbench.define({
+	owner: ProbeRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		settings: workbench.view<SettingsApi>({
+			renderer,
+			placement: { kind: 'tab' },
+		}),
+		other: workbench.view<OtherApi>({
+			renderer,
+			placement: { kind: 'tab' },
+		}),
+	},
 })
 
 const settingsRenderer = createWorkbenchRenderer(ProbeWorkbench.settings)

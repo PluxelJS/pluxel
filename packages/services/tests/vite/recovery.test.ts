@@ -16,7 +16,7 @@ it('recovers failed new files, unresolved imports and package installs through r
 	await expect(
 		execFileAsync(
 			process.execPath,
-			['--import', 'tsx', fileURLToPath(new URL('./recovery-runner.mts', import.meta.url))],
+			[fileURLToPath(new URL('./recovery-runner.mts', import.meta.url))],
 			{
 				cwd: packageRoot,
 				env: { ...process.env, CI: '1', PLUXEL_WORKBENCH_HMR_ROOT: fixture.path },

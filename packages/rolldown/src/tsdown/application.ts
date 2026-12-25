@@ -1,6 +1,6 @@
 import type { TsdownPlugin, UserConfig } from 'vite-plus/pack'
-import type { CommandSdkOptions } from '../commands/sdk'
 import type { PluxelLintGroups } from '../lint/lint-groups'
+import type { PluxelPrebuildContributor } from '../prebuild/types'
 import { resolveTsconfigDecoratorOptions } from '../typescript/tsconfig'
 import { applyCompilerInputOptions } from './input-options'
 import { createModulesApplicationConfig } from './modules'
@@ -14,14 +14,14 @@ export type PluxelApplicationOptions =
 			delivery: 'standalone'
 			variant?: 'headless' | 'workbench'
 			residualDependencies?: StaticApplicationResidualDependencies
-			commandSdk?: CommandSdkOptions
 			lint?: PluxelLintGroups
+			prebuild?: readonly PluxelPrebuildContributor[]
 	  }>
 	| Readonly<{
 			delivery: 'modules'
 			variant?: 'headless' | 'workbench'
-			commandSdk?: CommandSdkOptions
 			lint?: PluxelLintGroups
+			prebuild?: readonly PluxelPrebuildContributor[]
 			residualDependencies?: never
 	  }>
 

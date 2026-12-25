@@ -3,6 +3,9 @@ import { getConsoleSink, getJsonLinesFormatter, withFilter, type Config } from '
 import type { CoreFacilitiesConfig, CoreHostConfig, RootContext } from '@pluxel/core'
 import type {
 	LogTapeConfig,
+	PluginLogPolicyOverride,
+	PluginLogPolicyRevisionConflictError,
+	RuntimeLogSinkConfig,
 	RuntimeLoggingHostOptions,
 	RuntimeLoggingInput,
 } from '@pluxel/core/logging'
@@ -70,4 +73,21 @@ export function rootLoggingManagement(root: RootContext) {
 	void root.logging.dispose()
 	// @ts-expect-error Context identity binding is internal to Core.
 	void root.logging.contextBinding
+}
+
+export function loggingPublicExports(
+	override: PluginLogPolicyOverride,
+	conflict: PluginLogPolicyRevisionConflictError,
+): void {
+	const validSink: RuntimeLogSinkConfig = { windowLines: 100, caller: false }
+	// @ts-expect-error RuntimeLogSinkConfig omits internal registry property.
+	const badSink: RuntimeLogSinkConfig = { registry: {}, windowLines: 100 }
+	void [
+		override,
+		conflict.code,
+		conflict.expectedRevision,
+		conflict.currentRevision,
+		validSink,
+		badSink,
+	]
 }

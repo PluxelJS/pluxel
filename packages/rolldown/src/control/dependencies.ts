@@ -150,7 +150,12 @@ export async function mergeBundledControlMaterials(
 	files['index.mjs'] = contracts.renderPluginDescriptors(
 		definitions.map((entry) => ({
 			exportName: entry.exportName,
-			descriptor: { format: 2, definition: entry.definition, contracts: entry.contracts },
+			descriptor: {
+				format: 3,
+				definition: entry.definition,
+				forkable: entry.forkable,
+				contracts: entry.contracts,
+			},
 		})),
 		services.map((entry) => ({
 			exportName: entry.exportName,

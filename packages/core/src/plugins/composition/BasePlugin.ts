@@ -1,37 +1,38 @@
 import type { Context, PluginContext } from '../../context/Context'
 import { closeConsumerInvocations, closeOwnerInvocations } from '../../internal/owner-invocations'
+import type { PluginFork } from '../../internal/plugin-target-store'
 import {
 	EffectsDisposedError,
+	invokeDisposableLike,
+	isDisposableLike,
 	type Cleanup,
 	type DisposableLike,
 } from '../../services/effects/EffectsService'
-import type { PluginConstructor } from '../types'
-import type {
-	PluginDefinitionAddress,
-	PluginDefaultNodeAddress,
-	PluginForkNodeAddress,
-	PluginNodeAddress,
-	PluginInstanceNodeAddress,
-} from '../runtime/identity'
 import {
+	pluginDefaultNodeAddressOf,
 	pluginDefinitionAddressOf,
-	pluginNodeAddressOf,
+	pluginSourceForkOf,
 	type PluginConfigDefinition,
 } from '../runtime/definition'
+import {
+	pluginDefinitionIndexKey,
+	type PluginDefaultNodeAddress,
+	type PluginDefinitionAddress,
+} from '../runtime/identity'
 import type { PluginPartDefinitionTree } from '../runtime/part-definition'
-import { createPluginConfigs, type PluginConfigs } from './PluginConfigs'
+import type { ForkablePluginConstructor, PluginConstructor } from '../types'
 import {
 	notifyPluginConfigFields,
 	type ConfigFieldBinding,
 	type PluginConfigNotificationResult,
 } from './ConfigUpdate'
-import { closePluginInit, openPluginInit } from './init-window'
-import { OptionalPluginBindings } from './OptionalPluginBindings'
+import { openPluginInitWindow, type PluginInit } from './PluginInit'
 import {
 	createRootPluginParts,
 	finalizePluginParts,
+	getPluginPartDecoratorContext,
 	startPluginParts,
-	type PluginParts,
+	type PluginUse,
 } from './PluginPart'
 import { LATE_INIT_CLEANUP_ERROR } from './symbols'
 
@@ -40,9 +41,8 @@ type RootPluginParts = ReturnType<typeof createRootPluginParts>
 type PluginGenerationState = {
 	readonly ctx: PluginContext
 	readonly parts: RootPluginParts
-	initActive: boolean
-	optional?: OptionalPluginBindings
-	configs?: PluginConfigs
+	readonly declaredRequirements: ReadonlySet<string>
+	readonly resolvedByRequirement: ReadonlyMap<string, BasePlugin>
 	configFields?: ConfigFieldBinding[]
 }
 
@@ -50,7 +50,9 @@ type ConstructionFrame = {
 	readonly expectedImplementation: PluginConstructor
 	readonly ctx: PluginContext
 	readonly parts: PluginPartDefinitionTree
+	readonly declaredRequirements: ReadonlySet<string>
 	readonly resolveRequirement: PluginRequirementResolver
+	readonly resolvedByRequirement: ReadonlyMap<string, BasePlugin>
 	readonly partContexts: Set<Context>
 	consumed: boolean
 }
@@ -72,7 +74,8 @@ function captureCallerSurface(plugin: BasePlugin): readonly PropertyKey[] {
 	let current: object | null = plugin
 	while (current && current !== Object.prototype) {
 		for (const property of Reflect.ownKeys(current)) {
-			if (property === 'constructor' || seen.has(property)) continue
+			if (property === 'constructor' || property === '$use' || property === 'init') continue
+			if (seen.has(property)) continue
 			seen.add(property)
 			properties.push(property)
 		}
@@ -91,15 +94,12 @@ function releaseConstructionFrame(frame: ConstructionFrame, cause?: unknown): vo
 export type PluginCleanup = void | Cleanup | DisposableLike
 
 /** @internal Core-only adapter consumed by the generation lifecycle actor. */
-export interface PluginLifecycleAdapter<_C extends Context = Context> {
+export interface PluginLifecycleAdapter {
 	init?: (signal: AbortSignal) => PluginCleanup | Promise<PluginCleanup>
 	finalize?: (signal: AbortSignal) => void | Promise<void>
 	drain: () => Promise<void>
 	subscribeErrors?: (cb: (err: unknown) => void) => undefined | (() => void)
 }
-
-export type PluginContextOf<P extends BasePlugin> =
-	P extends BasePlugin<infer C> ? C : PluginContext
 
 function stateOf(plugin: BasePlugin): PluginGenerationState {
 	let state = instanceState.get(plugin)
@@ -111,17 +111,9 @@ function stateOf(plugin: BasePlugin): PluginGenerationState {
 	return state
 }
 
-function isDisposable(value: unknown): value is DisposableLike {
-	return (
-		!!value &&
-		typeof value === 'object' &&
-		typeof (value as { dispose?: unknown }).dispose === 'function'
-	)
-}
-
 async function disposeLate(resource: Cleanup | DisposableLike): Promise<void> {
 	if (typeof resource === 'function') await resource()
-	else await resource.dispose()
+	else await invokeDisposableLike(resource)
 }
 
 function lateCleanupError(cause: unknown): Error {
@@ -137,7 +129,7 @@ async function adoptCleanup(ctx: Context, resource: PluginCleanup): Promise<void
 	if (resource === undefined) return
 	try {
 		if (typeof resource === 'function') ctx.effects.defer(resource)
-		else if (isDisposable(resource)) ctx.effects.own(resource)
+		else if (isDisposableLike(resource)) ctx.effects.own(resource)
 		else throw new TypeError('[pluxel/core] Plugin init() returned an invalid cleanup resource')
 	} catch (error) {
 		if (!(error instanceof EffectsDisposedError)) throw error
@@ -153,31 +145,25 @@ async function adoptCleanup(ctx: Context, resource: PluginCleanup): Promise<void
  * Plugin author base class. Construction is admitted only by Core's synchronous generation
  * construction stack; constructors, nodes and generations are deliberately different concepts.
  */
-export abstract class BasePlugin<C extends PluginContext = PluginContext> {
-	/** Reference a lowered Plugin declaration, including abstract capability tokens. */
-	static address(): PluginDefinitionAddress {
+export abstract class BasePlugin {
+	/** Return the pure canonical definition address for this Plugin declaration (including abstract tokens). */
+	static definitionAddress(): PluginDefinitionAddress {
 		return pluginDefinitionAddressOf(this)
 	}
 
-	/** Reference a lowered concrete Plugin node without constructing or starting it. */
-	static nodeAddress<P extends abstract new (...args: any[]) => BasePlugin>(
-		this: P,
-	): PluginInstanceNodeAddress<InstanceType<P>, PluginDefaultNodeAddress>
-	static nodeAddress<P extends abstract new (...args: any[]) => BasePlugin>(
-		this: P,
-		forkId: string,
-	): PluginInstanceNodeAddress<InstanceType<P>, PluginForkNodeAddress>
-	static nodeAddress<P extends abstract new (...args: any[]) => BasePlugin>(
-		this: P,
-		forkId: string | undefined,
-	): PluginInstanceNodeAddress<InstanceType<P>>
-	static nodeAddress(forkId?: string): PluginNodeAddress {
-		return pluginNodeAddressOf(this, forkId)
+	/** Return the pure canonical default node address for this concrete Plugin; abstract tokens are rejected at compile time. */
+	static nodeAddress<P extends PluginConstructor>(this: P): PluginDefaultNodeAddress {
+		return pluginDefaultNodeAddressOf(this)
+	}
+
+	/** Return an immutable fork target carrying constructor evidence; requires `static readonly forkable = true`. */
+	static fork<P extends ForkablePluginConstructor>(this: P, forkId: string): PluginFork<P> {
+		return pluginSourceForkOf(this, forkId)
 	}
 
 	constructor() {
 		const frame = constructionStack.at(-1)
-		if (!frame || frame.consumed || new.target !== frame.expectedImplementation) {
+		if (!frame || frame.consumed || (new.target as unknown) !== frame.expectedImplementation) {
 			throw new Error('[pluxel/core] Plugin instances can only be constructed by Core')
 		}
 		frame.consumed = true
@@ -188,32 +174,28 @@ export abstract class BasePlugin<C extends PluginContext = PluginContext> {
 				frame.ctx,
 				frame.parts,
 				frame.resolveRequirement,
+				frame.resolvedByRequirement,
 				frame.partContexts,
 			),
-			initActive: false,
+			declaredRequirements: frame.declaredRequirements,
+			resolvedByRequirement: frame.resolvedByRequirement,
 		}
 		instanceState.set(this, state)
 	}
 
-	get ctx(): C {
-		return stateOf(this).ctx as C
+	get ctx(): PluginContext {
+		return stateOf(this).ctx
 	}
 
-	protected get plugins(): OptionalPluginBindings {
-		const state = stateOf(this)
-		return (state.optional ??= new OptionalPluginBindings(state.ctx, () => state.initActive))
+	protected get $use(): PluginUse<this> {
+		const state = instanceState.get(this)
+		if (!state) {
+			throw new TypeError('[pluxel/core] this.$use is only available on the owning Plugin instance')
+		}
+		return state.parts as unknown as PluginUse<this>
 	}
 
-	protected get parts(): PluginParts<this> {
-		return stateOf(this).parts as unknown as PluginParts<this>
-	}
-
-	protected get configs(): PluginConfigs {
-		const state = stateOf(this)
-		return (state.configs ??= createPluginConfigs(state.ctx))
-	}
-
-	protected init?(_signal: AbortSignal): PluginCleanup | Promise<PluginCleanup>
+	protected init?(_init: PluginInit): PluginCleanup | Promise<PluginCleanup>
 }
 
 /** @internal Construct exactly one Plugin generation with the candidate implementation. */
@@ -223,13 +205,16 @@ export function constructPluginGeneration<T extends BasePlugin>(
 	parts: PluginPartDefinitionTree,
 	constructorRequires: readonly PluginDefinitionAddress[],
 	resolveRequirement: PluginRequirementResolver,
+	resolvedByRequirement: ReadonlyMap<string, BasePlugin>,
 	partContexts: Set<Context>,
 ): T {
 	const frame: ConstructionFrame = {
 		expectedImplementation: implementation,
 		ctx,
 		parts,
+		declaredRequirements: new Set(constructorRequires.map(pluginDefinitionIndexKey)),
 		resolveRequirement,
+		resolvedByRequirement,
 		partContexts,
 		consumed: false,
 	}
@@ -254,8 +239,35 @@ export function constructPluginGeneration<T extends BasePlugin>(
 }
 
 /** @internal Return the generation Context without exposing a public construction symbol. */
-export function getPluginGenerationContext(plugin: BasePlugin): Context {
+export function getPluginGenerationContext(plugin: BasePlugin): PluginContext {
 	return stateOf(plugin).ctx
+}
+
+/** @internal Resolve true owner generation/part Context and committed DI bindings, penetrating CallReceiver facades. */
+export function resolvePluginDecoratorContext(self: unknown): Readonly<{
+	ownerCtx: PluginContext
+	declaredRequirements: ReadonlySet<string>
+	resolvedByRequirement: ReadonlyMap<string, BasePlugin>
+}> {
+	const part = getPluginPartDecoratorContext(self)
+	if (part) return part
+	if (self && typeof self === 'object') {
+		let state = instanceState.get(self as BasePlugin)
+		if (!state && resolveFacadeTarget) {
+			const target = resolveFacadeTarget(self as BasePlugin)
+			if (target) state = instanceState.get(target)
+		}
+		if (state) {
+			return {
+				ownerCtx: state.ctx,
+				declaredRequirements: state.declaredRequirements,
+				resolvedByRequirement: state.resolvedByRequirement,
+			}
+		}
+	}
+	throw new Error(
+		'[pluxel/core] pluginMethodDecorator requires a BasePlugin or PluginPart instance',
+	)
 }
 
 /** @internal Project a validated composite config into one Plugin generation and its Parts. */
@@ -298,38 +310,67 @@ export function setPluginGenerationFacadeResolver(
 	resolveFacadeTarget = resolver
 }
 
+const noop = () => {}
+
+function createScopedInitSignal(
+	actorSignal: AbortSignal,
+	ownerSignal: AbortSignal,
+): Readonly<{ signal: AbortSignal; dispose(): void }> {
+	if (actorSignal.aborted) {
+		return { signal: actorSignal, dispose: noop }
+	}
+	if (ownerSignal.aborted) {
+		return { signal: ownerSignal, dispose: noop }
+	}
+	const controller = new AbortController()
+	const onActorAbort = () => controller.abort(actorSignal.reason)
+	const onOwnerAbort = () => controller.abort(ownerSignal.reason)
+	actorSignal.addEventListener('abort', onActorAbort, { once: true })
+	ownerSignal.addEventListener('abort', onOwnerAbort, { once: true })
+	return {
+		signal: controller.signal,
+		dispose() {
+			actorSignal.removeEventListener('abort', onActorAbort)
+			ownerSignal.removeEventListener('abort', onOwnerAbort)
+		},
+	}
+}
+
 /** @internal Create the lifecycle adapter for one already-constructed generation. */
-export function getPluginLifecycleAdapter<P extends BasePlugin>(
-	plugin: P,
-): PluginLifecycleAdapter<PluginContextOf<P>> {
+export function getPluginLifecycleAdapter(plugin: BasePlugin): PluginLifecycleAdapter {
 	const state = stateOf(plugin)
-	const ctx = state.ctx as PluginContextOf<P>
-	const init = (
+	const ctx = state.ctx
+	const initFn = (
 		plugin as unknown as {
-			init?: (signal: AbortSignal) => PluginCleanup | Promise<PluginCleanup>
+			init?: (init: PluginInit) => PluginCleanup | Promise<PluginCleanup>
 		}
 	).init
+	const hasParts = state.parts.partContexts.size > 0
+	const hasInit = typeof initFn === 'function'
 	const extended = ctx as unknown as { onError?: (cb: (err: unknown) => void) => unknown }
 	const onError = extended.onError
 	return {
-		init: async (signal) => {
-			state.initActive = true
-			try {
-				await startPluginParts(state.parts, signal)
-				if (typeof init === 'function') {
-					openPluginInit(ctx)
-					let cleanup: PluginCleanup
-					try {
-						cleanup = await init.call(plugin, signal)
-					} finally {
-						closePluginInit(ctx)
+		init:
+			hasParts || hasInit
+				? async (actorSignal) => {
+						const scopedSignal = createScopedInitSignal(actorSignal, ctx.signal)
+						try {
+							if (hasParts) await startPluginParts(state.parts, scopedSignal.signal)
+							if (hasInit) {
+								const window = openPluginInitWindow(ctx, scopedSignal.signal)
+								let cleanup: PluginCleanup
+								try {
+									cleanup = await initFn.call(plugin, window.init)
+								} finally {
+									window.close()
+								}
+								await adoptCleanup(ctx, cleanup)
+							}
+						} finally {
+							scopedSignal.dispose()
+						}
 					}
-					await adoptCleanup(ctx, cleanup)
-				}
-			} finally {
-				state.initActive = false
-			}
-		},
+				: undefined,
 		drain: () => drainPluginGeneration(ctx, state.parts.partContexts),
 		subscribeErrors:
 			typeof onError === 'function'

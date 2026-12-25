@@ -37,14 +37,13 @@
 	},
 	"scripts": {
 		"test": "vp run check-tests",
-		"bench": "node --import tsx bench/context.bench.ts",
+		"bench": "node bench/context.bench.ts",
 		"build": "vp run compile",
 		"typecheck": "vp run check-types"
 	},
 	"devDependencies": {
 		"@types/node": "catalog:types",
 		"tinybench": "catalog:dev",
-		"tsx": "catalog:dev",
 		"vite-plus": "catalog:build"
 	},
 	"engines": {

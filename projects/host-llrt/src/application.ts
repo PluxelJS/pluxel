@@ -7,7 +7,7 @@ import { createScriptScope, ScriptError } from '@pluxel/agent-sdk/host'
 import { formatPluginNodeReference, parsePluginNodeReference } from '@pluxel/core'
 import { readPluginLogIdentity } from '@pluxel/core/logging/internal'
 import { defineHostService, installScopeService, type HostService } from '@pluxel/host/application'
-import { portablePlugin, startEmbeddedHost } from '@pluxel/host/embedded'
+import { plugin, startEmbeddedHost } from '@pluxel/host/embedded'
 
 const ticketAddress = parsePluginNodeReference('package:@pluxel-example/host-llrt::TicketDesk')
 const runtime = crypto.randomUUID()
@@ -24,7 +24,7 @@ export async function run(
 	const plugins = [...probePlugins(sourceUrl)]
 	const services: HostService[] = []
 	if (ticket) {
-		plugins.push(portablePlugin(ticket.TicketDesk, { autoStart: true }))
+		plugins.push(plugin(ticket.TicketDesk, { autoStart: true }))
 		services.push(
 			defineHostService({
 				name: 'Rust ticket printer',
@@ -61,7 +61,7 @@ export async function run(
 	const shared = await inspectHost(scope.sdk, { sourceUrl, expectedSource: 'Rust loopback' })
 	if (logOwner !== shared.capabilities.owner) throw new Error('Missing the probe owner’s info log')
 	if (ticket) {
-		const { instance } = await scope.sdk.plugin(ticket.TicketDesk.nodeAddress()).instance()
+		const { instance } = await scope.sdk.plugin(ticket.TicketDesk).instance()
 		const tickets = [instance.print(), instance.print()]
 		const encryptedVault = await instance.checkReceiptStorage(tickets[1])
 		return JSON.stringify({ pid, runtime, shared, logOwner, ticket: { tickets, encryptedVault } })

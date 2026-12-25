@@ -14,10 +14,14 @@ const reference = 'package:@fixture/mail::MailPlugin'
 const plugin = `
 import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
 export const Schema = (() => { throw new Error('SCHEMA_MUST_NOT_EXECUTE') })()
-export class Retry extends PluginPart { settings = this.configs.use(Schema) }
+export class Retry extends PluginPart {
+  declare static readonly $spec: typeof Schema
+  settings = this.$use.config(Schema)
+}
 @Plugin() export class MailPlugin extends BasePlugin {
-  settings = this.configs.use(Schema)
-  retry = this.parts.use(Retry)
+  declare static readonly $spec: { readonly config: typeof Schema; readonly parts: { readonly retry: typeof Retry } }
+  settings = this.$use.config(Schema)
+  retry = this.$use.part(Retry)
 }
 throw new Error('PLUGIN_MUST_NOT_EXECUTE')
 `

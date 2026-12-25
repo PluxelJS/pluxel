@@ -1,7 +1,9 @@
 /** Host and service composition. Resource acquisition belongs to Host preparation, not plan compilation. */
 export {
+	SERVICE_ACCESS,
 	getServiceInstallationDefinition,
 	type ServiceAccess,
+	type ServiceAccessOf,
 	type ServiceDefinition,
 	type ServiceRef,
 	type ServiceClass,

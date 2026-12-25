@@ -14,9 +14,15 @@ import { dirname, isAbsolute, relative, resolve } from 'pathe'
 import type { OutputBundle, OutputChunk, Plugin } from 'rolldown'
 import type { UserConfig } from 'vite-plus/pack'
 import { createDistributionManifest } from '../distribution'
-import { resolveLintGroups } from '../lint/rule-set'
+import { isPathInside } from '../internal/fs-utils'
+import { resolveLintGroups } from '../lint/manifest'
 import { resolveWithOxc } from '../resolver/oxc'
 import { deployEnvPlugin } from '../compiler/deploy-env/plugin'
+import {
+	createPrebuildPlugin,
+	validatePrebuildContributors,
+	type PluxelPrebuildContributor,
+} from '../prebuild'
 import { runWorkbenchOutputTransaction } from '../workbench/build-scheduler'
 import {
 	assembleWorkbenchDeploymentArtifacts,
@@ -26,6 +32,7 @@ import {
 } from '../workbench/deployment-assembly'
 import { assembleNodeModuleDeploymentArtifacts } from '../artifacts/deployment-assembly'
 import { NODE_MODULE_SOURCE_ARTIFACT_KEYS } from '../artifacts/build-plugin'
+import { extractNodeArtifactKeys, renderedModuleNodeArtifactKeys } from '../artifacts/rendered-keys'
 import {
 	createPluginBuildPipeline,
 	type PluginBuildPipeline,
@@ -50,8 +57,8 @@ export type StaticApplicationBuildOptions = {
 	sourcemap?: boolean
 	/** Keep mappings and source paths without embedding full source text. @default false */
 	sourcemapExcludeSources?: boolean
-	commandSdk?: PluginBuildPipelineOptions['commandSdk']
 	lint?: PluginBuildPipelineOptions['lint']
+	prebuild?: readonly PluxelPrebuildContributor[]
 	/** @internal */
 	tsconfigDecorators?: PluginBuildPipelineOptions['tsconfigDecorators']
 }
@@ -106,6 +113,10 @@ export function createStaticApplicationConfig(
 	if (target !== 'node')
 		throw new Error('[static-application] only the node target is currently supported')
 	const residualDependencies = resolveResidualDependencies(options.residualDependencies)
+	const prebuildContributors = validatePrebuildContributors(
+		options.prebuild,
+		'[static-application] prebuild',
+	)
 	const state: StaticApplicationBuildState = {
 		environmentExample: renderStaticApplicationEnvironmentExample(),
 		environmentExampleOwned: false,
@@ -137,8 +148,8 @@ export function createStaticApplicationConfig(
 	const sourcePipeline = createPluginBuildPipeline(
 		{
 			root: cwd,
-			commandSdk: options.commandSdk,
 			lint,
+			runtime: { target: 'node', catalog: 'fixed' },
 			tsconfigDecorators: options.tsconfigDecorators,
 			artifactBuildDir: buildDir,
 			workbench: variant === 'workbench' ? { buildDir, minify: options.minify ?? true } : false,
@@ -236,6 +247,21 @@ export function createStaticApplicationConfig(
 				entry,
 				variant,
 			}),
+			...(prebuildContributors
+				? [
+						createPrebuildPlugin({
+							instanceId: 'standalone',
+							getRoot: () => cwd,
+							runtime: { target: 'node', catalog: 'fixed' },
+							contributors: prebuildContributors,
+							getPlugins: () =>
+								sourcePipeline.semantics
+									.definitions()
+									.filter((d) => d.kind === 'plugin')
+									.map((d) => d.definition),
+						}) as Plugin,
+					]
+				: []),
 			staticApplicationAssemblyPlugin({
 				cwd,
 				outDir,
@@ -354,7 +380,11 @@ function nf3ExternalsPlugin(options: {
 							for (const rawFile of result.fileList) {
 								const file = isAbsolute(rawFile) ? rawFile : resolve(traceBase, rawFile)
 								for (const declaredPackage of declaredWorkspacePackages.values()) {
-									if (!isPathInside(declaredPackage.root, file)) continue
+									if (
+										!isPathInside(declaredPackage.root, file) ||
+										resolve(declaredPackage.root) === resolve(file)
+									)
+										continue
 									let files = workspaceFiles.get(declaredPackage.name)
 									if (!files) {
 										files = new Set()
@@ -437,11 +467,6 @@ function findFilesystemRoot(path: string): string {
 	return root
 }
 
-function isPathInside(root: string, file: string): boolean {
-	const child = relative(root, file)
-	return child !== '' && child !== '..' && !child.startsWith('../') && !isAbsolute(child)
-}
-
 async function listPackageFiles(root: string): Promise<string[]> {
 	const entries = await readdir(root, { recursive: true, withFileTypes: true })
 	return entries
@@ -495,8 +520,7 @@ function buildHostBootstrap(entry: string, variant: 'headless' | 'workbench'): s
 	return `
 import application, * as applicationExports from ${JSON.stringify(entry)}
 export * from ${JSON.stringify(entry)}
-import { resolveHostApplication } from '@pluxel/host'
-import { createResolvedHost, setHostCatalogProvenance, startHostApplication, recordLoadedHostApplication, readLoadedApplicationControl, loadLoadedApplicationServiceControls } from '@pluxel/host/internal'
+import { resolveHostApplication, createResolvedHost, setHostCatalogProvenance, startHostApplication, recordLoadedHostApplication, readLoadedApplicationControl, loadLoadedApplicationServiceControls } from '@pluxel/host/internal'
 import { readFile } from 'node:fs/promises'
 const reservedExports = ['host', 'ctx', 'start', 'stop'].filter(name => Object.hasOwn(applicationExports, name))
 if (reservedExports.length > 0) throw new TypeError('[pluxel:application] standalone application exports reserved entry names: ' + reservedExports.join(', '))
@@ -539,6 +563,7 @@ function staticApplicationAssemblyPlugin(options: {
 				const nodeArtifacts = await collectBundledNodeArtifactInputs(
 					bundle,
 					(id) => this.getModuleInfo(id)?.meta[NODE_MODULE_SOURCE_ARTIFACT_KEYS],
+					(id) => this.getModuleInfo(id)?.code,
 				)
 				await assembleNodeModuleDeploymentArtifacts({
 					destinationRoot: resolve(options.outDir, 'artifacts/node'),
@@ -679,18 +704,15 @@ function collectBundledNodeArtifactKeys(bundle: OutputBundle): string[] {
 	const keys = new Set<string>()
 	for (const item of Object.values(bundle)) {
 		if (item.type !== 'chunk') continue
-		for (const key of nodeArtifactKeys(item.code)) keys.add(key)
+		for (const key of extractNodeArtifactKeys(item.code)) keys.add(key)
 	}
 	return [...keys].sort()
-}
-
-function nodeArtifactKeys(code: string): string[] {
-	return [...code.matchAll(/\bnode-[0-9a-f]{16}\b/g)].map((match) => match[0])
 }
 
 async function collectBundledNodeArtifactInputs(
 	bundle: OutputBundle,
 	sourceKeysForModule: (id: string) => unknown,
+	originalCodeForModule: (id: string) => string | null | undefined,
 ): Promise<
 	Pick<
 		Parameters<typeof assembleNodeModuleDeploymentArtifacts>[0],
@@ -701,8 +723,15 @@ async function collectBundledNodeArtifactInputs(
 	const dependencies = new Map<string, Set<string>>()
 	for (const item of Object.values(bundle)) {
 		if (item.type !== 'chunk') continue
+		const chunkKeys = new Set(extractNodeArtifactKeys(item.code))
+		if (chunkKeys.size === 0) continue
 		for (const [moduleId, rendered] of Object.entries(item.modules)) {
-			const keys = nodeArtifactKeys(rendered.code ?? '')
+			const keys = renderedModuleNodeArtifactKeys({
+				chunkKeys,
+				renderedCode: rendered.code ?? '',
+				renderedExports: rendered.renderedExports,
+				originalCode: originalCodeForModule(moduleId),
+			})
 			if (keys.length === 0) continue
 			const sourceKeys: unknown = sourceKeysForModule(moduleId) ?? []
 			if (

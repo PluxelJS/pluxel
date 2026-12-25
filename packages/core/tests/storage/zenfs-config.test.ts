@@ -124,7 +124,7 @@ it('feeds a captured native composition and borrowed mount into Core without cha
 			await writeFileAtomic(files, 'record', 'BORROWED')
 			expect(await files.readFile('record', 'utf8')).toBe('BORROWED')
 		} finally {
-			await host.dispose()
+			await host.close()
 		}
 		expect(closes).toBe(0)
 	} finally {

@@ -684,7 +684,8 @@ __setPluginDefinition(Owner, {
 })
 async function open() {
  const host = await createHost({ plugins: [plugin(Owner)], coreConfig: { zenfs: { mounts: { '/': { backend: Passthrough, fs: nativeFs, prefix } }, durableMounts: ['/'] } } })
- const started = await host.startNode(Owner.nodeAddress())
+ await host.start()
+ const started = await host.startNode(Owner)
  assert.equal(started.core.status, 'committed')
  assert.equal(started.core.summary.lifecycleReport.ok, true)
  return host
@@ -818,7 +819,7 @@ const hooks = registerHooks({ load(url, context, next) {
  assert.equal(/\\/node_modules\\/(?:@zenfs\\/|kerium\\/|utilium\\/|memium\\/)/.test(url), false, 'Filesystem must use its bundled patched implementation')
  return next(url, context)
 } })
-const { createHost, fromSecret, plugin } = await import('@pluxel/host')
+const { createHost, inlineSecret, plugin } = await import('@pluxel/host')
 const { BasePlugin, Plugin } = await import('@pluxel/core')
 const { __setPluginDefinition, PLUGIN_LOWERING_ABI_VERSION } = await import('@pluxel/core/toolchain')
 const { InMemory, Passthrough, writeFileAtomic } = await import('@pluxel/core/fs')
@@ -843,6 +844,7 @@ assert.equal(first.ctx.logging,undefined)
 assert.equal(second.ctx.logging,undefined)
 let owned
 try {
+ await first.start()
  for (const type of [First,Second]) await first.startNode({definition:{entry:{kind:'package-root',packageName:'independent-service-consumer'},exportName:type.name},variant:'default'})
  owned = views.get('First')
  await writeFileAtomic(owned,'document','OWNER-A')
@@ -930,7 +932,7 @@ const { VaultError } = await import('@pluxel/core/vault')
 assert.equal(typeof VaultError, 'function')
 assert.equal(loads.some(url => /age-encryption/.test(url)), false, 'credential contract import must not evaluate encryption backend')
 const { Commands, commands } = await import('@pluxel/commands/pluxel')
-const { createHost, fromSecret, plugin } = await import('@pluxel/host')
+const { createHost, inlineSecret, plugin } = await import('@pluxel/host')
 const { Pg, definePgDatabase, pg } = await import('@pluxel/services/pg')
 const { pglite } = await import('@pluxel/services/pg/pglite')
 const { nodePostgres } = await import('@pluxel/services/pg/node-postgres')
@@ -954,9 +956,11 @@ class OwnerService {}
 const core = createCoreContextHost({ services: [installOwnerViewService(OwnerService, { createRoot: () => ({}), createView: (_, owner) => owner.name })] })
 const coreRoot = core.createRoot()
 assert.equal(core.createScope(coreRoot, 'isolated').service(OwnerService), 'isolated')
-const first = await createHost({ plugins: [plugin(Credentials)], coreConfig: {vault:{backend:'encrypted'}}, services: [commands(), pg(nodePostgres()), sqlite(d1({}))] })
+const first = await createHost({ plugins: [plugin(Credentials)], coreConfig: {vault:{backend:'encrypted'}}, services: [commands(), pg(nodePostgres()), sqlite(d1([]))] })
 const second = await createHost({ plugins: [plugin(Credentials)], services: [pg(pglite()), sqlite(libsql({ directory: './data' }))] })
 try {
+ await first.start()
+ await second.start()
  await first.startNode(Credentials.nodeAddress())
  await second.startNode(Credentials.nodeAddress())
  const owned = ownedVaults.get(first.ctx)
@@ -970,9 +974,10 @@ try {
  assert.equal(loads.some(url => /age-encryption/.test(url)), false, 'host creation and owner credential access must leave encryption unloaded')
  {
   await using bindings = await createHost({
-   plugins: [plugin(Credentials, { vault: { token: fromSecret('deployed') } })],
+   plugins: [plugin(Credentials, { vault: { token: inlineSecret('deployed') } })],
    coreConfig: { vault: { backend: 'bindings' } },
   })
+  await bindings.start()
   await bindings.startNode(Credentials.nodeAddress())
   const view = ownedVaults.get(bindings.ctx)
   const record = await view.kv().get('token')
@@ -1000,11 +1005,22 @@ await assert.rejects(() => createHost({ plugins: [], services: [workers()] }), {
 const artifacts = new URL('./artifacts/', import.meta.url)
 await mkdir(artifacts)
 await writeFile(new URL('node-installed.mjs', artifacts), 'export default value => value * 2')
-const task = Reflect.apply(defineWorkerTask, undefined, [import.meta.url, './task.ts', 'node-installed'])
-const workerHost = await createHost({ plugins: [], services: [workers({ maxThreads: 1 }), nodeModules({ root: fileURLToPath(artifacts) })] })
+const task = Reflect.apply(defineWorkerTask, undefined, [{ moduleUrl: import.meta.url, entry: './task.ts' }, 'node-installed'])
+let workerResult
+class WorkerProbe extends BasePlugin {
+ async init() {
+  assert.equal('attachSourceBinder' in this.ctx.service(NodeModules), false)
+  workerResult = await this.ctx.service(Workers).run(task, 21)
+ }
+}
+Plugin()(WorkerProbe)
+__setPluginDefinition(WorkerProbe, {abiVersion:PLUGIN_LOWERING_ABI_VERSION,kind:'plugin',definition:{entry:{kind:'package-root',packageName:'independent-service-consumer'},exportName:'WorkerProbe'}})
+const workerHost = await createHost({ plugins: [plugin(WorkerProbe, { autoStart: true })], services: [workers({ maxThreads: 1 }), nodeModules({ root: fileURLToPath(artifacts) })] })
 try {
- assert.equal('attachSourceBinder' in workerHost.ctx.service(NodeModules), false)
- assert.equal(await workerHost.ctx.service(Workers).run(task, 21), 42)
+ assert.throws(() => workerHost.ctx.service(NodeModules), { code: 'context_service_access_denied' })
+ assert.throws(() => workerHost.ctx.service(Workers), { code: 'context_service_access_denied' })
+ await workerHost.start()
+ assert.equal(workerResult, 42)
 }
 finally { await workerHost.close() }
 console.log('ISOLATED_SERVICES_OK')
@@ -1044,11 +1060,17 @@ class Consumer extends BasePlugin {
 }
 function ambient(ctx: PluginContext): VaultStorage { return ctx.vault }
 const workerHost = await createHost({ plugins: [], services: [nodeModules({ root: '/artifacts' }), workers()] })
-const result: number = await workerHost.ctx.service(Workers).run(defineWorkerTask<number, number>(import.meta.url, './task.ts'), 21)
-// @ts-expect-error Plugin-visible Node views have no development source binding authority.
-workerHost.ctx.service(NodeModules).attachSourceBinder(() => {})
+function runInPlugin(ctx: PluginContext): Promise<number> {
+ // @ts-expect-error Plugin-visible Node views have no development source binding authority.
+ ctx.service(NodeModules).attachSourceBinder(() => {})
+ return ctx.service(Workers).run(defineWorkerTask<number, number>({ moduleUrl: import.meta.url, entry: './task.ts' }), 21)
+}
+// @ts-expect-error Workers is owner-only and unavailable on RootContext.
+void workerHost.ctx.service(Workers)
+// @ts-expect-error NodeModules is owner-only and unavailable on RootContext.
+void workerHost.ctx.service(NodeModules)
 await workerHost.close()
-void result; void Consumer; void ambient; void commandCatalog; void missingCommands
+void runInPlugin; void Consumer; void ambient; void commandCatalog; void missingCommands
 await first.close(); await second.close()
 `
 
@@ -1073,11 +1095,19 @@ import { nodeArtifacts } from '@pluxel/services/node/vite'
 import { workbenchArtifacts } from '@pluxel/workbench/vite'
 import { workbenchShellHttp } from '@pluxel/workbench/shell'
 import { createWorkbenchShellHandler } from '@pluxel/workbench/shell'
+import { definePluginRef } from '@pluxel/core'
 const uiHost = await createHost({ plugins: [], services: [workbenchService()] })
-const definition = workbench.define(import.meta.url, { guide: workbench.content({
-  document: './guide.md', slots: { refresh: workbench.action({ label: 'Refresh' }) },
-  placement: { kind: 'tab', label: 'Guide' },
-}) })
+const uiConsumerRef = definePluginRef<UiConsumer>()
+const definition = workbench.define({
+  owner: uiConsumerRef,
+  moduleUrl: import.meta.url,
+  entries: {
+    guide: workbench.content({
+      document: './guide.md', slots: { refresh: workbench.action({ label: 'Refresh' }) },
+      placement: { kind: 'tab', label: 'Guide' },
+    }),
+  },
+})
 class UiConsumer extends BasePlugin { init() {
   this.ctx.service(Workbench).publish(definition, { guide: () => ({ actions: { refresh: () => {} } }) })
 } }
@@ -1097,8 +1127,10 @@ const hook = registerHooks({ load(url, context, next) { loads.push(url); return 
 const { createTestHost } = await import('@pluxel/test')
 const emptyTestHost = await createTestHost()
 assert.equal(emptyTestHost.workbench, undefined)
+assert.throws(() => emptyTestHost.commands.snapshot(), /host.commands requires commands/)
 await emptyTestHost.close()
 assert.equal(loads.some(url => /elysia/.test(url)), false, 'empty test host must not load HTTP')
+assert.equal(loads.some(url => url.includes('/node_modules/@pluxel/commands/')), false, 'empty test host must not load Commands')
 assert.equal(loads.some(url => ${UNSELECTED_BACKEND_LOAD_PATTERN}.test(url)), false, 'unselected log sinks, Management and Workbench backends must stay unloaded')
 const { createHost } = await import('@pluxel/host')
 const { Workbench } = await import('@pluxel/workbench')
@@ -1126,7 +1158,12 @@ assert.ok((await asset.text()).length > 0)
 assert.equal((await server.fetch(new Request('http://host.test/api/missing'))).status, 404)
 assert.throws(() => host.ctx.service(WorkbenchRef), { code: 'context_service_access_denied' })
 assert.throws(() => host.ctx.service(Workbench), { code: 'context_service_access_denied' })
-assert.equal(host.ctx.service(WorkbenchHost).registry.revision, 0)
+{
+ using session = host.ctx.service(WorkbenchHost).createSession({ provider: 'local', subject: 'installed-test' }, () => {})
+ const layout = session.target.layoutDto({ target: null })
+ assert.equal(layout.revision, 0)
+ assert.deepEqual(layout.entries, [])
+}
 await host.close()
 assert.equal(loads.some(url => /@pluxel[+/]runtime|pglite|\\/pg\\//.test(url)), false)
 hook.deregister()
@@ -1224,10 +1261,10 @@ await writeFile(new URL('./test-task.ts', import.meta.url), 'export default (val
 let artifact
 class Owner extends BasePlugin {
  async runTask() {
-  return this.ctx.service(Workers).run(defineWorkerTask(import.meta.url, './test-task.ts'), 21)
+  return this.ctx.service(Workers).run(defineWorkerTask({ moduleUrl: import.meta.url, entry: './test-task.ts' }), 21)
  }
  async inspectArtifact() {
-  await this.ctx.service(NodeModules).use(defineNodeModule(import.meta.url, './test-task.ts'), url => { artifact = url })
+  await this.ctx.service(NodeModules).use(defineNodeModule({ moduleUrl: import.meta.url, entry: './test-task.ts' }), url => { artifact = url })
  }
 }
 Plugin()(Owner)
@@ -1237,7 +1274,7 @@ __setPluginDefinition(Owner, {
 })
 const host = await createTestHost({ services: [nodeModules(), workers()] })
 try {
- const owner = await host.start(Owner.nodeAddress())
+ const owner = await host.start(Owner)
  assert.equal(await owner.runTask(), 42)
  await owner.inspectArtifact()
  await access(artifact)

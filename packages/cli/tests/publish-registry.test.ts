@@ -1,9 +1,12 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { PackageJson } from 'pkg-types'
 import { afterEach, describe, expect, it } from 'vitest'
-import { canonicalRegistry, resolvePublishTarget } from '../src/publish/registry'
+import {
+	canonicalRegistry,
+	resolvePublishTarget,
+	type PublishPackageJson,
+} from '../src/publish/registry'
 
 const roots: string[] = []
 
@@ -22,11 +25,11 @@ async function target(
 ) {
 	const root = await mkdtemp(join(tmpdir(), 'pluxel-publish-registry-'))
 	roots.push(root)
-	const pkg = {
+	const pkg: PublishPackageJson = {
 		name: options.name ?? 'example-pkg',
 		version: '1.0.0',
 		publishConfig: options.publishConfig,
-	} as PackageJson
+	}
 	await Promise.all([
 		writeFile(join(root, 'package.json'), JSON.stringify(pkg)),
 		writeFile(join(root, '.npmrc'), options.npmrc ?? ''),

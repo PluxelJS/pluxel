@@ -3,58 +3,60 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { nodeHttpBatchRpcResponse, RpcTarget } from 'capnweb'
 import { describe, expect, it } from 'vitest'
-import { createRemoteCommandCli, readCommandFailure } from '../src/capnweb'
+import {
+	createRemoteCommandCli,
+	discoverCommandManifest,
+	readCommandFailure,
+	type CommandGatewayRpc,
+} from '../src/capnweb'
 import type { CommandManifestEntry } from '@pluxel/commands/manifest'
 
 const weather: CommandManifestEntry = {
-	path: ['Weather', 'admin', 'forecast'],
+	path: 'Weather.admin.forecast',
 	description: 'Weather.',
 	inputSchema: { type: 'object', properties: { city: { type: 'string' } }, required: ['city'] },
 	outputSchema: { type: 'string' },
 	cli: { routes: ['local-only'], positionals: ['city'] },
+	annotations: { effect: 'read' },
 }
-const billing = { ...weather, path: ['billing', 'forecast'], description: 'Bill.' }
-const shortcut = { path: ['Weather', 'admin', 'forecast'], route: 'wx', description: 'Short.' }
+const billing: CommandManifestEntry = {
+	...weather,
+	path: 'billing.forecast',
+	description: 'Bill.',
+}
+const shortcut = {
+	path: 'Weather.admin.forecast',
+	route: 'wx',
+	description: 'Short.',
+}
 
 describe('public command CLI', () => {
-	it('calls the selected native method in one authenticated HTTP batch even after retargeting', async () => {
-		class Forecast extends RpcTarget {
-			constructor(readonly id: string) {
-				super()
-			}
-			forecast({ city }: { city: string }) {
-				return this.id + city
-			}
-		}
-		class Weather extends RpcTarget {
-			get admin() {
-				return new Forecast('weather:')
+	it('dispatches single-invoke gateway RPC in one authenticated HTTP batch', async () => {
+		class GatewayRoot extends RpcTarget implements CommandGatewayRpc {
+			async invoke(path: string, input: unknown): Promise<unknown> {
+				const { city } = input as { city: string }
+				if (path === 'Weather.admin.forecast') return 'weather:' + city
+				if (path === 'billing.forecast') return 'billing:' + city
+				throw new Error('Unexpected path: ' + path)
 			}
 		}
-		class Root extends RpcTarget {
-			get Weather() {
-				return new Weather()
-			}
-			get billing() {
-				return new Forecast('billing:')
-			}
-		}
+
 		const seen: unknown[] = []
 		const server = createServer((req, res) => {
 			seen.push([req.method, req.headers.authorization])
-			void nodeHttpBatchRpcResponse(req, res, new Root())
+			void nodeHttpBatchRpcResponse(req, res, new GatewayRoot())
 		})
 		server.listen(0, '127.0.0.1')
 		await once(server, 'listening')
 		try {
-			const cli = createRemoteCommandCli([weather, billing], [shortcut])
-			const call = cli.resolve(['wx', '上海'])!
-			cli.setShortcuts([{ ...shortcut, path: ['billing', 'forecast'] }])
+			const cli = createRemoteCommandCli([weather, billing], { shortcuts: [shortcut] })
+			const weatherCall = cli.resolve(['wx', '上海'])
+			const billingCall = cli.resolve(['billing', 'forecast', '上海'])
 			const request = new Request('http://127.0.0.1:' + (server.address() as AddressInfo).port, {
 				headers: { authorization: 'integration-test' },
 			})
-			expect(await call.invoke(request)).toBe('weather:上海')
-			expect(await cli.resolve(['wx', '上海'])!.invoke(request)).toBe('billing:上海')
+			expect(await weatherCall.invoke(request)).toBe('weather:上海')
+			expect(await billingCall.invoke(request)).toBe('billing:上海')
 			expect(seen).toEqual([
 				['POST', 'integration-test'],
 				['POST', 'integration-test'],
@@ -63,65 +65,122 @@ describe('public command CLI', () => {
 			await server[Symbol.asyncDispose]()
 		}
 	})
-	it('publishes help and dispatch for the same routes, retaining valid decisions on conflicts', () => {
-		const long = { ...shortcut, route: 'wx extra', path: ['billing', 'forecast'], cli: {} }
-		const cli = createRemoteCommandCli([weather, billing], [shortcut, long])
-		expect(cli.list(['wx']).map((d) => d.usage)).toEqual(['wx <city>', 'wx extra --city <string>'])
+
+	it('publishes help and dispatch for canonical paths and shortcuts, recording diagnostics on live subsets', () => {
+		const long = { ...shortcut, route: 'wx extra', path: 'billing.forecast', cli: {} }
+		const cli = createRemoteCommandCli([weather, billing], { shortcuts: [shortcut, long] })
+
+		expect(cli.help('wx').map((d) => d.usage)).toEqual(['wx <city>', 'wx extra --city <string>'])
 		expect(cli.resolve(['wx', 'extra', '--city=上海'])).toMatchObject({
-			path: ['billing', 'forecast'],
+			path: 'billing.forecast',
+			route: 'wx extra',
 			candidate: { city: '上海' },
 		})
-		expect(cli.resolve(['wx extra', '--city=上海'])).toBeUndefined()
-		expect(cli.resolve(['local-only'])).toBeUndefined()
-		expect(cli.resolve(['weather', 'forecast', '上海'])).toBeUndefined()
+		expect(() => cli.resolve(['wx extra', '--city=上海'])).toThrow('Unknown command')
+		expect(() => cli.resolve(['Weather.admin.forecast', '上海'])).toThrow('Unknown command')
+		expect(() => cli.resolve(['local-only'])).toThrow('Unknown command')
+		expect(() => cli.resolve(['weather', 'forecast', '上海'])).toThrow('Unknown command')
 		expect(cli.resolve(['Weather', 'admin', 'forecast', '上海'])).toMatchObject({
-			path: ['Weather', 'admin', 'forecast'],
+			path: 'Weather.admin.forecast',
+			route: 'Weather admin forecast',
 			candidate: { city: '上海' },
 		})
-		expect(() => cli.setShortcuts([long, long])).toThrow('Duplicate shortcut')
-		expect(() => cli.setShortcuts([{ ...long, route: 'Weather elsewhere' }])).toThrow(
-			'public command prefix',
+
+		expect(() => createRemoteCommandCli([weather, billing], { shortcuts: [long, long] })).toThrow(
+			'Duplicate shortcut',
 		)
-		expect(cli.resolve(['wx', '上海'])?.path).toEqual(weather.path)
-		cli.updateMembers([billing])
-		expect(cli.list().map((d) => d.routes[0])).toEqual(['billing forecast', 'wx extra'])
-		expect(cli.diagnostics).toEqual([
-			{ route: 'wx', message: expect.stringContaining('unavailable') },
+		expect(() =>
+			createRemoteCommandCli([weather, billing], {
+				shortcuts: [{ ...long, route: 'Weather elsewhere' }],
+			}),
+		).toThrow('public command prefix')
+		expect(() => createRemoteCommandCli([billing], { shortcuts: [shortcut] })).toThrow(
+			'targets unknown command',
+		)
+
+		// When resolving against a live subset with reservedFirstWords, incompatible shortcuts produce diagnostics
+		const subset = createRemoteCommandCli([billing], {
+			shortcuts: [shortcut, long],
+			reservedFirstWords: ['Weather'],
+		})
+		expect(subset.help().map((d) => d.routes[0])).toEqual(['billing forecast', 'wx extra'])
+		expect(subset.diagnostics).toEqual([
+			{ route: 'wx', message: expect.stringContaining('unknown command') },
 		])
-		expect(() => cli.setShortcuts([{ ...long, route: 'Weather else' }])).toThrow(
-			'public command prefix',
-		)
-		cli.updateMembers([weather, billing])
-		expect(cli.diagnostics).toEqual([])
-		cli.setShortcuts([{ ...shortcut, cli: { positionals: ['city'] } }])
-		cli.updateMembers([
+
+		const schemaChanged = createRemoteCommandCli(
+			[
+				{
+					...weather,
+					cli: {},
+					inputSchema: { type: 'object', properties: { area: { type: 'string' } } },
+				},
+			],
 			{
-				...weather,
-				cli: {},
-				inputSchema: { type: 'object', properties: { area: { type: 'string' } } },
+				shortcuts: [{ ...shortcut, cli: { positionals: ['city'] } }],
+				reservedFirstWords: ['Weather'],
 			},
-		])
-		expect(cli.list().map((d) => d.routes[0])).toEqual(['Weather admin forecast'])
-		expect(cli.resolve(['wx', '上海'])).toBeUndefined()
-		expect(cli.diagnostics[0]).toMatchObject({
+		)
+		expect(schemaChanged.help().map((d) => d.routes[0])).toEqual(['Weather admin forecast'])
+		expect(() => schemaChanged.resolve(['wx', '上海'])).toThrow('Unknown command')
+		expect(schemaChanged.diagnostics[0]).toMatchObject({
 			route: 'wx',
 			message: expect.stringContaining('Unknown input field'),
 		})
 	})
-	it('keeps arbitrary public names as exact tokens and shell-quotes them for help', () => {
-		const cli = createRemoteCommandCli([{ ...weather, path: ["my group's weather", '预报'] }])
-		expect(cli.list()[0]?.usage).toBe("'my group'\\''s weather' '预报' <city>")
-		expect(cli.resolve(["my group's weather", '预报', '上海'])?.candidate).toEqual({ city: '上海' })
+
+	it('handles hyphenated and underscored segments and rejects non-canonical paths', () => {
+		const hyphenated = createRemoteCommandCli([{ ...weather, path: 'my_group.read-note' }])
+		expect(hyphenated.help()[0]?.usage).toBe('my_group read-note <city>')
+		expect(hyphenated.resolve(['my_group', 'read-note', '上海'])).toMatchObject({
+			path: 'my_group.read-note',
+			candidate: { city: '上海' },
+		})
+		expect(() =>
+			createRemoteCommandCli([{ ...weather, path: "my group's weather.forecast" }]),
+		).toThrow('Invalid command path')
 	})
-	it('accepts canonical required contexts and projects preflight input errors', async () => {
-		const member = { ...weather, requiredContexts: ['request.origin', 'weather.region'] }
+
+	it('validates canonical required contexts and projects preflight input errors synchronously', () => {
+		const member: CommandManifestEntry = {
+			...weather,
+			requiredContexts: ['request.origin', 'weather.region'],
+			errorReasons: ['city_not_found'],
+		}
 		const cli = createRemoteCommandCli([member])
 		expect(() =>
-			cli.updateMembers([{ ...member, requiredContexts: ['weather.region', 'request.origin'] }]),
+			createRemoteCommandCli([
+				{ ...member, requiredContexts: ['weather.region', 'request.origin'] },
+			]),
 		).toThrow('sorted unique context names')
-		const call = cli.resolve(['Weather', 'admin', 'forecast'], { input: { city: 42 } })!
-		await expect(call.invoke({ url: 'not-a-url' })).rejects.toSatisfy(
-			(error) => readCommandFailure(error)?._tag === 'InputValidationError',
-		)
+		let invalidInputError: unknown
+		try {
+			cli.resolve(['Weather', 'admin', 'forecast'], { input: { city: 42 } })
+		} catch (error) {
+			invalidInputError = error
+		}
+		expect(readCommandFailure(invalidInputError)).toMatchObject({
+			_tag: 'InputValidationError',
+			issues: [{ path: ['city'] }],
+		})
+	})
+
+	it('rejects discoverCommandManifest when the endpoint does not expose catalog', async () => {
+		class SandboxRoot extends RpcTarget implements CommandGatewayRpc {
+			async invoke(): Promise<unknown> {
+				return null
+			}
+		}
+		const server = createServer((req, res) => {
+			void nodeHttpBatchRpcResponse(req, res, new SandboxRoot())
+		})
+		server.listen(0, '127.0.0.1')
+		await once(server, 'listening')
+		try {
+			const url = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
+			await expect(discoverCommandManifest(new Request(url))).rejects.toThrow(/.+/)
+		} finally {
+			await server[Symbol.asyncDispose]()
+		}
 	})
 })

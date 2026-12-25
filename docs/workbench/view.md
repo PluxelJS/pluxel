@@ -11,11 +11,13 @@ renderer 可通过 `scope.useWorkbench().host.locale` 读取工作台当前的�
 
 ## 读取实时状态
 
-当页面展示一个现成的有界 Store 时，声明 `workbench.view<Api, State>`。工厂返回 `{ api, store }`，首次状态随打开结果到达。以下示例在 `workbench.ts` 声明页面和写入命令。
+当页面展示一个现成的有界 Store 时，声明 `workbench.stateView<State, Api>`（只读视图可省略第二个参数 `Api`）。工厂返回 `{ api, store }`（只读视图返回 `{ store }`），首次状态随打开结果到达。以下示例在 `workbench.ts` 声明页面和写入命令。
 
 ```ts
 import type { RpcTarget } from 'capnweb'
+import { definePluginRef } from '@pluxel/core'
 import { workbench } from '@pluxel/workbench'
+import type { CounterPlugin } from './index.ts'
 
 export interface CounterApi extends RpcTarget {
 	increment(): Promise<void>
@@ -25,11 +27,17 @@ export interface CounterState {
 	count: number
 }
 
-export const CounterWorkbench = workbench.define(import.meta.url, {
-	counter: workbench.view<CounterApi, CounterState>({
-		renderer: './counter.tsx',
-		placement: { kind: 'tab', label: '计数' },
-	}),
+const CounterRef = definePluginRef<CounterPlugin>()
+
+export const CounterWorkbench = workbench.define({
+	owner: CounterRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		counter: workbench.stateView<CounterState, CounterApi>({
+			renderer: './counter.tsx',
+			placement: { kind: 'tab', label: '计数' },
+		}),
+	},
 })
 ```
 
@@ -96,7 +104,7 @@ export default scope.render(function Counter() {
 })
 ```
 
-也可以给特定 `principal` 或路由参数创建只读投影，使用 `@pluxel/core/store` 的 `createStore(() => …)`。只读页面用 `workbench.view<never, State>`，工厂只返回 `{ store }`。Workbench 负责验证有界 JSON 快照、合并传输中的更新，并在关闭页面或撤回节点时退订。[托管状态](../plugin-development/state.md) · [查询与变更](./renderer-resources.md)
+也可以给特定 `principal` 或路由参数创建只读投影，使用 `@pluxel/core/store` 的 `createStore(() => …)`。只读页面用 `workbench.stateView<State>`，工厂只返回 `{ store }`。Workbench 负责验证有界 JSON 快照、合并传输中的更新，并在关闭页面或撤回节点时退订。[托管状态](../plugin-development/state.md) · [查询与变更](./renderer-resources.md)
 
 <span id="默认路径snapshot--mutation"></span>
 
@@ -108,7 +116,9 @@ export default scope.render(function Counter() {
 
 ```ts
 import type { RpcTarget } from 'capnweb'
+import { definePluginRef } from '@pluxel/core'
 import { workbench } from '@pluxel/workbench'
+import type { OrdersPlugin } from './index.ts'
 
 // 数据快照类型
 export type OrdersSnapshot = Readonly<{
@@ -122,12 +132,18 @@ export interface OrdersApi extends RpcTarget {
 	refresh(): Promise<void>
 }
 
+const OrdersRef = definePluginRef<OrdersPlugin>()
+
 // 声明工作台视图
-export const OrdersWorkbench = workbench.define(import.meta.url, {
-	overview: workbench.view<OrdersApi>({
-		renderer: './ui/overview.tsx',
-		placement: { kind: 'tab', label: '订单管理', order: 20 },
-	}),
+export const OrdersWorkbench = workbench.define({
+	owner: OrdersRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		overview: workbench.view<OrdersApi>({
+			renderer: './ui/overview.tsx',
+			placement: { kind: 'tab', label: '订单管理', order: 20 },
+		}),
+	},
 })
 ```
 
@@ -139,7 +155,7 @@ export const OrdersWorkbench = workbench.define(import.meta.url, {
 import type { Workbench } from '@pluxel/workbench'
 import { BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'
 import { RpcTarget } from 'capnweb'
-import { assertWorkbenchPortableValue } from '@pluxel/workbench'
+import { validateWorkbenchPortableValue } from '@pluxel/workbench'
 import { OrdersWorkbench, type OrdersApi, type OrdersSnapshot } from './workbench.ts'
 
 const WorkbenchRef = defineServiceRef<Workbench>()
@@ -170,9 +186,7 @@ class OrdersTarget extends RpcTarget implements OrdersApi {
 	}
 
 	async snapshotDto(): Promise<OrdersSnapshot> {
-		const dto = await this.orders.snapshot()
-		assertWorkbenchPortableValue(dto, 'Orders snapshot')
-		return dto
+		return validateWorkbenchPortableValue(await this.orders.snapshot(), 'Orders snapshot')
 	}
 
 	async refresh(): Promise<void> {

@@ -12,11 +12,14 @@ import { createServiceInternalTestHarness } from '../../dist/internal/test.mjs'
 import { RuntimeManagementTargetImpl } from '../../dist/management/internal/test.mjs'
 
 // Register the decorator and definition explicitly for native Node.
-class StatusProvider extends BasePlugin {}
-Plugin({ displayName: 'Provider', forkable: true })(StatusProvider)
+class StatusProvider extends BasePlugin {
+	static forkable = true
+}
+Plugin({ displayName: 'Provider' })(StatusProvider)
 __setPluginDefinition(StatusProvider, {
 	abiVersion: PLUGIN_LOWERING_ABI_VERSION,
 	kind: 'plugin',
+	forkable: true,
 	definition: {
 		entry: { kind: 'source-entry', sourceSpace: 'bench', path: 'management-status.mjs' },
 		exportName: 'StatusProvider',
@@ -83,7 +86,7 @@ process.stdout.write(
 )
 
 for (const forkCount of [8, 1_000, 10_000]) {
-	const definition = StatusProvider.address()
+	const definition = StatusProvider.definitionAddress()
 	const forks = Array.from({ length: forkCount }, (_, index) => ({
 		definition,
 		variant: 'fork',
@@ -92,9 +95,7 @@ for (const forkCount of [8, 1_000, 10_000]) {
 	await using host = await createServiceInternalTestHarness({
 		services: [],
 		workbench: false,
-		pluginNodes: [
-			{ definition, forks: Object.fromEntries(forks.map(({ forkId }) => [forkId, {}])) },
-		],
+		externalPlugins: forks.map((target) => ({ target })),
 	})
 	host.add(StatusProvider)
 	await host.commit()

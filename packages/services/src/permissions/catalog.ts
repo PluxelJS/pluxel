@@ -1,9 +1,11 @@
 import {
 	formatPluginDefinitionReference,
 	parsePluginDefinitionAddress,
+	resolvePluginDefinitionAddress,
 	type PluginDefinitionAddress,
+	type PluginDefinitionTarget,
 } from '@pluxel/core'
-import { isActionName } from './definition'
+import { parsePermissionActionName } from './definition'
 import type { PermissionEngine } from './token'
 
 export type ActionIndex = Map<string, Map<string, PermissionEngine.Action>>
@@ -12,7 +14,7 @@ export function readAddress({
 	definition,
 	action,
 }: PermissionEngine.Address): PermissionEngine.Address {
-	if (!isActionName(action)) throw new TypeError('Invalid permission action')
+	parsePermissionActionName(action)
 	return { definition: parsePluginDefinitionAddress(definition), action }
 }
 
@@ -57,17 +59,25 @@ export class PermissionCatalog implements PermissionEngine.Catalog {
 	>()
 	readonly #resolvedTargets = new WeakMap<object, PermissionEngine.Action | null>()
 
-	constructor(
-		readonly catalogRevision: number,
-		readonly scopes: PermissionEngine.ScopeCatalog,
-		index: ActionIndex,
-	) {
+	readonly catalogRevision: number
+	readonly scopes: PermissionEngine.ScopeCatalog
+
+	constructor(catalogRevision: number, scopes: PermissionEngine.ScopeCatalog, index: ActionIndex) {
+		this.catalogRevision = catalogRevision
+		this.scopes = scopes
 		this.#index = index
 		Object.freeze(this)
 	}
 
-	action(definitionKey: string, action: string): PermissionEngine.Action | undefined {
-		return this.#index.get(definitionKey)?.get(action)
+	action(definition: PluginDefinitionTarget, action: string): PermissionEngine.Action | undefined {
+		if (definition && typeof definition === 'object') {
+			const known = this.#byDefinition.get(definition as PluginDefinitionAddress)
+			if (known) return known.get(action)
+		}
+		const canonical = resolvePluginDefinitionAddress(definition)
+		const actions = this.#index.get(formatPluginDefinitionReference(canonical))
+		if (actions && definition === canonical) this.#byDefinition.set(canonical, actions)
+		return actions?.get(action)
 	}
 
 	static knownActions(
@@ -102,7 +112,7 @@ export class PermissionCatalog implements PermissionEngine.Catalog {
 		const known = catalog.#byDefinition.get(definition)
 		const hit = known?.get(action)
 		if (hit) return hit
-		if (!isActionName(action)) throw new TypeError('Invalid permission action')
+		parsePermissionActionName(action)
 		if (known) return undefined
 		const canonical = parsePluginDefinitionAddress(definition)
 		const actions = catalog.#index.get(formatPluginDefinitionReference(canonical))
@@ -111,9 +121,10 @@ export class PermissionCatalog implements PermissionEngine.Catalog {
 		return actions?.get(action)
 	}
 
-	*actions(definitionKey?: string): IterableIterator<PermissionEngine.Action> {
-		if (definitionKey !== undefined) {
-			yield* this.#index.get(definitionKey)?.values() ?? []
+	*actions(definition?: PluginDefinitionTarget): IterableIterator<PermissionEngine.Action> {
+		if (definition !== undefined) {
+			const canonical = resolvePluginDefinitionAddress(definition)
+			yield* this.#index.get(formatPluginDefinitionReference(canonical))?.values() ?? []
 			return
 		}
 		for (const actions of this.#index.values()) yield* actions.values()

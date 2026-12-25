@@ -13,7 +13,19 @@ description: 为已有应用选择 Host 入口，接入目标平台的存储、�
 | 浏览器页面或 Dedicated Worker、LLRT、React Native | `startEmbeddedHost`，从 `@pluxel/host/embedded` 导入                      | 页面、Worker 或嵌入引擎持有 Host。停止接收调用后等待 `host.close()`，再释放 Worker 或引擎                     |
 | Cloudflare Workers                                | 从 `@pluxel/host/cloudflare` 导入 `startWorkerHost` 或 `createWorkerHost` | 固定内存应用可在模块顶层启动。启动需要 I/O 或动态部署变量时，驱动在事件中建根。每次事件通过 `worker.run` 借用 |
 
-`startHost(application, { env })` 和 `startEmbeddedHost(application, { env })` 在启动验收通过后返回 Host。Node 可配置代理，嵌入式使用宿主 Fetch。一次业务调用需要取消时，把 signal 传给该调用的 SDK 作用域。Cloudflare 的出站 I/O 须在事件内执行。响应流还要调用插件时传入 `responseBody: 'scope'`，使作用域保留到流结束。[独立轻量 Host](./configuration.md#独立轻量-host) · [Cloudflare 请求与流](./configuration.md#cloudflare-worker-host)
+`startHost(application, { env })`（直接兼容 Node `defineHostApplication` 与跨平台 `defineApplication`）和 `startEmbeddedHost(application, { env })` 在启动验收通过后返回 Host。Node 可配置代理，嵌入式使用宿主 Fetch。一次业务调用需要取消时，把 signal 传给该调用的 SDK 作用域。Cloudflare 的出站 I/O 须在事件内执行。响应流还要调用插件时传入 `responseBody: 'scope'`，使作用域保留到流结束。[独立轻量 Host](./configuration.md#独立轻量-host) · [Cloudflare 请求与流](./configuration.md#cloudflare-worker-host)
+
+### 运行时事实与多环境适配
+
+插件与宿主服务不自行发明 `serverless` / `serverful` 开关，也不为几行平台差异拆出多套条件文件，而是统一消费 Pluxel 的两套互补跨环境契约：
+
+1. **构建期分支剪枝（`import.meta.pluxel`）与运行期自省（`ctx.runtime`）**：两者同构提供 `{ target: 'node' | 'embedded' | 'cloudflare', catalog: 'fixed' | 'open' }`。`startWorkerHost` / `createWorkerHost` 为 `{ target: 'cloudflare', catalog: 'fixed' }`，`startEmbeddedHost` 为 `{ target: 'embedded', catalog: 'fixed' }`，Node `standalone` 发行版为 `{ target: 'node', catalog: 'fixed' }`，Node `startHost` / `modules` / `host-vite` 为 `{ target: 'node', catalog: 'open' }`。`fixed` 仍允许对内置插件启停（`stop` / `start`）与更新配置，但目录不会接纳构建期未知的新插件定义。
+   - **构建期裁剪（`import.meta.pluxel?.target` / `import.meta.pluxel?.catalog`）**：`vp pack` 保留原表达式产出平台中立产物，原生未打包 Node（`start.mjs` / Vitest）下 `import.meta.pluxel` 为 `undefined`（配合 `?? 'node'` / `?? 'open'` 安全回退）；下游应用构建（`pluxelVite` / `pluxelApplication`）与 `vite dev` 通过原生 Rust OXC 常量折叠在模块解析前彻底删除死分支及分支内的动态 `await import('node:...')`。[构建期分支剪枝](../development/plugin-package.md#构建期分支剪枝)
+   - **运行期自省（`ctx.runtime`）**：任意 `Context` 同步暴露冻结对象，供宿主服务、测试 Host 与无需删除代码路径的动态分支读取。
+2. **构建期两阶段跨包 AOT 预构建契约（`definePrebuild` / `ctx.prebuild`）**：无法靠单模块剪枝消除的重型跨包计算（如中文词典分词、规则表编译、静态路由或 Schema 预编译）在 `@pluxel/core` 用 `definePrebuild<T>({ id, parse })` 声明强类型键。支持包级与应用级两阶段协同：插件包可在 `pluginPackage({ prebuild: [...] })` 中产出带 sha256 校验的 `<outDir>/prebuild/manifest.json` 平台/分词器中立 JSON 片段；下游应用在 `pluxelVite({ target, prebuild: [...] })`（按 Vite 环境独立隔离）或 `pluxelApplication({ delivery, prebuild: [...] })` 中合并包级片段并对剩余本地声明在隔离 Node Worker 中求值后，以按键惰性 `JSON.parse` 绑定到应用工厂。运行期通过 `ctx.prebuild(key)` 读取经 `parse` 校验的值，并按 `(ctx.runtime.catalog, ctx.prebuild(key))` 三态消费：
+   - `catalog: 'fixed'` + 有预构建产物：封闭世界直接水合，零重型构建器运行时依赖；运行期定义或语言超出预构建集合时立即报错（fail-closed）。
+   - `catalog: 'open'` + 有预构建产物：未改动的内置声明直接命中预构建产物，动态来源或 HMR 热更定义自动回退到运行期动态构建。
+   - 无预构建产物（如 `vite dev` 开发期）：全部走运行期动态路径。
 
 ### 重开后还要保留什么
 
@@ -115,15 +127,15 @@ Node 的 `standalone` 和 `modules` 应用构建会检查可达包的 `pluxel.ta
 
 ## 发布前确定哪些输入
 
-| 数据                             | 随应用发布                                                             | 部署或运行时                                                                                             |
-| -------------------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| 公开规则、模板、字典             | 直接导入 TS、JSON 或静态资源                                           | 随版本更新，查询无需打开文件或 Store                                                                     |
-| 普通部署配置                     | 插件用 `configs.use()` 声明 schema，应用在节点或 fork 上映射环境变量名 | Host 在创建根时解码，再按节点的配置优先级采用                                                            |
-| 部署凭据                         | 应用用 `fromEnv()` 声明配置路径、私有 Vault 键和变量名                 | 部署方提供实际值，Host 校验后注入只读记录                                                                |
-| 可修改的初值，如默认主题         | 插件将默认 JSON 值传给 `ctx.state.open(initial)`                       | 首次无快照时采用初值。已有快照时恢复完整内容，包括用户保存的空 Store                                     |
-| 运行中产生的偏好、游标、业务记录 | 确定数据需要保留多久                                                   | 可重建的数据可放在会话存储中。需跨重启恢复时使用持久后端，多个实例协调写入时使用具有相应一致性保证的服务 |
+| 数据                             | 随应用发布                                                                                                     | 部署或运行时                                                                                             |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| 公开规则、模板、字典             | 直接导入 TS、JSON 或静态资源                                                                                   | 随版本更新，查询无需打开文件或 Store                                                                     |
+| 普通部署配置                     | 插件用 `declare static readonly $spec` 与 `this.$use.config()` 声明 schema，应用在节点或 fork 上映射环境变量名 | Host 在创建根时解码，再按节点的配置优先级采用                                                            |
+| 部署凭据                         | 应用用 `fromEnv()` 声明配置路径、私有 Vault 键和变量名                                                         | 部署方提供实际值，Host 校验后注入只读记录                                                                |
+| 可修改的初值，如默认主题         | 插件将默认 JSON 值传给 `ctx.state.open(initial)`                                                               | 首次无快照时采用初值。已有快照时恢复完整内容，包括用户保存的空 Store                                     |
+| 运行中产生的偏好、游标、业务记录 | 确定数据需要保留多久                                                                                           | 可重建的数据可放在会话存储中。需跨重启恢复时使用持久后端，多个实例协调写入时使用具有相应一致性保证的服务 |
 
-Pluxel 的 standalone 和 modules 应用构建会从源码读取节点、fork 及绑定映射，校验记录键、环境名与 schema 路径，并将部署变量的名称和说明写入发行目录的 `.env.example`。插件清单和映射须能静态解析，无法解析时构建报错。构建机无需持有实际凭据。使用 Vite 构建浏览器或 Cloudflare Worker 时，由应用显式传入部署值。发给浏览器的值对终端用户可见，服务端 token 应留在服务端。 [部署绑定](./configuration.md#绑定部署环境与-json-文件) · [插件状态初值与恢复](../plugin-development/state.md#打开并使用原生-store)
+Pluxel 的 standalone 和 modules 应用构建会从源码读取节点、fork 及绑定映射，校验记录键、环境名与 schema 路径，并将部署变量的名称和说明写入发行目录的 `.env.example`。插件清单和映射须能静态解析，无法解析时构建报错。构建机无需持有实际凭据。使用 Vite 构建浏览器或 Cloudflare Worker 时，由应用显式传入部署值。发给浏览器的值对终端用户可见，服务端 token 应留在服务端。 [部署绑定](./configuration.md#声明配置与凭据) · [插件状态初值与恢复](../plugin-development/state.md#打开并使用原生-store)
 
 ## 移植到新的 JS 引擎
 

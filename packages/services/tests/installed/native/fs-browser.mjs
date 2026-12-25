@@ -1,4 +1,5 @@
-import { portablePlugin, createEmbeddedHost } from '@pluxel/host/embedded'
+import { plugin } from '@pluxel/host/application'
+import { createEmbeddedHost } from '@pluxel/host/embedded'
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { __setPluginDefinition, PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
 import { requireFs, requireHostDocuments } from '@pluxel/core/internal'
@@ -43,10 +44,11 @@ for (const type of [First, Second, OutboundBrowserClient]) {
 
 export async function outboundHttp() {
 	const host = await createEmbeddedHost({
-		plugins: [portablePlugin(OutboundBrowserClient)],
+		plugins: [plugin(OutboundBrowserClient)],
 		coreConfig: { http: { allowedOrigins: ['https://installed-fs.test'] } },
 	})
 	try {
+		await host.start()
 		await host.startNode(address(OutboundBrowserClient))
 		return outboundResult
 	} finally {
@@ -56,6 +58,7 @@ export async function outboundHttp() {
 }
 
 async function startOwners(host) {
+	await host.start()
 	for (const type of [First, Second]) await host.startNode(address(type))
 	return [views.get('First'), views.get('Second')]
 }
@@ -89,7 +92,7 @@ export async function persisted() {
 		let missingOtherOwner
 		for (let round = 0; round < 3; round++) {
 			host = await createEmbeddedHost({
-				plugins: [portablePlugin(First), portablePlugin(Second)],
+				plugins: [plugin(First), plugin(Second)],
 				coreConfig: {
 					zenfs: { mounts: { '/': { backend: IndexedDB, storeName } }, durableMounts: ['/'] },
 				},
@@ -122,7 +125,7 @@ export async function persisted() {
 			views.clear()
 		}
 		host = await createEmbeddedHost({
-			plugins: [portablePlugin(First), portablePlugin(Second)],
+			plugins: [plugin(First), plugin(Second)],
 			coreConfig: {
 				zenfs: {
 					mounts: { '/': { backend: IndexedDB, storeName } },
@@ -190,7 +193,7 @@ export async function corruptConfig() {
 		await host?.close()
 		host = await createEmbeddedHost({
 			plugins: [],
-			document: false,
+			document: 'session',
 			coreConfig: {
 				zenfs: { mounts: { '/': { backend: IndexedDB, storeName } }, durableMounts: ['/'] },
 			},

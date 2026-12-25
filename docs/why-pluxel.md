@@ -99,7 +99,7 @@ export class BillingPlugin extends BasePlugin {
 | 运行时元数据生成 | 手工编写服务名称列表          | 构建工具自动从源码提取依赖拓扑         |
 | 适用倾向         | 追求弱耦合与松散组装          | 追求构建期可追溯、跨包检查与重构安全性 |
 
-需要注意的是，Pluxel 用构造函数注入取代全局 Context 扩展，是针对**核心插件间的明确依赖与拓扑管理**，并不排斥 `declare module` 本身。对于希望运行期零直接 DI 边、扩展热插拔不连带重启其他插件的开放式场景——例如全局广播事件 [`ctx.events`](./plugin-development/events.md)，以及 Chatbot 平台适配器、通知渠道这类领域扩展——依然推荐采用[中心注册表插件 + `declare module` 类型增广](./plugin-development/model.md#registry-pattern)，把编译期类型扩展与运行期生命周期解耦清晰分开。
+需要注意的是，Pluxel 用构造函数注入取代全局 Context 扩展，是针对**核心插件间的明确依赖与拓扑管理**，并不排斥 `declare module` 本身。对于希望运行期零直接 DI 边、扩展热插拔不连带重启其他插件的开放式场景——例如全局广播事件 [`ctx.events.bus`](./plugin-development/events.md)，以及 Chatbot 平台适配器、通知渠道这类领域扩展——依然推荐采用[中心注册表插件 + `declare module` 类型增广](./plugin-development/model.md#中心注册表与-declare-module开放式动态扩展)，把编译期类型扩展与运行期生命周期解耦清晰分开。
 
 ## 确定性生命周期与资源边界
 

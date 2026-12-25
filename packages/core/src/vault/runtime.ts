@@ -1,4 +1,5 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec'
+import { resolvePluginNodeAddress } from '../internal/plugin-target'
 import type { PluginNodeAddress } from '../plugins/runtime/identity'
 import type { Context, RootContext } from '../context/Context'
 import type { FsService } from '../fs/service'
@@ -101,7 +102,7 @@ export class VaultRuntime {
 					await v.rekey(recipients, options?.signal)
 					return v.describe()
 				}),
-			generateVaultDeployKey: (options) =>
+			generateDeployKey: (options) =>
 				runVaultOperation(
 					root,
 					async () => {
@@ -161,7 +162,8 @@ export class VaultRuntime {
 								(change.action !== 'set' && change.action !== 'delete')
 							)
 								throw new VaultError('invalid_config', 'Invalid Vault provisioning operation.')
-							const { owner, namespace, key } = change
+							const { owner: ownerTarget, namespace, key } = change
+							const owner = resolvePluginNodeAddress(ownerTarget)
 							validatePublicNamespace(namespace)
 							this.recordScope({ owner, ...(namespace === undefined ? {} : { namespace }) })
 							const storage = this.forScope({ owner, namespace })
@@ -581,6 +583,7 @@ export class VaultRuntime {
 								return Object.freeze({
 									snapshot: (await getRecord(key, options)) as never,
 									dispose() {},
+									[Symbol.dispose]() {},
 								})
 							return this.use(options, (v) =>
 								(handle ??= v.kv(owner, selected)).watch(key, listener, options),

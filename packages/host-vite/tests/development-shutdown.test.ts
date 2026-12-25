@@ -31,7 +31,8 @@ export default startup => ({
 				`
 import assert from 'node:assert/strict';
 import {createServer} from 'vite';
-import {hostVite,closeHostViteSession} from ${JSON.stringify(new URL('../dist/index.mjs', import.meta.url).href)};
+import {hostVite} from ${JSON.stringify(new URL('../dist/index.mjs', import.meta.url).href)};
+import {closeHostViteSession} from ${JSON.stringify(new URL('../dist/internal.mjs', import.meta.url).href)};
 let connectionOpen = true;
 const server = await createServer({root:${JSON.stringify(root)},configFile:false,logLevel:'silent',appType:'custom',server:{middlewareMode:true},plugins:[hostVite({entry:'app.mjs',bindings:{write(value){assert(connectionOpen);console.log(value)}}})]});
 const closing = closeHostViteSession(server);

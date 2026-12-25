@@ -206,7 +206,6 @@
 		"chokidar": "catalog:node",
 		"crossws": "catalog:prod",
 		"drizzle-orm": "catalog:backend",
-		"pathe": "catalog:node",
 		"srvx": "catalog:prod",
 		"std-env": "catalog:prod",
 		"valibot-form": "workspace:^"
@@ -225,7 +224,6 @@
 		"@pluxel/rolldown": "workspace:*",
 		"@pluxel/test": "workspace:*",
 		"@pluxel/workbench": "workspace:*",
-		"@tabler/icons-react": "catalog:icons",
 		"@types/bun": "catalog:types",
 		"@types/react": "catalog:types",
 		"@types/react-dom": "catalog:types",
@@ -241,7 +239,8 @@
 		"tsx": "catalog:dev",
 		"valibot": "catalog:validation",
 		"vite": "catalog:build",
-		"vite-plus": "catalog:build"
+		"vite-plus": "catalog:build",
+		"ws": "catalog:test"
 	},
 	"peerDependencies": {
 		"@cloudflare/workers-types": "catalog:dev",
@@ -254,7 +253,6 @@
 		"@pluxel/host-vite": "workspace:^",
 		"@pluxel/rolldown": "workspace:^",
 		"@pluxel/workbench": "workspace:^",
-		"@tabler/icons-react": "catalog:icons",
 		"capnweb": "catalog:prod",
 		"elysia": "catalog:prod",
 		"pg": "catalog:backend",
@@ -297,9 +295,6 @@
 			"optional": true
 		},
 		"@mantine/core": {
-			"optional": true
-		},
-		"@tabler/icons-react": {
 			"optional": true
 		},
 		"react-dom": {

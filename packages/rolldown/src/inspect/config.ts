@@ -157,6 +157,23 @@ export async function inspectOwnerConfigs(
 							end: target.end,
 						}
 					}
+				} else if (!inline && reference.type === 'MemberExpression') {
+					const resolved = await resolver.resolveValue({ module, node: reference })
+					check()
+					if (readFailure) throw readFailure
+					if (
+						resolved?.kind === 'expression' &&
+						resolved.node !== reference &&
+						typeof resolved.node.start === 'number' &&
+						typeof resolved.node.end === 'number'
+					) {
+						declaration = {
+							moduleId: resolved.module.id,
+							symbol: config.schemaExpression,
+							start: resolved.node.start,
+							end: resolved.node.end,
+						}
+					}
 				}
 				if (!declaration && !inline) {
 					diagnostics.push({

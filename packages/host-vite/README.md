@@ -9,7 +9,7 @@ import { defineConfig } from 'vite'
 export default defineConfig({ plugins: [hostVite({ entry: './app.ts', scripts: true })] })
 ```
 
-`app.ts` 默认导出 `defineHostApplication(factory)`。官方服务应用可改用 `@pluxel/services/vite` 的 `vitePreset()`；`hostVite()` 本身不安装官方服务附件。
+`app.ts` 默认导出 `defineHostApplication(factory)` 或 `defineApplication(factory)`。官方服务应用可改用 `@pluxel/services/vite` 的 `vitePreset()`；`hostVite()` 本身不安装官方服务附件。
 
 | 入口   | 用途                                                                                                        |
 | ------ | ----------------------------------------------------------------------------------------------------------- |

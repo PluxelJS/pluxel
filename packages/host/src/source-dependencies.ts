@@ -5,10 +5,7 @@ import {
 	type PluginDefinitionAddress,
 	type PluginNodeAddress,
 } from '@pluxel/core'
-import {
-	parsePluginControlDependencyFacts,
-	type PluginControlDependencies,
-} from '@pluxel/core/internal/control-manifest'
+import { parsePluginControlDependencyFacts } from '@pluxel/core/internal/control-manifest'
 import { normalize } from 'node:path'
 import { extendPluginDefinitionRoleHistory, PluginCatalogError } from './catalog'
 import type { HostPluginGraphCommittedState } from './coordinator'
@@ -21,9 +18,17 @@ import {
 	type PluginReconciliationIssue,
 } from './reconcile'
 
+export type PluginSourceDependencies = Readonly<{
+	requires: readonly PluginDefinitionAddress[]
+	optional: readonly PluginDefinitionAddress[]
+	attachments?: readonly PluginDefinitionAddress[]
+	provides?: PluginDefinitionAddress
+	forkable?: boolean
+}>
+
 export type PluginSourceDefinition = Readonly<{
 	address: PluginDefinitionAddress
-	dependencies?: PluginControlDependencies
+	dependencies?: PluginSourceDependencies
 }>
 
 export type PluginSourcePublication = Readonly<{ name: string; file: string }> &
@@ -50,7 +55,7 @@ export type PluginSourceDependencyReview =
 			/** Candidate declarations without any matching provider in the projected catalog, including inactive definitions. */
 			unprovided: readonly Readonly<{
 				definition: PluginDefinitionAddress
-				requirement: PluginDefinitionAddress
+				token: PluginDefinitionAddress
 				kind: 'required' | 'optional' | 'attachment'
 			}>[]
 			/** A live replacement with these issues keeps the committed catalog. */
@@ -60,7 +65,7 @@ export type PluginSourceDependencyReview =
 			/** Changes to required bindings among nodes selected by current Host policy. */
 			bindings: readonly Readonly<{
 				consumer: PluginNodeAddress
-				requirement: PluginDefinitionAddress
+				token: PluginDefinitionAddress
 				previous: PluginNodeAddress | null
 				selected: PluginNodeAddress | null
 			}>[]
@@ -172,17 +177,17 @@ export function reviewSourceDependencies(
 		if (declaration.provides) available.add(pluginDefinitionIndexKey(declaration.provides))
 	const unprovided: PolicyProjection['unprovided'][number][] = []
 	for (const { address: definition, requires, optional, attachments } of proposed.values()) {
-		for (const requirement of requires) {
-			if (!available.has(pluginDefinitionIndexKey(requirement)))
-				unprovided.push({ definition, requirement, kind: 'required' })
+		for (const token of requires) {
+			if (!available.has(pluginDefinitionIndexKey(token)))
+				unprovided.push({ definition, token, kind: 'required' })
 		}
-		for (const requirement of optional) {
-			if (!next.has(pluginDefinitionIndexKey(requirement)))
-				unprovided.push({ definition, requirement, kind: 'optional' })
+		for (const token of optional) {
+			if (!next.has(pluginDefinitionIndexKey(token)))
+				unprovided.push({ definition, token, kind: 'optional' })
 		}
-		for (const requirement of attachments ?? []) {
-			if (!next.has(pluginDefinitionIndexKey(requirement)))
-				unprovided.push({ definition, requirement, kind: 'attachment' })
+		for (const token of attachments ?? []) {
+			if (!next.has(pluginDefinitionIndexKey(token)))
+				unprovided.push({ definition, token, kind: 'attachment' })
 		}
 	}
 	const previousIssues = new Set(view.reconciliation.map(pluginReconciliationIssueKey))
@@ -195,10 +200,10 @@ export function reviewSourceDependencies(
 		const selected = after.get(key)
 		if (previous && selected && pluginNodeAddressEqual(previous.provider, selected.provider))
 			continue
-		const { consumer, requirement } = (selected ?? previous)!
+		const { consumer, token } = (selected ?? previous)!
 		bindings.push({
 			consumer,
-			requirement,
+			token,
 			previous: previous?.provider ?? null,
 			selected: selected?.provider ?? null,
 		})

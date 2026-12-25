@@ -78,10 +78,17 @@ export function fixtureFiles(): Record<string, string> {
 		...packageFiles('@mantine/hooks', '9.7.4', ['.']),
 		...packageFiles('@pluxel/core', '1.1.0', ['.']),
 		'node_modules/@pluxel/core/index.js': `
+export class BasePlugin {}
+export function Plugin() { return () => {} }
+export function definePluginRef() { return { definitionAddress: () => ({}) } }
 export function defineServiceRef() { throw new Error('Service ref was not lowered') }
 `,
 		'node_modules/@pluxel/core/index.d.ts': `
 declare const serviceRef: unique symbol
+export declare class BasePlugin {}
+export declare function Plugin(options?: unknown): ClassDecorator
+export interface PluginRef<T = unknown> { definitionAddress(): unknown; readonly __type?: T }
+export declare function definePluginRef<T>(): PluginRef<T>
 export interface ServiceRef<T> { readonly [serviceRef]: (service: T) => T }
 export declare function defineServiceRef<T>(): ServiceRef<T>
 `,
@@ -100,11 +107,12 @@ export interface RpcTarget extends Disposable {}
 export class Workbench { static access = 'owner' }
 export const workbench = Object.freeze({
 	view: (value) => value,
+	stateView: (value) => value,
 	content: (value) => value,
 	attachment: (value) => Object.assign(value, { place: (placement) => ({ placement }) }),
 	data: (schema) => ({ schema }),
 	action: (value) => value,
-	define: (_base, value) => Object.freeze(value),
+	define: (options) => Object.freeze(options.entries),
 })
 `,
 		'node_modules/@pluxel/workbench/index.d.ts': `
@@ -137,7 +145,8 @@ export type WorkbenchDescriptorState<Descriptor> = Descriptor extends Readonly<{
 	[stateType]: (value: infer State) => unknown
 }> ? State : never
 export declare const workbench: {
-	view<Api, State = never>(value: Readonly<{ renderer: string }> & Record<string, unknown>): View<Api, State>
+	view<Api>(value: Readonly<{ renderer: string }> & Record<string, unknown>): View<Api, never>
+	stateView<State, Api = never>(value: Readonly<{ renderer: string }> & Record<string, unknown>): View<Api, State>
 	content(value: Record<string, unknown>): unknown
 	attachment<Api, ConsumerApi = never>(
 		value: Readonly<{ renderer: string }> & Record<string, unknown>,
@@ -145,8 +154,11 @@ export declare const workbench: {
 	data(schema: unknown): unknown
 	action(value: Record<string, unknown>): unknown
 	define<const Entries extends Record<string, unknown>>(
-		base: string,
-		value: Entries & { [K in keyof Entries]: Entries[K] extends Owned ? never : Entries[K] },
+		options: {
+			owner: { definitionAddress(): unknown }
+			moduleUrl: string
+			entries: Entries & { [K in keyof Entries]: Entries[K] extends Owned ? never : Entries[K] }
+		},
 	): Definition<Entries>
 }
 `,

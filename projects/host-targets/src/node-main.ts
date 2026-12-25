@@ -6,5 +6,5 @@ import { nodeFetch, nodeSource } from './demo-config'
 await using host = await startHost(demoApplication(plugins, nodeFetch), {
 	env: { GREETING_SOURCE: nodeSource, GREETING_NAME: process.env.GREETING_NAME },
 })
-const result = await runDemo(host, { address: plugins.Consumer.nodeAddress(), target: 'node' })
+const result = await runDemo(host, { consumer: plugins.Consumer, target: 'node' })
 process.stdout.write(JSON.stringify(result) + '\n')

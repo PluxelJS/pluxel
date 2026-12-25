@@ -11,6 +11,8 @@ import type { CoreExecutionConfig } from './plugin-execution'
 import type { EventsService, EventsConfig } from '../services/events/EventsService'
 import type { Wretch } from 'wretch'
 import type { OutboundFetch, OutboundHttpConfig } from '../http/types'
+import type { HostRuntime } from '../plugin-targets'
+import type { PrebuildEntry, PrebuildReader } from '../internal/prebuild'
 
 /** Plugin-facing Context. Service installation and construction remain Host-owned. */
 export interface Context extends BaseContext<RootContext> {
@@ -18,6 +20,10 @@ export interface Context extends BaseContext<RootContext> {
 	readonly logger: ContextLogger
 	readonly effects: EffectsScope
 	readonly events: EventsService
+	/** Platform target and catalog topology selected by the owning Host. */
+	readonly runtime: HostRuntime
+	/** Read a validated AOT prebuild artifact attached to this Host root, if present. */
+	readonly prebuild: PrebuildReader
 	readonly pluginInfo?: PluginNodeInfo
 	readonly caller?: Context
 }
@@ -32,6 +38,9 @@ export interface RootContext extends Context, BaseRootContext<RootContext> {
 /** Context owned by one running Plugin generation and shared by its Parts. */
 export interface PluginContext extends Context {
 	readonly pluginInfo: PluginNodeInfo
+	readonly caller?: PluginContext
+	/** Generation lifetime signal; aborts when this Plugin generation stops or closes admission. */
+	readonly signal: AbortSignal
 	/** Borrow the owning Plugin node's data directory. Rejects with ENOTSUP on a Host without files. */
 	readonly fs: (requirement?: FsRequirement) => Promise<FsPromises>
 	/** One managed native Store per Plugin generation, shared with its Parts. */
@@ -62,5 +71,7 @@ export interface CoreFacilitiesConfig {
 /** Direct Core configuration. Application Hosts select execution through Host policy. */
 export interface CoreHostConfig extends CoreFacilitiesConfig {
 	name?: string
+	runtime?: HostRuntime
+	prebuild?: readonly PrebuildEntry[]
 	execution?: CoreExecutionConfig
 }

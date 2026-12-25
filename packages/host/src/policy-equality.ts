@@ -30,7 +30,7 @@ function sameDefault(a: HostProviderDefault, b: HostProviderDefault): boolean {
 function sameOverride(a: HostDependencyOverrideChoice, b: HostDependencyOverrideChoice): boolean {
 	return (
 		pluginNodeAddressEqual(a.consumer, b.consumer) &&
-		pluginDefinitionAddressEqual(a.requirement, b.requirement) &&
+		pluginDefinitionAddressEqual(a.token, b.token) &&
 		(a.provider === b.provider ||
 			(a.provider !== null &&
 				b.provider !== null &&

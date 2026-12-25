@@ -1,5 +1,5 @@
 import type {
-	HostConfigState,
+	HostDeploymentState,
 	HostPendingDeployment,
 	HostPolicyPatch,
 	HostPolicyResetTarget,
@@ -103,8 +103,8 @@ export interface RuntimeManagementTarget extends RpcTarget, Disposable {
 		owner: PluginNodeAddress,
 		locale?: string,
 	) => Promise<ConfigPresentationResult>
-	deploymentStatusDto: (owner?: PluginNodeAddress) => HostConfigState
-	previewPendingDeploymentDto: () => Promise<HostPendingDeployment | null>
+	deploymentStatusDto: (owner?: PluginNodeAddress) => HostDeploymentState
+	previewPendingDto: () => Promise<HostPendingDeployment | null>
 	reloadDeploymentDto: (expectedRevision: string) => Promise<DeploymentReloadResult>
 	hostPolicyDto: () => Promise<PolicyResult>
 	validateHostPolicyDto: (values: HostPolicyPatch) => Promise<PolicyResult>
@@ -169,7 +169,7 @@ export interface RuntimeManagementTarget extends RpcTarget, Disposable {
 			config?: ConfigWireInput
 			selectFor?: {
 				consumer: PluginNodeAddress
-				requirement: PluginDefinitionAddress
+				token: PluginDefinitionAddress
 			}
 		},
 		options?: ForkMutationOptions,

@@ -1,11 +1,45 @@
 import type { D1Database } from '@cloudflare/workers-types'
+import {
+	formatPluginNodeReference,
+	resolvePluginNodeAddress,
+	type PluginNodeTarget,
+} from '@pluxel/core'
 import { verifyD1History } from './d1-state'
+import { createSqliteDriver } from './driver'
 import type { SqliteDriver } from '../../sqlite'
 
-/** Borrow one deployed D1 database per canonical plugin or fork reference. */
-export function d1(bindings: Readonly<Record<string, D1Database>>): SqliteDriver {
-	const databases = new Map(Object.entries(bindings))
-	return async (owner, definition, artifact) => {
+export interface D1Binding {
+	readonly owner: PluginNodeTarget
+	readonly database: D1Database
+}
+
+/** Borrow one deployed D1 database per Plugin or fork target. */
+export function d1(bindings: readonly D1Binding[]): SqliteDriver {
+	if (!Array.isArray(bindings)) {
+		throw new TypeError('[pluxel/sqlite/d1] d1() requires an array of { owner, database } bindings')
+	}
+	const databases = new Map<string, D1Database>()
+	for (const entry of bindings) {
+		if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+			throw new TypeError(
+				'[pluxel/sqlite/d1] each D1 binding must be an { owner, database } object',
+			)
+		}
+		for (const key of Reflect.ownKeys(entry)) {
+			if (key !== 'owner' && key !== 'database') {
+				throw new TypeError(`[pluxel/sqlite/d1] unexpected D1 binding field "${String(key)}"`)
+			}
+		}
+		const owner = formatPluginNodeReference(resolvePluginNodeAddress(entry.owner))
+		if (databases.has(owner)) {
+			throw new TypeError(`[pluxel/sqlite/d1] duplicate D1 binding for owner "${owner}"`)
+		}
+		if (!entry.database || typeof entry.database.prepare !== 'function') {
+			throw new TypeError(`[pluxel/sqlite/d1] invalid D1 database binding for owner "${owner}"`)
+		}
+		databases.set(owner, entry.database)
+	}
+	return createSqliteDriver(async (owner, definition, artifact) => {
 		const binding = databases.get(owner)
 		if (!binding)
 			throw new Error(`[pluxel/sqlite/d1] no D1 binding configured for owner "${owner}"`)
@@ -28,5 +62,5 @@ export function d1(bindings: Readonly<Record<string, D1Database>>): SqliteDriver
 			db: drizzle(binding, { schema: definition.schema }),
 			supportsInteractiveTransactions: false,
 		}
-	}
+	})
 }

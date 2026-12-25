@@ -42,7 +42,7 @@ export type HostPolicyMutationRejection =
 			node: PluginNodeAddress
 			references: readonly Readonly<{
 				consumer: PluginNodeAddress
-				requirement: PluginDefinitionAddress
+				token: PluginDefinitionAddress
 			}>[]
 			message: string
 	  }>
@@ -54,13 +54,13 @@ export type HostPolicyMutationRejection =
 	| Readonly<{
 			code: 'requirement_not_found'
 			consumer: PluginNodeAddress
-			requirement: PluginDefinitionAddress
+			token: PluginDefinitionAddress
 			message: string
 	  }>
 	| Readonly<{
 			code: 'provider_incompatible' | 'provider_default_requires_abstract'
 			provider: PluginNodeAddress
-			requirement: PluginDefinitionAddress
+			token: PluginDefinitionAddress
 			message: string
 	  }>
 
@@ -203,7 +203,7 @@ function applyOperation(
 				.map((entry) =>
 					Object.freeze({
 						consumer: entry.consumer,
-						requirement: entry.requirement,
+						token: entry.token,
 					}),
 				)
 			if (references.length > 0) {
@@ -237,8 +237,8 @@ function applyOperation(
 				reject({
 					code: 'provider_incompatible',
 					provider: operation.provider,
-					requirement: operation.token,
-					message: 'Provider does not implement the requested requirement',
+					token: operation.token,
+					message: 'Provider does not implement the requested token',
 				})
 			}
 			if (
@@ -248,7 +248,7 @@ function applyOperation(
 				reject({
 					code: 'provider_default_requires_abstract',
 					provider: operation.provider,
-					requirement: operation.token,
+					token: operation.token,
 					message: 'Global provider default must publish the requested abstract token',
 				})
 			}
@@ -271,15 +271,15 @@ function applyOperation(
 				'consumer_unavailable',
 			)
 			if (
-				!consumer.candidate.declaration.requires.some((requirement) =>
-					pluginDefinitionAddressEqual(requirement, operation.requirement),
+				!consumer.candidate.declaration.requires.some((token) =>
+					pluginDefinitionAddressEqual(token, operation.token),
 				)
 			) {
 				reject({
 					code: 'requirement_not_found',
 					consumer: operation.consumer,
-					requirement: operation.requirement,
-					message: 'Dependency requirement does not exist on the consumer',
+					token: operation.token,
+					message: 'Dependency token does not exist on the consumer',
 				})
 			}
 			if (!operation.provider) {
@@ -294,17 +294,17 @@ function applyOperation(
 				operation.provider,
 				'provider_unavailable',
 			)
-			if (!providerCompatible(provider, operation.requirement)) {
+			if (!providerCompatible(provider, operation.token)) {
 				reject({
 					code: 'provider_incompatible',
 					provider: operation.provider,
-					requirement: operation.requirement,
-					message: 'Provider does not implement the requested requirement',
+					token: operation.token,
+					message: 'Provider does not implement the requested token',
 				})
 			}
 			setOverride(state, {
 				consumer: operation.consumer,
-				requirement: operation.requirement,
+				token: operation.token,
 				provider: operation.provider,
 			})
 			return
@@ -368,14 +368,11 @@ function deleteIndex(index: Map<string, Set<string>>, addressKey: string, overri
 	if (entries.size === 0) index.delete(addressKey)
 }
 
-function providerCompatible(
-	entry: PluginCatalogEntry,
-	requirement: PluginDefinitionAddress,
-): boolean {
+function providerCompatible(entry: PluginCatalogEntry, token: PluginDefinitionAddress): boolean {
 	return (
-		pluginDefinitionAddressEqual(entry.address, requirement) ||
+		pluginDefinitionAddressEqual(entry.address, token) ||
 		(!!entry.candidate.declaration.provides &&
-			pluginDefinitionAddressEqual(entry.candidate.declaration.provides, requirement))
+			pluginDefinitionAddressEqual(entry.candidate.declaration.provides, token))
 	)
 }
 
@@ -447,13 +444,13 @@ export function validateHostPolicyChange(
 	const operations: HostGraphPolicyPatchOperation[] = []
 	for (const node of autoStart.removed)
 		operations.push({ type: 'set-auto-start', node, autoStart: false })
-	for (const { consumer, requirement } of overrides.removed)
-		operations.push({ type: 'set-dependency-override', consumer, requirement, provider: null })
+	for (const { consumer, token } of overrides.removed)
+		operations.push({ type: 'set-dependency-override', consumer, token, provider: null })
 	for (const { token } of defaults.removed)
 		operations.push({ type: 'set-provider-default', token, provider: null })
 	for (const node of forks.changed) operations.push({ type: 'ensure-fork', node })
-	for (const { consumer, requirement, provider } of overrides.changed)
-		operations.push({ type: 'set-dependency-override', consumer, requirement, provider })
+	for (const { consumer, token, provider } of overrides.changed)
+		operations.push({ type: 'set-dependency-override', consumer, token, provider })
 	for (const { token, provider } of defaults.changed)
 		operations.push({ type: 'set-provider-default', token, provider })
 	for (const node of forks.removed) operations.push({ type: 'remove-fork', node })

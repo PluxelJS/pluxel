@@ -15,6 +15,7 @@ This private workspace retains upstream `src/` and `test/`. Its package identity
 - Native `clean` checks all declared package dependency fields for catalog references, including peer and optional fields excluded from migration. Migration eligibility does not make a referenced catalog entry unused.
 - `vitest.config.ts` preserves upstream test import aliases and adds focused sync coverage.
 - `vite.config.ts` integrates native workspace tasks. The no-emit TypeScript project includes the shared task configuration without constraining it to a package-local `rootDir`.
+- Bundled third-party helpers (`unconfig`, `jiti`, `tinyglobby`, `find-up`, `deepmerge`, `tinyexec`, `ansis`, `get-npm-meta`, `detect-indent`, `tildify`, `@antfu/utils`) are replaced with Node 26 native APIs (`node:module` `registerHooks` + native TypeScript `import()`, `node:fs/promises` `glob`, `node:child_process` `spawn`, `node:util` `styleText`, native `fetch`) and small internal utilities so `@pluxel/cli` bundles a minimal dependency closure.
 
 `planCatalogSync({ root, versions })` performs no registry requests, installation or writes. It updates only existing catalog entries, never package manifests. Ordinary bare dependencies eligible for migration are conflicts: callers must explicitly use native `migrate` before sync. Unknown policy packages do not become new package dependencies. npm alias policy values retain their full specifier.
 

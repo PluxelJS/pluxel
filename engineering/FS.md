@@ -37,7 +37,7 @@ physicalKey 为 canonical node bytes 的完整 SHA-256，包含 fork，排除 ge
 
 ## Host 文档与关闭
 
-`requireHostDocuments(root, namespace)` 借用当前 Core 的文档存储。Node 与浏览器将 namespace 映射到原有 ZenFS 目录。Cloudflare Worker Host 按 root 保存内存文档，省略外部变更观察。应用的顶层 `document.storage` 可提供同步 root factory，`document: false` 使用会话内的部署输入。
+`requireHostDocuments(root, namespace)` 借用当前 Core 的文档存储。Node 与浏览器将 namespace 映射到原有 ZenFS 目录。Cloudflare Worker Host 按 root 保存内存文档，省略外部变更观察。应用的顶层 `document.storage` 可提供同步 root factory，`document: 'session'` 使用会话内的部署输入。
 
 Core 定义 `HostDocumentStorage`，Host 以原名导出。接口提供 `getText`、`put`、`stat` 和可选 `subscribe`。`put` 等待完整原子提交，文档缺失时 `getText` 返回 `undefined`。普通文档单文件预算为 UTF-8 8 MiB，插件状态有自己的快照预算。原子写失败可能已发生提交，领域 owner 决定后续发布与恢复。
 

@@ -43,51 +43,6 @@ export async function startProjectScriptServer(options: {
 			'unsupported_platform',
 			'Dev console currently requires Unix local socket permissions',
 		)
-	// Pitchfork injects the qualified identity for every launch, including proxy-triggered starts.
-	// Capture once: later environment or application changes must not rebind a live console.
-	const serviceId = process.env.PITCHFORK_DAEMON_ID
-	if (
-		serviceId !== undefined &&
-		(serviceId.trim() !== serviceId || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(serviceId))
-	)
-		throw new ScriptExecutionError(
-			'invalid_service_id',
-			'PITCHFORK_DAEMON_ID must be the qualified namespace/name assigned by Pitchfork',
-		)
-	const profile = process.env.PLUXEL_DEV_PROFILE
-	if (
-		profile !== undefined &&
-		(profile.trim() !== profile || !/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(profile))
-	)
-		throw new ScriptExecutionError(
-			'invalid_profile',
-			'PLUXEL_DEV_PROFILE must be a nonempty Pluxel development profile name',
-		)
-	const projectPath = process.env.PLUXEL_DEV_PROJECT
-	if ((profile === undefined) !== (projectPath === undefined))
-		throw new ScriptExecutionError(
-			'invalid_project',
-			'PLUXEL_DEV_PROFILE and PLUXEL_DEV_PROJECT must be supplied together',
-		)
-	let project: string | undefined
-	if (projectPath !== undefined) {
-		// eslint-disable-next-line no-control-regex -- Discovery paths must reject control characters.
-		if (!isAbsolute(projectPath) || /[\u0000-\u001f\u007f]/.test(projectPath))
-			throw new ScriptExecutionError(
-				'invalid_project',
-				'PLUXEL_DEV_PROJECT must be an absolute declaring package directory',
-			)
-		try {
-			project = await realpath(projectPath)
-			const projectStat = await lstat(project)
-			if (!projectStat.isDirectory()) throw new Error('Not a directory')
-		} catch {
-			throw new ScriptExecutionError(
-				'invalid_project',
-				'PLUXEL_DEV_PROJECT must identify an existing declaring package directory',
-			)
-		}
-	}
 	const root = await realpath(options.root)
 	const instanceId = randomUUID()
 	const nonce = randomBytes(24).toString('hex')
@@ -102,9 +57,6 @@ export async function startProjectScriptServer(options: {
 		nonce,
 		pid: process.pid,
 		root,
-		...(serviceId === undefined ? {} : { serviceId }),
-		...(profile === undefined ? {} : { profile }),
-		...(project === undefined ? {} : { project }),
 		socketPath,
 		startedAt: new Date().toISOString(),
 	})
@@ -171,9 +123,6 @@ export async function startProjectScriptServer(options: {
 					cancellation: 'cooperative',
 					pid: instance.pid,
 					root,
-					serviceId,
-					profile,
-					project,
 					startedAt: instance.startedAt,
 				}),
 				prepare: async (input) => {

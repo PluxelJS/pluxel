@@ -8,9 +8,8 @@ import {
 	type PluginNodeAddress,
 } from '@pluxel/core'
 import type { HostDocumentStorage } from '@pluxel/core/host'
-import { configValueEqual, prepareConfigValue } from '@pluxel/core/internal'
+import { configValueEqual, prepareConfigValue, sha256Hex } from '@pluxel/core/internal'
 import type { PluginConfigRecordSnapshot } from '@pluxel/core/services'
-import { hash } from 'ohash'
 import { YAMLException } from 'js-yaml'
 import { YAMLParseError } from 'yaml'
 import { assertDataObject, snapshotConfigInput } from './config-records'
@@ -151,7 +150,7 @@ export function parseDeploymentDocument(text: string): DeploymentDocument {
 							throw new TypeError('Expected provider reference or null')
 						dependencyOverrides.push({
 							consumer: node,
-							requirement: parseDeploymentDefinitionReference(req),
+							token: parseDeploymentDefinitionReference(req),
 							provider:
 								typeof provider === 'string' ? parseDeploymentNodeReference(provider) : null,
 						})
@@ -270,10 +269,10 @@ function replacePolicy(tree: DocumentTree, input: HostPolicyInput): DocumentTree
 	const at = (node: PluginNodeAddress) => (nodes[formatPluginNodeReference(node)] ??= {})
 	for (const { node, autoStart } of input.autoStart ?? []) at(node).autoStart = autoStart
 	for (const { node, deploy } of input.forks ?? []) at(node).deploy = deploy
-	for (const { consumer, requirement, provider } of input.dependencyOverrides ?? []) {
+	for (const { consumer, token, provider } of input.dependencyOverrides ?? []) {
 		const target = at(consumer)
 		const overrides = (target.dependencyOverrides ??= Object.create(null)) as Fields
-		overrides[formatPluginDefinitionReference(requirement)] =
+		overrides[formatPluginDefinitionReference(token)] =
 			provider && formatPluginNodeReference(provider)
 	}
 	const policy: Fields = {}
@@ -348,6 +347,10 @@ async function editDeploymentDocument(
 	}
 }
 
+function deploymentRevisionHash(text: string | undefined): string {
+	return sha256Hex(text === undefined ? 'u:' : `s:${text}`)
+}
+
 export class DeploymentFile {
 	private readonly ready: Promise<void>
 	private accepted?: ReadDocument & { readonly revision: string }
@@ -364,7 +367,9 @@ export class DeploymentFile {
 	}
 	confirm(doc: ReadDocument): void {
 		const revision =
-			this.accepted && this.accepted.text === doc.text ? this.accepted.revision : hash(doc.text)
+			this.accepted && this.accepted.text === doc.text
+				? this.accepted.revision
+				: deploymentRevisionHash(doc.text)
 		this.accepted = { ...doc, revision }
 		this.observation = { state: 'confirmed', revision }
 	}
@@ -387,7 +392,7 @@ export class DeploymentFile {
 				throw new DeploymentRevisionConflict(accepted.revision)
 			return undefined
 		}
-		const revision = hash(text)
+		const revision = deploymentRevisionHash(text)
 		this.observation = { state: 'unknown', revision }
 		const doc = { ...parseDeploymentDocument(text ?? emptyDeploymentText), text }
 		const policyChanged = !hostPolicyInputEqual(doc.policy, this.accepted!.policy)
@@ -404,12 +409,12 @@ export class DeploymentFile {
 		const document = parseDeploymentDocument(text ?? emptyDeploymentText)
 		return hostPolicyInputEqual(document.policy, this.accepted!.policy)
 			? undefined
-			: { document, revision: hash(text) }
+			: { document, revision: deploymentRevisionHash(text) }
 	}
 	async assertCurrent(document: ReadDocument): Promise<void> {
 		const current = await this.storage.getText(DEPLOYMENT_FILENAME)
 		if (current === document.text) return
-		const revision = hash(current)
+		const revision = deploymentRevisionHash(current)
 		this.observation = { state: 'unknown', revision }
 		throw new DeploymentRevisionConflict(revision)
 	}

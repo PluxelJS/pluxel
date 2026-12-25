@@ -3,6 +3,7 @@ import {
 	pluginDefinitionIndexKey,
 	pluginNodeAddressEqual,
 	pluginNodeIndexKey,
+	type PluginDefaultNodeAddress,
 	type PluginDefinitionAddress,
 	type PluginForkNodeAddress,
 	type PluginNodeAddress,
@@ -26,7 +27,7 @@ const definition = (name: string): PluginDefinitionAddress => ({
 })
 
 function node(address: PluginDefinitionAddress, forkId: string): PluginForkNodeAddress
-function node(address: PluginDefinitionAddress): PluginNodeAddress
+function node(address: PluginDefinitionAddress): PluginDefaultNodeAddress
 function node(address: PluginDefinitionAddress, forkId?: string): PluginNodeAddress {
 	return forkId
 		? { definition: address, variant: 'fork', forkId }
@@ -51,21 +52,21 @@ describe('Host Plugin reconciliation', () => {
 			autoStart: [consumer],
 			forks: [east],
 			dependencyOverrides: [
-				{ consumer, requirement: token, provider: east },
-				{ consumer, requirement: cache, provider: node(cache) },
+				{ consumer, token, provider: east },
+				{ consumer, token: cache, provider: node(cache) },
 			],
 		})
 		const patch = hostGraphPolicyPatch(
 			{ type: 'set-auto-start', node: consumer, autoStart: false },
 			{ type: 'ensure-fork', node: west },
 			{ type: 'set-provider-default', token, provider: node(backend) },
-			{ type: 'set-dependency-override', consumer, requirement: token, provider: west },
+			{ type: 'set-dependency-override', consumer, token, provider: west },
 			{ type: 'set-auto-start', node: consumer, autoStart: true },
 			{ type: 'remove-node-policy', node: node(client) },
 			{ type: 'remove-fork', node: east },
-			{ type: 'set-dependency-override', consumer, requirement: token, provider: west },
-			{ type: 'set-dependency-override', consumer, requirement: token, provider: null },
-			{ type: 'set-dependency-override', consumer, requirement: token, provider: west },
+			{ type: 'set-dependency-override', consumer, token, provider: west },
+			{ type: 'set-dependency-override', consumer, token, provider: null },
+			{ type: 'set-dependency-override', consumer, token, provider: west },
 			{ type: 'set-provider-default', token, provider: null },
 			{ type: 'set-auto-start', node: consumer, autoStart: true },
 		)
@@ -81,7 +82,7 @@ describe('Host Plugin reconciliation', () => {
 			autoStart: [consumer],
 			forks: [west],
 			providerDefaults: [],
-			dependencyOverrides: [{ consumer, requirement: token, provider: west }],
+			dependencyOverrides: [{ consumer, token, provider: west }],
 		})
 		for (let split = 0; split <= patch.operations.length; split++) {
 			const prefix = { operations: patch.operations.slice(0, split) }
@@ -113,7 +114,7 @@ describe('Host Plugin reconciliation', () => {
 			hostGraphPolicyPatch({
 				type: 'set-dependency-override',
 				consumer,
-				requirement: provider.definition,
+				token: provider.definition,
 				provider,
 			}),
 		)
@@ -151,7 +152,7 @@ describe('Host Plugin reconciliation', () => {
 				dependencyOverrides: [
 					{
 						consumer: consumer,
-						requirement: Requirement,
+						token: Requirement,
 						provider: provider,
 					},
 				],
@@ -183,11 +184,11 @@ describe('Host Plugin reconciliation', () => {
 			{ candidate: candidate(next, { provides: token }) },
 			{ candidate: candidate(client, { requires: [token] }) },
 		])
-		const policy = (provider: PluginNodeAddress) =>
+		const policy = (provider: PluginDefaultNodeAddress) =>
 			state({
 				autoStart: [consumer, node(next)],
 				providerDefaults: [{ token, provider }],
-				dependencyOverrides: [{ consumer, requirement: token, provider }],
+				dependencyOverrides: [{ consumer, token, provider }],
 			})
 		const before = reconcilePluginGraph({
 			catalog,
@@ -201,7 +202,7 @@ describe('Host Plugin reconciliation', () => {
 			applied: before.applied,
 		})
 		expect(after.coreOperations).toEqual([
-			{ type: 'set-dependency-override', consumer, requirement: token, provider: node(next) },
+			{ type: 'set-dependency-override', consumer, token, provider: node(next) },
 			{ type: 'set-provider-default', token, provider: node(next) },
 			{ type: 'dematerialize-node', address: node(old) },
 		])
@@ -326,7 +327,7 @@ describe('Host Plugin reconciliation', () => {
 				dependencyOverrides: [
 					{
 						consumer: consumer,
-						requirement: Provider,
+						token: Provider,
 						provider: fork,
 					},
 				],
@@ -356,7 +357,7 @@ describe('Host Plugin reconciliation', () => {
 			dependencyOverrides: [
 				{
 					consumer: node(Consumer),
-					requirement: Provider,
+					token: Provider,
 					provider: node(Provider),
 				},
 			],
@@ -396,10 +397,10 @@ describe('Host Plugin reconciliation', () => {
 		const root = definition('Root')
 		const adapter = definition('Adapter')
 		const requirements = [definition('Orders'), definition('Invoices')]
-		const overrides = requirements.map((requirement) => ({
+		const overrides = requirements.map((token) => ({
 			consumer: node(adapter),
-			requirement,
-			provider: node(definition(requirement.exportName + 'Store')),
+			token,
+			provider: node(definition(token.exportName + 'Store')),
 		}))
 		const catalog = createPluginCatalogSnapshot(1, [
 			{ candidate: candidate(root, { requires: [adapter] }) },
@@ -439,8 +440,8 @@ describe('Host Plugin reconciliation', () => {
 
 		expect(plan.blocked).toEqual(
 			expect.arrayContaining([
-				expect.objectContaining({ consumer: node(app), requirement: adapter }),
-				expect.objectContaining({ consumer: node(adapter), requirement: missing }),
+				expect.objectContaining({ consumer: node(app), token: adapter }),
+				expect.objectContaining({ consumer: node(adapter), token: missing }),
 			]),
 		)
 		expect(plan.coreOperations.filter(({ type }) => type === 'materialize-node')).toEqual([
@@ -472,7 +473,7 @@ describe('Host Plugin graph publication', () => {
 			expect.objectContaining({
 				kind: 'missing_required_provider',
 				consumer,
-				requirement: MissingProvider,
+				token: MissingProvider,
 			}),
 		])
 		expect(coordinator.catalogSnapshot()).toBe(catalog)
@@ -522,7 +523,7 @@ describe('Host Plugin graph publication', () => {
 				expect.objectContaining({
 					kind: 'missing_required_provider',
 					consumer,
-					requirement: MissingProvider,
+					token: MissingProvider,
 				}),
 			],
 		})
@@ -739,7 +740,7 @@ describe('Host Plugin graph publication', () => {
 				expect.objectContaining({
 					kind: 'missing_required_provider',
 					consumer: node(Consumer),
-					requirement: AbstractStore,
+					token: AbstractStore,
 				}),
 			],
 		})

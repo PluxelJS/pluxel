@@ -3,7 +3,7 @@ title: 快速开始
 description: 使用 @pluxel/create 创建并运行包含 Todo 插件、HTTP 接口和 Workbench 的应用。
 ---
 
-准备 Node.js 26+、全局 Vite+ CLI 和 Pitchfork。[工具安装](../development/workspace-toolchain.md#准备-checkout)
+准备 Node.js 26+、全局 Vite+ CLI 与 Pitchfork（前台直跑 `vp run dev:local` 无需 Pitchfork）。[工具安装](../development/workspace-toolchain.md#准备本地开发环境)
 
 ## 创建项目
 
@@ -17,7 +17,7 @@ vp run dev
 
 ## 访问与体验应用
 
-打开终端打印的 Application 地址，添加一条待办事项并标记完成。刷新页面后，Todo 列表仍显示当前保存的状态。打开同一地址的 `/__pluxel/workbench` 查看正在运行的插件、依赖和配置。
+`vp run dev` 会通过 Pitchfork 启动后台开发服务；运行 `vp run dev:status` 或 `vp run dev:logs` 查看 Application 与 Workbench 地址（前台运行 `vp run dev:local` 则直接输出在终端）。打开 Application 地址，添加一条待办事项并标记完成。刷新页面后，Todo 列表仍显示当前保存的状态。打开同一地址的 `/__pluxel/workbench` 查看正在运行的插件、依赖和配置。
 
 ## 进行第一次代码修改
 

@@ -92,11 +92,11 @@ export const NotesDatabase = defineSqliteDatabase({ schema: { notes } })
 Host 从 `@pluxel/services/sqlite` 导入 `sqlite` 选择驱动，插件从同一入口导入 `Sqlite`。下面的插件函数在本地 SQLite 和 D1 上都使用原生 `db.batch()`。批次中任一写入失败时，两条写入会一起回滚。
 
 ```ts
-import type { Context } from '@pluxel/core'
+import type { PluginContext } from '@pluxel/core'
 import { Sqlite } from '@pluxel/services/sqlite'
 import { notes, NotesDatabase } from './database'
 
-export async function addTwoNotes(ctx: Context, first: string, second: string) {
+export async function addTwoNotes(ctx: PluginContext, first: string, second: string) {
 	const handle = await ctx.service(Sqlite).use(NotesDatabase)
 	return handle.run((db) =>
 		db.batch([

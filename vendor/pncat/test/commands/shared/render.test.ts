@@ -1,7 +1,7 @@
 import type { PackageJsonMeta, RawDep } from '@/types'
-import c from 'ansis'
 import { describe, expect, it } from 'vitest'
 import { renderChanges } from '@/commands/shared'
+import c from '@/utils/color'
 
 function createDep(name: string, source: RawDep['source'], specifier: string, catalogName: string): RawDep {
   return {

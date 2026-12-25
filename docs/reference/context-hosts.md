@@ -72,7 +72,7 @@ console.assert(handler.service(OwnerActions).owner === handler)
 | `installScopeService`     | 每个 scope 一份，同 scope 的 child 共享            |
 | `installOwnerViewService` | 每个 root 一份 backing，每个 Context 各自缓存 view |
 
-`root` 安装始终要求真实根 Context；子 Context 可显式使用 `ctx.root.service(...)`。需要让所有持有者直接读取同一 backing 时，使用 `owner-view` 并返回共享值。其他安装的访问权限通过声明与安装器约束。声明可设置 `static readonly access = 'root' as const` 或 `'owner' as const`；省略时为 `'all'`。安装器的 `access` 校验实际访问权限。`owner` 适用于非根 Context，在 Core 中对应 Plugin 与 Part；`root` 只允许真实根 Context。
+`root` 安装始终要求真实根 Context（`installRootService` 在编译期仅接受 `access: 'all' | 'root'`）；子 Context 可显式使用 `ctx.root.service(...)`。`installScopeService` 与 `installOwnerViewService` 在编译期仅接受 `access: 'all' | 'owner'`；需要让所有持有者直接读取同一 backing 时，使用 `owner-view` 并返回共享值。声明可设置 `static readonly access = 'root' as const` 或 `'owner' as const`（省略时为 `'all'`），安装器与 `ctx.service()` 在编译期与运行期同步校验访问权限。`owner` 适用于非根 Context，在 Core 中对应 Plugin 与 Part；`root` 只允许真实根 Context。
 
 在 Pluxel 中，Plugin generation 对应 scope，PluginPart 对应 child，caller facade 保留 provider generation 的 backing 并绑定独立的调用方。服务不会因此生成插件节点，也没有 fork、独立启停或依赖图状态。
 
@@ -103,4 +103,4 @@ import type { Workbench } from '@pluxel/workbench'
 const WorkbenchRef = defineServiceRef<Workbench>()
 ```
 
-`ctx.service(WorkbenchRef)` 返回 `Workbench | undefined`，只有未安装时返回 `undefined`。访问拒绝、工厂失败及声明契约错误仍然抛出。可选引用与直接导入的声明使用同一服务身份，不创建另一份定义。编译与远端脚本的生成材料见 [Agent SDK](../development/agent-sdk.md)。
+`ctx.service(WorkbenchRef)` 返回 `Workbench | undefined`，只有未安装时返回 `undefined`。`defineServiceRef<T>()` 通过 `SERVICE_ACCESS` / `ServiceAccessOf<T>` 在编译期完整保留服务声明的访问权，使 `ctx.service(ref)` 与直接传入声明类具备对称的 `'all'` / `'root'` / `'owner'` 编译期守卫。访问拒绝、工厂失败及声明契约错误仍然抛出。可选引用与直接导入的声明使用同一服务身份，不创建另一份定义。编译与远端脚本的生成材料见 [Agent SDK](../development/agent-sdk.md)。

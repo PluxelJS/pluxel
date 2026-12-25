@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync } from 'node:fs'
 import { resolve, relative, isAbsolute } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { NodeApplication } from './node-application'
+import type { HostApplicationFactory } from './node-application'
 import { installedPackageFacts, type InstalledPackageFacts } from './shared-packages'
 import {
 	loadNativeHostServiceControls,
@@ -38,7 +38,7 @@ export function recordLoadedPluginModule(
 		Object.freeze({
 			module,
 			package: owner,
-			control: readLoadedPluginControl(owner, plugin.address()),
+			control: readLoadedPluginControl(owner, plugin.definitionAddress()),
 		}),
 	)
 }
@@ -54,23 +54,23 @@ export function readLoadedPluginModule(
 type ViteAssembly = Readonly<{
 	assemble: (
 		plugins: readonly PluginConstructor[],
-		...args: Parameters<NodeApplication>
-	) => ReturnType<NodeApplication>
+		...args: Parameters<HostApplicationFactory>
+	) => ReturnType<HostApplicationFactory>
 	plugins: readonly PluginConstructor[]
 }>
-const assemblies = new WeakMap<NodeApplication, ViteAssembly>()
+const assemblies = new WeakMap<HostApplicationFactory, ViteAssembly>()
 
 /** Generated development entries bind the selected constructors to an independent factory. */
 export function bindViteApplication(
 	assemble: ViteAssembly['assemble'],
 	plugins: readonly PluginConstructor[],
-): NodeApplication {
+): HostApplicationFactory {
 	const factory = assemble.bind(undefined, Object.freeze(plugins))
 	assemblies.set(factory, { assemble, plugins })
 	return factory
 }
 
-export function readViteAssembly(factory: NodeApplication): ViteAssembly | undefined {
+export function readViteAssembly(factory: HostApplicationFactory): ViteAssembly | undefined {
 	return assemblies.get(factory)
 }
 
@@ -79,10 +79,10 @@ type LoadedApplication = {
 	controlManifest?: string
 	controls: WeakMap<PluginConstructor, PluginControlMetadata>
 }
-const applications = new WeakMap<NodeApplication, LoadedApplication>()
+const applications = new WeakMap<HostApplicationFactory, LoadedApplication>()
 /** @internal Generated modules entry records its own output; no paths are inferred from source identity. */
 export function recordLoadedHostApplication(
-	factory: NodeApplication,
+	factory: HostApplicationFactory,
 	moduleURL: string,
 	options?: Readonly<{ controlManifest?: string }>,
 ): void {
@@ -100,19 +100,21 @@ export function recordLoadedHostApplication(
 	})
 }
 /** @internal Exact compiled factory location; source factories have no loaded output owner. */
-export function readLoadedHostApplicationModule(factory: NodeApplication): string | undefined {
+export function readLoadedHostApplicationModule(
+	factory: HostApplicationFactory,
+): string | undefined {
 	return applications.get(factory)?.module
 }
 
 /** Exact constructor selected by this evaluated generated application. */
 export function readLoadedApplicationControl(
-	factory: NodeApplication,
+	factory: HostApplicationFactory,
 	plugin: PluginConstructor,
 ): PluginControlMetadata | undefined {
 	return applications.get(factory)?.controls.get(plugin)
 }
 export function recordLoadedApplicationPlugins(
-	factory: NodeApplication,
+	factory: HostApplicationFactory,
 	plugins: readonly PluginConstructor[],
 ): void {
 	const application = applications.get(factory)
@@ -123,7 +125,11 @@ export function recordLoadedApplicationPlugins(
 			if (!application.controls.has(plugin))
 				application.controls.set(
 					plugin,
-					readApplicationPluginControl(module, application.controlManifest, plugin.address()),
+					readApplicationPluginControl(
+						module,
+						application.controlManifest,
+						plugin.definitionAddress(),
+					),
 				)
 		return
 	}
@@ -173,7 +179,7 @@ export function recordLoadedApplicationPlugins(
 	if (!files.has(realpathSync(module)))
 		throw new TypeError('[host] loaded application entry is absent from its modules inventory')
 	for (const plugin of plugins) {
-		const definition = plugin.address()
+		const definition = plugin.definitionAddress()
 		if (definitions.has(pluginDefinitionIndexKey(definition)))
 			recordLoadedPluginModule(plugin, module, owner)
 	}
@@ -181,7 +187,7 @@ export function recordLoadedApplicationPlugins(
 
 /** Accept installed services from this exact generated factory's recorded output owner. */
 export async function loadLoadedApplicationServiceControls(
-	factory: NodeApplication,
+	factory: HostApplicationFactory,
 	ctx: import('@pluxel/core').RootContext,
 	root: string,
 ): Promise<void> {

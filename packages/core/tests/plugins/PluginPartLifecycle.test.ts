@@ -1,11 +1,5 @@
 import { expect, it } from 'vitest'
-import {
-	BasePlugin,
-	formatPluginNodeReference,
-	parsePluginNodeAddress,
-	Plugin,
-	PluginPart,
-} from '@pluxel/core'
+import { BasePlugin, formatPluginNodeReference, Plugin, PluginPart } from '@pluxel/core'
 import { createCoreTestHost } from '@pluxel/core/internal/test'
 
 type Phase = 'construction' | 'init' | 'close'
@@ -30,7 +24,7 @@ class IndexPart extends PluginPart<WorkspacePart> {
 }
 
 class WorkspacePart extends PluginPart<Search> {
-	private readonly index = this.parts.use(IndexPart)
+	private readonly index = this.$use.part(IndexPart)
 
 	protected override init() {
 		events.push('attach workspace')
@@ -42,7 +36,7 @@ class WorkspacePart extends PluginPart<Search> {
 
 @Plugin()
 export class Search extends BasePlugin {
-	private readonly workspace = this.parts.use(WorkspacePart)
+	private readonly workspace = this.$use.part(WorkspacePart)
 
 	protected override init() {
 		events.push('publish search')
@@ -56,8 +50,8 @@ it('starts nested Parts before their owner and releases them after the owner sto
 	failDuring = undefined
 	events.length = 0
 	await using host = createCoreTestHost()
-	await host.add(Search.nodeAddress())
-	await host.remove(Search.nodeAddress())
+	await host.add(Search)
+	await host.remove(Search)
 	expect(events).toEqual([
 		'allocate index',
 		'load index',
@@ -79,20 +73,19 @@ it.each([
 		failDuring = phase
 		events.length = 0
 		await using host = createCoreTestHost()
-		const node = Search.nodeAddress()
-		if (phase === 'close') await host.add(node)
+		if (phase === 'close') await host.add(Search)
 		const result = await host.commitExpectFail((change) =>
-			phase === 'close' ? change.remove(node) : change.add(node),
+			phase === 'close' ? change.remove(Search) : change.add(Search),
 		)
 		expect(result.lifecycleReport.issues).toContainEqual(
 			expect.objectContaining({
-				plugin: parsePluginNodeAddress(node),
+				plugin: Search.nodeAddress(),
 				kind,
 				message: expect.stringContaining(`index ${phase} failed`),
 				error: expect.objectContaining({ partPath: ['workspace', 'index'] }),
 			}),
 		)
-		expect(host.isRunning(node)).toBe(false)
+		expect(host.isRunning(Search)).toBe(false)
 		expect(events.at(0)).toBe('allocate index')
 		expect(events.at(-1)).toBe('release index')
 		expect(events.includes('publish search')).toBe(phase === 'close')
@@ -107,7 +100,7 @@ class CrossIndex extends PluginPart<Importer> {
 
 @Plugin()
 export class Importer extends BasePlugin {
-	private readonly index = this.parts.use(CrossIndex)
+	private readonly index = this.$use.part(CrossIndex)
 }
 
 @Plugin()
@@ -119,10 +112,10 @@ export class Source extends BasePlugin {
 
 it('identifies the Part constructor responsible for a dependency cycle', async () => {
 	await using host = createCoreTestHost()
-	const adding = host.add([Importer.nodeAddress(), Source.nodeAddress()])
+	const adding = host.add([Importer, Source])
 	await expect(adding).rejects.toThrow(
 		`${formatPluginNodeReference(Importer.nodeAddress())} -> ${formatPluginNodeReference(Source.nodeAddress())}`,
 	)
 	await expect(adding).rejects.toThrow(/Part index constructor \(required\)/)
-	expect(host.isRunning(Importer.nodeAddress())).toBe(false)
+	expect(host.isRunning(Importer)).toBe(false)
 })

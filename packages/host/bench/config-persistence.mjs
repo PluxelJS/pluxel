@@ -33,18 +33,20 @@ const schema = v.object({
 let applied
 let starts = 0
 class Configured extends BasePlugin {
-	init() {
+	static forkable = true
+	init(init) {
 		starts++
 		applied = this.config
-		this.configs.onUpdate(this.config, ({ desired }) => {
+		init.onConfigUpdate(this.config, ({ desired }) => {
 			applied = desired
 		})
 	}
 }
-Plugin({ forkable: true })(Configured)
+Plugin()(Configured)
 __setPluginDefinition(Configured, {
 	abiVersion: PLUGIN_LOWERING_ABI_VERSION,
 	kind: 'plugin',
+	forkable: true,
 	definition: { entry: { kind: 'package-root', packageName: 'bench' }, exportName: 'Configured' },
 })
 __setPluginConfig(Configured, {
@@ -54,7 +56,7 @@ __setPluginConfig(Configured, {
 })
 
 const records = Array.from({ length: nodeCount }, (_node, index) => ({
-	owner: index === 0 ? Configured.nodeAddress() : Configured.nodeAddress(String(index)),
+	owner: index === 0 ? Configured.nodeAddress() : Configured.fork(String(index)).nodeAddress(),
 	config: {
 		entries:
 			shape === 'record'
@@ -71,10 +73,8 @@ const [target, ...peers] = records
 const updated = { ...target.config, label: 'bench-updated' }
 const options = {
 	plugins: [
-		declarePlugin(Configured, {
-			autoStart: true,
-			forks: Object.fromEntries(peers.map(({ owner }) => [owner.forkId, { autoStart: false }])),
-		}),
+		declarePlugin(Configured, { autoStart: true }),
+		...peers.map(({ owner }) => declarePlugin(Configured.fork(owner.forkId), { autoStart: false })),
 	],
 	coreConfig: {
 		zenfs: { mounts: { '/': { backend: Passthrough, fs, prefix } }, durableMounts: ['/'] },
@@ -93,6 +93,7 @@ if (mode === 'seed') {
 	// Let each revision create its actual file, then seed any additional records in a single write.
 	{
 		await using seed = await createHost(options)
+		await seed.start()
 		const saved = await seed.config.patch(target.owner, { set: target.config })
 		assert.equal(saved.persistence.status, 'confirmed')
 	}

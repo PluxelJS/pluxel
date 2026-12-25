@@ -14,11 +14,11 @@
 
 ## Backend ownership
 
-应用从 `@pluxel/services/pg` 导入 `pg(driver)` 安装一个 owner 服务 `Pg`。子入口 `/pg/pglite` 和 `/pg/node-postgres` 各自返回 `PgDriver`，按需加载对应的原生 optional peer。重复安装 `Pg` 会触发 Host 的 `duplicate_service`。
+应用从 `@pluxel/services/pg` 导入 `pg(driver)` 安装一个 owner 服务 `Pg`（`static readonly access = 'owner' as const`）。子入口 `/pg/pglite` 和 `/pg/node-postgres` 各自返回不透明令牌类型 `PgDriver`（不泄漏内部连接或适配器字段），按需加载对应的原生 optional peer。重复安装 `Pg` 会触发 Host 的 `duplicate_service`。
 
 `nodePostgres()` 接受原生 `PoolConfig | Pool`，`pglite()` 接受 `PGliteOptions | PGlite`。两个工厂捕获顶层配置，Host 拥有据此创建的资源。传入的实例由 Host 借用。adapter 关闭时移除自己安装的 PostgreSQL error listener。借用资源须存活到所有 Host 排空，期间保持 pool 并发上限不变。
 
-没有 Plugin 调用 `use()` 时，不初始化 driver、migration 或 outbox。PGlite 为 root-scoped 单实例，可使用 `memory://`；持久目录支持正常关闭后的开发重启。PostgreSQL 使用有界共享 pool，scheduler 并发读取实际 `pool.options.max`，PGlite 固定为 1。原生参数示例见 [Host 配置](../docs/host/configuration.md#选择-native-postgresql-或-pglite)。
+没有 Plugin 调用 `use()` 时，不初始化 driver、migration 或 outbox。PGlite 为 root-scoped 单实例，可使用 `memory://`；持久目录支持正常关闭后的开发重启。PostgreSQL 使用有界共享 pool，scheduler 并发读取实际 `pool.options.max`，PGlite 固定为 1。原生参数示例见 [Host 配置](../docs/host/configuration.md#数据库服务后端选择)。
 
 ## Schema evolution
 
@@ -54,11 +54,11 @@ acquire 与缓存 handle 的 read/transaction 都进入 Core root/owner invocati
 
 ## SQLite 与 D1
 
-`@pluxel/services/sqlite` 拥有 SQLite schema 定义和 `Sqlite` 服务。Host 从同一入口导入 `sqlite(driver)`，通过 `sqlite(libsql(...))` 或 `sqlite(d1(...))` 安装一个 `Sqlite`。混装或重复安装由 Host 的 `duplicate_service` 检查拒绝。两个驱动共用 owner 调用寿命、定义校验和 Drizzle journal 前缀检查。每代插件复用首次成功打开的 handle。回调直接借用实际驱动的 Drizzle 客户端，两端支持原生查询和原子 batch。驱动在打开时声明是否支持交互式事务，`handle.supportsInteractiveTransactions` 将该能力同步给调用方与类型系统。
+`@pluxel/services/sqlite` 拥有 SQLite schema 定义和 `Sqlite` 服务（`static readonly access = 'owner' as const`）。Host 从同一入口导入 `sqlite(driver)`，通过 `sqlite(libsql(...))` 或 `sqlite(d1(...))`（各返回不透明令牌类型 `SqliteDriver`）安装一个 `Sqlite`。混装或重复安装由 Host 的 `duplicate_service` 检查拒绝。两个驱动共用 owner 调用寿命、定义校验和 Drizzle journal 前缀检查。每代插件复用首次成功打开的 handle。回调直接借用实际驱动的 Drizzle 客户端，两端支持原生查询和原子 batch。驱动在打开时声明是否支持交互式事务，`handle.supportsInteractiveTransactions` 将该能力同步给调用方与类型系统。
 
 本地 libSQL 按 canonical owner 与 lineage 选择持久文件。历史匹配时只读打开。需要追加迁移时获取 SQLite 写锁，在锁内复核历史并调用 `SQLiteAsyncDialect.migrate()`。重建表时由迁移连接在事务外切换外键设置，提交前执行 `foreign_key_check`，业务连接开启外键。新 lineage 首次使用时从空文件开始，切回已有 lineage 时校验并复用文件。
 
-D1 的部署入口在 Node 中校验原发布目录，仅在需要迁移时将已核验的 journal 和 SQL 原文交给 `drizzle-orm/d1/migrator`。每个物理库的部署任务串行执行。库内的一条身份记录保存 owner、lineage 与 evolution，Drizzle 的迁移表记录已执行的 SQL。Worker 首次借用时在一次 batch 中核对身份与迁移历史。切换 lineage 时部署者提供新数据库。[装配和部署](../docs/host/configuration.md#cloudflare-d1)
+D1 驱动 `d1([{ owner, database }])` 与部署入口 `migrateD1(binding, { owner, migrationsFolder })` 的 `owner` 字段均接受 `PluginNodeTarget`（直接传插件类、`.fork(id)`、控制描述符或规范节点地址）。部署入口在 Node 中校验原发布目录，仅在需要迁移时将已核验的 journal 和 SQL 原文交给 `drizzle-orm/d1/migrator`。每个物理库的部署任务串行执行。库内的一条身份记录保存 owner、lineage 与 evolution，Drizzle 的迁移表记录已执行的 SQL。Worker 首次借用时在一次 batch 中核对身份与迁移历史。切换 lineage 时部署者提供新数据库。[装配和部署](../docs/host/configuration.md#cloudflare-d1)
 
 ## 实现与验证
 

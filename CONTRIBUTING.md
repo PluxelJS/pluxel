@@ -1,76 +1,42 @@
 # 参与贡献
 
-感谢你对 Pluxel 的关注与支持！无论是提交缺陷报告、改进文档、编写测试用例还是实现新功能，我们都非常欢迎。
+报告缺陷时请提供最小复现步骤、环境版本和相关日志。较大的 API 变动可以先开 Issue 讨论使用场景。安全问题请按[安全策略](SECURITY.md)私下报告。
 
-## 贡献流程
+提交代码前请阅读[贡献者许可协议](CLA.md)，提交 PR 时由贡献者本人勾选协议确认框。
 
-### 1. 提交 Issue
+## 分支与合并
 
-- 报告 Bug 时，请尽量提供最小复现步骤、Node.js、Vite+ 与所选包管理器版本、操作系统信息以及错误日志。
-- 提出较大范围的 API 变更或新功能建议前，建议先开启 Issue 讨论设计思路与适用场景。
-- 涉及安全隐患的问题请参阅 [安全策略](./SECURITY.md) 私下联络，请勿直接公开在 Issue 中。
+**所有 PR 都以 `main` 为目标。** Pluxel 和[官方插件仓](https://github.com/PluxelJS/plugins)各自以 `main` 为唯一长期分支。日常开发、紧急修复和版本更新都走同一条评审流程。框架的已发布版本以 Git 标签和 GitHub Releases 为准。
 
-### 2. 签署贡献协议
+每个独立任务从最新的 `main` 创建短期分支。已有任务沿用当前主题分支，把实现、调用方迁移、旧路径清理、测试和文档放在同一个可独立审查和回退的 PR 中。
 
-提交代码前请阅读本项目的[贡献者许可协议（CLA）](./CLA.md)。提交 PR 时，请在 PR 模板中勾选同意该协议。
+维护者完成[合并审查](engineering/CONTRIBUTION_REVIEW.md)后使用 **Squash and merge**，用标题概括最终结果，正文保留重要决策和迁移影响。合并后可删除主题分支。
 
-## 本地环境搭建
+## 开始工作
 
-准备全局 Vite+、Node.js 26+、hk 与 Pitchfork，安装方式见[工作区工具链](./docs/development/workspace-toolchain.md)。在仓库根目录运行：
+首次参与时，按[工作区工具链](docs/development/workspace-toolchain.md)准备工具、依赖和提交检查。
 
 ```sh
 git clone --recurse-submodules https://github.com/PluxelJS/pluxel.git
 cd pluxel
+```
+
+从最新主线创建主题分支。示例中的 `origin` 指向官方仓库，使用 fork 时换成对应的上游远端名。
+
+```sh
+git fetch origin
+git switch --no-track -c refactor/plugin-graph origin/main
+git submodule update --init --recursive
 vp install --frozen-lockfile
-vp run @pluxel/cli#compile
-vp run hooks:install
-vp run verify
 ```
 
-已有 checkout 在安装依赖前运行 `git submodule update --init --recursive`。从框架根目录安装依赖、构建与测试。官方插件在 `plugins/` 中联调，源码在 [PluxelJS/plugins](https://github.com/PluxelJS/plugins) 提交与评审，框架仓记录通过验证的 submodule 提交。
+并行任务会互相干扰时，可用 `git worktree` 隔离。当前目录有未提交的改动时，只暂存本次任务涉及的文件或片段。
 
-日常开发常用命令：
-
-- 启动示例宿主：`vp run dev`
-- 启动本地文档站：`vp run docs`
-- 服务管理（Pitchfork）：`pitchfork list` 或 `pitchfork logs plugin-host`
-
-## 代码与提交规范
-
-1. **架构契约**：修改核心逻辑前，请先查阅 [工程文档索引](./engineering/README.md) 及对应专题设计；涉及公共 API 变动时，遵循 [API 设计准则](.agents/rules/library-api-design.md)。
-2. **包边界**：跨包调用只能引用目标包在 `package.json` 的 `exports` 中显式暴露的公共入口，禁止使用跨包内部相对路径。
-3. **文档同步**：当公开 API 或交互行为发生变动时，请同步更新 `docs/` 目录中的相关文档。
-4. **测试补充**：为新功能或 Bug 修复添加对应的单元测试或回归测试，确保资源的生命周期得到妥善释放。
-
-## 验证与检查
-
-在提交代码前，请运行本地完整检查：
-
-```sh
-vp run verify
-```
-
-在开发过程中，也可以针对具体包或单项检查运行轻量命令：
-
-```sh
-vp run <package-name>#test
-vp run <package-name>#typecheck
-vp lint
-vp fmt --check
-```
-
-## 更新日志（Changelog）
-
-如果你的修改包含了对公开发布包（packages 目录下）的用户可见行为调整，请生成一条 Tegami 更新记录：
-
-```sh
-vp run tegami
-```
-
-按照交互提示选择受影响的包名，并用简明中文描述该版本变更的具体内容。纯内部重构、测试补充或文档修改无需生成更新记录。
+官方插件源码在 `plugins/` 子仓提交。按[插件维护说明](https://github.com/PluxelJS/plugins#开发与发布)完成验证后，主仓记录对应的子模块提交。依赖变化时一并更新主仓 lockfile。
 
 ## 提交 Pull Request
 
-- 建议单个 PR 聚焦于单一主题，并在描述中简要说明变更动机、核心改动点与验证方式。
-- 若包含界面或交互改动，请在 PR 中附上截图或录屏。
-- 勾选 PR 模板中的各项检查，并确认已签署 CLA。
+- 从[工程索引](engineering/README.md)定位所属契约。公共 API 遵循 [API 设计准则](.agents/rules/library-api-design.md)，跨包调用使用目标包公开的 `exports`。
+- 说明要解决的问题、行为变化、验证结果和未覆盖的风险。交互变更附截图或录屏，跨仓变更互链 PR。
+- 按[局部验证](docs/development/workspace-toolchain.md#局部验证)运行受影响的测试和类型检查。完整验收使用 `vp run verify`。公开用法同步 `docs/`，内部设计同步 `engineering/`。
+- 日常 PR 在描述中记录用户可见变化和迁移要求。维护者准备发布时按[发布流程](engineering/RELEASING.md)统一整理 `.tegami/*.md`。

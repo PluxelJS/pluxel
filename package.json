@@ -20,16 +20,18 @@
 	},
 	"type": "module",
 	"scripts": {
-		"dev": "node packages/cli/bin/pluxel.mjs dev",
-		"docs": "node packages/cli/bin/pluxel.mjs dev --profile docs",
-		"typst": "node packages/cli/bin/pluxel.mjs dev --profile typst",
+		"dev": "pitchfork start plugin-host",
+		"dev:local": "vp run @pluxel/plugins-host#dev:server",
+		"docs": "pitchfork start docs",
+		"typst": "pitchfork start typst",
+		"market": "pitchfork start market",
 		"build": "vp run workspace:build",
 		"test": "vp run workspace:test",
 		"typecheck": "vp run workspace:typecheck",
 		"check": "vp run lint:plugins && vp check",
 		"fix": "vp run lint:plugins --fix && vp check --fix",
 		"verify": "vp run workspace:verify",
-		"hooks:install": "hk install",
+		"hooks:install": "vp hooks enable",
 		"dev:status": "node packages/cli/bin/pluxel.mjs agent show-dev-status",
 		"dev:logs": "pitchfork logs plugin-host --follow",
 		"dev:stop": "pitchfork stop plugin-host",
@@ -38,9 +40,8 @@
 	"devDependencies": {
 		"@fumapress/tegami": "catalog:prod",
 		"@types/node": "catalog:types",
-		"tegami": "1.5.0",
+		"tegami": "1.5.1",
 		"typescript": "catalog:dev",
-		"unplugin-preprocessor-directives": "catalog:build",
 		"vite": "catalog:build",
 		"vite-plus": "catalog:build",
 		"vitest": "catalog:test",
@@ -53,22 +54,6 @@
 	"packageManager": "pnpm@11.28.10",
 	"pluxel": {
 		"sourceBuildTask": "source:compile",
-		"dev": {
-			"default": "plugin-host",
-			"plugin-host": {
-				"root": "projects/plugin-host",
-				"pitchfork": "plugin-host"
-			},
-			"docs": {
-				"root": "projects/docs",
-				"pitchfork": "docs",
-				"scripts": false
-			},
-			"typst": {
-				"root": "plugins/render/typst/tests/consumer",
-				"pitchfork": "typst",
-				"scripts": false
-			}
-		}
+		"dev": "projects/plugin-host"
 	}
 }

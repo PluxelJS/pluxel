@@ -63,9 +63,12 @@ const basicFixture = {
 	...fixturePackage('pluxel-plugin-alpha', '1.0.0', ['.']),
 	...fixturePackage('pluxel-plugin-beta', '0.5.0', ['.']),
 	'node_modules/@pluxel/core/index.d.ts': `
+export interface PluginInit {
+ optional<T>(ref:{readonly type?:T}):T|undefined
+}
 export declare class BasePlugin {
- protected readonly plugins: { optional<T>(ref:{readonly type?:T}):T|undefined }
- protected readonly parts: { use<T extends object>(part:Function & {readonly prototype:T}):T }
+ protected init(init: PluginInit): void
+ protected readonly $use: { part<T extends object>(part:Function & {readonly prototype:T}):T }
 }
 export declare class PluginPart<Owner extends BasePlugin> extends BasePlugin {}
 export declare function definePluginRef<T>():{readonly type?:T}
@@ -134,13 +137,13 @@ export declare function Plugin(options?:unknown):ClassDecorator
 		'const Beta = definePluginRef<BetaPlugin>()',
 		'class AlphaPart extends PluginPart<FixturePlugin> {',
 		'  constructor(readonly alpha: AlphaPlugin) { super() }',
-		'  init() { this.plugins.optional(Alpha) }',
+		'  init(init) { init.optional(Alpha) }',
 		'}',
 		"@Plugin({ displayName: 'FixturePlugin' })",
 		'export class FixturePlugin extends BasePlugin {',
-		'  readonly first = this.parts.use(AlphaPart)',
-		'  readonly second = this.parts.use(AlphaPart)',
-		'  init() { this.plugins.optional(Beta) }',
+		'  readonly first = this.$use.part(AlphaPart)',
+		'  readonly second = this.$use.part(AlphaPart)',
+		'  init(init) { init.optional(Beta) }',
 		'}',
 		'',
 	].join('\n'),
@@ -191,9 +194,9 @@ const buildFixtures = {
 		...fixturePackage('@pluxel/host', '1.0.0', ['.']),
 		...fixturePackage('capnweb', '0.12.0', ['.']),
 		'node_modules/@pluxel/core/index.js':
-			'export class BasePlugin {}\nexport function Plugin() { return () => {} }\n',
+			'export class BasePlugin {}\nexport function Plugin() { return () => {} }\nexport function definePluginRef() { return {} }\n',
 		'node_modules/@pluxel/core/index.d.ts':
-			'export declare class BasePlugin { ctx: any }\nexport declare function Plugin(input?: unknown): any\n',
+			'export declare class BasePlugin { ctx: any }\nexport declare function Plugin(input?: unknown): any\nexport declare function definePluginRef<T>(): { readonly type?: T }\n',
 		'node_modules/capnweb/index.js': 'export class RpcTarget {}\n',
 		'node_modules/capnweb/index.d.ts':
 			'export declare class RpcTarget { [Symbol.dispose](): void }\n',
@@ -201,7 +204,8 @@ const buildFixtures = {
 export class Workbench { static access = 'owner' }
 export const workbench = Object.freeze({
 	view: (value) => value,
-	define: (_base, value) => Object.freeze(value),
+	stateView: (value) => value,
+	define: ({ entries }) => Object.freeze(entries),
 })
 `,
 		'node_modules/@pluxel/workbench/index.d.ts': `
@@ -211,7 +215,8 @@ export declare class Workbench {
 }
 export declare const workbench: {
 	view<Api>(value: Record<string, unknown>): unknown
-	define<const Entries extends Record<string, unknown>>(base: string, value: Entries): Readonly<Entries>
+	stateView<State, Api = never>(value: Record<string, unknown>): unknown
+	define<const Entries extends Record<string, unknown>>(input: { owner: unknown; moduleUrl: string | URL; entries: Entries }): Readonly<Entries>
 }
 `,
 		'node_modules/@pluxel/workbench/internal/react.js': `
@@ -260,15 +265,20 @@ export function createWorkbenchBridge(identity, Renderer) {
 			2,
 		),
 		'src/index.ts': [
-			"import { BasePlugin, Plugin } from '@pluxel/core'",
+			"import { BasePlugin, Plugin, definePluginRef } from '@pluxel/core'",
 			"import { RpcTarget } from 'capnweb'",
 			"import { Workbench, workbench } from '@pluxel/workbench'",
 			'',
+			'const RuntimeUiFixtureRef = definePluginRef<RuntimeUiFixturePlugin>()',
 			"const first = './ui/index.ts'",
 			"const second = './ui/second.ts'",
-			'export const DemoWorkbench = workbench.define(import.meta.url, {',
-			'	first: workbench.view<any>({ renderer: first, placement: { kind: "tab" } }),',
-			'	second: workbench.view<any>({ renderer: second, placement: { kind: "tab" } }),',
+			'export const DemoWorkbench = workbench.define({',
+			'	owner: RuntimeUiFixtureRef,',
+			'	moduleUrl: import.meta.url,',
+			'	entries: {',
+			'		first: workbench.view<any>({ renderer: first, placement: { kind: "tab" } }),',
+			'		second: workbench.view<any>({ renderer: second, placement: { kind: "tab" } }),',
+			'	},',
 			'})',
 			'',
 			"@Plugin({ displayName: 'RuntimeUiFixturePlugin' })",
@@ -434,7 +444,7 @@ export const custom = [extra, peer, __FIXTURE_DEFINE__]
 			'dist/previous.mjs': 'old successful build',
 			'tests/unmarked.ts': [
 				"import { BasePlugin } from '@pluxel/core'",
-				`// oxlint-${'disable-next-line'} pluxel/plugin-base-class-requires-plugin-registration`,
+				`// oxlint-${'disable-next-line'} pluxel/plugin-declaration`,
 				'export class Missing extends BasePlugin {}',
 			].join('\n'),
 		})
@@ -447,9 +457,7 @@ export const custom = [extra, peer, __FIXTURE_DEFINE__]
 				dts: false,
 				hooks: { 'build:prepare': buildPrepare },
 			}),
-		).rejects.toThrow(
-			/unmarked\.ts:3:\d+ \[pluxel\/plugin-base-class-requires-plugin-registration\]/,
-		)
+		).rejects.toThrow(/unmarked\.ts:3:\d+ \[pluxel\/plugin-declaration\]/)
 		expect(buildPrepare).not.toHaveBeenCalled()
 		expect(await readFile(resolve(fixture.path, 'dist/previous.mjs'), 'utf8')).toBe(
 			'old successful build',

@@ -3,7 +3,7 @@ import { pinOwnerContext } from '../../context/owner-view'
 import { createGenerationContext } from '../../context/context-factory'
 import type { ResolvedCoreExecutionConfig } from '../../context/plugin-execution'
 import type { GraphBuildError } from '../../internal/di'
-import { createErr, createOk } from 'option-t/plain_result'
+import { createErr, createOk } from '../../internal/plain-result'
 import { requireConfigService } from '../../internal/config-service'
 import {
 	assignValidatedPluginConfig,
@@ -44,7 +44,7 @@ import {
 } from './plugin-service/CommitPlan'
 import { InstanceWatcherRegistry } from './plugin-service/InstanceWatcherRegistry'
 import { PluginAttachments, type AttachmentFailure } from './plugin-service/PluginAttachments'
-import type { PluginAttachmentContext } from '../composition/OptionalPluginBindings'
+import type { PluginAttachmentContext } from '../composition/PluginInit'
 import { LifecycleManager } from './plugin-service/LifecycleManager'
 import {
 	EMPTY_CORE_PLUGIN_LIFECYCLE_HOOKS,
@@ -323,8 +323,11 @@ export class PluginService {
 		return this.definitions.slots.nodeAddress(slot)
 	}
 
-	resolvePluginRef<T>(ref: PluginRef<T>, consumer: PluxelContext): T | undefined {
-		const target = this.definitions.lookupDefinition(ref.definition)
+	resolvePluginRef<T extends BasePlugin>(
+		ref: PluginRef<T>,
+		consumer: PluxelContext,
+	): T | undefined {
+		const target = this.definitions.lookupDefinition(ref.definitionAddress())
 		const info = consumer.pluginInfo
 		const requests =
 			info && this.definitions.committedNodeRecord(info.nodeSlot)?.definition.dependencyRequests
@@ -337,7 +340,7 @@ export class PluginService {
 		return provider ? (createCallerGenerationView(provider, consumer) as T) : undefined
 	}
 
-	registerAttachment<T>(
+	registerAttachment<T extends BasePlugin>(
 		owner: PluxelContext,
 		partPath: readonly string[],
 		ref: PluginRef<T>,
@@ -348,7 +351,7 @@ export class PluginService {
 			const report = this.attachmentReport
 			return (failure) => this.reportAttachmentFailure(report, failure)
 		})
-		this.attachments.add(owner, partPath, ref.definition, site, (provider, ctx) =>
+		this.attachments.add(owner, partPath, ref.definitionAddress(), site, (provider, ctx) =>
 			setup(provider as T, ctx),
 		)
 	}

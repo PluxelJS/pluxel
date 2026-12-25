@@ -1,27 +1,36 @@
 import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { resolve } from 'pathe'
-import { type AgentName, detect as detectAgent, getUserAgent } from 'package-manager-detector'
+import { dirname, resolve } from 'pathe'
 import { CLI_DEFAULTS } from '../config'
 
 export type PM = 'pnpm' | 'npm' | 'yarn' | 'bun'
+
+const LOCKFILES: ReadonlyArray<readonly [string, PM]> = [
+	['pnpm-lock.yaml', 'pnpm'],
+	['yarn.lock', 'yarn'],
+	['package-lock.json', 'npm'],
+	['bun.lock', 'bun'],
+	['bun.lockb', 'bun'],
+]
 
 export async function detectPm(
 	root: string,
 	fallback: PM = CLI_DEFAULTS.packageManager.fallback,
 ): Promise<PM> {
-	const userAgent = normalizeAgent(getUserAgent())
+	const userAgent = parseUserAgent(process.env.npm_config_user_agent)
 	if (userAgent) return userAgent
 
-	try {
-		const detected = await detectAgent({
-			cwd: root,
-			...CLI_DEFAULTS.packageManager.detectOptions,
-		})
-		const normalized = normalizeAgent(detected?.name)
-		if (normalized) return normalized
-	} catch {
-		// fall through to fallback
+	let dir = resolve(root)
+	while (true) {
+		for (const [lockfile, pm] of LOCKFILES) {
+			if (existsSync(resolve(dir, lockfile))) return pm
+		}
+		const fromManifest = await readManifestPm(resolve(dir, 'package.json'))
+		if (fromManifest) return fromManifest
+		const parent = dirname(dir)
+		if (parent === dir) break
+		dir = parent
 	}
 
 	return fallback
@@ -52,9 +61,34 @@ export async function installDependencies(cwd: string, pm?: PM): Promise<void> {
 	})
 }
 
-function normalizeAgent(agent: AgentName | null): PM | undefined {
-	if (!agent) return undefined
-	if (agent === 'pnpm' || agent === 'npm' || agent === 'yarn') return agent
-	if (agent === 'bun') return 'bun'
-	return undefined
+function normalizePm(value: unknown): PM | undefined {
+	return value === 'pnpm' || value === 'npm' || value === 'yarn' || value === 'bun'
+		? value
+		: undefined
+}
+
+function parseUserAgent(userAgent: string | undefined): PM | undefined {
+	if (!userAgent) return undefined
+	const spec = userAgent.split(' ', 1)[0]
+	const slash = spec.lastIndexOf('/')
+	return normalizePm(slash > 0 ? spec.slice(0, slash) : spec)
+}
+
+async function readManifestPm(manifestPath: string): Promise<PM | undefined> {
+	try {
+		const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as {
+			packageManager?: unknown
+			devEngines?: { packageManager?: { name?: unknown } }
+		}
+		if (typeof manifest.packageManager === 'string') {
+			const at = manifest.packageManager.indexOf('@')
+			const pm = normalizePm(
+				at > 0 ? manifest.packageManager.slice(0, at) : manifest.packageManager,
+			)
+			if (pm) return pm
+		}
+		return normalizePm(manifest.devEngines?.packageManager?.name)
+	} catch {
+		return undefined
+	}
 }

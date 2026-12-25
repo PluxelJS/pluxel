@@ -2,211 +2,26 @@
 
 import '@mantine/core/styles.css'
 import { Alert, Button, Code, Group, Select, Stack, Tabs, Text, Title } from '@mantine/core'
-import { init } from 'modern-monaco'
-import { registerLSPProvider } from 'modern-monaco/core'
-import type { editor } from 'modern-monaco/editor-core'
 import { useTheme } from 'next-themes'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as v from 'valibot'
 import * as f from 'valibot-form'
 import { AutoForm, useAutoFormContext } from 'valibot-form/web'
+import type {
+	PlaygroundEditorHandle,
+	PlaygroundMonacoEditorProps,
+	PlaygroundTheme,
+} from './configuration-playground-editor'
+import {
+	isPresetId,
+	presets,
+	serviceTemplate,
+	type PlaygroundSelection,
+} from './configuration-playground-templates'
 import { configurationSchema } from './configuration-schema'
 import { MantineThemeProvider } from './mantine-theme-provider'
 
-registerLSPProvider('typescript', {
-	aliases: ['javascript', 'jsx', 'tsx'],
-	import: () => import('modern-monaco/lsp/typescript/setup'),
-})
-
-let monacoPromise: ReturnType<typeof init> | undefined
-
-function initPlaygroundMonaco(defaultTheme: string) {
-	globalThis.MonacoEnvironment ??= {}
-	Object.assign(globalThis.MonacoEnvironment, { useBuiltinLSP: false })
-
-	monacoPromise ??= init({
-		defaultTheme,
-		langs: ['typescript'],
-		lsp: {
-			typescript: getTypeScriptLspOptions(),
-		},
-	})
-	return monacoPromise
-}
-
-const serviceTemplate = `import * as v from 'valibot'
-import * as f from 'valibot-form'
-
-const Config = v.object({
-  enabled: v.optional(
-    v.pipe(
-      v.boolean(),
-      f.formMeta({ title: '启用示例服务', section: { id: 'runtime', title: '运行时' } }),
-    ),
-    true,
-  ),
-  mode: v.optional(
-    v.pipe(
-      v.picklist(['development', 'production'] as const),
-      f.formMeta({ title: '运行环境', section: 'runtime' }),
-      f.picklistMeta({
-        control: 'segmented',
-        labels: { development: '开发', production: '生产' },
-      }),
-    ),
-    'development',
-  ),
-  endpoint: v.optional(
-    v.pipe(
-      v.string(),
-      v.url(),
-      f.formMeta({ title: '上游地址', description: 'URL 约束来自 schema；表单只负责编辑。', section: { id: 'network', title: '网络与重试' } }),
-      f.stringMeta({ placeholder: 'https://api.example.com' }),
-    ),
-    'https://api.example.com',
-  ),
-  port: v.optional(
-    v.pipe(
-      v.number(),
-      v.integer(),
-      v.minValue(1),
-      v.maxValue(65535),
-      f.formMeta({ title: '监听端口', section: 'network' }),
-      f.numberMeta({ step: 1 }),
-    ),
-    8787,
-  ),
-  retry: v.optional(
-    v.pipe(
-      v.object({
-        attempts: v.optional(
-          v.pipe(
-            v.number(),
-            v.integer(),
-            v.minValue(1),
-            v.maxValue(10),
-            f.formMeta({ title: '最大次数' }),
-            f.numberMeta({ step: 1 }),
-          ),
-          3,
-        ),
-        backoffMs: v.optional(
-          v.pipe(
-            v.number(),
-            v.integer(),
-            v.minValue(100),
-            f.formMeta({ title: '退避时间（毫秒）' }),
-            f.numberMeta({ step: 100 }),
-          ),
-          250,
-        ),
-      }),
-      f.formMeta({ title: '重试策略', section: 'network' }),
-      f.objectMeta({ variant: 'card', columns: 2 }),
-    ),
-    { attempts: 3, backoffMs: 250 },
-  ),
-  allowedOrigins: v.optional(
-    v.pipe(
-      v.array(v.pipe(v.string(), v.url())),
-      f.formMeta({ title: '允许的 Origin', section: 'network' }),
-      f.arrayMeta({
-        layout: 'list',
-        itemLabel: 'Origin',
-        addLabel: '添加 Origin',
-        defaultItem: 'https://api.example.com',
-      }),
-    ),
-    ['https://api.example.com'],
-  ),
-})
-
-export default Config`
-
-const cacheTemplate = `import * as v from 'valibot'
-import * as f from 'valibot-form'
-
-const Config = v.object({
-  backend: v.optional(
-    v.pipe(
-      v.picklist(['memory', 'redis'] as const),
-      f.formMeta({ title: '缓存后端' }),
-      f.picklistMeta({
-        control: 'segmented',
-        labels: { memory: '内存', redis: 'Redis' },
-      }),
-    ),
-    'memory',
-  ),
-  namespace: v.optional(
-    v.pipe(
-      v.string(),
-      f.formMeta({ title: '命名空间' }),
-      f.stringMeta({ placeholder: 'pluxel' }),
-    ),
-    'pluxel',
-  ),
-  ttl: v.optional(
-    v.pipe(
-      v.number(),
-      v.integer(),
-      v.minValue(1),
-      f.formMeta({ title: 'TTL（秒）' }),
-      f.numberMeta({ step: 60 }),
-    ),
-    3600,
-  ),
-})
-
-export default Config`
-
-const releaseTemplate = `import * as v from 'valibot'
-import * as f from 'valibot-form'
-
-const Config = v.object({
-  channel: v.optional(
-    v.pipe(
-      v.picklist(['canary', 'stable'] as const),
-      f.formMeta({ title: '发布通道' }),
-      f.picklistMeta({
-        control: 'segmented',
-        labels: { canary: 'Canary', stable: 'Stable' },
-      }),
-    ),
-    'canary',
-  ),
-  dryRun: v.optional(
-    v.pipe(
-      v.boolean(),
-      f.formMeta({ title: '仅生成计划' }),
-    ),
-    true,
-  ),
-  targets: v.optional(
-    v.pipe(
-      v.array(v.string()),
-      f.formMeta({ title: '目标环境' }),
-      f.arrayMeta({
-        layout: 'list',
-        itemLabel: '环境',
-        addLabel: '添加环境',
-        defaultItem: 'staging',
-      }),
-    ),
-    ['staging'],
-  ),
-})
-
-export default Config`
-
-const presets = {
-	service: { label: '服务运行时', code: serviceTemplate },
-	cache: { label: '缓存插件', code: cacheTemplate },
-	release: { label: '发布流程', code: releaseTemplate },
-} as const
-
-type PresetId = keyof typeof presets
-type PlaygroundSelection = PresetId | 'custom'
+type EditorModule = typeof import('./configuration-playground-editor')
 
 const playgroundStorageKey = 'pluxel.configuration-playground.v1'
 
@@ -216,8 +31,8 @@ interface StoredPlayground {
 	preset: PlaygroundSelection
 }
 
-function isPresetId(value: string): value is PresetId {
-	return value in presets
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === 'object' && value !== null
 }
 
 function isStoredPlayground(value: unknown): value is StoredPlayground {
@@ -233,36 +48,15 @@ function savePlayground(value: StoredPlayground) {
 	localStorage.setItem(playgroundStorageKey, JSON.stringify(value))
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null
+function toExecutableBody(source: string): string {
+	return source
+		.replaceAll(/^\s*import\s+\*\s+as\s+v\s+from\s+['"]valibot['"];?\s*$/gm, '')
+		.replaceAll(/^\s*import\s+\*\s+as\s+f\s+from\s+['"]valibot-form['"];?\s*$/gm, '')
+		.replace(/\bexport\s+default\s+/, 'return ')
 }
 
-function getTypeScriptLspOptions() {
-	const baseUrl = new URL('/playground-types/', window.location.origin)
-	const valibotUrl = new URL('valibot.d.ts', baseUrl).href
-	const valibotFormUrl = new URL('valibot-form.d.ts', baseUrl).href
-
-	return {
-		importMap: {
-			imports: {
-				valibot: valibotUrl,
-				'valibot-form': valibotFormUrl,
-			},
-			scopes: {},
-		},
-		compilerOptions: {
-			strict: true,
-			types: [valibotUrl, valibotFormUrl],
-		},
-	}
-}
-
-function compileSchema(code: string): f.FormObjectSchema {
-	const executableCode = code
-		.replace(/^\s*import \* as v from ['"]valibot['"];?\s*$/m, '')
-		.replace(/^\s*import \* as f from ['"]valibot-form['"];?\s*$/m, '')
-		.replaceAll(' as const', '')
-		.replace(/\bexport default Config\s*$/, 'return Config')
+function evaluateSchemaModule(jsSource: string): f.FormObjectSchema {
+	const executableCode = toExecutableBody(jsSource)
 	// 编辑器有意在页面沙箱中执行用户编写的 schema。
 	const result = new Function('v', 'f', `"use strict";\n${executableCode}`)(
 		v,
@@ -272,6 +66,10 @@ function compileSchema(code: string): f.FormObjectSchema {
 		throw new Error('Playground 需要 object、strictObject 或这些对象的交集')
 	}
 	return result
+}
+
+function compileSchemaFallback(code: string): f.FormObjectSchema {
+	return evaluateSchemaModule(code.replaceAll(' as const', ''))
 }
 
 function JsonValue({ value }: { value: unknown }) {
@@ -310,103 +108,94 @@ function ValueInspector({ schema }: { schema: f.FormObjectSchema }) {
 	)
 }
 
-export function ConfigurationPlayground() {
+export function ConfigurationPlayground({
+	initialHighlightedCode,
+}: {
+	initialHighlightedCode?: ReactNode
+}) {
 	const { resolvedTheme } = useTheme()
-	const editorContainerRef = useRef<HTMLDivElement>(null)
-	const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null)
+	const editorRef = useRef<PlaygroundEditorHandle | null>(null)
+	const editorModuleRef = useRef<EditorModule | null>(null)
 	const codeRef = useRef(serviceTemplate)
 	const lastRunCodeRef = useRef(serviceTemplate)
 	const selectionRef = useRef<PlaygroundSelection>('service')
+	const [EditorComponent, setEditorComponent] = useState<
+		((props: PlaygroundMonacoEditorProps) => ReactNode) | null
+	>(null)
+	const [editorReady, setEditorReady] = useState(false)
 	const [schema, setSchema] = useState<f.FormObjectSchema>(() => configurationSchema)
 	const [error, setError] = useState<string>()
-	const [status, setStatus] = useState('使用当前 schema 生成表单。')
+	const [status, setStatus] = useState('使用当前 schema 生成表单（Cmd/Ctrl + Enter 运行）。')
 	const [revision, setRevision] = useState(0)
 	const [selection, setSelection] = useState<PlaygroundSelection>('service')
 	const [dirty, setDirty] = useState(false)
-	const editorTheme = resolvedTheme === 'dark' ? 'vitesse-dark' : 'vitesse-light'
+	const editorTheme: PlaygroundTheme = resolvedTheme === 'dark' ? 'vitesse-dark' : 'vitesse-light'
 
 	useEffect(() => {
-		let disposed = false
-		let model: editor.ITextModel | undefined
+		let active = true
 
-		async function mountEditor() {
-			if (!editorContainerRef.current) return
-
-			try {
-				const stored: unknown = JSON.parse(localStorage.getItem(playgroundStorageKey) ?? 'null')
-				if (isStoredPlayground(stored)) {
-					const restoredSchema = compileSchema(stored.lastRunCode)
-					codeRef.current = stored.code
-					lastRunCodeRef.current = stored.lastRunCode
-					const storedSelection =
-						stored.preset === 'custom' ||
-						(typeof stored.preset === 'string' && isPresetId(stored.preset))
-							? stored.preset
-							: 'custom'
-					selectionRef.current = storedSelection
-					setSelection(storedSelection)
-					setDirty(stored.code !== stored.lastRunCode)
+		try {
+			const stored: unknown = JSON.parse(localStorage.getItem(playgroundStorageKey) ?? 'null')
+			if (isStoredPlayground(stored)) {
+				codeRef.current = stored.code
+				lastRunCodeRef.current = stored.lastRunCode
+				const storedSelection =
+					stored.preset === 'custom' ||
+					(typeof stored.preset === 'string' && isPresetId(stored.preset))
+						? stored.preset
+						: 'custom'
+				selectionRef.current = storedSelection
+				setSelection(storedSelection)
+				setDirty(stored.code !== stored.lastRunCode)
+				try {
+					const restoredSchema = compileSchemaFallback(stored.lastRunCode)
 					setSchema(restoredSchema)
 					setRevision((value) => value + 1)
 					setStatus('已恢复上次编辑。')
+				} catch {
+					// Keep the restored source in the editor; TS worker will compile it once ready.
+					setStatus('已恢复上次编辑，按 Cmd/Ctrl + Enter 或点击运行更新表单。')
 				}
-			} catch {
-				localStorage.removeItem(playgroundStorageKey)
 			}
-
-			const monaco = await initPlaygroundMonaco(editorTheme)
-			if (disposed || !editorContainerRef.current) return
-
-			model = monaco.editor.createModel(
-				codeRef.current,
-				'typescript',
-				monaco.Uri.parse('file:///configuration-playground.ts'),
-			)
-			const editorInstance = monaco.editor.create(editorContainerRef.current, {
-				ariaLabel: 'Valibot 配置 Schema 编辑器',
-				automaticLayout: true,
-				fontSize: 14,
-				minimap: { enabled: false },
-				padding: { top: 14 },
-				scrollBeyondLastLine: false,
-				tabSize: 2,
-				theme: editorTheme,
-			})
-			editorInstance.setModel(model)
-			editorRef.current = editorInstance
-			editorInstance.onDidChangeModelContent(() => {
-				codeRef.current = editorInstance.getValue()
-				const nextSelection =
-					selectionRef.current !== 'custom' &&
-					presets[selectionRef.current].code === codeRef.current
-						? selectionRef.current
-						: 'custom'
-				selectionRef.current = nextSelection
-				setSelection(nextSelection)
-				setDirty(codeRef.current !== lastRunCodeRef.current)
-				savePlayground({
-					code: codeRef.current,
-					lastRunCode: lastRunCodeRef.current,
-					preset: nextSelection,
-				})
-			})
+		} catch {
+			localStorage.removeItem(playgroundStorageKey)
 		}
 
-		void mountEditor().catch((cause) => {
-			if (!disposed) setError(cause instanceof Error ? cause.message : '编辑器加载失败')
-		})
+		async function loadEditor() {
+			try {
+				const module = await import('./configuration-playground-editor')
+				if (!active) return
+				editorModuleRef.current = module
+				setEditorComponent(() => module.PlaygroundMonacoEditor)
+			} catch (cause) {
+				if (active) {
+					setError(cause instanceof Error ? cause.message : '编辑器加载失败')
+				}
+			}
+		}
+
+		void loadEditor()
 
 		return () => {
-			disposed = true
-			editorRef.current?.dispose()
-			editorRef.current = null
-			model?.dispose()
+			active = false
 		}
 	}, [])
 
-	useEffect(() => {
-		editorRef.current?.updateOptions({ theme: editorTheme })
-	}, [editorTheme])
+	const handleEditorChange = useCallback((nextCode: string) => {
+		codeRef.current = nextCode
+		const nextSelection =
+			selectionRef.current !== 'custom' && presets[selectionRef.current].code === nextCode
+				? selectionRef.current
+				: 'custom'
+		selectionRef.current = nextSelection
+		setSelection(nextSelection)
+		setDirty(nextCode !== lastRunCodeRef.current)
+		savePlayground({
+			code: nextCode,
+			lastRunCode: lastRunCodeRef.current,
+			preset: nextSelection,
+		})
+	}, [])
 
 	const setEditorCode = useCallback((nextCode: string, nextSelection: PlaygroundSelection) => {
 		codeRef.current = nextCode
@@ -418,23 +207,23 @@ export function ConfigurationPlayground() {
 			lastRunCode: lastRunCodeRef.current,
 			preset: nextSelection,
 		})
-		const editorInstance = editorRef.current
-		if (editorInstance && editorInstance.getValue() !== nextCode) {
-			editorInstance.setValue(nextCode)
-		}
+		editorRef.current?.setValue(nextCode)
 	}, [])
 
-	const run = useCallback(() => {
+	const run = useCallback(async () => {
+		const source = codeRef.current
 		try {
-			setSchema(compileSchema(codeRef.current))
-			lastRunCodeRef.current = codeRef.current
+			const emitted = await editorModuleRef.current?.transpilePlaygroundTypeScript(source)
+			const nextSchema = emitted ? evaluateSchemaModule(emitted) : compileSchemaFallback(source)
+			setSchema(nextSchema)
+			lastRunCodeRef.current = source
 			setRevision((value) => value + 1)
 			setError(undefined)
 			setDirty(false)
 			setStatus('Schema 已运行，表单与结果已更新。')
 			savePlayground({
-				code: codeRef.current,
-				lastRunCode: codeRef.current,
+				code: source,
+				lastRunCode: source,
 				preset: selectionRef.current,
 			})
 		} catch (cause) {
@@ -505,12 +294,42 @@ export function ConfigurationPlayground() {
 									>
 										撤销未运行修改
 									</Button>
-									<Button disabled={!dirty} onClick={run}>
+									<Button
+										disabled={!dirty}
+										title="快捷键：Cmd/Ctrl + Enter"
+										onClick={() => void run()}
+									>
 										运行 schema
 									</Button>
 								</Group>
-								<div className="configuration-playground-editor-frame overflow-hidden rounded-lg border">
-									<div ref={editorContainerRef} className="configuration-playground-editor" />
+								<div className="configuration-playground-editor-frame relative overflow-hidden rounded-lg border">
+									{EditorComponent ? (
+										<EditorComponent
+											initialValue={codeRef.current}
+											theme={editorTheme}
+											editorRef={editorRef}
+											onChange={handleEditorChange}
+											onRun={() => void run()}
+											onReady={() => setEditorReady(true)}
+											onError={(message) => setError(message)}
+										/>
+									) : null}
+									{!editorReady ? (
+										<div
+											aria-live="polite"
+											className="configuration-playground-placeholder"
+											role="status"
+										>
+											<div className="configuration-playground-placeholder-status">
+												正在激活 TypeScript 编辑器…
+											</div>
+											{initialHighlightedCode ?? (
+												<pre>
+													<code>{serviceTemplate}</code>
+												</pre>
+											)}
+										</div>
+									) : null}
 								</div>
 								{error ? (
 									<Alert color="red" role="alert">
@@ -523,7 +342,7 @@ export function ConfigurationPlayground() {
 									aria-live="polite"
 									title="草稿仅保存在当前浏览器，不会发送到服务端。"
 								>
-									{dirty ? '代码有未运行的修改，生成的表单仍使用上次运行的 Schema。' : status}
+									{dirty ? '代码有未运行的修改，按 Cmd/Ctrl + Enter 或点击运行更新表单。' : status}
 								</Text>
 							</Tabs.Panel>
 							<Tabs.Panel value="values" pt="sm">

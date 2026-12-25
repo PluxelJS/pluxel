@@ -5,9 +5,9 @@ import type {
   ResolverResult,
 } from '../types'
 import * as p from '@clack/prompts'
-import c from 'ansis'
 import { DEPS_FIELDS } from '../constants'
 import { parseDependencies } from '../utils'
+import c from '../utils/color'
 import { WorkspaceManager } from '../workspace-manager'
 import {
   COMMAND_ERROR_CODES,

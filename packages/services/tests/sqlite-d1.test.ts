@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
+import { parsePluginNodeReference } from '@pluxel/core'
 import { createHost, type HostService } from '@pluxel/host'
 import { pluxelVite } from '@pluxel/rolldown/vite'
 import { sqlite } from '@pluxel/services/sqlite'
@@ -36,7 +37,7 @@ it('rejects configuring both libSQL and D1 for the Sqlite service', async () => 
 	expectTypeOf<ReturnType<typeof libsql>>().not.toMatchTypeOf<HostService>()
 	expectTypeOf<ReturnType<typeof d1>>().not.toMatchTypeOf<HostService>()
 	await expect(
-		createHost({ services: [sqlite(libsql({ directory: '.' })), sqlite(d1({}))] }),
+		createHost({ services: [sqlite(libsql({ directory: '.' })), sqlite(d1([]))] }),
 	).rejects.toMatchObject({
 		code: 'duplicate_service',
 	})
@@ -68,7 +69,7 @@ it('uses the same SQLite plugin with a local file and a deployed D1 binding acro
 	await using localHost = await createTestHost({
 		services: [sqlite(libsql({ directory: join(root, 'data') }))],
 	})
-	const instance = await localHost.start(Notes.nodeAddress())
+	const instance = await localHost.start(Notes)
 	expect(await instance.supportsInteractiveTransactions()).toBe(true)
 	const expected = [{ id: 'a' }, { id: 'b' }, { id: 'seed' }]
 	const added = await instance.visit('/write')
@@ -128,7 +129,8 @@ it('uses the same SQLite plugin with a local file and a deployed D1 binding acro
 		const request = (path: string) => runtime.dispatchFetch(`http://worker.test/${path}`)
 		const binding = await runtime.getD1Database('DB')
 		const reference = await request('owner')
-		const owner = await reference.text()
+		const ownerRef = await reference.text()
+		const owner = parsePluginNodeReference(ownerRef)
 		const migrationsFolder = join(root, 'drizzle')
 		const options = { owner, migrationsFolder }
 		const journalFile = join(migrationsFolder, 'meta/_journal.json')
@@ -141,9 +143,9 @@ it('uses the same SQLite plugin with a local file and a deployed D1 binding acro
 			.prepare("SELECT name FROM sqlite_schema WHERE name GLOB '__pluxel*'")
 			.first()
 		expect(metadata).toBeNull()
-		await expect(migrateD1(binding, { ...options, owner: 'not a plugin address' })).rejects.toThrow(
-			/plugin|reference|export/i,
-		)
+		await expect(
+			migrateD1(binding, { ...options, owner: 'not a plugin address' as never }),
+		).rejects.toThrow(/plugin|reference|export|target|address/i)
 
 		await rm(nextFile)
 		await writeFile(journalFile, journal(1))
@@ -219,9 +221,9 @@ it('uses the same SQLite plugin with a local file and a deployed D1 binding acro
 		).toBe(2)
 		await rm(rebuild)
 		await writeFile(journalFile, journal(2))
-		await expect(migrateD1(binding, { ...options, owner: owner + '#fork=other' })).rejects.toThrow(
-			'binding belongs',
-		)
+		await expect(
+			migrateD1(binding, { ...options, owner: parsePluginNodeReference(ownerRef + '#fork=other') }),
+		).rejects.toThrow('binding belongs')
 		await writeFile(nextFile, second + ' ')
 		await expect(migrateD1(binding, options)).rejects.toThrow('immutable prefix')
 		await writeFile(manifest, JSON.stringify({ lineage: 'rebased' }))

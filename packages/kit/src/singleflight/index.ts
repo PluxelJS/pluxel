@@ -21,6 +21,8 @@ export interface Singleflight<Key, Value> {
 	drain(): Promise<void>
 	/** Stop admission and drain. Idempotent; task errors belong to run/get, not close. */
 	close(): Promise<void>
+	/** Alias of `close()` for `await using` and `AsyncDisposable` ownership. */
+	[Symbol.asyncDispose](): Promise<void>
 }
 
 /** A run was requested after close began. */
@@ -127,5 +129,6 @@ export function singleflight<Key, Value>(): Singleflight<Key, Value> {
 		},
 		drain,
 		close,
+		[Symbol.asyncDispose]: close,
 	})
 }

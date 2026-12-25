@@ -141,11 +141,10 @@
 		"@standard-schema/spec": "catalog:prod",
 		"@valibot/to-json-schema": "catalog:validation",
 		"js-yaml": "catalog:prod",
-		"ohash": "catalog:prod",
 		"picomatch": "catalog:prod",
-		"semver": "catalog:prod",
 		"std-env": "catalog:prod",
 		"valibot-form": "workspace:^",
+		"verkit": "catalog:prod",
 		"yaml": "catalog:prod"
 	},
 	"devDependencies": {
@@ -155,7 +154,6 @@
 		"@pluxel/test": "workspace:*",
 		"@types/node": "catalog:types",
 		"@types/picomatch": "catalog:types",
-		"@types/semver": "catalog:types",
 		"capnweb": "catalog:prod",
 		"miniflare": "catalog:dev",
 		"playwright-core": "catalog:prod",

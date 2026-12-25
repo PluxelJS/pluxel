@@ -27,6 +27,8 @@ vp run pluxel source install --root ../app --frozen-lockfile
 
 `source install` 安装应用依赖、构建所需上游包并接入文档与 skill。首次为项目创建开发锁或有意更新它时，省略最后一条的 `--frozen-lockfile`。接入后在 **应用根目录** 运行 `vp exec pluxel source doctor` 和项目的 `vp run verify`。
 
+在 Git 仓库中，`source install` 会安装针对该项目的 `commit-msg` 归档检查。仅当项目位于仓库根目录且提供 `.vite-hooks/pre-commit` 时，才尝试启用 [Vite+ 提交检查](./workspace-toolchain.md#配置-git-hooksvite)。已停用 Vite+ 或默认钩子目录中已有自定义脚本时，保留原设置。
+
 - **普通应用的 Git CI** 用两次 `actions/checkout` 将应用与指定 SHA 的 Pluxel 分别检出到 `app/` 和 `pluxel/`，再执行上面的步骤。Runner 需要能读取所选上游和子模块。[GitHub 跨仓检出示例](https://github.com/actions/checkout#checkout-multiple-repos-side-by-side)
 - **按框架 `plugins/` 子模块布局开发的插件仓库** 可直接用官方 `plugin-build.yml`。用 `jobs.<id>.uses` 固定 workflow SHA，通过 `framework-ref` 指定框架 SHA。只做构建测试时传 `pack-artifact: false`。[可复用 workflow 示例](./plugin-market.md#多包插件仓库)
 

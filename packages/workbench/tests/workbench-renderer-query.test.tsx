@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 
-import { parsePluginDefinitionAddress, parsePluginNodeAddress } from '@pluxel/core'
+import {
+	parsePluginDefinitionAddress,
+	parsePluginNodeAddress,
+	type BasePlugin,
+	type PluginRef,
+} from '@pluxel/core'
 import { parseWorkbenchDeclarationIdentity } from '@pluxel/core/federation'
 import { StrictMode, act, useState, type ReactNode, type ComponentType } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -33,36 +38,50 @@ interface QueryApi extends RpcTarget {
 	snapshot(): Readonly<{ value: number }>
 }
 
+const owner = parsePluginDefinitionAddress({
+	entry: { kind: 'package-root', packageName: '@example/query' },
+	exportName: 'QueryPlugin',
+})
+const ownerRef = { definitionAddress: () => owner } as unknown as PluginRef<BasePlugin>
 const rendererEntry = './fixtures/query.tsx'
-const QueryWorkbench = workbench.define(import.meta.url, {
-	query: workbench.view<QueryApi>({
-		renderer: rendererEntry,
-		placement: { kind: 'tab', label: 'Query' },
-	}),
+const QueryWorkbench = workbench.define({
+	owner: ownerRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		query: workbench.view<QueryApi>({
+			renderer: rendererEntry,
+			placement: { kind: 'tab', label: 'Query' },
+		}),
+	},
 })
 interface ViewState {
 	items: { id: string; name: string }[]
 	count: number
 }
-const StateWorkbench = workbench.define(import.meta.url, {
-	query: workbench.view<never, ViewState>({
-		renderer: rendererEntry,
-		placement: { kind: 'tab', label: 'Query' },
-	}),
+const StateWorkbench = workbench.define({
+	owner: ownerRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		query: workbench.stateView<ViewState>({
+			renderer: rendererEntry,
+			placement: { kind: 'tab', label: 'Query' },
+		}),
+	},
 })
-const OtherWorkbench = workbench.define(import.meta.url, {
-	other: workbench.view<QueryApi>({
-		renderer: rendererEntry,
-		placement: { kind: 'tab', label: 'Other' },
-	}),
-})
-const owner = parsePluginDefinitionAddress({
-	entry: { kind: 'package-root', packageName: '@example/query' },
-	exportName: 'QueryPlugin',
+const OtherWorkbench = workbench.define({
+	owner: ownerRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		other: workbench.view<QueryApi>({
+			renderer: rendererEntry,
+			placement: { kind: 'tab', label: 'Other' },
+		}),
+	},
 })
 const node = parsePluginNodeAddress({ definition: owner, variant: 'default' })
 const identity = parseWorkbenchDeclarationIdentity({ kind: 'view', owner, key: 'query' })
 const host: WorkbenchShellFacade = Object.freeze({
+	management: null,
 	locale: 'en',
 	colorScheme: 'light',
 	notify: vi.fn(),

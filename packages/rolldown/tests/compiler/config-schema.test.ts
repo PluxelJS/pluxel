@@ -27,25 +27,26 @@ async function transform(
 }
 
 describe('configSchemaPlugin', () => {
-	it('lowers Plugin and PluginPart config declarations to their distinct owners', async () => {
+	it('lowers Plugin and PluginPart config declarations to their distinct owners (ABI v4)', async () => {
 		const result = await transform(`
 			import * as v from 'valibot'
 			import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
 			const PartConfig = v.object({ size: v.optional(v.number(), 10) })
 			class CachePart extends PluginPart<OwnerPlugin> {
-				readonly config = this.configs.use(PartConfig)
+				declare static readonly $spec: typeof PartConfig
+				readonly config = this.$use.config(PartConfig)
 			}
 			@Plugin() class OwnerPlugin extends BasePlugin {
-				readonly config = this.configs.use(v.object({ enabled: v.boolean() }))
+				readonly config = this.$use.config(v.object({ enabled: v.boolean() }))
 			}
 		`)
 
 		expect(result?.code).toContain('__setPluginPartConfig as __pluxelSetPluginPartConfig')
 		expect(result?.code).toContain(
-			'__pluxelSetPluginPartConfig(CachePart, { abiVersion: 3, fieldName: "config"',
+			'__pluxelSetPluginPartConfig(CachePart, { abiVersion: 4, fieldName: "config"',
 		)
 		expect(result?.code).toContain(
-			'__pluxelSetPluginConfig(OwnerPlugin, { abiVersion: 3, fieldName: "config"',
+			'__pluxelSetPluginConfig(OwnerPlugin, { abiVersion: 4, fieldName: "config", schema: v.object({ enabled: v.boolean() }), source: "v.object({enabled:v.boolean()})" })',
 		)
 	})
 
@@ -56,7 +57,8 @@ describe('configSchemaPlugin', () => {
 			const OrdersConfig = v.object({ batchSize: v.optional(v.number(), 10) })
 			@Plugin({ displayName: 'Orders' })
 			export class OrdersPlugin extends BasePlugin {
-				private readonly config = this.configs.use(OrdersConfig)
+				declare static readonly $spec: typeof OrdersConfig
+				private readonly config = this.$use.config(OrdersConfig)
 			}
 		`)
 
@@ -64,21 +66,21 @@ describe('configSchemaPlugin', () => {
 			'import { __setPluginConfig as __pluxelSetPluginConfig } from "@pluxel/core/toolchain"',
 		)
 		expect(result?.code).toContain(
-			'__pluxelSetPluginConfig(OrdersPlugin, { abiVersion: 3, fieldName: "config", schema: OrdersConfig, source: "v.object({batchSize:v.optional(v.number(),10)})" })',
+			'__pluxelSetPluginConfig(OrdersPlugin, { abiVersion: 4, fieldName: "config", schema: OrdersConfig, source: "v.object({batchSize:v.optional(v.number(),10)})" })',
 		)
 	})
 
 	it.each(['v.strictObject({})', 'v.looseObject({})', 'v.pipe(v.object({}))', 'settings.schema()'])(
-		'accepts %s both inline and through a module const',
+		'accepts %s inline and through a module const',
 		async (schema) => {
-			for (const expression of [schema, 'Schema']) {
+			for (const useExpr of [schema, 'Schema'] as const) {
 				const result = await transform(`
 					import * as v from 'valibot'
 					import * as core from '@pluxel/core'
 					import * as settings from './settings'
 					const Schema = ${schema}
 					export class Part extends core.PluginPart {
-						cfg = this['configs'].use(${expression})
+						cfg = this['$use'].config(${useExpr})
 					}
 				`)
 				expect(result?.code).toContain('__pluxelSetPluginPartConfig(Part')
@@ -87,12 +89,13 @@ describe('configSchemaPlugin', () => {
 	)
 
 	it.each([
-		['init() { this.configs.use(Schema) }', 'instance field'],
-		['constructor() { super(); this.configs.use(Schema) }', 'instance field'],
-		['cfg = () => this.configs.use(Schema)', 'instance field'],
-		['static cfg = this.configs.use(Schema)', 'instance field'],
-		['[field] = this.configs.use(Schema)', 'field name must be static'],
-		['cfg = this.configs.use(Alias)', 'ObjectSchema'],
+		['init() { this.$use.config(Schema) }', 'instance field'],
+		['constructor() { super(); this.$use.config(Schema) }', 'instance field'],
+		['cfg = () => this.$use.config(Schema)', 'instance field'],
+		['static cfg = this.$use.config(Schema)', 'instance field'],
+		['[field] = this.$use.config(Schema)', 'field name must be static'],
+		['cfg = this.$use.config(Alias)', 'ObjectSchema'],
+		['cfg = this.$use.config(scalar())', 'ObjectSchema'],
 	])('rejects an unextractable declaration %s', async (member, message) => {
 		await expect(
 			transform(`
@@ -105,7 +108,7 @@ describe('configSchemaPlugin', () => {
 		).rejects.toThrow(message)
 	})
 
-	it('preserves the existing normalized schema-source transport across modules', async () => {
+	it('preserves normalized schema-source transport across modules', async () => {
 		await using fixture = await createFixture({
 			'schema.ts': `
 				import * as valibot from 'valibot'
@@ -116,7 +119,8 @@ describe('configSchemaPlugin', () => {
 				import { OrdersConfig } from './schema'
 				import { BasePlugin, Plugin } from '@pluxel/core'
 				@Plugin() export class OrdersPlugin extends BasePlugin {
-					config = this.configs.use(OrdersConfig)
+					declare static readonly $spec: typeof OrdersConfig
+					config = this.$use.config(OrdersConfig)
 				}
 			`,
 		})
@@ -139,7 +143,8 @@ describe('configSchemaPlugin', () => {
 			import { BasePlugin, Plugin } from '@pluxel/core'
 			const Schema = object({ name: pipe(string(), meta({ title: 'Name' }), stringMeta({ placeholder: 'Your name' })) })
 			@Plugin() export class P extends BasePlugin {
-				config = this.configs.use(Schema)
+				declare static readonly $spec: typeof Schema
+				config = this.$use.config(Schema)
 			}
 		`)
 
@@ -155,7 +160,7 @@ describe('configSchemaPlugin', () => {
 				import * as v from 'valibot'
 				import { BasePlugin, Plugin } from '${source}'
 				@Plugin() export class P extends BasePlugin {
-					config = this.configs.use(v.object({ enabled: v.boolean() }))
+					config = this.$use.config(v.object({ enabled: v.boolean() }))
 				}
 			`)
 			expect(result?.code).toContain('__pluxelSetPluginConfig(P')
@@ -169,8 +174,8 @@ describe('configSchemaPlugin', () => {
 				import * as v from 'valibot'
 				import { BasePlugin, Plugin } from '@pluxel/core'
 				@Plugin() export class P extends BasePlugin {
-					a = this.configs.use(v.object({ a: v.string() }))
-					b = this.configs.use(v.object({ b: v.string() }))
+					a = this.$use.config(v.object({ a: v.string() }))
+					b = this.$use.config(v.object({ b: v.string() }))
 				}
 			`,
 			message: 'at most one ObjectSchema',
@@ -181,7 +186,7 @@ describe('configSchemaPlugin', () => {
 				import * as v from 'valibot'
 				import { BasePlugin, Plugin } from '@pluxel/core'
 				@Plugin() export class P extends BasePlugin {
-					#config = this.configs.use(v.object({ a: v.string() }))
+					#config = this.$use.config(v.object({ a: v.string() }))
 				}
 			`,
 			message: 'must not use #private',
@@ -190,7 +195,7 @@ describe('configSchemaPlugin', () => {
 			name: 'unmarked config owner',
 			code: `
 				import * as v from 'valibot'
-				class Feature { config = this.configs.use(v.object({ a: v.string() })) }
+				class Feature { config = this.$use.config(v.object({ a: v.string() })) }
 			`,
 			message: 'is not a concrete @Plugin',
 		},
@@ -200,7 +205,7 @@ describe('configSchemaPlugin', () => {
 				import * as v from 'valibot'
 				import { BasePlugin, Plugin } from '@pluxel/core'
 				@Plugin() export class P extends BasePlugin {
-					config = this.configs.use(v.string())
+					config = this.$use.config(v.string())
 				}
 			`,
 			message: 'requires an object schema',
@@ -214,18 +219,16 @@ describe('configSchemaPlugin', () => {
 		expect(result).toBeNull()
 	})
 
-	it('checks explicit schema contracts in modules without configs.use()', async () => {
-		const code = `
-			import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
-import { BasePlugin, Plugin } from '@pluxel/core'
-			@Plugin()
-			export class Empty extends BasePlugin {
-				declare static readonly [CONFIG_SCHEMA]: never
-			}
-		`
-		await expect(transform(code)).resolves.toBeNull()
-		await expect(transform(code.replace(': never', ': typeof Missing'))).rejects.toThrow(
-			'must reference the schema passed to configs.use()',
-		)
+	it('verifies static secret placement on inline and referenced schemas', async () => {
+		await expect(
+			transform(`
+				import * as v from 'valibot'
+				import { BasePlugin, Plugin, secret } from '@pluxel/core'
+				const BadSchema = v.object({ items: v.array(secret()) })
+				@Plugin() export class P extends BasePlugin {
+					readonly config = this.$use.config(BadSchema)
+				}
+			`),
+		).rejects.toThrow(/secret/i)
 	})
 })

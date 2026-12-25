@@ -1,7 +1,7 @@
 import * as nativeFs from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { BasePlugin, Plugin, formatPluginNodeReference } from '@pluxel/core'
+import { BasePlugin, Plugin, formatPluginNodeReference, type PluginInit } from '@pluxel/core'
 import { Passthrough } from '@pluxel/core/fs'
 import { MAX_DOCUMENT_BYTES } from '@pluxel/core/internal'
 import * as v from 'valibot'
@@ -9,13 +9,15 @@ import { expect, test } from 'vitest'
 import { plugin, createHost } from '../src/index'
 import { createDocumentStorage } from '../tests/support/document-storage'
 
-@Plugin({ forkable: true })
+const BotConfig = v.object({ reply: v.optional(v.string()), cursor: v.optional(v.bigint()) })
+
+@Plugin()
 class Bot extends BasePlugin {
-	readonly config = this.configs.use(
-		v.object({ reply: v.optional(v.string()), cursor: v.optional(v.bigint()) }),
-	)
-	init() {
-		this.configs.onUpdate(this.config, () => {})
+	static readonly forkable = true
+	declare static readonly $spec: typeof BotConfig
+	readonly config = this.$use.config(BotConfig)
+	init(init: PluginInit) {
+		init.onConfigUpdate(this.config, () => {})
 	}
 }
 
@@ -27,7 +29,7 @@ test('measure complete deployment preparation, startup and an acknowledged edit'
 	const padding = Number(process.env.PLUXEL_BENCH_FIELD_BYTES ?? 768)
 	const text = ['version: 1', 'pluginNodes:']
 	for (let i = 0; i < count; i++) {
-		const node = formatPluginNodeReference(Bot.nodeAddress(String(i)))
+		const node = formatPluginNodeReference(Bot.fork(String(i)).nodeAddress())
 		text.push(
 			`  '${node}':`,
 			'    deploy: true',
@@ -71,13 +73,13 @@ test('measure complete deployment preparation, startup and an acknowledged edit'
 	const ready = performance.now()
 	expect(report.core.status).toBe('committed')
 	const saveStart = performance.now()
-	const saved = await host.config.patch(Bot.nodeAddress('0'), { set: { reply: 'updated' } })
+	const saved = await host.config.patch(Bot.fork('0'), { set: { reply: 'updated' } })
 	const end = performance.now()
 	const rss = process.resourceUsage().maxRSS
 	expect(saved).toMatchObject({ ok: true, application: 'applied' })
 	const status = await host.status()
 	expect(status.summary.running).toBe(active)
-	expect(await host.config.get(Bot.nodeAddress('0'))).toMatchObject({
+	expect(await host.config.get(Bot.fork('0'))).toMatchObject({
 		managedInput: { reply: 'updated', cursor: 9007199254740993n },
 	})
 	const written = documentPath

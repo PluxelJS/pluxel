@@ -35,11 +35,13 @@ describe('runtime host-owned graph state', () => {
 	})
 
 	it('keeps auto-start and stopped durable orphan nodes visible after source unlink', async () => {
-		@PluginDecorator({ forkable: true })
-		class Orphan extends BasePlugin {}
+		@PluginDecorator()
+		class Orphan extends BasePlugin {
+			static readonly forkable = true
+		}
 		lowerTestPlugin(Orphan)
 		await using host = await createServiceInternalTestHarness()
-		const base = node(Orphan.address())
+		const base = node(Orphan.definitionAddress())
 		const fork = host.fork(Orphan, 'stopped')
 
 		host.cfg(Orphan).setAutoStart(true)

@@ -53,13 +53,11 @@
 		"@pluxel/rolldown": "workspace:^",
 		"@pluxel/services": "workspace:^",
 		"capnweb": "catalog:prod",
-		"crossws": "catalog:prod",
 		"gunshi": "catalog:prod",
-		"semver": "catalog:prod"
+		"verkit": "catalog:prod"
 	},
 	"devDependencies": {
 		"@types/node": "catalog:types",
-		"@types/semver": "catalog:types",
 		"vite-plus": "catalog:build"
 	}
 }

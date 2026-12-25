@@ -1,4 +1,3 @@
-import type { DetectOptions } from 'package-manager-detector'
 import { resolve } from 'pathe'
 
 export interface CliDefaults {
@@ -8,7 +7,6 @@ export interface CliDefaults {
 	}
 	packageManager: {
 		fallback: 'pnpm' | 'npm' | 'yarn' | 'bun'
-		detectOptions?: DetectOptions
 	}
 	paths: {
 		stateDirName: string
@@ -24,9 +22,6 @@ export const CLI_DEFAULTS: CliDefaults = {
 	},
 	packageManager: {
 		fallback: 'pnpm',
-		detectOptions: {
-			strategies: ['lockfile', 'packageManager-field', 'devEngines-field'],
-		},
 	},
 	paths: {
 		stateDirName: '.pluxel',

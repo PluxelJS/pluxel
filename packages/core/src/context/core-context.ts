@@ -12,10 +12,15 @@ import type { RuntimeLogging } from '../logging/logging'
 import { pluginNodePhysicalKey } from '../internal/plugin-address'
 import type { OutboundHttpRuntime } from '../http/runtime'
 import type { CoreStorage } from '../storage/documents'
+import type { HostRuntime } from '../plugin-targets'
+import type { PrebuildReader } from '../internal/prebuild'
+import { ownerLifetimeSignal } from '../internal/owner-invocations'
 import { withErrno } from 'kerium/error'
 
 /** Fixed Core facilities. They never participate in the application's service registry. */
 export interface CoreRuntime {
+	readonly hostRuntime: HostRuntime
+	readonly prebuild: PrebuildReader
 	readonly config: ConfigService
 	readonly plugins: PluginService
 	readonly storage: CoreStorage
@@ -63,9 +68,25 @@ const properties: PropertyDescriptorMap = {
 			))
 		},
 	},
+	runtime: {
+		get(this: Context) {
+			return requireCoreRuntime(this).hostRuntime
+		},
+	},
+	prebuild: {
+		get(this: Context) {
+			return requireCoreRuntime(this).prebuild
+		},
+	},
 }
 
 const pluginProperties: PropertyDescriptorMap = {
+	signal: {
+		get(this: Context) {
+			const state = stateOf(this)
+			return state.signal ?? ownerLifetimeSignal(state.scope)
+		},
+	},
 	fs: {
 		get(this: Context) {
 			const state = stateOf(this)

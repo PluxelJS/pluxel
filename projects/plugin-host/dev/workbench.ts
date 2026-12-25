@@ -11,7 +11,7 @@ const principal = { provider: 'development-console', subject: 'workbench-migrati
 
 /** Read real publications and exercise a bounded, explicitly owned RPC activation. */
 export default (async (sdk, run) => {
-	const studio = await sdk.plugin(ReportStudioPlugin.nodeAddress()).status()
+	const studio = await sdk.plugin(ReportStudioPlugin).status()
 	if (!studio) throw new Error('ReportStudioPlugin is not registered')
 	const session = sdk.ctx.service(WorkbenchHost).createSession(principal, () => {})
 	try {
@@ -58,13 +58,13 @@ export default (async (sdk, run) => {
 
 /** Stop/restart are explicit online operations, used to verify browser epoch invalidation. */
 export const stopStudio = (async (sdk) => {
-	const { stop, status } = sdk.plugin(ReportStudioPlugin.nodeAddress())
+	const { stop, status } = sdk.plugin(ReportStudioPlugin)
 	const report = await stop()
 	const current = await status()
 	return { report, current }
 }) satisfies Script
 export const startStudio = (async (sdk) => {
-	const { start, status } = sdk.plugin(ReportStudioPlugin.nodeAddress())
+	const { start, status } = sdk.plugin(ReportStudioPlugin)
 	const report = await start()
 	const current = await status()
 	return { report, current }
@@ -72,7 +72,7 @@ export const startStudio = (async (sdk) => {
 
 /** Compare authoritative package snapshots before/after browser-only input drafts. */
 export const packageManagerSnapshot = (async (sdk) => {
-	const { instance } = await sdk.plugin(PackageManagerPlugin.nodeAddress()).instance()
+	const { instance } = await sdk.plugin(PackageManagerPlugin).instance()
 	return instance.snapshot()
 }) satisfies Script
 

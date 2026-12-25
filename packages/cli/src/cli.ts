@@ -6,7 +6,6 @@ import { renderCliHeader } from './render-header'
 import {
 	agentCommandDefinition,
 	databaseCommandDefinition,
-	devCommandDefinition,
 	devStatusDefinition,
 	distributionCommandDefinition,
 	docsCommandDefinition,
@@ -24,19 +23,8 @@ const commands = new Map<string, SubCommandable>([
 	[agentCommandDefinition.name, define(agentCommandDefinition)],
 	['vault', define(vaultCommandDefinition)],
 	[
-		'cmd',
-		define({ name: 'cmd', description: 'Call an exported command at a business RPC endpoint' }),
-	],
-	[
 		'pncat',
 		define({ name: 'pncat', description: 'Run the bundled pncat CLI with its native arguments' }),
-	],
-	[
-		'dev',
-		lazy(
-			() => (ctx) => import('./commands/dev').then((module) => module.devCommand.run!(ctx)),
-			devCommandDefinition,
-		),
 	],
 	[
 		'docs',
@@ -120,11 +108,6 @@ async function main() {
 	let failureReported = false
 	try {
 		const argv = process.argv.slice(2)
-		if (argv[0] === 'cmd') {
-			const { runCommandCli } = await import('./commands/cmd')
-			await runCommandCli(argv.slice(1))
-			return
-		}
 		if (argv[0] === 'pncat') {
 			const { runPncat } = await import('./commands/pncat')
 			await runPncat(argv.slice(1))
@@ -141,7 +124,6 @@ async function main() {
 				// Run before Gunshi's global decorator renders validation errors on stdout.
 				const [group, command] = ctx.commandPath
 				const acceptsNoOperands =
-					group === 'dev' ||
 					group === 'lint' ||
 					(group === 'agent' &&
 						!isHostAgentCommand(ctx.commandPath) &&
@@ -156,8 +138,7 @@ async function main() {
 					)
 				if (ctx.validationError && !ctx.values.help && !ctx.values.version) {
 					if (isHostAgentCommand(ctx.commandPath)) throw ctx.validationError
-					if (group === 'agent' || group === 'dev' || group === 'lint')
-						throw ctx.validationError.errors[0]
+					if (group === 'agent' || group === 'lint') throw ctx.validationError.errors[0]
 				}
 			},
 			async onErrorCommand(ctx, error) {

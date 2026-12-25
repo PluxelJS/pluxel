@@ -16,7 +16,8 @@ export type Greeting = {
 
 @Plugin()
 export class Provider extends BasePlugin {
-	private readonly config = this.configs.use(ProviderConfig)
+	declare static readonly $spec: typeof ProviderConfig
+	private readonly config = this.$use.config(ProviderConfig)
 	private readonly generation = crypto.randomUUID()
 
 	async greet(signal?: AbortSignal): Promise<Greeting> {

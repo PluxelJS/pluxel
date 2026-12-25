@@ -28,9 +28,9 @@ export default renderer.render(function Settings() { return null })
 `
 		files['src/provider.ts'] = `
 import { workbench } from '@pluxel/workbench'
-export const ProviderWorkbench = workbench.define(import.meta.url, {
+export const ProviderWorkbench = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: {
 	picker: workbench.attachment({ renderer: './picker.tsx' }),
-})
+} })
 `
 		await using fixture = await createFixture(files)
 		const code = `
@@ -39,11 +39,11 @@ import { ProviderWorkbench } from './provider.ts'
 const region = 'bottom'
 const options = { label: 'Plugin status', icon: 'settings', order: -12 }
 function placement(region, options) { return { kind: 'panel', region, ...options } }
-export const SemanticWorkbench = workbench.define(import.meta.url, {
+export const SemanticWorkbench = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: {
 	settings: workbench.view({ renderer: './settings.tsx', placement: placement(region, options) }),
 	guide: workbench.content({ document: './guide.md', placement: { kind: 'panel', region: 'left', label: 'Guide' } }),
 	fonts: ProviderWorkbench.picker.place({ kind: 'panel', region: 'bottom', label: 'Fonts' }),
-})
+} })
 class SemanticPlugin {
 	init() { this.ctx.service(Workbench).publish(SemanticWorkbench, { settings: () => ({}), fonts: { provider: this.provider } }) }
 }
@@ -82,9 +82,9 @@ class SemanticPlugin {
 		})
 		const code = `
 import { Workbench, workbench } from '@pluxel/workbench'
-export const SemanticWorkbench = workbench.define(import.meta.url, {
+export const SemanticWorkbench = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: {
 	guide: workbench.content({ document: './guide.md', placement: ${placement} }),
-})
+} })
 class SemanticPlugin { init() { this.ctx.service(Workbench).publish(SemanticWorkbench) } }
 `
 		const lowering = createWorkbenchSemanticLowering(fixture.path)
@@ -113,12 +113,12 @@ class SemanticPlugin { init() { this.ctx.service(Workbench).publish(SemanticWork
 		})
 		const code = `
 import { Workbench, workbench } from '@pluxel/workbench'
-export const SemanticWorkbench = workbench.define(import.meta.url, {
+export const SemanticWorkbench = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: {
 	guide: workbench.content({
 		document: './guide.md',
 		placement: { kind: 'tab', label: 'Guide' },
 	}),
-})
+} })
 class SemanticPlugin {
 	init() { this.ctx.service(Workbench).publish(SemanticWorkbench) }
 }
@@ -188,7 +188,7 @@ export const guide = workbench.content(options)
 			`
 import { Workbench, workbench } from '@pluxel/workbench'
 import { guide } from './shared/entries.ts'
-export const Pages = workbench.define(import.meta.url, { guide })
+export const Pages = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: { guide } })
 class SemanticPlugin {
 	init() { this.ctx.service(Workbench).publish(Pages, { guide: () => ({}) }) }
 }
@@ -207,12 +207,12 @@ class SemanticPlugin {
 		})
 		const code = `
 import { Workbench, workbench } from '@pluxel/workbench'
-export const SemanticWorkbench = workbench.define(import.meta.url, {
+export const SemanticWorkbench = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: {
 	guide: workbench.content({
 		document: './guide.md',
 		placement: { kind: 'route', path: '/guide', title: 'Guide' },
 	}),
-})
+} })
 class SemanticPlugin {
 	init() { this.ctx.service(Workbench).publish(SemanticWorkbench) }
 }
@@ -248,12 +248,12 @@ const slots = {
 	dialog: workbench.action({ label: 'Dialog', input: ProbeSchema }),
 	clear: workbench.action({ label: 'Clear', confirm: 'Deletes cached state' }),
 }
-export const SemanticWorkbench = workbench.define(import.meta.url, {
+export const SemanticWorkbench = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: {
 	guide: workbench.content({
 		document: './guide.md', slots,
 		placement: { kind: 'tab', label: 'Guide' },
 	}),
-})
+} })
 class SemanticPlugin {
 	init() { this.ctx.service(Workbench).publish(SemanticWorkbench, { guide: () => ({}) }) }
 }
@@ -356,12 +356,12 @@ class SemanticPlugin {
 		const code = `
 import { Workbench, workbench } from '@pluxel/workbench'
 const StatusSchema = {}
-export const SemanticWorkbench = workbench.define(import.meta.url, {
+export const SemanticWorkbench = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: {
 	guide: workbench.content({
 		document: './guide.md', slots: { status: ${slot} },
 		placement: { kind: 'tab', label: 'Guide' },
 	}),
-})
+} })
 class SemanticPlugin {
 	init() { this.ctx.service(Workbench).publish(SemanticWorkbench, { guide: () => ({}) }) }
 }
@@ -381,12 +381,12 @@ class SemanticPlugin {
 import { Workbench, workbench } from '@pluxel/workbench'
 const StatusSchema = {}
 const inherited = { inherited: workbench.data(StatusSchema) }
-export const SemanticWorkbench = workbench.define(import.meta.url, {
+export const SemanticWorkbench = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: {
 	guide: workbench.content({
 		document: './guide.md', slots: ${slots},
 		placement: { kind: 'tab', label: 'Guide' },
 	}),
-})
+} })
 class SemanticPlugin {
 	init() { this.ctx.service(Workbench).publish(SemanticWorkbench, { guide: () => ({}) }) }
 }
@@ -416,12 +416,12 @@ class SemanticPlugin {
 		})
 		const code = `
 import { Workbench, workbench } from '@pluxel/workbench'
-export const SemanticWorkbench = workbench.define(import.meta.url, {
+export const SemanticWorkbench = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: {
 	guide: workbench.content({
 		document: './guide.md',
 		placement: { kind: 'tab', label: 'Guide' },
 	}),
-})
+} })
 class SemanticPlugin {
 	init() { this.ctx.service(Workbench).publish(SemanticWorkbench) }
 }
@@ -440,12 +440,12 @@ class SemanticPlugin {
 		})
 		const code = `
 import { Workbench, workbench } from '@pluxel/workbench'
-export const SemanticWorkbench = workbench.define(import.meta.url, {
+export const SemanticWorkbench = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: {
 	guide: workbench.content({
 		document: './guide.md',
 		placement: { kind: 'tab', label: 'Guide' },
 	}),
-})
+} })
 class SemanticPlugin {
 	init() { this.ctx.service(Workbench).publish(SemanticWorkbench) }
 }
@@ -479,7 +479,7 @@ export default settingsRenderer.render(() => null)
 		await using fixture = await createFixture(files)
 		const code = `
 import { Workbench, workbench } from '@pluxel/workbench'
-export const ScopedWorkbench = workbench.define(import.meta.url, {
+export const ScopedWorkbench = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: {
 	settings: workbench.view({
 		renderer: './settings.tsx',
 		placement: { kind: 'tab', label: 'Settings' },
@@ -488,7 +488,7 @@ export const ScopedWorkbench = workbench.define(import.meta.url, {
 		renderer: './picker.tsx',
 		placement: { kind: 'tab', label: 'Other' },
 	}),
-})
+} })
 class SemanticPlugin {
 	init() {
 		this.ctx.service(Workbench).publish(ScopedWorkbench, { settings: () => ({}), other: () => ({}) })
@@ -513,7 +513,7 @@ export default settingsRenderer.render(() => null)
 		await using fixture = await createFixture(files)
 		const code = `
 import { Workbench, workbench } from '@pluxel/workbench'
-export const ScopedWorkbench = workbench.define(import.meta.url, {
+export const ScopedWorkbench = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: {
 	settings: workbench.view({
 		renderer: './settings.tsx',
 		placement: { kind: 'tab', label: 'Settings' },
@@ -522,7 +522,7 @@ export const ScopedWorkbench = workbench.define(import.meta.url, {
 		renderer: './picker.tsx',
 		placement: { kind: 'tab', label: 'Other' },
 	}),
-})
+} })
 class SemanticPlugin {
 	init() {
 		this.ctx.service(Workbench).publish(ScopedWorkbench, { settings: () => ({}), other: () => ({}) })
@@ -617,7 +617,7 @@ export const second = MixedWorkbench.settings
 import { Workbench, workbench } from '@pluxel/workbench'
 export type Shape = { title: string }
 export const serverOnly: Shape = { title: 'Server-only state' }
-export const MixedWorkbench = workbench.define(import.meta.url, {
+export const MixedWorkbench = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: {
 	guide: workbench.content({
 		document: './guide.md',
 		placement: { kind: 'tab', label: 'Guide' },
@@ -626,7 +626,7 @@ export const MixedWorkbench = workbench.define(import.meta.url, {
 		renderer: './settings.tsx',
 		placement: { kind: 'tab', label: 'Settings' },
 	}),
-})
+} })
 class SemanticPlugin {
 	declare ctx: { service(definition: typeof Workbench): Workbench }
 	init() { this.ctx.service(Workbench).publish(MixedWorkbench, { guide: () => ({}), settings: () => ({}) }) }
@@ -642,9 +642,9 @@ class SemanticPlugin {
 		const files = fixtureFiles()
 		files['src/provider.ts'] = `
 import { workbench } from '@pluxel/workbench'
-export const ProviderWorkbench = workbench.define(import.meta.url, {
+export const ProviderWorkbench = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: {
 	picker: workbench.attachment({ renderer: './picker.tsx' }),
-})
+} })
 `
 		files['src/provider-public.ts'] =
 			"export { ProviderWorkbench as FontTools } from './provider.ts'"
@@ -655,9 +655,9 @@ export const ProviderWorkbench = workbench.define(import.meta.url, {
 		const code = `
 import { Workbench, workbench } from '@pluxel/workbench'
 import { FontTools } from './provider-index.ts'
-export const SemanticWorkbench = workbench.define(import.meta.url, {
+export const SemanticWorkbench = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: {
 	fonts: FontTools.picker.place({ kind: 'tab', label: 'Fonts' }),
-})
+} })
 class SemanticPlugin {
 	init() {
 		this.ctx.service(Workbench).publish(SemanticWorkbench, { fonts: { provider: this.provider } })
@@ -673,9 +673,9 @@ class SemanticPlugin {
 		await using fixture = await createFixture(fixtureFiles())
 		const code = `
 import { Workbench, workbench } from '@pluxel/workbench'
-export const SemanticWorkbench = workbench.define(import.meta.url, {
+export const SemanticWorkbench = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: {
 	settings: workbench.view({ renderer: './settings.tsx', placement: { kind: 'tab' } }),
-})
+} })
 class SemanticPlugin {
 	init() { this.ctx.service(Workbench).publish(SemanticWorkbench, { settings: () => ({}) }) }
 }
@@ -707,11 +707,11 @@ class SemanticPlugin {
 			exportName: 'OtherPlugin',
 		})
 		const otherDefinition = (document: string) => `import { workbench } from '@pluxel/workbench'
-export const OtherWorkbench = workbench.define(import.meta.url, { guide: workbench.content({ document: '${document}', placement: { kind: 'tab', label: 'Other guide' } }) })`
+export const OtherWorkbench = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: { guide: workbench.content({ document: '${document}', placement: { kind: 'tab', label: 'Other guide' } }) } })`
 		await using fixture = await createFixture({
 			...fixtureFiles(),
 			'src/first-workbench.ts': `import { workbench } from '@pluxel/workbench'
-export const FirstWorkbench = workbench.define(import.meta.url, { guide: workbench.content({ document: './first.md', placement: { kind: 'tab', label: 'First guide' } }) })`,
+export const FirstWorkbench = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: { guide: workbench.content({ document: './first.md', placement: { kind: 'tab', label: 'First guide' } }) } })`,
 			'src/other-workbench.ts': otherDefinition('./other-before.md'),
 			'src/first.md': '# First guide\n',
 			'src/other-before.md': '# Other before\n',
@@ -762,13 +762,13 @@ class OtherPlugin { init() { this.ctx.service(Workbench).publish(OtherWorkbench)
 
 	it('refreshes imported definitions, renderer choices and failed reads in the same compiler', async () => {
 		const content = `import { workbench } from '@pluxel/workbench'
-export const SemanticWorkbench = workbench.define(import.meta.url, {
+export const SemanticWorkbench = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: {
  settings: workbench.content({ document: './guide.md', slots: { run: workbench.action({ label: 'Run' }) }, placement: { kind: 'tab', label: 'Settings' } }),
-})`
+} })`
 		const view = `import { workbench } from '@pluxel/workbench'
-export const SemanticWorkbench = workbench.define(import.meta.url, {
+export const SemanticWorkbench = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: {
  settings: workbench.view({ renderer: './settings.tsx', placement: { kind: 'tab' } }),
-})`
+} })`
 		await using fixture = await createFixture({
 			...fixtureFiles(),
 			'src/workbench.ts': content,
@@ -829,7 +829,7 @@ class SemanticPlugin { init() { this.ctx.service(Workbench).publish(SemanticWork
 			const id = resolve(fixture.path, 'src/plugin.ts')
 			const code = `import './delay.ts'
 import { Workbench, workbench } from '@pluxel/workbench'
-export const SemanticWorkbench = workbench.define(import.meta.url, { guide: workbench.content({ document: './guide.md', placement: { kind: 'tab', label: 'Guide' } }) })
+export const SemanticWorkbench = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: { guide: workbench.content({ document: './guide.md', placement: { kind: 'tab', label: 'Guide' } }) } })
 class SemanticPlugin { init() { this.ctx.service(Workbench).publish(SemanticWorkbench) } }`
 			const entered = Promise.withResolvers<void>()
 			const release = Promise.withResolvers<void>()
@@ -884,7 +884,7 @@ class SemanticPlugin { init() { this.ctx.service(Workbench).publish(SemanticWork
 		await using fixture = await createFixture({ ...fixtureFiles(), 'src/guide.md': '# Guide\n' })
 		const lowering = createWorkbenchSemanticLowering(fixture.path)
 		const code = `import { Workbench, workbench } from '@pluxel/workbench'
-export const SemanticWorkbench = workbench.define(import.meta.url, { guide: workbench.content({ document: './guide.md', placement: { kind: 'tab', label: 'Guide' } }) })
+export const SemanticWorkbench = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: { guide: workbench.content({ document: './guide.md', placement: { kind: 'tab', label: 'Guide' } }) } })
 class SemanticPlugin { init() { this.ctx.service(Workbench).publish(SemanticWorkbench) } }`
 		await collectModule(lowering, fixture.path, 'src/plugin.ts', code)
 		const [before] = await lowering.contentCompilations()
@@ -911,7 +911,7 @@ class SemanticPlugin { init() { this.ctx.service(Workbench).publish(SemanticWork
 			`
 import { Workbench, workbench } from '@pluxel/workbench'
 class SemanticPlugin {
-	init() { this.ctx.service(Workbench).publish(workbench.define(import.meta.url, {}), {}) }
+	init() { this.ctx.service(Workbench).publish(workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: {} }), {}) }
 }`,
 		)
 		await expect(lowering.plans()).rejects.toThrow('statically traceable')
@@ -921,7 +921,7 @@ class SemanticPlugin {
 		await using fixture = await createFixture(fixtureFiles())
 		const code = `
 import { Workbench, workbench } from '@pluxel/workbench'
-export const SemanticWorkbench = workbench.define(import.meta.url, {})
+export const SemanticWorkbench = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: {} })
 class CapabilityPart {
 	init() { this.ctx.service(Workbench).publish(SemanticWorkbench, {}) }
 }
@@ -937,12 +937,12 @@ class SemanticPlugin {}
 		await using fixture = await createFixture(fixtureFiles())
 		const source = (label: string) => `
 import { Workbench, workbench } from '@pluxel/workbench'
-export const SemanticWorkbench = workbench.define(import.meta.url, {
+export const SemanticWorkbench = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: {
 	settings: workbench.view({
 		renderer: './settings.tsx',
 		placement: { kind: 'tab', label: ${JSON.stringify(label)} },
 	}),
-})
+} })
 class SemanticPlugin {
 	init() { this.ctx.service(Workbench).publish(SemanticWorkbench, { settings: () => ({}) }) }
 }
@@ -1017,9 +1017,9 @@ export default function Settings() { return label }`,
 		)
 		const code = `
 import { Workbench, workbench } from '@pluxel/workbench'
-export const SemanticWorkbench = workbench.define(import.meta.url, {
+export const SemanticWorkbench = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: {
 	settings: workbench.view({ renderer: './settings.tsx', placement: { kind: 'tab' } }),
-})
+} })
 class SemanticPlugin {
 	init() { this.ctx.service(Workbench).publish(SemanticWorkbench, { settings: () => ({}) }) }
 }
@@ -1076,9 +1076,9 @@ export default () => null`
 			'src/plugin.ts',
 			`
 import { Workbench, workbench } from '@pluxel/workbench'
-export const One = workbench.define(import.meta.url, {
+export const One = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: {
 	view: workbench.view({ renderer: './settings.tsx', placement: { kind: 'tab' } }),
-})
+} })
 class SemanticPlugin { init() { this.ctx.service(Workbench).publish(One, {view: () => ({})}) } }
 `,
 		)
@@ -1163,9 +1163,9 @@ export default (props: Props) => props.count + value
 			'src/plugin.ts',
 			`
 import { Workbench, workbench } from '@pluxel/workbench'
-export const One = workbench.define(import.meta.url, {
+export const One = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: {
 	view: workbench.view({ renderer: './settings.tsx', placement: { kind: 'tab' } }),
-})
+} })
 class SemanticPlugin { init() { this.ctx.service(Workbench).publish(One, {view: () => ({})}) } }
 `,
 		)
@@ -1202,12 +1202,12 @@ export default function Render(props: Options) { return value + props.count }
 		const id = resolve(fixture.path, 'src/owners.ts')
 		const code = `
 import { Workbench, workbench } from '@pluxel/workbench'
-export const One = workbench.define(import.meta.url, {
+export const One = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: {
 	view: workbench.view({ renderer: './one.tsx', placement: { kind: 'tab' } }),
-})
-export const Two = workbench.define(import.meta.url, {
+} })
+export const Two = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: {
 	view: workbench.view({ renderer: './two.tsx', placement: { kind: 'tab' } }),
-})
+} })
 class SemanticPlugin { init() { this.ctx.service(Workbench).publish(One, {view: () => ({})}) } }
 class OtherPlugin { init() { this.ctx.service(Workbench).publish(Two, {view: () => ({})}) } }
 `
@@ -1305,12 +1305,12 @@ import { driverRevision } from './driver.ts'
 import type { BackendDto } from './backend.ts'
 
 export type PluginDto = BackendDto
-export const SemanticWorkbench = workbench.define(import.meta.url, {
+export const SemanticWorkbench = workbench.define({ owner: OwnerRef, moduleUrl: import.meta.url, entries: {
 	settings: workbench.view({
 		renderer: './settings.tsx',
 		placement: { kind: 'tab', label: 'Settings' },
 	}),
-})
+} })
 class SemanticPlugin {
 	init() {
 		void driverRevision
@@ -1376,5 +1376,79 @@ export function serverOnlyHelper() {
 		const remaining = await readdir(generatedProducerDir)
 		expect(remaining.length).toBeLessThanOrEqual(3)
 		expect(remaining).toContain(latest.runtimeRevision)
+	})
+
+	it('supports workbench.stateView, explicit dialog action forms, and rejects positional workbench.define()', async () => {
+		const files = fixtureFiles()
+		files['src/guide.md'] = '# Ops\n\n::slot[confirmAction]\n'
+		files['src/settings.tsx'] = `
+import { createWorkbenchRenderer } from '@pluxel/workbench/react'
+import { SemanticWorkbench } from './plugin.ts'
+const renderer = createWorkbenchRenderer(SemanticWorkbench.dashboard)
+export default renderer.render(function Dashboard() { return null })
+`
+		await using fixture = await createFixture(files)
+		const code = `
+import { Workbench, workbench } from '@pluxel/workbench'
+const InputSchema = {}
+export const SemanticWorkbench = workbench.define({
+	owner: OwnerRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		dashboard: workbench.stateView({
+			renderer: './settings.tsx',
+			placement: { kind: 'tab', label: 'Dashboard' },
+		}),
+		guide: workbench.content({
+			document: './guide.md',
+			slots: {
+				confirmAction: workbench.action({ label: 'Run', input: InputSchema, form: 'dialog' }),
+			},
+			placement: { kind: 'tab', label: 'Guide' },
+		}),
+	},
+})
+class SemanticPlugin {
+	init() { this.ctx.service(Workbench).publish(SemanticWorkbench, { dashboard: () => ({}), guide: () => ({}) }) }
+}
+`
+		const lowering = createWorkbenchSemanticLowering(fixture.path)
+		await collectModule(lowering, fixture.path, 'src/plugin.ts', code)
+		const plans = await lowering.plans()
+		expect(plans).toHaveLength(1)
+		const generatedDir = dirname(resolve(fixture.path, plans[0]!.entries[0]!.bridgeEntryPath))
+		const projection = await readFile(resolve(generatedDir, 'dashboard.definition.ts'), 'utf-8')
+		expect(projection).toContain('workbench.stateView(')
+		expect(projection).toContain('owner: { definitionAddress: () => (')
+		expect(projection).toContain('moduleUrl: import.meta.url')
+		const [content] = await lowering.contentCompilations()
+		expect(content!.contentSet.entries[0]!.content.slots).toEqual([
+			{
+				kind: 'action',
+				key: 'confirmAction',
+				display: 'block',
+				label: 'Run',
+				input: 'dialog',
+			},
+		])
+
+		const positionalLowering = createWorkbenchSemanticLowering(fixture.path)
+		await collectModule(
+			positionalLowering,
+			fixture.path,
+			'src/positional.ts',
+			`
+import { Workbench, workbench } from '@pluxel/workbench'
+export const LegacyWorkbench = workbench.define(import.meta.url, {
+	guide: workbench.content({ document: './guide.md', placement: { kind: 'tab', label: 'Guide' } }),
+})
+class SemanticPlugin {
+	init() { this.ctx.service(Workbench).publish(LegacyWorkbench) }
+}
+`,
+		)
+		await expect(positionalLowering.contentCompilations()).rejects.toThrow(
+			'workbench.define() requires one options object { owner, moduleUrl, entries }',
+		)
 	})
 })

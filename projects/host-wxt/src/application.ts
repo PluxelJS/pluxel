@@ -1,7 +1,7 @@
 import { installOwnerViewService } from '@pluxel/core/host'
 import { pluginDefinitionIndexKey, pluginNodeAddressEqual } from '@pluxel/core'
 import {
-	portablePlugin,
+	plugin,
 	startEmbeddedHost,
 	type PluginApplyReport,
 	type PluginHost,
@@ -36,7 +36,7 @@ const start = () =>
 					],
 				},
 			],
-			plugins: ruleKeys.map((key) => portablePlugin(rules[key], { autoStart: choices[key] })),
+			plugins: ruleKeys.map((key) => plugin(rules[key], { autoStart: choices[key] })),
 			document: { storage: createConfigStorage },
 			// Keep individual switches available so a user can repair a rule that failed on startup.
 			acceptStartup: ({ report, status }) =>
@@ -77,8 +77,8 @@ export const cleanLink = (link: string) =>
 			link: output.link,
 			changed: output.changed.map(
 				(key) =>
-					entries.get(pluginDefinitionIndexKey(rules[key].address()))!.candidate.declaration
-						.displayName,
+					entries.get(pluginDefinitionIndexKey(rules[key].definitionAddress()))!.candidate
+						.declaration.displayName,
 			),
 		}
 	})

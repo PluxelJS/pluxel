@@ -1,4 +1,3 @@
-import NodeWebSocket from 'crossws/websocket'
 import {
 	createRuntimeSessionClient,
 	readRuntimeAuthenticationStep,
@@ -15,8 +14,9 @@ import { ScriptExecutionError } from '@pluxel/host/internal/agent/runtime'
 
 import type { HostCredentials } from './contracts'
 import { checkAbort } from './signal'
-const HeaderWebSocket = NodeWebSocket as typeof NodeWebSocket & {
-	new (url: string, protocols: string[], options: { headers: Record<string, string> }): WebSocket
+
+const HeaderWebSocket = WebSocket as typeof WebSocket & {
+	new (url: string, options: { headers: Record<string, string> }): WebSocket
 }
 
 export interface RuntimeTargetConnection extends Disposable {
@@ -42,7 +42,7 @@ export async function connectRuntimeTarget(
 	const session: RuntimeSessionClient = createRuntimeSessionClient({
 		endpoint,
 		webSocket: (url) =>
-			new HeaderWebSocket(url, [], {
+			new HeaderWebSocket(url, {
 				headers: {
 					origin: origin.origin,
 					...(credentials.cookie ? { cookie: credentials.cookie } : {}),

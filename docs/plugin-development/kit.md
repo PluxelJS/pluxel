@@ -62,18 +62,19 @@ function createAssetReader(request: (id: string, signal: AbortSignal) => Promise
 						discardBody(response)
 						throw new Error(`HTTP ${response.status}`)
 					}
-					return readBoundedBytes(response, 256 * 1024, active)
+					return readBoundedBytes(response, 256 * 1024, { signal: active })
 				},
 				{ signal },
 			)
 		},
 		clear: pool.clear,
+		[Symbol.dispose]: () => pool[Symbol.dispose](),
 	}
 }
 ```
 
-在插件里可将包装了 `ctx.fetch` 的函数传入读取器，并用 `ctx.effects.defer(reader.clear)` 注册清理。每个读者使用自己的取消信号，底层请求使用加载器提供的 `active`。最后一名读者离开会中止共享请求。超限抛出 `ByteLimitError`，失败不会写入缓存。共享字节数组应视为只读，修改前先复制。
+在插件里可将包装了 `ctx.fetch` 的函数传入读取器，并直接通过 `ctx.effects.own(reader)`（`ResourcePool` 实现 `Disposable`，`[Symbol.dispose]()` 等价于 `clear()`）注册清理。每个读者使用自己的取消信号，底层请求使用加载器提供的 `active`。最后一名读者离开会中止共享请求；调用方 `signal` 中止或 `timeoutMs` 超时（未提供 `timeoutValue`）时按异常/取消拒绝，不再折叠为 `undefined`。`readBoundedBytes` / `readBoundedText` / `readBoundedStream` 均接收 `ReadBoundedOptions`（`{ signal?, expectedBytes? }`），超限抛出带 `code: 'byte_limit_exceeded'` 的 `ByteLimitError`，失败不会写入缓存。共享字节数组应视为只读，修改前先复制。
 
-使用 `singleflight` 时，任务创建者拥有中断底层操作的权利。等待者取消只结束自己的等待，任务完成后释放键。若运行时禁止跨请求共享在途 I/O，请在请求内创建资源池，跨请求只缓存允许复用的已完成值。
+使用 `limit`、`keyedLimit` 和 `singleflight` 时，返回的句柄均实现 `AsyncDisposable`（`[Symbol.asyncDispose]()` 等价于 `close()`），支持 `await using` 与 `ctx.effects.own()`。`singleflight` 中任务创建者拥有中断底层操作的权利，等待者取消只结束自己的等待，任务完成后释放键。若运行时禁止跨请求共享在途 I/O，请在请求内创建资源池，跨请求只缓存允许复用的已完成值。
 
 [完整 API、默认值和取消语义](https://github.com/PluxelJS/pluxel/blob/main/packages/kit/docs/guide.md) · [组合示例](https://github.com/PluxelJS/pluxel/blob/main/packages/kit/examples/README.md)

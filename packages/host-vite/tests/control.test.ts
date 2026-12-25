@@ -76,20 +76,12 @@ it('binds app imports and independent Plugin sources to the evaluated definition
 	const original = `
 import { BasePlugin, Plugin } from '@pluxel/core'
 import type { Payload } from './payload.ts'
-const schema = {
-	'~standard': {
-		version: 1 as const,
-		vendor: 'control-fixture',
-		types: undefined as { input: { count?: number }; output: { count: number } } | undefined,
-		validate(value: unknown) {
-			const count = (value as { count?: number } | undefined)?.count ?? 2
-			return { value: { count } }
-		},
-	},
-}
+import * as v from 'valibot'
+const schema = v.object({ count: v.optional(v.number(), 2) })
 @Plugin()
 export class Owner extends BasePlugin {
-	private readonly config = this.configs.use(schema)
+	declare static readonly $spec: typeof schema
+	private readonly config = this.$use.config(schema)
 	value(input: Payload): Payload { return input }
 	count() { return this.config.count }
 }
@@ -123,6 +115,7 @@ export class Sibling extends BasePlugin {
 	for (const [name, from] of [
 		['@pluxel/core', '../../core'],
 		['@types/node', '../../../node_modules/@types/node'],
+		['valibot', '../../host/node_modules/valibot'],
 	]) {
 		const target = resolve(directory, 'node_modules', name)
 		await mkdir(dirname(target), { recursive: true })
@@ -145,8 +138,8 @@ export class Sibling extends BasePlugin {
 	try {
 		const { Sibling } = await importHostModule<{ Sibling: PluginConstructor }>(server, entry)
 		const first = await importHostModule<{ Owner: PluginConstructor }>(server, owner)
-		const key = pluginDefinitionIndexKey(first.Owner.address())
-		const siblingKey = pluginDefinitionIndexKey(Sibling.address())
+		const key = pluginDefinitionIndexKey(first.Owner.definitionAddress())
+		const siblingKey = pluginDefinitionIndexKey(Sibling.definitionAddress())
 		const prepare = (Owner: PluginConstructor, previous = emptyHostPluginControls()) =>
 			prepareHostPluginControls({
 				server,
@@ -162,6 +155,8 @@ export class Sibling extends BasePlugin {
 			before?.state === 'available',
 			before?.state === 'unavailable' ? before.message : 'Missing owner controls',
 		)
+		expect(before.format).toBe(3)
+		expect(before.forkable).toBe(false)
 		assert(
 			siblingBefore?.state === 'available',
 			siblingBefore?.state === 'unavailable' ? siblingBefore.message : 'Missing sibling controls',

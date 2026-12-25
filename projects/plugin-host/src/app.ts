@@ -1,5 +1,7 @@
 import * as nativeFs from 'node:fs'
-import { plugin, defineHostApplication, type HostApplication } from '@pluxel/host'
+import { resolve } from 'node:path'
+import { definePluginRef } from '@pluxel/core'
+import { defineHostApplication, plugin, type HostApplication } from '@pluxel/host'
 import { resolveHostEnv } from '@pluxel/host/environment'
 import { servicesPreset } from '@pluxel/services/preset'
 import { permissions } from '@pluxel/services/permissions'
@@ -8,25 +10,49 @@ import { libsql } from '@pluxel/services/sqlite/libsql'
 import { listenElysia } from '@pluxel/services/elysia/node'
 import { Passthrough } from '@pluxel/core/fs'
 import { defineProduct } from '@pluxel/services/management/product'
-import { resolve } from 'pathe'
-import { BotWorkspacePlugin } from './bot-lab/BotWorkspacePlugin'
+import {
+	BotWorkspacePlugin,
+	type BotWorkspacePlugin as BotWorkspacePluginType,
+} from './bot-lab/BotWorkspacePlugin'
 import { TelegramBotPlugin, DiscordBotPlugin, WeComBotPlugin } from './bot-lab/BotSources'
-import { VaultAdminPlugin } from '@pluxel/services/plugins'
+import {
+	VaultAdminPlugin,
+	type VaultAdminPlugin as VaultAdminPluginType,
+} from '@pluxel/services/plugins'
 import { AuthPlugin } from '@pluxel/plugin-auth'
-import { Cache, CacheBackend, CachePlugin, MemoryCacheBackendPlugin } from '@pluxel/plugin-cache'
+import {
+	type Cache,
+	type CacheBackend,
+	CachePlugin,
+	MemoryCacheBackendPlugin,
+} from '@pluxel/plugin-cache'
 import { CanvasPlugin } from '@pluxel/plugin-canvas'
 import { EChartsPlugin } from '@pluxel/plugin-echarts'
 import { FontsPlugin } from '@pluxel/plugin-fonts'
 import { OtelPlugin } from '@pluxel/plugin-otel'
-import { PackageManagerPlugin } from '@pluxel/plugin-package-manager'
-import { PermissionsPlugin } from '@pluxel/plugin-permissions'
-import { MemoryRatesBackendPlugin, Rates, RatesBackend, RatesPlugin } from '@pluxel/plugin-rates'
+import {
+	PackageManagerPlugin,
+	type PackageManagerPlugin as PackageManagerPluginType,
+} from '@pluxel/plugin-package-manager'
+import {
+	PermissionsPlugin,
+	type PermissionsPlugin as PermissionsPluginType,
+} from '@pluxel/plugin-permissions'
+import {
+	MemoryRatesBackendPlugin,
+	type Rates,
+	type RatesBackend,
+	RatesPlugin,
+} from '@pluxel/plugin-rates'
 import { RedisCacheBackendPlugin, RedisPlugin, RedisRatesBackendPlugin } from '@pluxel/plugin-redis'
-import { S3, S3Plugin } from '@pluxel/plugin-storage'
+import { type S3, S3Plugin } from '@pluxel/plugin-storage'
 import { TakumiPlugin } from '@pluxel/plugin-takumi'
 import { TakumiMarkdownPlugin } from '@pluxel/plugin-takumi-markdown'
 import { TypstPlugin } from '@pluxel/plugin-typst'
-import { ReportStudioPlugin } from './showcase/ReportStudio'
+import {
+	ReportStudioPlugin,
+	type ReportStudioPlugin as ReportStudioPluginType,
+} from './showcase/ReportStudio'
 import { ConfigPartsShowcasePlugin } from './showcase/ConfigPartsShowcasePlugin'
 import {
 	BillingDemoPlugin,
@@ -45,6 +71,17 @@ export const product = defineProduct({
 	copyright: 'Runnable architecture showcase and official plugin host',
 })
 
+const CacheRef = definePluginRef<Cache>()
+const CacheBackendRef = definePluginRef<CacheBackend>()
+const RatesRef = definePluginRef<Rates>()
+const RatesBackendRef = definePluginRef<RatesBackend>()
+const S3Ref = definePluginRef<S3>()
+const ReportStudioRef = definePluginRef<ReportStudioPluginType>()
+const BotWorkspaceRef = definePluginRef<BotWorkspacePluginType>()
+const VaultAdminRef = definePluginRef<VaultAdminPluginType>()
+const PackageManagerRef = definePluginRef<PackageManagerPluginType>()
+const PermissionsRef = definePluginRef<PermissionsPluginType>()
+
 export default defineHostApplication(async (startup): Promise<HostApplication> => {
 	const environment = resolveHostEnv(startup.env)
 	const dataRoot = resolve(startup.deployment?.root ?? startup.root, environment.dataRoot)
@@ -60,35 +97,33 @@ export default defineHostApplication(async (startup): Promise<HostApplication> =
 	return {
 		name: 'pluxel-architecture-lab',
 		plugins: [
-			plugin(BotWorkspacePlugin, { autoStart: true }),
-			plugin(TelegramBotPlugin, { autoStart: true }),
-			plugin(DiscordBotPlugin, { autoStart: true }),
-			plugin(WeComBotPlugin, { autoStart: true }),
-			plugin(PackageManagerPlugin, { autoStart: true, config: { rootDir: managedPackagesRoot } }),
-			plugin(PermissionsPlugin, { autoStart: true }),
-			plugin(ModerationDemoPlugin, { autoStart: true }),
-			plugin(ReportPermissionsShowcasePlugin, { autoStart: true }),
-			plugin(BillingDemoPlugin, { autoStart: true }),
-			plugin(DeployOpsDemoPlugin, { autoStart: true }),
-			plugin(BotAutomationDemoPlugin, { autoStart: true }),
-			plugin(KnowledgeBaseDemoPlugin, { autoStart: true }),
-			plugin(SecurityAdminDemoPlugin, { autoStart: true }),
-			plugin(PermissionsShowcasePlugin, { autoStart: true }),
-			plugin(AuthPlugin, { autoStart: true }),
-			plugin(VaultAdminPlugin, { autoStart: true }),
-			plugin(MemoryCacheBackendPlugin, { autoStart: true }),
-			plugin(CachePlugin, { autoStart: true }),
+			BotWorkspacePlugin,
+			TelegramBotPlugin,
+			DiscordBotPlugin,
+			WeComBotPlugin,
+			plugin(PackageManagerPlugin, { config: { rootDir: managedPackagesRoot } }),
+			PermissionsPlugin,
+			ModerationDemoPlugin,
+			ReportPermissionsShowcasePlugin,
+			BillingDemoPlugin,
+			DeployOpsDemoPlugin,
+			BotAutomationDemoPlugin,
+			KnowledgeBaseDemoPlugin,
+			SecurityAdminDemoPlugin,
+			PermissionsShowcasePlugin,
+			AuthPlugin,
+			VaultAdminPlugin,
+			MemoryCacheBackendPlugin,
+			CachePlugin,
 			plugin(OtelPlugin, {
-				autoStart: true,
 				config: { otlp: [], prometheus: { path: '/showcase/metrics' } },
 			}),
-			plugin(MemoryRatesBackendPlugin, { autoStart: true }),
-			plugin(RatesPlugin, { autoStart: true }),
-			plugin(RedisPlugin),
-			plugin(RedisCacheBackendPlugin),
-			plugin(RedisRatesBackendPlugin),
+			MemoryRatesBackendPlugin,
+			RatesPlugin,
+			plugin(RedisPlugin, { autoStart: false }),
+			plugin(RedisCacheBackendPlugin, { autoStart: false }),
+			plugin(RedisRatesBackendPlugin, { autoStart: false }),
 			plugin(S3Plugin, {
-				autoStart: true,
 				config: {
 					buckets: {
 						drafts: {
@@ -110,15 +145,14 @@ export default defineHostApplication(async (startup): Promise<HostApplication> =
 					},
 				},
 			}),
-			plugin(FontsPlugin, { autoStart: true }),
-			plugin(CanvasPlugin, { autoStart: true }),
-			plugin(EChartsPlugin, { autoStart: true }),
-			plugin(TakumiPlugin, { autoStart: true }),
-			plugin(TakumiMarkdownPlugin, { autoStart: true }),
-			plugin(TypstPlugin, { autoStart: true }),
-			plugin(ReportStudioPlugin, { autoStart: true }),
+			FontsPlugin,
+			CanvasPlugin,
+			EChartsPlugin,
+			TakumiPlugin,
+			TakumiMarkdownPlugin,
+			TypstPlugin,
+			ReportStudioPlugin,
 			plugin(ConfigPartsShowcasePlugin, {
-				autoStart: true,
 				config: {
 					cache: { ttlSeconds: 120 },
 					ingress: {
@@ -144,11 +178,11 @@ export default defineHostApplication(async (startup): Promise<HostApplication> =
 							? {
 									service: {
 										initialShortcuts: [
-											{ target: ReportStudioPlugin.nodeAddress(), entryKey: 'studio' },
-											{ target: BotWorkspacePlugin.nodeAddress(), entryKey: 'home' },
-											{ target: VaultAdminPlugin.nodeAddress(), entryKey: 'overview' },
-											{ target: PackageManagerPlugin.nodeAddress(), entryKey: 'marketplace' },
-											{ target: PermissionsPlugin.nodeAddress(), entryKey: 'manager' },
+											{ target: ReportStudioRef.nodeAddress(), entryKey: 'studio' },
+											{ target: BotWorkspaceRef.nodeAddress(), entryKey: 'home' },
+											{ target: VaultAdminRef.nodeAddress(), entryKey: 'overview' },
+											{ target: PackageManagerRef.nodeAddress(), entryKey: 'marketplace' },
+											{ target: PermissionsRef.nodeAddress(), entryKey: 'manager' },
 										],
 									},
 								}
@@ -165,14 +199,15 @@ export default defineHostApplication(async (startup): Promise<HostApplication> =
 		},
 		config: { mode: 'saved-first' },
 		policy: {
-			execution: { startTimeoutMs: 30_000 },
+			defaultAutoStart: true,
+			startTimeoutMs: 30_000,
 			modes: { autoStart: 'saved-first', providerDefaults: 'saved-first' },
 			providerDefaults: [
-				{ token: Cache.address(), provider: CachePlugin.nodeAddress() },
-				{ token: CacheBackend.address(), provider: MemoryCacheBackendPlugin.nodeAddress() },
-				{ token: Rates.address(), provider: RatesPlugin.nodeAddress() },
-				{ token: RatesBackend.address(), provider: MemoryRatesBackendPlugin.nodeAddress() },
-				{ token: S3.address(), provider: S3Plugin.nodeAddress() },
+				{ token: CacheRef, provider: CachePlugin },
+				{ token: CacheBackendRef, provider: MemoryCacheBackendPlugin },
+				{ token: RatesRef, provider: RatesPlugin },
+				{ token: RatesBackendRef, provider: MemoryRatesBackendPlugin },
+				{ token: S3Ref, provider: S3Plugin },
 			],
 		},
 		coreConfig: {

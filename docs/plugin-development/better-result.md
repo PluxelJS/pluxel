@@ -85,4 +85,4 @@ Host 命令可以在静态定义中用 `errors: [ProjectNotFound]` 声明领域�
 
 `Result` 实例主要用于同一进程内的强类型插件调用。当需要将结果传输给前端界面（Workbench）或外部 HTTP 请求时，应当在边界处将其转化为标准的数据结构（DTO）或标准的 HTTP 错误码响应，无需直接传输 Result 类原型。
 
-通过导出的 Cap’n Web 业务方法调用命令时，成功直接取得输出值。命令失败由 RPC 拒绝携带公开 DTO，`readCommandFailure(error)` 返回含 `_tag` 的对象。[生成包的调用与错误字段](./commands.md#调用已导出的方法)
+通过 Cap’n Web 网关 `rpc.invoke(path, input)` 调用命令时，成功直接取得输出值。声明式领域错误与普通业务拒绝在跨进程边界上统一以 `CommandRejectedError` 拒绝携带公开 DTO，`readCommandFailure(error)` 返回含 `_tag` 的对象。[网关调用与错误字段](./commands.md#调用已导出的命令)

@@ -72,8 +72,8 @@ export type WorkbenchDocument = Readonly<{
 
 /** Fixed browser behavior available to every hosted Plugin renderer. */
 export type WorkbenchShellFacade = Readonly<{
-	/** Optional borrowed management operations, revoked with this View. No session or subscription ownership. */
-	management?: WorkbenchManagementOperations | null
+	/** Borrowed management operations, or null when unavailable; revoked with this View. */
+	management: WorkbenchManagementOperations | null
 	locale: string
 	colorScheme: 'light' | 'dark'
 	notify(input: WorkbenchNotificationInput): void

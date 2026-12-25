@@ -48,7 +48,7 @@ import { WorkbenchRouteRenderer } from '../../router/workbench/WorkbenchRouteRen
 import { notifyAndRecord } from '../../notifications/notifyBridge'
 import { writePluginConfig, type PluginConfigState } from '../config/usePluginConfig'
 import type { ConfigResultOk } from '@pluxel/services/management/client'
-import { ConfigForm } from '../config/ConfigForm'
+import { ConfigForm, hasVisibleConfigField } from '../config/ConfigForm'
 import { isBlockingAttention, pluginAttention } from '../pluginOverviewModel'
 import { executePluginLifecycleCommand } from '../usePluginLifecycle'
 import { ActionBar } from './controls/ActionBar'
@@ -182,7 +182,20 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 			]
 		})
 	const detailHref = buildPluginDetailHref(owner)
-	const tabSections = entries.map((entry) => ({
+	const explicitConfig = restPath === '/config'
+	const defaultEntry = entries.find(
+		(candidate) => candidate.placement.kind === 'tab' && candidate.placement.default === true,
+	)
+	const otherEntries = defaultEntry
+		? entries.filter((candidate) => candidate !== defaultEntry)
+		: entries
+	const waitingForDefaultTab = Boolean(
+		restPath === '' &&
+		!search.entry &&
+		status.lifecycleState === 'running' &&
+		snapshot.state === 'loading',
+	)
+	const tabSectionOf = (entry: (typeof entries)[number], isDefaultTab: boolean) => ({
 		value: `entry:${entry.descriptor.key}`,
 		label:
 			entry.placement.kind === 'tab'
@@ -193,8 +206,10 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 				<WorkbenchEntryIcon icon={entry.placement.icon} size={14} />
 			) : undefined,
 		to: detailHref,
-		search: { entry: entry.descriptor.key },
-	}))
+		...(isDefaultTab ? {} : { search: { entry: entry.descriptor.key } }),
+	})
+	const defaultTabSection = defaultEntry ? [tabSectionOf(defaultEntry, true)] : []
+	const otherTabSections = otherEntries.map((entry) => tabSectionOf(entry, false))
 	const missingEntrySection =
 		search.entry && !selectedEntry
 			? [
@@ -207,12 +222,13 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 				]
 			: []
 	const sections = [
+		...defaultTabSection,
 		{
 			value: 'config',
 			label: m['config.tabConfig']({}, opts),
-			to: detailHref,
+			to: defaultEntry ? buildPluginDetailHref(owner, '/config') : detailHref,
 		},
-		...tabSections,
+		...otherTabSections,
 		...missingEntrySection,
 		{
 			value: 'outbound-http',
@@ -220,17 +236,23 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 			to: buildOutboundHttpNodeHref(owner),
 		},
 	]
+	const activeEntry = search.entry
+		? selectedEntry
+		: !explicitConfig && !outboundHttp
+			? defaultEntry
+			: undefined
 	const activeTabValue = search.entry
 		? `entry:${search.entry}`
 		: outboundHttp
 			? 'outbound-http'
-			: 'config'
-	const panelMode =
-		search.entry && selectedEntry
-			? selectedEntry.descriptor.kind === 'content'
-				? 'flush'
-				: 'flush-scroll'
-			: 'padded'
+			: !explicitConfig && defaultEntry
+				? `entry:${defaultEntry.descriptor.key}`
+				: 'config'
+	const panelMode = activeEntry
+		? activeEntry.descriptor.kind === 'content'
+			? 'flush'
+			: 'flush-scroll'
+		: 'padded'
 	const pluginPages = [
 		...entries.map((entry) => ({
 			key: entry.descriptor.key,
@@ -297,7 +319,7 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 				</Group>
 			}
 		>
-			{!search.entry && blockingIssue && (
+			{!activeEntry && !search.entry && blockingIssue && (
 				<Alert
 					color={blockingIssue.tone === 'error' ? 'red' : 'yellow'}
 					variant="light"
@@ -351,6 +373,17 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 				)
 			) : outboundHttp ? (
 				<OutboundHttpSettings owner={owner} />
+			) : waitingForDefaultTab ? (
+				<Center style={{ flex: 1, gap: 8 }}>
+					<Loader size="sm" />
+				</Center>
+			) : !explicitConfig && defaultEntry ? (
+				<WorkbenchEntryView
+					entry={defaultEntry}
+					frame="shell"
+					layoutRevision={snapshot.layout?.revision ?? 0}
+					params={EMPTY_PARAMS}
+				/>
 			) : (
 				<ConfigContent
 					key={pluginRoute}
@@ -426,7 +459,7 @@ function ConfigContent({
 		)
 	const snapshot = config.data.snapshot
 	const readBlocked = config.loading || Boolean(config.error)
-	const hasForm = config.data.sections.some(({ fields }) => fields.length > 0)
+	const hasForm = config.data.sections.some(({ fields }) => fields.some(hasVisibleConfigField))
 	const modeControl = hasForm ? (
 		<Tooltip label={m['config.modeSwitchDirtyHint']({}, opts)} disabled={!dirty} withArrow>
 			<div>

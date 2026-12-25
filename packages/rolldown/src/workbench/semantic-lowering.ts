@@ -105,7 +105,12 @@ type RendererDefinitionImport = Readonly<{
 
 type Descriptor = Readonly<{ moduleId: string; expression: Node }> &
 	(
-		| Readonly<{ kind: 'view'; renderer: string; placement: WorkbenchPlacement }>
+		| Readonly<{
+				kind: 'view'
+				hasState: boolean
+				renderer: string
+				placement: WorkbenchPlacement
+		  }>
 		| Readonly<{ kind: 'attachment'; renderer: string }>
 		| Readonly<{
 				kind: 'content'
@@ -156,8 +161,8 @@ const WORKBENCH_IMPORTS = new Set(['@pluxel/workbench'])
 const WORKBENCH_REACT_IMPORTS = new Set(['@pluxel/workbench/react'])
 const ENTRY_KEY = /^[A-Za-z][A-Za-z0-9_]*$/
 const RESERVED_ENTRY_KEYS = new Set(['__proto__', 'prototype', 'constructor', 'then'])
-const GENERATED_ABI_VERSION = 4
-const BUILD_REVISION_VERSION = 7
+const GENERATED_ABI_VERSION = 5
+const BUILD_REVISION_VERSION = 8
 const WORKBENCH_GENERATED_KEEP = 3
 const FIXED_SHARED_PACKAGES = new Set(
 	WORKBENCH_FEDERATION_SHARED_MODULES.map(packageNameFromSpecifier),
@@ -856,15 +861,37 @@ function publishedDefinitionReader(getModule: (id: string) => Promise<ModuleFact
 			throw semanticError(binding.moduleId, `${binding.localName} is not workbench.define(...)`)
 		}
 		const args = nodes(call.arguments)
-		if (args.length !== 2 || !isImportMetaUrl(args[0]!)) {
+		if (args.length !== 1) {
 			throw semanticError(
 				binding.moduleId,
-				'workbench.define() requires import.meta.url and one final entry record',
+				'workbench.define() requires one options object { owner, moduleUrl, entries }',
 			)
 		}
-		const entriesValue = await evaluateExpression(binding.moduleId, args[1]!, new Map(), new Set())
+		const { moduleId: optionsModule, properties } = await staticObjectProperties(
+			binding.moduleId,
+			args[0]!,
+			'workbench.define()',
+		)
+		checkEntryOptions(optionsModule, 'define', properties, ['owner', 'moduleUrl', 'entries'])
+		const ownerNode = properties.get('owner')
+		const moduleUrlNode = properties.get('moduleUrl')
+		const entriesNode = properties.get('entries')
+		if (!ownerNode || !moduleUrlNode || !entriesNode) {
+			throw semanticError(
+				optionsModule,
+				'workbench.define() requires owner, moduleUrl, and entries',
+			)
+		}
+		const unwrappedOwner = unwrapExpression(ownerNode)
+		if (unwrappedOwner.type === 'Literal' || unwrappedOwner.type === 'ObjectExpression') {
+			throw semanticError(optionsModule, 'workbench.define() owner must be a PluginRef expression')
+		}
+		if (!isImportMetaUrl(moduleUrlNode)) {
+			throw semanticError(optionsModule, 'workbench.define() moduleUrl must be import.meta.url')
+		}
+		const entriesValue = await evaluateExpression(optionsModule, entriesNode, new Map(), new Set())
 		if (!(entriesValue instanceof Map)) {
-			throw semanticError(binding.moduleId, 'workbench.define() entries must resolve to one record')
+			throw semanticError(optionsModule, 'workbench.define() entries must resolve to one record')
 		}
 		const exportName = exportedName(module, binding.localName)
 		if (!exportName) {
@@ -874,6 +901,7 @@ function publishedDefinitionReader(getModule: (id: string) => Promise<ModuleFact
 			)
 		}
 		const entries = new Map<string, Descriptor>()
+		let defaultTabKey: string | undefined
 		for (const [key, entry] of entriesValue) {
 			assertEntryKey(binding.moduleId, key)
 			if (!isDescriptor(entry)) {
@@ -881,6 +909,19 @@ function publishedDefinitionReader(getModule: (id: string) => Promise<ModuleFact
 					binding.moduleId,
 					`${binding.localName}.${key} is not a Workbench descriptor`,
 				)
+			}
+			if (
+				entry.kind !== 'attachment' &&
+				entry.placement.kind === 'tab' &&
+				entry.placement.default
+			) {
+				if (defaultTabKey !== undefined) {
+					throw semanticError(
+						binding.moduleId,
+						`${binding.localName}: at most one tab may set default: true (found "${defaultTabKey}" and "${key}")`,
+					)
+				}
+				defaultTabKey = key
 			}
 			entries.set(key, entry)
 		}
@@ -1132,10 +1173,13 @@ function publishedDefinitionReader(getModule: (id: string) => Promise<ModuleFact
 		let input: 'dialog' | 'embedded' = 'dialog'
 		if (formNode) {
 			const form = await evaluateExpression(optionsModule, formNode, environment, stack)
-			if (form !== 'embedded') {
-				throw semanticError(moduleId, `workbench.action() for slot ${key} form must be "embedded"`)
+			if (form !== 'dialog' && form !== 'embedded') {
+				throw semanticError(
+					moduleId,
+					`workbench.action() for slot ${key} form must be "dialog" or "embedded"`,
+				)
 			}
-			input = 'embedded'
+			input = form
 		}
 		return Object.freeze({
 			kind: 'action',
@@ -1232,6 +1276,7 @@ function publishedDefinitionReader(getModule: (id: string) => Promise<ModuleFact
 			if (isWorkbenchMember(callee, module)) {
 				switch (method) {
 					case 'view':
+					case 'stateView':
 					case 'attachment': {
 						if (args.length !== 1)
 							throw semanticError(moduleId, `workbench.${method}() requires one options record`)
@@ -1242,13 +1287,14 @@ function publishedDefinitionReader(getModule: (id: string) => Promise<ModuleFact
 							moduleId,
 							method,
 							options,
-							method === 'view' ? ['renderer', 'placement'] : ['renderer'],
+							method === 'attachment' ? ['renderer'] : ['renderer', 'placement'],
 						)
 						const renderer = sourcePath(moduleId, 'renderer', options.get('renderer'))
 						return method === 'attachment'
 							? { kind: method, renderer, moduleId, expression: call }
 							: {
-									kind: method,
+									kind: 'view',
+									hasState: method === 'stateView',
 									renderer,
 									moduleId,
 									expression: call,
@@ -1532,7 +1578,16 @@ async function moduleFacts(
 		const entries = await Promise.all(
 			[...toResolve].map(async (source) => {
 				const value = await resolveSpecifier(source)
-				return [source, value ? stripQuery(resolve(value)) : undefined] as const
+				const stripped = value ? stripQuery(value) : undefined
+				if (stripped && isAbsolute(stripped)) {
+					return [source, stripQuery(resolve(stripped))] as const
+				}
+				try {
+					const diskPath = resolveWithOxc(dirname(id), source, SOURCE_RESOLVE_OPTIONS)?.path
+					return [source, diskPath ? stripQuery(resolve(diskPath)) : undefined] as const
+				} catch {
+					return [source, undefined] as const
+				}
 			}),
 		)
 		for (const [source, target] of entries) resolvedSpecifiers.set(source, target)
@@ -1987,14 +2042,18 @@ async function prepareProjectedRenderer(input: {
 	const sourceEntry = input.definition.entries.get(input.identity.key)
 	const descriptor =
 		sourceEntry?.kind === 'view'
-			? `workbench.view({ renderer: ${renderer}, placement: ${JSON.stringify(sourceEntry.placement)} })`
+			? `workbench.${sourceEntry.hasState ? 'stateView' : 'view'}({ renderer: ${renderer}, placement: ${JSON.stringify(sourceEntry.placement)} })`
 			: `workbench.attachment({ renderer: ${renderer} })`
 	const projection = [
 		'// Generated browser-only Workbench descriptor projection. Do not edit.',
 		`import { workbench } from '@pluxel/workbench'`,
 		`type ProjectedDefinition = Pick<${sourceDefinition}, ${JSON.stringify(input.identity.key)}>`,
-		`export const ${input.definition.exportName}: ProjectedDefinition = workbench.define(import.meta.url, {`,
-		`\t${JSON.stringify(input.identity.key)}: ${descriptor},`,
+		`export const ${input.definition.exportName}: ProjectedDefinition = workbench.define({`,
+		`\towner: { definitionAddress: () => (${JSON.stringify(input.identity.owner)}) } as never,`,
+		`\tmoduleUrl: import.meta.url,`,
+		`\tentries: {`,
+		`\t\t${JSON.stringify(input.identity.key)}: ${descriptor},`,
+		`\t},`,
 		'}) as unknown as ProjectedDefinition',
 		'',
 	].join('\n')
