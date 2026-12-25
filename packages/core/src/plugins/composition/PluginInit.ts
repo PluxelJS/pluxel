@@ -1,4 +1,5 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec'
+import type { ValibotSchemaV1 } from '../../services/config/standardSchema'
 import type { Context, PluginContext } from '../../context/Context'
 import { requirePluginService } from '../../internal/plugin-service'
 import { isPluginRef, type PluginRef } from '../runtime/definition'
@@ -33,12 +34,12 @@ export interface PluginInit {
 		setup: (provider: T, ctx: PluginAttachmentContext) => PluginCleanup,
 	): void
 	/** Register a config hot-update listener once during this owner's `init()` window. */
-	onConfigUpdate<S extends StandardSchemaV1>(
+	onConfigUpdate<S extends ValibotSchemaV1>(
 		selection: S | ConfigHandle<S>,
 		listener: ConfigUpdateListener<StandardSchemaV1.InferOutput<NoInfer<S>> & object>,
 	): void
 	/** Acquire a strongly-typed read/write control handle for this owner's config declaration. */
-	configControl<S extends StandardSchemaV1>(selection: S | ConfigHandle<S>): ConfigControl<S>
+	configControl<S extends ValibotSchemaV1>(selection: S | ConfigHandle<S>): ConfigControl<S>
 }
 
 // Single authoritative init-window gate per Plugin and per Part occurrence.
@@ -124,14 +125,14 @@ export function openPluginInitWindow(
 			}
 			requirePluginService(owner).registerAttachment(owner, partPath, ref, site, setup)
 		},
-		onConfigUpdate<S extends StandardSchemaV1>(
+		onConfigUpdate<S extends ValibotSchemaV1>(
 			selection: S | ConfigHandle<S>,
 			listener: ConfigUpdateListener<StandardSchemaV1.InferOutput<NoInfer<S>> & object>,
 		): void {
 			assertActive('init.onConfigUpdate()')
 			registerPluginConfigUpdateListener(owner, selection as Readonly<object>, listener as never)
 		},
-		configControl<S extends StandardSchemaV1>(selection: S | ConfigHandle<S>): ConfigControl<S> {
+		configControl<S extends ValibotSchemaV1>(selection: S | ConfigHandle<S>): ConfigControl<S> {
 			assertActive('init.configControl()')
 			assertPluginConfigOwnership(owner, selection, 'init.configControl()')
 			cachedControl ??= createConfigControl(owner, selection)

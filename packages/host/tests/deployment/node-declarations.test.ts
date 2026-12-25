@@ -34,6 +34,11 @@ class ForkableNode extends BasePlugin {
 @Plugin()
 class PlainNode extends BasePlugin {}
 
+@Plugin({ category: 'Declared' })
+class DeclaredCategoryNode extends BasePlugin {
+	static readonly forkable = true
+}
+
 @Plugin()
 class ExternalNode extends BasePlugin {
 	static readonly forkable = true
@@ -285,5 +290,43 @@ describe('flat plugin declarations, policy.defaultAutoStart, and simplified Host
 			},
 		)
 		expect(reply).toEqual({ label: 'portable:worker', pending: null })
+	})
+
+	it('validates and propagates Host plugin({ category }) overrides across default and fork nodes', async () => {
+		expect(() =>
+			snapshotHostDeclarations({
+				plugins: [plugin(PlainNode, { category: '  bad  ' })],
+			}),
+		).toThrow(/category must be a non-empty string of at most 64 characters/)
+
+		expect(() =>
+			snapshotHostDeclarations({
+				plugins: [
+					plugin(DeclaredCategoryNode, { category: 'Alpha' }),
+					plugin(DeclaredCategoryNode.fork('east'), { category: 'Beta' }),
+				],
+			}),
+		).toThrow(/conflicts with an earlier category/)
+
+		await using host = await createHost({
+			document: 'session',
+			plugins: [
+				plugin(DeclaredCategoryNode, { category: 'HostOverride' }),
+				DeclaredCategoryNode.fork('east'),
+				plugin(PlainNode, { category: 'Normalized' }),
+			],
+		})
+		await host.start()
+		const overview = await host.status()
+		const byRef = new Map(
+			overview.statuses.map((item) => [formatPluginNodeReference(item.address), item.category]),
+		)
+		expect(byRef.get(formatPluginNodeReference(DeclaredCategoryNode.nodeAddress()))).toBe(
+			'HostOverride',
+		)
+		expect(
+			byRef.get(formatPluginNodeReference(DeclaredCategoryNode.fork('east').nodeAddress())),
+		).toBe('HostOverride')
+		expect(byRef.get(formatPluginNodeReference(PlainNode.nodeAddress()))).toBe('Normalized')
 	})
 })

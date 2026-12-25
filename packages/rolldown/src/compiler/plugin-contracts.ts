@@ -1,4 +1,4 @@
-import { isStartTimeoutMs } from '@pluxel/core/toolchain'
+import { isPluginCategory, isStartTimeoutMs } from '@pluxel/core/toolchain'
 import {
 	getNodeArrayField,
 	getNodeField,
@@ -36,6 +36,7 @@ export type MarkerIssueCode =
 	| 'invalidProvides'
 	| 'undefinedProvides'
 	| 'invalidDisplayName'
+	| 'invalidCategory'
 	| 'invalidStartTimeoutMs'
 	| 'legacyForkable'
 	| 'unsupportedOption'
@@ -155,6 +156,18 @@ export function validatePluginMarker(
 					node: getNodeField(property, 'value') ?? property,
 					compilerTag: 'pluxel:plugin-marker',
 					message: `${className} displayName must be a non-empty string literal`,
+				})
+			}
+			continue
+		}
+		if (key === 'category') {
+			const value = readLiteralString(property.value)
+			if (!isPluginCategory(value)) {
+				issues.push({
+					code: 'invalidCategory',
+					node: getNodeField(property, 'value') ?? property,
+					compilerTag: 'pluxel:plugin-marker',
+					message: `${className} category must be a non-empty string literal of at most 64 characters`,
 				})
 			}
 			continue

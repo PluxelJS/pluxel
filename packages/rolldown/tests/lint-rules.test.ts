@@ -251,7 +251,7 @@ runRule('plugin-declaration', pluxelRules['plugin-declaration'], {
 		{
 			code: `
 				import { BasePlugin, Plugin } from '@pluxel/core'
-				@Plugin({ displayName: 'Orders', startTimeoutMs: 5000 })
+				@Plugin({ displayName: 'Orders', category: 'Commerce', startTimeoutMs: 5000 })
 				export class OrdersPlugin extends BasePlugin {
 					static readonly forkable = true
 				}
@@ -318,6 +318,26 @@ export class Example extends Token {}`,
 		},
 		{
 			code: `import { BasePlugin, Plugin } from '@pluxel/core'\n@Plugin({ displayName: '   ' })\nexport class BadName extends BasePlugin {}`,
+			errors: [{ messageId: 'invalidMarker' }],
+		},
+		{
+			code: `import { BasePlugin, Plugin } from '@pluxel/core'\n@Plugin({ category: '   ' })\nexport class BadCategoryEmpty extends BasePlugin {}`,
+			errors: [{ messageId: 'invalidMarker' }],
+		},
+		{
+			code: `import { BasePlugin, Plugin } from '@pluxel/core'\n@Plugin({ category: ' Channels ' })\nexport class BadCategoryTrim extends BasePlugin {}`,
+			errors: [{ messageId: 'invalidMarker' }],
+		},
+		{
+			code: `import { BasePlugin, Plugin } from '@pluxel/core'\n@Plugin({ category: '${'a'.repeat(65)}' })\nexport class BadCategoryLength extends BasePlugin {}`,
+			errors: [{ messageId: 'invalidMarker' }],
+		},
+		{
+			code: `import { BasePlugin, Plugin } from '@pluxel/core'\n@Plugin({ category: 'line1\\nline2' })\nexport class BadCategoryControl extends BasePlugin {}`,
+			errors: [{ messageId: 'invalidMarker' }],
+		},
+		{
+			code: `import { BasePlugin, Plugin } from '@pluxel/core'\nconst cat = 'Channels'\n@Plugin({ category: cat })\nexport class BadCategoryDynamic extends BasePlugin {}`,
 			errors: [{ messageId: 'invalidMarker' }],
 		},
 		{

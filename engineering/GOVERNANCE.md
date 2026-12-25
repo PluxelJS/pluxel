@@ -73,7 +73,7 @@ workspace/file/link 不转换为 registry 范围。catalog 只统一声明，nom
 
 Core 对 Context 与 [Eventure](../vendor/eventure/UPSTREAM.md)的复用是构建源码边界：两者以 devDependency 链接，用 tsdown `alwaysBundle` 内联 JS 与声明。Core tarball 中不可留下外部 import 或发布依赖。直接使用 standalone kernel 才安装 `@pluxel/context`；修改 Eventure 同时核对 vendor 回归和 Core 打包消费。
 
-Workbench fixed singleton set 由 host 安装并由 MF build contract 精确锁定：React/ReactDOM 及实际 subpath、Mantine core/hooks、MF React Bridge、Workbench 根、`/client`、`/react`、`/internal/react`。Plugin UI 把自己 import 的 React/Mantine 声明为 peer，独立开发时配 dev 副本。query-core 仅为 renderer owner 内部实现。每个使用 Drizzle 的包直接声明 drizzle-orm；只在确需共享身份的公开边界使用 peer。
+Workbench fixed singleton set 由 host 安装并由 MF build contract 精确锁定：React/ReactDOM 及实际 subpath、Mantine core/hooks、MF React Bridge、Workbench 根、`/client`、`/react`、`/internal/react`。Plugin UI 把自己 import 的 React/Mantine 声明为 peer，独立开发时配 dev 副本。query-core 仅为 renderer owner 内部实现。每个使用 Drizzle 或 Valibot 的包分别在 `dependencies` 直接声明 `drizzle-orm`（`catalog:backend`）或 `valibot`（`catalog:validation`）；`@pluxel/core` 只依赖纯类型的 `@standard-schema/spec`，不引入 `valibot` 运行时依赖；只在确需共享身份的公开边界使用 peer。[Schema 边界](CONFIG.md#schema-边界valibot-与-standard-schema)
 
 Workbench target 和交换 RPC 能力的基础库使用精确的 Cap’n Web peer，开发环境配同版 dev 副本。插件从 `@pluxel/core/store` 使用 Core 的普通依赖所提供的原生 Store 与派生 API。
 

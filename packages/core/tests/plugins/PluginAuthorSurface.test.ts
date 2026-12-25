@@ -11,6 +11,7 @@ import {
 } from '@pluxel/core'
 import {
 	closeOwnerInvocations,
+	consumePluginDefinitionCandidate,
 	installPluginConfigAccess,
 	type PluginConfigAccess,
 	type PluginConfigOperation,
@@ -388,5 +389,24 @@ describe('Plugin author surface ($use, PluginInit, ctx.signal, TC39 disposal)', 
 			'owner:async-dispose',
 			'part:sync-dispose',
 		])
+	})
+
+	it('validates @Plugin({ category }) and propagates it to the lowered definition declaration', () => {
+		class CategorizedPlugin extends BasePlugin {}
+		Plugin({ displayName: 'Categorized', category: 'Channels' })(CategorizedPlugin)
+		__setPluginDefinition(CategorizedPlugin, {
+			abiVersion: PLUGIN_LOWERING_ABI_VERSION,
+			kind: 'plugin',
+			definition: defAddr('CategorizedPlugin'),
+		})
+		expect(consumePluginDefinitionCandidate(CategorizedPlugin).declaration.category).toBe(
+			'Channels',
+		)
+
+		for (const invalid of ['', '   ', ' Channels', 'Channels ', 'a'.repeat(65), 'bad\ncat', 123]) {
+			expect(() => Plugin({ category: invalid as never })).toThrow(
+				'[pluxel/core] @Plugin category must be a non-empty string literal of at most 64 characters',
+			)
+		}
 	})
 })

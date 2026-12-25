@@ -258,6 +258,40 @@ describe('management protocol validation', () => {
 		).toThrow(/definition family across sections/)
 	})
 
+	it('accepts category section basis and optional plugin category and rejects invalid category values', () => {
+		const categorySection = {
+			sectionId: 'category:Channels',
+			name: 'Channels',
+			basis: { kind: 'category', category: 'Channels' },
+			nodes: [address],
+		}
+		const parsed = parsePluginCatalogSnapshot({
+			...catalog,
+			plugins: [{ ...plugin, category: 'Channels' }],
+			sections: [categorySection],
+		})
+		expect(parsed.plugins[0]!.category).toBe('Channels')
+		expect(parsed.sections[0]!.basis).toEqual({ kind: 'category', category: 'Channels' })
+		expect(
+			parsePluginCatalogLayoutMutationResult({ ok: true, sections: [categorySection] }),
+		).toMatchObject({ ok: true, sections: [categorySection] })
+
+		for (const badCategory of ['', '  Channels', 'a'.repeat(65), 'bad\ncat']) {
+			expect(() =>
+				parsePluginCatalogSnapshot({
+					...catalog,
+					plugins: [{ ...plugin, category: badCategory }],
+				}),
+			).toThrow(/category/)
+			expect(() =>
+				parsePluginCatalogLayoutMutationResult({
+					ok: true,
+					sections: [{ ...categorySection, basis: { kind: 'category', category: badCategory } }],
+				}),
+			).toThrow(/category/)
+		}
+	})
+
 	it('requires exact, non-duplicate policy targets and matching modes', () => {
 		const { policy } = catalog
 		const choice = {

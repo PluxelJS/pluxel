@@ -21,11 +21,17 @@ import { expectTypeOf } from 'vitest'
 import * as v from 'valibot'
 
 type Settings = { endpoint: string; retry: { delays: number[] }; pair: [string, number] }
-const SettingsSchema: StandardSchemaV1<unknown, Settings> = {
+const SettingsSchema = v.object({
+	endpoint: v.string(),
+	retry: v.object({ delays: v.array(v.number()) }),
+	pair: v.tuple([v.string(), v.number()]),
+})
+
+const ForeignSchema: StandardSchemaV1<{ endpoint: string }, { endpoint: string }> = {
 	'~standard': {
 		version: 1,
-		vendor: 'pluxel:test',
-		validate: () => ({ value: { endpoint: 'local', retry: { delays: [10] }, pair: ['a', 1] } }),
+		vendor: 'foreign',
+		validate: () => ({ value: { endpoint: 'local' } }),
 	},
 }
 
@@ -311,6 +317,17 @@ class MutableForkableOwner extends BasePlugin {
 	static forkable = true
 }
 
+// @ts-expect-error Non-Valibot Standard Schema is rejected by secret().
+secret(ForeignSchema)
+
+// @ts-expect-error Non-Valibot Standard Schema is rejected in $spec and this.$use.config().
+@Plugin()
+class ForeignConfigOwner extends BasePlugin {
+	declare static readonly $spec: typeof ForeignSchema
+	// @ts-expect-error Non-Valibot Standard Schema is rejected by this.$use.config().
+	readonly config = this.$use.config(ForeignSchema)
+}
+
 void [
 	ShorthandOwner,
 	PartsOnlyOwner,
@@ -320,4 +337,5 @@ void [
 	PositionalSecretSpecShorthandOwner,
 	PositionalSecretSpecOwner,
 	MutableForkableOwner,
+	ForeignConfigOwner,
 ]

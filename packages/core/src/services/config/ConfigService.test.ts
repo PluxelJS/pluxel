@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import * as v from 'valibot'
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { withCoreInternalTestHost } from '@pluxel/core/internal/test'
 import { requireConfigService, requirePluginService } from '@pluxel/core/internal'
@@ -8,18 +9,9 @@ import { ConfigService, type PluginConfigRecordSnapshot } from './ConfigService'
 import { collectConfigDefaults } from './ops'
 import { decodeConfigRecord } from '../../internal/config-values'
 
-const ObjectSchema: StandardSchemaV1<unknown, { answer?: number }> = {
-	'~standard': {
-		version: 1,
-		vendor: 'pluxel:test',
-		validate: (value: unknown) => ({
-			value:
-				value && typeof value === 'object' && !Array.isArray(value)
-					? (value as { answer?: number })
-					: {},
-		}),
-	},
-}
+const ObjectSchema = v.looseObject({
+	answer: v.optional(v.number()),
+})
 
 @Plugin()
 class P extends BasePlugin {

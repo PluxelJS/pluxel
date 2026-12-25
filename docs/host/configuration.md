@@ -119,7 +119,7 @@ export default defineHostApplication(async (startup) => {
 
 ### 插件装配与地址选择
 
-`plugins` 数组采用平铺节点模型：无单节点选项时直接写裸插件类 `FooPlugin` 或裸 fork `QueuePlugin.fork('standby')`，需要单节点配置/策略时用 `plugin(target, options)` 包装。`config`、`autoStart`、`configMode`、`policyMode`、`startTimeoutMs`、绑定和 `dependencyOverrides` 均写在该节点的选项中。声明了 `static readonly forkable = true` 的插件可通过 `QueuePlugin.fork('id')` 平铺声明额外节点（未声明 `static readonly forkable = true` 的插件在编译期拒绝 `.fork()`）。静态 `plugins` 中若声明了 `P.fork(id)`，必须同时显式声明其默认节点 `P`（若只想自动启动 fork，可显式写 `plugin(P, { autoStart: false })`）。
+`plugins` 数组采用平铺节点模型：无单节点选项时直接写裸插件类 `FooPlugin` 或裸 fork `QueuePlugin.fork('standby')`，需要单节点配置/策略时用 `plugin(target, options)` 包装。`config`、`autoStart`、`category`、`configMode`、`policyMode`、`startTimeoutMs`、绑定和 `dependencyOverrides` 均写在该节点的选项中。声明了 `static readonly forkable = true` 的插件可通过 `QueuePlugin.fork('id')` 平铺声明额外节点（未声明 `static readonly forkable = true` 的插件在编译期拒绝 `.fork()`）。静态 `plugins` 中若声明了 `P.fork(id)`，必须同时显式声明其默认节点 `P`（若只想自动启动 fork，可显式写 `plugin(P, { autoStart: false })`）。
 
 ```ts no-twoslash
 import { defineHostApplication, plugin } from '@pluxel/host'
@@ -140,6 +140,8 @@ export default defineHostApplication(() => ({
 	],
 }))
 ```
+
+插件可用 `@Plugin({ category: '消息队列' })` 声明管理页的默认分组。宿主可用 `plugin(QueuePlugin, { category: '基础设施' })` 覆盖同一插件及其所有 fork 的分组。多个节点显式指定的分组必须一致。名称限 1 到 64 个字符，不能含首尾空白或控制字符。管理页手动调整的分组优先，重置布局后恢复自动分组。
 
 standalone 和 modules 构建从源码静态解析 `plugins` 和 `externalPlugins`。把插件集合写成构建时可确定的声明，`autoStart` 和服务选择可以在启动时求值。[动态来源](#动态来源)
 

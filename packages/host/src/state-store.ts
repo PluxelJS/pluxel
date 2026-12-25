@@ -79,6 +79,7 @@ export class HostPolicyReadOnlyError extends Error {
 export class HostPolicyStore {
 	readonly ready: Promise<void>
 	readonly declaredNodes: ReadonlyMap<string, PluginNodeAddress>
+	readonly definitionCategories: ReadonlyMap<string, string>
 	isReady = false
 	private managed: HostPolicyInput = Object.freeze({})
 	private revision = 0
@@ -106,9 +107,11 @@ export class HostPolicyStore {
 		private readonly deployment: DeploymentFile | undefined = documents.storage
 			? new DeploymentFile(documents.storage)
 			: undefined,
+		definitionCategories: ReadonlyMap<string, string> = new Map(),
 	) {
 		this.nodeModes = indexChoices(options.nodeModes)
 		this.declaredNodes = new Map(declaredNodes.map((node) => [pluginNodeIndexKey(node), node]))
+		this.definitionCategories = new Map(definitionCategories)
 		assertResolvedHostStoreStorage(documents)
 		this.retention = documents.retention ?? (documents.storage ? 'unknown' : 'session')
 		ctx.effects.defer(() => this.dispose(), { tag: 'HostPolicyStore' })

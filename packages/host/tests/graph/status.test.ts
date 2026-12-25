@@ -1,4 +1,5 @@
 import {
+	pluginDefinitionIndexKey,
 	pluginNodeIndexKey,
 	type PluginDefinitionAddress,
 	type PluginNodeAddress,
@@ -266,5 +267,47 @@ describe('Host exact node status', () => {
 		}
 		expect(hostPluginStatusFromView(view, address)!.recentUpdate).toEqual(recent)
 		expect(selected.recentUpdate!.batch.sequence).toBe(3)
+	})
+
+	it('resolves category precedence (Host override > @Plugin category > undefined) on overview and exact reads', () => {
+		const categorizedCandidate = {
+			implementation: class Provider {},
+			declaration: {
+				address: definition,
+				displayName: 'Provider Label',
+				category: 'DeclaredCategory',
+				requires: [],
+				optional: [],
+				attachments: [],
+				parts: [],
+				forkable: true,
+			},
+		} as unknown as ConcretePluginDefinitionCandidate
+		const baseView = fixture(1)
+		const declaredView: HostPluginStatusProjectionView = {
+			...baseView,
+			catalog: createPluginCatalogSnapshot(1, [{ candidate: categorizedCandidate }]),
+		}
+		for (const target of [node(), node('fork-0')]) {
+			expect(hostPluginStatusFromView(declaredView, target)?.category).toBe('DeclaredCategory')
+		}
+		expect(
+			hostPluginStatusOverviewFromView(declaredView).statuses.find(
+				(s) => pluginNodeIndexKey(s.address) === pluginNodeIndexKey(node()),
+			)?.category,
+		).toBe('DeclaredCategory')
+
+		const overriddenView: HostPluginStatusProjectionView = {
+			...declaredView,
+			definitionCategories: new Map([[pluginDefinitionIndexKey(definition), 'HostCategory']]),
+		}
+		for (const target of [node(), node('fork-0')]) {
+			expect(hostPluginStatusFromView(overriddenView, target)?.category).toBe('HostCategory')
+		}
+		expect(
+			hostPluginStatusOverviewFromView(overriddenView).statuses.find(
+				(s) => pluginNodeIndexKey(s.address) === pluginNodeIndexKey(node('fork-0')),
+			)?.category,
+		).toBe('HostCategory')
 	})
 })

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import * as v from 'valibot'
 import { BasePlugin } from '../../src/plugins/composition/BasePlugin'
 import { Plugin } from '../../src/plugins/decorators/PluginDecorator'
 import {
@@ -19,13 +20,7 @@ import {
 	PluginLoweringError,
 } from '../../src/toolchain'
 
-const objectSchema = Object.freeze({
-	'~standard': Object.freeze({
-		version: 1 as const,
-		vendor: 'pluxel:test',
-		validate: (value: unknown) => ({ value: value ?? {} }),
-	}),
-})
+const objectSchema = v.object({})
 
 function address(exportName: string) {
 	return {
@@ -414,6 +409,37 @@ describe('Plugin lowering ABI v4', () => {
 		expect(abstractSpecErr.message).toContain(
 			'Abstract Plugin declaration cannot assign runtime static $spec',
 		)
+	})
+
+	it('rejects non-Valibot Standard Schema declarations for Plugin and PluginPart configs', () => {
+		const foreignSchema = {
+			'~standard': {
+				version: 1 as const,
+				vendor: 'foreign',
+				validate: (value: unknown) => ({ value: value ?? {} }),
+			},
+		}
+		class ForeignConfigPlugin extends BasePlugin {}
+		const pluginErr = captureLoweringError(() =>
+			__setPluginConfig(ForeignConfigPlugin, {
+				abiVersion: PLUGIN_LOWERING_ABI_VERSION,
+				fieldName: 'config',
+				schema: foreignSchema,
+			}),
+		)
+		expect(pluginErr.code).toBe('plugin_declaration_invalid')
+		expect(pluginErr.message).toContain('Plugin config must be a Valibot schema')
+
+		class ForeignConfigPart {}
+		const partErr = captureLoweringError(() =>
+			__setPluginPartConfig(ForeignConfigPart, {
+				abiVersion: PLUGIN_LOWERING_ABI_VERSION,
+				fieldName: 'config',
+				schema: foreignSchema,
+			}),
+		)
+		expect(partErr.code).toBe('plugin_declaration_invalid')
+		expect(partErr.message).toContain('PluginPart config must be a Valibot schema')
 	})
 
 	it('reuses one lowered candidate identity across independent hosts and node variants', async () => {

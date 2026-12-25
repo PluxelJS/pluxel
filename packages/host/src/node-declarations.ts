@@ -20,6 +20,7 @@ import {
 	type PrebuildEntry,
 } from '@pluxel/core'
 import {
+	assertPluginCategory,
 	assertStartTimeoutMs,
 	consumePluginDefinitionCandidate,
 	isPluginFork,
@@ -79,6 +80,7 @@ export type HostPluginNodeOptions<
 	AllowFile extends boolean = boolean,
 > = Readonly<{
 	autoStart?: boolean
+	category?: string
 	config?: ConfigLayers<Declaration, AllowFile>
 	configMode?: HostInputMode
 	policyMode?: HostInputMode
@@ -192,6 +194,7 @@ export type ResolvedHostOptions = Readonly<{
 	policy: ResolvedHostPolicy
 	config: ResolvedHostConfigOptions
 	nodeStartTimeoutMs: ReadonlyMap<string, number>
+	definitionCategories: ReadonlyMap<string, string>
 }>
 
 export const HOST_DECLARATION_FIELDS = [
@@ -222,6 +225,7 @@ export function assertApplicationShape(
 
 const nodeFields = [
 	'autoStart',
+	'category',
 	'config',
 	'configMode',
 	'policyMode',
@@ -255,6 +259,7 @@ export function snapshotHostDeclarations(input: HostDeclarations): {
 	const nodeModes: HostNodePolicyMode[] = []
 	const records: ResolvedHostConfigOptions['records'][number][] = []
 	const nodeStartTimeoutMs = new Map<string, number>()
+	const definitionCategories = new Map<string, string>()
 	const bindings: NodeInputs[] = []
 
 	const addNode = (
@@ -313,6 +318,17 @@ export function snapshotHostDeclarations(input: HostDeclarations): {
 		if (declaration.startTimeoutMs !== undefined) {
 			assertStartTimeoutMs(declaration.startTimeoutMs, `[host] ${label}.startTimeoutMs`)
 			nodeStartTimeoutMs.set(key, declaration.startTimeoutMs)
+		}
+		if (declaration.category !== undefined) {
+			assertPluginCategory(declaration.category, `[host] ${label}.category`)
+			const definitionKey = pluginDefinitionIndexKey(owner.definition)
+			const previousCategory = definitionCategories.get(definitionKey)
+			if (previousCategory !== undefined && previousCategory !== declaration.category) {
+				throw new TypeError(
+					`[host] ${label}.category conflicts with an earlier category for ${formatPluginDefinitionReference(owner.definition)}`,
+				)
+			}
+			definitionCategories.set(definitionKey, declaration.category)
 		}
 		for (const entry of optionalArray(
 			declaration.dependencyOverrides,
@@ -442,6 +458,7 @@ export function snapshotHostDeclarations(input: HostDeclarations): {
 				nodeModes,
 			),
 			nodeStartTimeoutMs,
+			definitionCategories,
 		}),
 		bindings: Object.freeze(bindings),
 	}

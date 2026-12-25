@@ -9,7 +9,7 @@ import {
 	assertConfigSecretPlacement,
 	registerConfigSecretMembers,
 } from '../../services/config/secret'
-import { isStandardSchemaV1 } from '../../services/config/standardSchema'
+import { isValibotSchema } from '../../services/config/standardSchema'
 import type { BasePlugin } from '../composition/BasePlugin'
 import { consumePluginMarker, getPluginMarker } from '../decorators/marker'
 import type { PluginConstructor, PluginToken } from '../types'
@@ -107,6 +107,7 @@ export type PluginConfigDefinition = Readonly<{
 export type ConcretePluginDefinitionDeclaration = Readonly<{
 	readonly address: PluginDefinitionAddress
 	readonly displayName: string
+	readonly category?: string
 	readonly startTimeoutMs?: number
 	/** Direct requirements in owning Plugin constructor parameter order. */
 	readonly constructorRequires: readonly PluginDefinitionAddress[]
@@ -286,8 +287,8 @@ export function __setPluginConfig(
 		invalidPluginDeclaration('[pluxel/core] A Plugin may declare one object config schema')
 	}
 	const fieldName = nonEmpty(payload.fieldName, 'Plugin config field name')
-	if (!isStandardSchemaV1(payload.schema)) {
-		invalidPluginDeclaration('[pluxel/core] Plugin config must implement Standard Schema v1')
+	if (!isValibotSchema(payload.schema)) {
+		invalidPluginDeclaration('[pluxel/core] Plugin config must be a Valibot schema')
 	}
 	assertConfigSecretPlacement(payload.schema)
 	const source = payload.source
@@ -357,6 +358,7 @@ export function consumePluginDefinitionCandidate(
 	const declaration: ConcretePluginDefinitionDeclaration = Object.freeze({
 		address: facts.definition,
 		displayName: marker.options.displayName ?? facts.definition.exportName,
+		...(marker.options.category === undefined ? {} : { category: marker.options.category }),
 		...(marker.options.startTimeoutMs === undefined
 			? {}
 			: { startTimeoutMs: marker.options.startTimeoutMs }),

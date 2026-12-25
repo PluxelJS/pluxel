@@ -37,9 +37,10 @@ export type PluginFixture = Readonly<{
 }>
 
 const passthroughSchema = {
+	kind: 'schema',
 	'~standard': {
 		version: 1,
-		vendor: 'pluxel-benchmark',
+		vendor: 'valibot',
 		validate: (input: unknown) => ({ value: input }),
 	},
 } as const

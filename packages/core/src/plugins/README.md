@@ -10,7 +10,7 @@
 
 - `PluginDefinitionSlot` 唯一识别 canonical entry + root named export；`PluginNodeSlot` 再区分 default/fork node。
 - route/storage boundary 使用结构化 entry/definition/node address；Core intern 后只按 slot object 查图。
-- `@Plugin` 是薄 marker，只携带 `displayName`、`startTimeoutMs` 和显式 `provides` 抽象令牌关系；`forkable` 由 `static readonly forkable = true` 单一声明，配置/Part 类型投影由纯类型 `declare static readonly $spec` 表达。
+- `@Plugin` 是薄 marker，只携带 `displayName`、`category`、`startTimeoutMs` 和显式 `provides` 抽象令牌关系；`forkable` 由 `static readonly forkable = true` 单一声明，配置/Part 类型投影由纯类型 `declare static readonly $spec` 表达。
 - constructor required dependency 和 `definePluginRef<T>()` optional dependency 都来自 toolchain lowering facts。
 - `init.optional(Ref)` 读取本代输入，`init.attachTo(Ref, setup)` 登记每对运行实例独立回收的资源。两种声明均位于 `init(init: PluginInit)` 顶层。
 - `init.onConfigUpdate(this.config, listener)` 绑定声明者 Context 与 generation；配置保存只通知，不隐式 restart。
@@ -18,7 +18,7 @@
 - Plugin/PluginPart class 各自最多声明一个 `this.$use.config(ObjectSchema)` class field；runtime 仍只有一个 owner record。
 - `this.$use.part(PartClass)` lower 静态 containment；Part 自动得到 child Context/effects/config，并先于 owner 启动。
 
-class name、constructor object 和 `displayName` 都不参与 graph identity。没有 lowering facts 的 Plugin 必须明确失败，不允许
+class name、constructor object、`displayName` 和 `category` 都不参与 graph identity。没有 lowering facts 的 Plugin 必须明确失败，不允许
 reflection 或 name fallback。
 
 ## 目录结构

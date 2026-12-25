@@ -81,7 +81,7 @@ Host-vite 与 Management 委托同一 Host 用例。共享 report 投影将 Slot
 
 ### TypeScript 声明与路径
 
-`this.$use.config(schema)` 通过 `ConfigHandle<S>` 在注入字段的类型上携带私有 phantom schema 标记。`setup.onConfigUpdate` 与 `setup.configControl` 仅接受 `ConfigHandle<S>` 或 `S extends StandardSchemaV1`（传入非本 owner 配置同步抛错），`get` 和监听器收到干净的 `ConfigSnapshot`，`patch` 使用转换前的输入类型，`patch.remove` 和 `reset.paths` 使用 `ConfigPath<S>`。擦除 schema 的只读快照及按纯地址调用的 Host 操作由运行时校验字符串路径。
+`this.$use.config(schema)` 通过 `ConfigHandle<S>` 在注入字段的类型上携带私有 phantom schema 标记。`setup.onConfigUpdate` 与 `setup.configControl` 仅接受 `ConfigHandle<S>` 或 `S extends ValibotSchemaV1`（传入非本 owner 配置同步抛错），`get` 和监听器收到干净的 `ConfigSnapshot`，`patch` 使用转换前的输入类型，`patch.remove` 和 `reset.paths` 使用 `ConfigPath<S>`。擦除 schema 的只读快照及按纯地址调用的 Host 操作由运行时校验字符串路径。
 
 `ConfigPath<T>` 从 schema 输入或对象类型推导非空的属性元组。动态 record 键使用字符串。原子凭据、数组、元组和原生 Date、Map、Set、Uint8Array、Blob 只生成字段本身的路径。开放值及超过六层的对象子路径交给运行时校验。
 
@@ -111,7 +111,7 @@ Host 按节点选择自动启动与 fork 可用性，按 consumer 和 `token` �
 
 ## 配置凭据
 
-`secret()` 在类型输入打品牌，校验输出沿用原类型。`secret()` 和 `this.$use.config()` 通过 Standard Schema 的输入类型及 schema 结构检查凭据位置、嵌套和显式默认值。递归检查有十层上限，Core 注册与插件 lint 继续校验动态 schema 和能够绕过类型的组合。Host 以完整 Part occurrence 路径标识原子节点，并用 RFC 6901 JSON Pointer 作为 `$config` KV 键。外部绑定和 saved 凭据按普通配置的模式选择，管理查询只发送 `HostConfigSecret` 和遮盖路径。解锁状态由 `VaultAdminState` 提供。
+`secret()` 仅接受 Valibot schema，在类型输入打品牌，校验输出沿用原类型。`secret()` 和 `this.$use.config()` 通过 `ValibotSchemaV1` 的输入类型及 schema 结构检查凭据位置、嵌套和显式默认值，并在运行期拒绝非 Valibot schema。递归检查有十层上限，Core 注册与插件 lint 继续校验动态 schema 和能够绕过类型的组合。Host 以完整 Part occurrence 路径标识原子节点，并用 RFC 6901 JSON Pointer 作为 `$config` KV 键。外部绑定和 saved 凭据按普通配置的模式选择，管理查询只发送 `HostConfigSecret` 和遮盖路径。解锁状态由 `VaultAdminState` 提供。
 
 协调队列先校验候选、条件修订和写入权限。纯凭据变更使用一次 Vault batch。混合变更先保存新凭据，再确认原子 YAML 写入，随后清理失效路径。YAML 失败时回滚已写入的凭据。Vault 变化推进同一节点的 managed revision，并由正常配置采用流程通知当前运行代。外部文档可独立重载普通输入，分支切换和记录删除后清理对应孤儿。
 
@@ -162,6 +162,20 @@ RPC 从 unknown 校验 owner、mutation descriptor 和数组形式的 fieldPath�
 
 Core revision cache 按 owner 索引；Host 按节点索引代码声明。冷启动解析和每次确认落盘均随文档字节增长，已验证节点的普通配置查询复用缓存。附件读写须处理实际字节。每次明确 mutation 等待自身确认，不后台 debounce 或重试。部署文件预算为 8 MiB UTF-8，Base64 附件计入预算。[部署基准](../packages/host/bench/deployment.bench.ts) 对固定 1,000 个 fork 测量 Host 准备、启动和一次确认保存，允许调整活跃节点数与字段字节数。
 
+## Schema 边界：Valibot 与 Standard Schema
+
+插件和 Part 配置、`secret()`、Workbench 自动表单与离线部署分析都需要了解字段结构，使用 Valibot 1.x。只消费 `~standard.validate` 的运行时校验仍接受 `StandardSchemaV1`，包括 State、Vault 与 Core 内部的配置校验引擎。
+
+`@pluxel/core` 用 `@standard-schema/spec` 定义结构类型 `ValibotSchemaV1`，运行时无需导入 Valibot。`this.$use.config()`、`$spec` 与 `secret()` 按该类型约束声明。`__setPluginConfig`、`__setPluginPartConfig` 和 `secret()` 在接纳时通过 `isValibotSchema()` 检查 `kind === 'schema'`、Standard Schema 版本 1、`vendor === 'valibot'` 和可调用的 `validate`。
+
+读取 Valibot 节点的 `pipe`、`wrapped`、`entries`、`options` 等字段时，按职责集中在以下位置，便于升级时核对。
+
+- [表单核心](../packages/valibot-form/src/core/) 提取字段并投影原始输入。
+- [凭据校验](../packages/core/src/services/config/secret.ts) 检查凭据位置并按分支提取凭据。
+- [离线部署分析](../packages/rolldown/src/compiler/deploy-env/schema.ts) 还原 schema 表达式。
+
+Valibot schema 使用结构类型，凭据标记使用 `Symbol.for('@pluxel/core/secret')`。各包通过 `catalog:validation` 对齐版本，无需共享同一运行时实例。依赖声明见 [Governance](GOVERNANCE.md#发布图构建图与共享身份)。
+
 ## Toolchain metadata
 
 `configSchemaPlugin()` 在 class field lowering 前直接从 `this.$use.config(...)` 写入 field name、schema object 和可选 diagnostic source；Plugin semantic pass 写入 Part occurrence paths 与 `extractForkableFlag` 提取的 `forkable` 布尔事实，并拒绝非法 `forkable` 以及任何运行期 `$spec` 赋值或值读取。Core 按 path 划分 raw input，分别执行 owner/Part defaults、transform 和 validation，冻结 aggregate，仅向各 field 注入所属 slice。
@@ -174,7 +188,7 @@ Core revision cache 按 owner 索引；Host 按节点索引代码声明。冷启
 
 Management 从 owner 和每个 Part occurrence 的原声明生成 version 3 presentation plan，其中 `sections` 包含 `path`、`fieldName` 和 `fields`。通用字段读取由 `valibot-form` 的 `parseFormFields` 执行。无法表达的 node 带只读原因。General/Part sections 独立编辑并共用一次节点保存与验证。校验路径保留数字数组下标，Shell 以最长 occurrence 前缀定位分区。
 
-Core 的 `this.$use.config()` 接受 Standard Schema。Workbench 读取 Valibot 的对象属性、原始类型、字面量和 transform 之前的输入约束，Host 用作者的原声明执行默认值、业务谓词和转换。`formMeta()` 补充标题、说明、分组和控件偏好。工具链定位配置使用处与离线解释部署绑定的职责见[工具链](TOOLCHAIN.md)。
+`this.$use.config()` 与 `secret()` 要求 Valibot schema（由 `ValibotSchemaV1` 与 `isValibotSchema()` 守卫）。Workbench 读取 Valibot 的对象属性、原始类型、字面量和 transform 之前的输入约束，Host 用作者的原声明执行默认值、业务谓词和转换。`formMeta()` 补充标题、说明、分组和控件偏好。工具链定位配置使用处与离线解释部署绑定的职责见[工具链](TOOLCHAIN.md)。
 
 配置页以稀疏的 `managedInput` 为基线。布尔属性区分缺键、`false` 和 `true`，有效值与来源由 Host 独立返回。写入和恢复继承共用同一可写范围。集合或分支包含隐藏、只读或未呈现的保存值时，整项替换会丢失这些数据，编辑器保留原值。Record 的键顺序属于本地展示，数组顺序参与保存。[配置表单所有权](../packages/workbench/shell/src/app/plugins/config/README.md)
 

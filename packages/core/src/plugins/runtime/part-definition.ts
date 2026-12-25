@@ -1,6 +1,6 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import { assertConfigSecretPlacement } from '../../services/config/secret'
-import { isStandardSchemaV1 } from '../../services/config/standardSchema'
+import { isValibotSchema } from '../../services/config/standardSchema'
 import type { PluginConfigSpec } from '../spec'
 import {
 	assertLoweringConstructor,
@@ -157,8 +157,8 @@ export function __setPluginPartConfig(
 		invalidPluginDeclaration('[pluxel/core] A PluginPart may declare one object config schema')
 	}
 	const fieldName = nonEmpty(payload.fieldName, 'PluginPart config field name')
-	if (!isStandardSchemaV1(payload.schema)) {
-		invalidPluginDeclaration('[pluxel/core] PluginPart config must implement Standard Schema v1')
+	if (!isValibotSchema(payload.schema)) {
+		invalidPluginDeclaration('[pluxel/core] PluginPart config must be a Valibot schema')
 	}
 	assertConfigSecretPlacement(payload.schema)
 	const source = payload.source

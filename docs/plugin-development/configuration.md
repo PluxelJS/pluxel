@@ -75,7 +75,7 @@ export class WorkerPlugin extends BasePlugin {
 
 `lint --fix` 会报告内联表达式和手写类型，保留原声明供作者核对。把 `this.$use.config(makeSchema())` 改成 `const Schema = makeSchema()` 和 `this.$use.config(Schema)` 时，先确认工厂可以在模块加载时执行。如果原来在 `$spec` 中手写了 Schema 类型，或 `isolatedDeclarations` 要求显式类型，请在常量上标注，让 TypeScript 检查赋值，再将 `$spec` 改为 `typeof Schema`。
 
-Core 接受输入和输出均为普通对象的 Standard Schema。Workbench 可展开 Valibot 对象、严格对象及其交集。普通对象与数组深冻结，Date、Map、Set 等按运行代拷贝。
+`this.$use.config()` 与 `secret()` 均使用 Valibot 1.x Schema。配置根的输入和输出必须是普通对象，凭据字段可使用 `secret(v.string())` 等标量声明。Workbench 可展开 Valibot 对象、严格对象及其交集。普通对象与数组深冻结，Date、Map、Set 等按运行代拷贝。
 
 ## 配置文件中的类型
 

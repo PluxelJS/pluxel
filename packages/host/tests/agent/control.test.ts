@@ -1,4 +1,5 @@
 import { BasePlugin, Plugin, parsePluginNodeAddress, type PluginNodeAddress } from '@pluxel/core'
+import * as v from 'valibot'
 import { CorePluginGraphVerificationError, requirePluginService } from '@pluxel/core/internal'
 import { runInNewContext } from 'node:vm'
 import { expect, it, vi } from 'vitest'
@@ -14,19 +15,9 @@ const instanceHash = `sha256:${'b'.repeat(64)}`
 const wrongHash = `sha256:${'c'.repeat(64)}`
 const contracts = { config: configHash, instance: instanceHash }
 const availableControl = { state: 'available', format: 3, forkable: true, contracts } as const
-const schema = {
-	'~standard': {
-		version: 1 as const,
-		vendor: 'agent-control-test',
-		types: undefined as { input: { count?: number }; output: { count: number } } | undefined,
-		validate(input: unknown) {
-			const count = (input as { count?: unknown })?.count ?? 2
-			return typeof count === 'number'
-				? { value: { count } }
-				: { issues: [{ message: 'Expected count', path: ['count'] }] }
-		},
-	},
-}
+const schema = v.object({
+	count: v.optional(v.number(), 2),
+})
 let cleanups = 0
 let thenReads = 0
 @Plugin()

@@ -33,6 +33,11 @@ it('relocates an explicit native residual and its runtime-only data under the Pl
 	const deployed = join(temporary, 'delivery')
 	try {
 		await linkPublishedWorkspacePackages(root, ['core', 'host'])
+		await symlink(
+			new URL('../node_modules/valibot', import.meta.url),
+			join(root, 'node_modules/valibot'),
+			'dir',
+		)
 		await mkdir(join(library, 'dist'), { recursive: true })
 		await symlink(library, join(root, 'node_modules/@pluxel/native-fixture'), 'dir')
 		await writeFile(
@@ -61,19 +66,8 @@ it('relocates an explicit native residual and its runtime-only data under the Pl
 		const appSource = `import {createRequire} from 'node:module';
 import {BasePlugin,Plugin} from '@pluxel/core';
 import {plugin, defineHostApplication} from '@pluxel/host';
-const ProbeConfig = {
- '~standard': {
-  version: 1 as const,
-  vendor: 'fixture',
-  validate(value: unknown) {
-   if (typeof value === 'object' && value !== null && typeof (value as { answer?: unknown }).answer === 'number') {
-    return { value: { answer: (value as { answer: number }).answer } };
-   }
-   return { issues: [{ message: 'expected answer number' }] };
-  },
-  types: undefined as unknown as { input: { answer: number }; output: { answer: number } },
- },
-};
+import * as v from 'valibot';
+const ProbeConfig = v.object({ answer: v.number() });
 @Plugin()
 class Probe extends BasePlugin {
  declare static readonly $spec: typeof ProbeConfig;

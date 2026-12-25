@@ -6,6 +6,7 @@ export {
 } from './plugins/runtime/lowering-abi.ts'
 export { readForkId } from './plugins/runtime/identity.ts'
 export { isStartTimeoutMs } from './context/plugin-execution'
+export { isPluginCategory } from './plugins/decorators/PluginDecorator'
 export {
 	__definePluginRef,
 	__setPluginConfig,

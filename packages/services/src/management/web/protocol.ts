@@ -94,6 +94,7 @@ export type PluginStatusSnapshot = Readonly<
 >
 
 export type PluginCatalogSectionBasis =
+	| Readonly<{ kind: 'category'; category: string }>
 	| Readonly<{ kind: 'dependency'; definition: PluginDefinitionAddress }>
 	| Readonly<{ kind: 'shared' }>
 	| Readonly<{ kind: 'manual' }>

@@ -1093,7 +1093,7 @@ function pluginStatusSnapshot(input: unknown, label: string): PluginStatusSnapsh
 			'execution',
 			'recentUpdate',
 		],
-		[],
+		['category'],
 		label,
 	)
 	const projectedLabel = object(value.label, `${label}.label`)
@@ -1113,6 +1113,9 @@ function pluginStatusSnapshot(input: unknown, label: string): PluginStatusSnapsh
 		reference,
 		route,
 		displayName: text(value.displayName, `${label}.displayName`),
+		...(value.category === undefined
+			? {}
+			: { category: pluginCategory(value.category, `${label}.category`) }),
 		label: Object.freeze({
 			title: text(projectedLabel.title, `${label}.label.title`),
 			...(projectedLabel.qualifier === undefined
@@ -1261,7 +1264,14 @@ function pluginCatalogSection(input: unknown, label: string): PluginCatalogSecti
 
 function pluginCatalogSectionBasis(input: unknown, label: string): PluginCatalogSectionBasis {
 	const value = object(input, label)
-	const kind = literal(value.kind, ['dependency', 'shared', 'manual'], `${label}.kind`)
+	const kind = literal(value.kind, ['category', 'dependency', 'shared', 'manual'], `${label}.kind`)
+	if (kind === 'category') {
+		shape(value, ['kind', 'category'], [], label)
+		return Object.freeze({
+			kind,
+			category: pluginCategory(value.category, `${label}.category`),
+		})
+	}
 	if (kind === 'dependency') {
 		shape(value, ['kind', 'definition'], [], label)
 		return Object.freeze({
@@ -1271,6 +1281,21 @@ function pluginCatalogSectionBasis(input: unknown, label: string): PluginCatalog
 	}
 	shape(value, ['kind'], [], label)
 	return Object.freeze({ kind })
+}
+
+function pluginCategory(input: unknown, label: string): string {
+	const value = text(input, label)
+	let hasControl = false
+	for (let index = 0; index < value.length; index++) {
+		if (value.charCodeAt(index) <= 0x1f) {
+			hasControl = true
+			break
+		}
+	}
+	if (value.length === 0 || value.length > 64 || value.trim() !== value || hasControl) {
+		fail(`${label} must be a non-empty string of at most 64 characters`)
+	}
+	return value
 }
 
 function validatePluginCatalogSections(

@@ -170,6 +170,7 @@ export {
 	type SecretInput,
 	type SecretSchema,
 } from './services/config/secret'
+export type { ValibotSchemaV1 } from './services/config/standardSchema'
 export {
 	createKeyedReconciler,
 	KeyedItemUnavailableError,

@@ -90,6 +90,7 @@ export type CorePluginDependencyAdjacency = Readonly<{
 export interface HostPolicyCoordinatorStore {
 	readonly ready: Promise<void>
 	readonly declaredNodes?: ReadonlyMap<string, PluginNodeAddress>
+	readonly definitionCategories?: ReadonlyMap<string, string>
 	versionedSnapshot(): HostGraphPolicyVersion
 	managedSnapshot(): HostPolicyInput
 	effectiveSnapshot(saved: HostPolicyInput): HostGraphPolicySnapshot
@@ -201,6 +202,7 @@ export type HostPluginGraphCommittedState = Readonly<{
 	catalog: PluginCatalogSnapshot
 	definitionRoles: PluginDefinitionRoleHistory
 	declaredNodes?: ReadonlyMap<string, PluginNodeAddress>
+	definitionCategories?: ReadonlyMap<string, string>
 	graphPolicy: HostGraphPolicyVersion
 	reconciliation: readonly PluginReconciliationIssue[]
 	sessionIntents: ReadonlyMap<string, HostPluginSessionEntry>
@@ -409,6 +411,7 @@ export class PluginHostCoordinator<TSummary = unknown> {
 			catalog: this.catalog,
 			definitionRoles: this.definitionRoles,
 			declaredNodes: this.policyStore.declaredNodes,
+			definitionCategories: this.policyStore.definitionCategories,
 			graphPolicy: this.policyStore.versionedSnapshot(),
 			reconciliation: this.reconciliation,
 			sessionIntents: this.sessionIntents,

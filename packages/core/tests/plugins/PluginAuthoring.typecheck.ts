@@ -27,7 +27,12 @@ abstract class UnrelatedToken extends BasePlugin {
 const CacheConfig = v.object({ ttlMs: v.number() })
 
 // Valid @Plugin({ provides: Abstract, ... }) on subclass with static readonly forkable and pure type $spec.
-@Plugin({ provides: AbstractCache, displayName: 'Memory Cache', startTimeoutMs: 5_000 })
+@Plugin({
+	provides: AbstractCache,
+	displayName: 'Memory Cache',
+	category: 'Storage',
+	startTimeoutMs: 5_000,
+})
 class MemoryCache extends AbstractCache {
 	static readonly forkable = true
 	declare static readonly $spec: typeof CacheConfig

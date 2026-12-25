@@ -1,4 +1,5 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec'
+import type { ValibotSchemaV1 } from '../services/config/standardSchema'
 import type {
 	ConfigAtomicObject,
 	ConfigSchemaError,
@@ -16,9 +17,9 @@ import type { PluginPartClass } from './runtime/part-definition'
 
 /** Pure type-only configuration contract declared on Plugins and PluginParts via `declare static readonly $spec`. */
 export type PluginConfigSpec =
-	| StandardSchemaV1
+	| ValibotSchemaV1
 	| Readonly<{
-			readonly config?: StandardSchemaV1
+			readonly config?: ValibotSchemaV1
 			readonly parts?: Readonly<Record<string, PluginPartClass>>
 	  }>
 
@@ -51,15 +52,15 @@ export type IsForkablePlugin<P> =
 type IsErasedSpec<Spec> =
 	IsAny<Spec> extends true ? true : PluginConfigSpec extends Spec ? true : false
 
-type SpecOwnConfigSchema<Spec> = Spec extends StandardSchemaV1
+type SpecOwnConfigSchema<Spec> = Spec extends ValibotSchemaV1
 	? Spec
 	: HasRequiredKey<Spec, 'config'> extends true
-		? Spec extends { readonly config: infer S extends StandardSchemaV1 }
+		? Spec extends { readonly config: infer S extends ValibotSchemaV1 }
 			? S
 			: never
 		: never
 
-type SpecPartsMap<Spec> = Spec extends StandardSchemaV1
+type SpecPartsMap<Spec> = Spec extends ValibotSchemaV1
 	? never
 	: HasRequiredKey<Spec, 'parts'> extends true
 		? Spec extends { readonly parts: infer Parts extends Readonly<Record<string, PluginPartClass>> }
@@ -194,7 +195,7 @@ export type ConfigSnapshot<T> = T extends
 			: T
 
 /** The injected config snapshot for a declaration, carrying its schema type for config operations. */
-export type ConfigHandle<S extends StandardSchemaV1> = ConfigSnapshot<
+export type ConfigHandle<S extends ValibotSchemaV1> = ConfigSnapshot<
 	StandardSchemaV1.InferOutput<S>
 > & { readonly [CONFIG_HANDLE_SCHEMA]?: S }
 
@@ -317,7 +318,7 @@ export type ConfigUpdateListener<T extends object> = (
 	| Promise<void | Readonly<{ restartRequired: true }>>
 
 /** Strongly-typed owner config read/write control handle acquired during `init(init)`. */
-export interface ConfigControl<in out S extends StandardSchemaV1> {
+export interface ConfigControl<in out S extends ValibotSchemaV1> {
 	/** Read this declaration's effective value and the Host editing baseline. */
 	get(): Promise<PluginOwnConfigResult<StandardSchemaV1.InferOutput<S>>>
 	/** Conditionally save a patch of raw inputs relative to this declaration. */

@@ -157,6 +157,7 @@ export {
 	createCorePluginExecutionBinding,
 	DEFAULT_PLUGIN_EXECUTION,
 } from './context/plugin-execution'
+export { assertPluginCategory, isPluginCategory } from './plugins/decorators/PluginDecorator'
 export {
 	snapshotWorkerCoreFacilitiesConfig,
 	type PreparedCoreFacilities,
@@ -207,4 +208,5 @@ export {
 	type HostConfigSecret,
 	type HostInputMode,
 } from './services/config/secret'
+export { isValibotSchema } from './services/config/standardSchema'
 export type { VaultBindingRecord } from './vault/bindings'

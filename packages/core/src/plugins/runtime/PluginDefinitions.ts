@@ -38,6 +38,7 @@ export type ConcretePluginDefinitionRecord = Readonly<{
 	implementation: PluginConstructor
 	revision: number
 	displayName: string
+	category?: string
 	startTimeoutMs?: number
 	constructorRequires: readonly PluginDefinitionSlot[]
 	requires: readonly PluginDefinitionSlot[]
@@ -455,6 +456,7 @@ export class PluginDefinitions {
 			implementation: candidate.implementation,
 			revision,
 			displayName: declaration.displayName,
+			...(declaration.category === undefined ? {} : { category: declaration.category }),
 			...(declaration.startTimeoutMs === undefined
 				? {}
 				: { startTimeoutMs: declaration.startTimeoutMs }),

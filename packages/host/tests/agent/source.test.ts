@@ -1,4 +1,5 @@
 import { BasePlugin, Plugin, parsePluginNodeAddress, type PluginNodeAddress } from '@pluxel/core'
+import * as v from 'valibot'
 import { PLUGIN_LOWERING_ABI_VERSION, __setPluginConfig } from '@pluxel/core/toolchain'
 import { plugin, createHost } from '../../src/index'
 import { createScriptScope } from '../../src/agent-runtime'
@@ -87,14 +88,9 @@ it('resolves existing typed forks', async () => {
 	}
 })
 
-const replaceableSchema = {
-	'~standard': {
-		version: 1 as const,
-		vendor: 'agent-source-test',
-		types: undefined as { input: { count?: number }; output: { count: number } } | undefined,
-		validate: () => ({ value: { count: 2 } }),
-	},
-}
+const replaceableSchema = v.object({
+	count: v.optional(v.number(), 2),
+})
 
 @Plugin()
 class Replaceable extends BasePlugin {

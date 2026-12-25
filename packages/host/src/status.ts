@@ -46,6 +46,7 @@ export type HostPluginStatusIssue = Readonly<{
 export type HostPluginCatalogEntry = Readonly<{
 	address: PluginNodeAddress
 	displayName: string
+	category?: string
 	rootExportName: string
 }>
 
@@ -81,7 +82,13 @@ export interface PluginRecentUpdateRead {
 
 type HostPluginCatalogView = Pick<
 	HostPluginGraphCommittedState,
-	'catalog' | 'declaredNodes' | 'graphPolicy' | 'sessionIntents' | 'desiredControl' | 'applied'
+	| 'catalog'
+	| 'declaredNodes'
+	| 'definitionCategories'
+	| 'graphPolicy'
+	| 'sessionIntents'
+	| 'desiredControl'
+	| 'applied'
 >
 
 /** @internal Inputs shared by status and dependency-graph projection within one read. */
@@ -344,11 +351,16 @@ function hostPluginCatalogEntryFromView(
 		!stateIndex.bindingNodes.has(key)
 	)
 		return null
+	const definitionKey = pluginDefinitionIndexKey(selectedAddress.definition)
+	const category =
+		view.definitionCategories?.get(definitionKey) ??
+		(declared ? definition.candidate.declaration.category : undefined)
 	return {
 		address: selectedAddress,
 		displayName: declared
 			? definition.candidate.declaration.displayName
 			: selectedAddress.definition.exportName,
+		...(category === undefined ? {} : { category }),
 		rootExportName: selectedAddress.definition.exportName,
 	}
 }
@@ -396,6 +408,7 @@ export function hostPluginStatusesFromView(
 export function captureHostPluginCatalogIdentity({
 	catalog,
 	declaredNodes,
+	definitionCategories,
 	graphPolicy: { snapshot },
 	sessionIntents,
 	desiredControl,
@@ -404,6 +417,7 @@ export function captureHostPluginCatalogIdentity({
 	return (next: HostPluginCatalogView): boolean =>
 		next.catalog === catalog &&
 		next.declaredNodes === declaredNodes &&
+		next.definitionCategories === definitionCategories &&
 		next.graphPolicy.snapshot === snapshot &&
 		next.sessionIntents === sessionIntents &&
 		next.desiredControl === desiredControl &&
@@ -419,8 +433,13 @@ export function hostPluginCatalogEntriesFromView(
 	const stateIndex = indexHostGraphPolicy(state)
 	const entries = new Map<string, HostPluginCatalogEntry>()
 	const definitionKey = query.definition && pluginDefinitionIndexKey(query.definition)
-	const add = (address: PluginNodeAddress, displayName = address.definition.exportName): void => {
-		if (definitionKey && pluginDefinitionIndexKey(address.definition) !== definitionKey) return
+	const add = (
+		address: PluginNodeAddress,
+		displayName = address.definition.exportName,
+		declaredCategory?: string,
+	): void => {
+		const targetDefinitionKey = pluginDefinitionIndexKey(address.definition)
+		if (definitionKey && targetDefinitionKey !== definitionKey) return
 		const entry = address.definition.entry
 		if (
 			query.packageName !== undefined &&
@@ -429,9 +448,11 @@ export function hostPluginCatalogEntriesFromView(
 			return
 		const key = pluginNodeIndexKey(address)
 		if (entries.has(key)) return
+		const category = view.definitionCategories?.get(targetDefinitionKey) ?? declaredCategory
 		entries.set(key, {
 			address: parsePluginNodeAddress(address),
 			displayName,
+			...(category === undefined ? {} : { category }),
 			rootExportName: address.definition.exportName,
 		})
 	}
@@ -439,13 +460,15 @@ export function hostPluginCatalogEntriesFromView(
 	const definitions = definitionKey ? (selected ? [selected] : []) : view.catalog.entries
 	for (const entry of definitions) {
 		const declaration = entry.candidate.declaration
-		add({ definition: declaration.address, variant: 'default' }, declaration.displayName)
+		add(
+			{ definition: declaration.address, variant: 'default' },
+			declaration.displayName,
+			declaration.category,
+		)
 	}
 	for (const address of state.forks) {
-		add(
-			address,
-			view.catalog.declarations.get(pluginDefinitionIndexKey(address.definition))?.displayName,
-		)
+		const declaration = view.catalog.declarations.get(pluginDefinitionIndexKey(address.definition))
+		add(address, declaration?.displayName, declaration?.category)
 	}
 	for (const address of view.declaredNodes?.values() ?? []) add(address)
 	for (const address of state.autoStart) add(address)

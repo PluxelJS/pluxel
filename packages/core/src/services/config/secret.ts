@@ -1,4 +1,5 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec'
+import { isValibotSchema, type ValibotSchemaV1 } from './standardSchema'
 
 // Shared with schema consumers that do not depend on the Core runtime.
 const SECRET_SCHEMA = Symbol.for('@pluxel/core/secret')
@@ -87,7 +88,7 @@ type HasExplicitDefaultOrFallback<S, Depth extends 0[] = []> =
 							? HasExplicitDefaultOrFallback<Inner, [...Depth, 0]>
 							: false)
 
-type SecretSchemaGuard<S extends StandardSchemaV1> =
+type SecretSchemaGuard<S extends ValibotSchemaV1> =
 	true extends ContainsSecretInput<StandardSchemaV1.InferInput<S>>
 		? ConfigSchemaError<'secret() cannot contain another secret().'>
 		: true extends HasExplicitDefaultOrFallback<S>
@@ -105,7 +106,7 @@ type IsObjectRoot<T> =
 					? true
 					: false
 
-export type ConfigSchemaGuard<S extends StandardSchemaV1, Input = StandardSchemaV1.InferInput<S>> =
+export type ConfigSchemaGuard<S extends ValibotSchemaV1, Input = StandardSchemaV1.InferInput<S>> =
 	true extends IsSecretInput<Input>
 		? ConfigSchemaError<'secret() is not allowed at the config root.'>
 		: false extends IsObjectRoot<Input>
@@ -114,7 +115,7 @@ export type ConfigSchemaGuard<S extends StandardSchemaV1, Input = StandardSchema
 				? ConfigSchemaError<'secret() is not allowed under array or tuple schemas.'>
 				: unknown
 
-export type SecretSchema<S extends StandardSchemaV1> = Omit<S, '~standard' | '~types'> & {
+export type SecretSchema<S extends ValibotSchemaV1> = Omit<S, '~standard' | '~types'> & {
 	readonly '~standard': Omit<S['~standard'], 'types'> & {
 		readonly types?: StandardSchemaV1.Types<
 			SecretInput<StandardSchemaV1.InferInput<S>>,
@@ -129,10 +130,13 @@ export type SecretSchema<S extends StandardSchemaV1> = Omit<S, '~standard' | '~t
 			}
 		: unknown)
 
-/** Mark one atomic config input as a credential. Parsing and output remain unchanged. */
-export function secret<S extends StandardSchemaV1>(
+/** Mark one atomic Valibot config input as a credential. Parsing and output remain unchanged. */
+export function secret<S extends ValibotSchemaV1>(
 	inner: S & SecretSchemaGuard<NoInfer<S>>,
 ): SecretSchema<S> {
+	if (!isValibotSchema(inner)) {
+		throw new TypeError('[pluxel/core] secret() requires a Valibot schema.')
+	}
 	inspectPlacement(inner, { root: true, positional: false, inside: true })
 	const mark = (node: StandardSchemaV1) =>
 		Object.defineProperty(
@@ -141,17 +145,15 @@ export function secret<S extends StandardSchemaV1>(
 			{ value: true },
 		)
 	const schema = mark(inner)
-	if (inner['~standard'].vendor === 'valibot') {
-		// Valibot methods copy the pipeline when they spread the schema. Carry
-		// the non-enumerable marker on its input stage as well.
-		const pipe = (inner as SchemaNode).pipe
-		Object.defineProperty(schema, 'pipe', {
-			value: [mark(pipe?.[0] ?? inner), ...(pipe?.slice(1) ?? [])],
-			enumerable: true,
-			configurable: true,
-			writable: true,
-		})
-	}
+	// Valibot methods copy the pipeline when they spread the schema. Carry
+	// the non-enumerable marker on its input stage as well.
+	const pipe = (inner as SchemaNode).pipe
+	Object.defineProperty(schema, 'pipe', {
+		value: [mark(pipe?.[0] ?? inner), ...(pipe?.slice(1) ?? [])],
+		enumerable: true,
+		configurable: true,
+		writable: true,
+	})
 	return schema
 }
 

@@ -216,6 +216,7 @@ export async function createResolvedHost(
 			configStorageOptions,
 			declaredNodes,
 			deployment,
+			options.definitionCategories,
 		)
 		installHostPolicyStore(ctx, state)
 		await Promise.all([state.ready, requireConfigService(ctx).ready])

@@ -1,22 +1,13 @@
 import { BasePlugin, Plugin, parsePluginNodeAddress, type PluginInit } from '@pluxel/core'
+import * as v from 'valibot'
 import { createNodeScriptOwner } from '@pluxel/host/internal/agent/node'
 import { expect, it } from 'vitest'
 import { plugin, createHost } from '../../src/index'
 import { hashScriptSource, type ScriptArtifact } from '../../src/agent-runtime'
 
-const schema = {
-	'~standard': {
-		version: 1 as const,
-		vendor: 'node-script-test',
-		types: undefined as { input: Record<string, unknown>; output: { count: number } } | undefined,
-		validate(input: unknown) {
-			const count = (input as { count?: unknown }).count ?? 2
-			return typeof count === 'number'
-				? { value: { count } }
-				: { issues: [{ message: 'Expected a number', path: ['count'] }] }
-		},
-	},
-}
+const schema = v.object({
+	count: v.optional(v.number(), 2),
+})
 let onChange: (() => Promise<void>) | undefined
 @Plugin()
 class Counter extends BasePlugin {

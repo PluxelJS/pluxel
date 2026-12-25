@@ -7,7 +7,36 @@ import { registerPluginMarker } from './marker'
 export interface PluginOptions<B extends PluginToken = PluginToken> {
 	readonly provides?: B
 	readonly displayName?: string
+	readonly category?: string
 	readonly startTimeoutMs?: number
+}
+
+const MAX_PLUGIN_CATEGORY_LENGTH = 64
+
+function hasAsciiControlChar(value: string): boolean {
+	for (let index = 0; index < value.length; index++) {
+		if (value.charCodeAt(index) <= 0x1f) return true
+	}
+	return false
+}
+
+/** Shared by runtime validation, Host declarations, and static decorator lowering. */
+export function isPluginCategory(value: unknown): value is string {
+	return (
+		typeof value === 'string' &&
+		value.length > 0 &&
+		value.length <= MAX_PLUGIN_CATEGORY_LENGTH &&
+		value.trim() === value &&
+		!hasAsciiControlChar(value)
+	)
+}
+
+export function assertPluginCategory(value: unknown, label: string): asserts value is string {
+	if (!isPluginCategory(value)) {
+		throw new TypeError(
+			`${label} must be a non-empty string of at most ${MAX_PLUGIN_CATEGORY_LENGTH} characters`,
+		)
+	}
 }
 
 function isBasePluginSubclass(value: unknown): value is PluginToken {
@@ -25,7 +54,12 @@ function validateOptions<B extends PluginToken>(
 		throw new TypeError('[pluxel/core] @Plugin options must be an object')
 	}
 	for (const key of Object.keys(input)) {
-		if (key !== 'provides' && key !== 'displayName' && key !== 'startTimeoutMs') {
+		if (
+			key !== 'provides' &&
+			key !== 'displayName' &&
+			key !== 'category' &&
+			key !== 'startTimeoutMs'
+		) {
 			throw new TypeError(`[pluxel/core] @Plugin options has unknown field ${key}`)
 		}
 	}
@@ -45,6 +79,12 @@ function validateOptions<B extends PluginToken>(
 	) {
 		throw new TypeError('[pluxel/core] @Plugin displayName must be a non-empty string literal')
 	}
+	const category = input.category
+	if (category !== undefined && !isPluginCategory(category)) {
+		throw new TypeError(
+			'[pluxel/core] @Plugin category must be a non-empty string literal of at most 64 characters',
+		)
+	}
 	const startTimeoutMs = input.startTimeoutMs
 	if (startTimeoutMs !== undefined) {
 		assertStartTimeoutMs(startTimeoutMs, '[pluxel/core] @Plugin startTimeoutMs')
@@ -52,6 +92,7 @@ function validateOptions<B extends PluginToken>(
 	return {
 		options: Object.freeze({
 			...(displayName === undefined ? {} : { displayName }),
+			...(category === undefined ? {} : { category }),
 			...(startTimeoutMs === undefined ? {} : { startTimeoutMs }),
 		}),
 		provider,

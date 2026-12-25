@@ -1,4 +1,4 @@
-import type { StandardSchemaV1 } from '@standard-schema/spec'
+import type { ValibotSchemaV1 } from '../../services/config/standardSchema'
 import type { Context, PluginContext } from '../../context/Context'
 import { createOwnerContext } from '../../context/context-factory'
 import { EFFECTS_CHILD_SCOPE } from '../../internal/effects-child-scope'
@@ -142,8 +142,8 @@ declare const PART_PARENT: unique symbol
 /** Construction-only composition handle exposed as `this.$use` on `BasePlugin` and `PluginPart`. */
 export interface PluginUse<Parent extends PluginPartParent> {
 	readonly [PART_PARENT]: Parent
-	/** Declare this owner's single object config schema in a class field initializer. */
-	config<TSchema extends StandardSchemaV1>(
+	/** Declare this owner's single Valibot object config schema in a class field initializer. */
+	config<TSchema extends ValibotSchemaV1>(
 		schema: TSchema & ConfigSchemaGuard<NoInfer<TSchema>>,
 	): ConfigHandle<TSchema>
 	/** Mount a child `PluginPart` in a class field initializer. */
@@ -174,7 +174,7 @@ class PluginPartsRuntime<Parent extends PluginPartParent> implements PluginUse<P
 		readonly partContexts: Set<Context>,
 	) {}
 
-	config<TSchema extends StandardSchemaV1>(
+	config<TSchema extends ValibotSchemaV1>(
 		_schema: TSchema & ConfigSchemaGuard<NoInfer<TSchema>>,
 	): ConfigHandle<TSchema> {
 		if (this.#finalized) {

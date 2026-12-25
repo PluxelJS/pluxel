@@ -973,10 +973,17 @@ ${declaration}`
 		async (source) => {
 			const result = await transform(`
 				import { BasePlugin, Plugin } from '${source}'
-				@Plugin({ displayName: 'Test Plugin' })
+				@Plugin({ displayName: 'Test Plugin', category: 'Core' })
 				export class TestPlugin extends BasePlugin {}
 			`)
 			expect(result?.code).toContain('__pluxelSetPluginDefinition(TestPlugin')
+			await expect(
+				transform(`
+					import { BasePlugin, Plugin } from '${source}'
+					@Plugin({ category: '  bad  ' })
+					export class BadCategoryPlugin extends BasePlugin {}
+				`),
+			).rejects.toThrow(/category must be a non-empty string literal of at most 64 characters/)
 		},
 	)
 
