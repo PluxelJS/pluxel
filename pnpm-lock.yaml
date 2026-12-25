@@ -499,7 +499,7 @@ catalogs:
       specifier: ^4.23.15
       version: 4.23.15
     typescript:
-      specifier: ^7.0.2
+      specifier: 7.0.2
       version: 7.0.2
     typescript-legacy:
       specifier: npm:typescript@^6.0.3
@@ -1042,7 +1042,7 @@ catalogs:
       specifier: ^6.2.1
       version: 6.2.1
     typescript:
-      specifier: ^7.0.2
+      specifier: 7.0.2
       version: 7.0.2
     vite:
       specifier: npm:@voidzero-dev/vite-plus-core@1.4.0
