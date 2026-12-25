@@ -6,46 +6,26 @@
 
 ## 分支与合并
 
-Pluxel 和[官方插件仓](https://github.com/PluxelJS/plugins)用 `development` 集成日常工作，`main` 保留稳定版本。GitHub 默认分支为 `main`，日常 PR 请选择 `development`。
+**所有 PR 都以 `main` 为目标。** Pluxel 和[官方插件仓](https://github.com/PluxelJS/plugins)各自以 `main` 为唯一长期分支。日常开发、紧急修复和版本更新都走同一条评审流程。框架的已发布版本以 Git 标签和 GitHub Releases 为准。
 
-**已有任务就沿用当前分支。** 实现、调用方迁移、旧路径清理、测试和文档一起交付。独立的规则调整、文档修订和局部小修，维护者完成相应检查后可直接提交到 `development`。相关小改动整理为一条可回退的提交。
+每个独立任务从最新的 `main` 创建短期分支。已有任务沿用当前主题分支，把实现、调用方迁移、旧路径清理、测试和文档放在同一个可独立审查和回退的 PR 中。
 
-| 需要 PR 的工作                                   | 来源                                    | 目标          | 合并方式              |
-| ------------------------------------------------ | --------------------------------------- | ------------- | --------------------- |
-| 独立功能、架构重构、需要单独评审的变更或外部贡献 | 从 `development` 分出的主题分支         | `development` | Squash and merge      |
-| 稳定批次                                         | `development`                           | `main`        | Create a merge commit |
-| 紧急修复                                         | 从 `main` 分出的 `hotfix/*`             | `main`        | Squash and merge      |
-| 主仓版本更新                                     | Tegami 生成的 `tegami/version-packages` | `main`        | Squash and merge      |
-| 同步紧急修复或版本更新                           | `main`                                  | `development` | Create a merge commit |
-
-一个主题 PR 对应一个能独立审查和回退的变化。合并时用标题概括最终结果，正文保留重要决策和迁移影响。合并后可删除主题分支。
-
-两条长期分支之间保留合并关系，让 Git 能识别上轮已经合入的提交。维护者的验收与同步步骤见[合并审查](engineering/CONTRIBUTION_REVIEW.md)。
-
-```sh
-git fetch origin
-# 查看稳定批次、紧急修复和版本更新
-git log --first-parent --oneline origin/main
-# 查看下一批独立变更，略过同步提交
-git log --first-parent --no-merges --oneline origin/main..origin/development
-# 核对实际交付范围，包含合并时解决的冲突
-git diff --stat origin/main...origin/development
-```
+维护者完成[合并审查](engineering/CONTRIBUTION_REVIEW.md)后使用 **Squash and merge**，用标题概括最终结果，正文保留重要决策和迁移影响。合并后可删除主题分支。
 
 ## 开始工作
 
-首次参与时，检出集成分支并按[工作区工具链](docs/development/workspace-toolchain.md)准备工具、依赖和提交检查。
+首次参与时，按[工作区工具链](docs/development/workspace-toolchain.md)准备工具、依赖和提交检查。
 
 ```sh
-git clone --branch development --recurse-submodules https://github.com/PluxelJS/pluxel.git
+git clone --recurse-submodules https://github.com/PluxelJS/pluxel.git
 cd pluxel
 ```
 
-需要独立评审时，从最新的集成分支开始。以下示例中 `origin` 指向官方仓库，使用 fork 时换成对应的上游远端名。
+从最新主线创建主题分支。示例中的 `origin` 指向官方仓库，使用 fork 时换成对应的上游远端名。
 
 ```sh
 git fetch origin
-git switch --no-track -c refactor/plugin-graph origin/development
+git switch --no-track -c refactor/plugin-graph origin/main
 git submodule update --init --recursive
 vp install --frozen-lockfile
 ```

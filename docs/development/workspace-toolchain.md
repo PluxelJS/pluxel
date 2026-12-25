@@ -64,7 +64,7 @@ VS Code 的 Vitest 扩展按 `.vscode/settings.json` 排除构建产物、临时
 
 ## GitHub Actions CI 配置
 
-主 CI（`.github/workflows/ci.yml`）对 PR 按差异选择检查范围，始终运行 `Repo Checks` 并由 `Verify` 汇总。`development` 和 `main` 的推送及手动运行都启用全量检查。只有当前 `main` 提交的推送检查成功后，Tegami 才能执行发布流程。
+主 CI（`.github/workflows/ci.yml`）对 PR 按差异选择检查范围，始终运行 `Repo Checks` 并由 `Verify` 汇总。推送到 `main` 或手动运行时启用全量检查。只有当前 `main` 提交的推送检查成功后，Tegami 才能执行发布流程。
 
 - `Core, CLI & Workbench`（`ci:core`）：无需安装浏览器；运行工具配置校验、治理检查、非 vendor 补充类型检查以及核心包/CLI/Workbench 测试（`@pluxel/host` 运行 `check-tests-node`）。
 - `Browser & Worker Storage`（`ci:browser`）：按 `playwright-core` 版本缓存 `~/.cache/ms-playwright`，运行 `@pluxel/host#check-tests-browser`。
@@ -78,7 +78,7 @@ VS Code 的 Vitest 扩展按 `.vscode/settings.json` 排除构建产物、临时
 
 各作业使用独立的 Vite+ 任务缓存分区（`vp-task-v3-<scope>-*`）并各自上传 `ci-task-report-<scope>` 任务耗时与缓存报告；当本作业全部任务均为缓存命中（`0 cache misses`）时跳过重复保存 `vp-task` 缓存。本地仍可用 `vp run workspace:ci` 执行完整等价集合；原生 Typst 及依赖它的应用由本地 `vp run verify` 验收。
 
-- **发布包与脚手架冒烟**（`.github/workflows/release-smoke.yml`）：在 `development` 合入 `main` 的 PR 上自动运行。其他 PR 可用 `release-smoke` 标签或打包契约文件变更触发。也支持 `main` 推送、每日定时和手动运行。先由 `pack-tarballs` 一次性打包 `.release-tarballs` 产物，再由 `smoke-packages`、`smoke-delivery`、`smoke-templates` 三个作业并行消费 `PLUXEL_RELEASE_TARBALL_DIR` 验证已安装发行包、交付产物与脚手架模板。
+- **发布包与脚手架冒烟**（`.github/workflows/release-smoke.yml`）在 PR 修改打包契约文件或带有 `release-smoke` 标签时运行，也支持 `main` 推送、每日定时和手动运行。先由 `pack-tarballs` 一次性打包 `.release-tarballs` 产物，再由 `smoke-packages`、`smoke-delivery`、`smoke-templates` 三个作业并行消费 `PLUXEL_RELEASE_TARBALL_DIR` 验证已安装发行包、交付产物与脚手架模板。
 - **Core 与 Host 基准**（`.github/workflows/core-bench.yml`）在 `main` 推送触及 Core/Context/Host 运行时或基准脚本时自动运行，也支持 `workflow_dispatch`。为 PR 添加 `bench` 标签会立即运行，保留标签时每次推送都会复测并更新同仓 PR 的基准评论。
 
 文档站通过 `prepare:docs` 准备示例的类型依赖。Vercel 的 Vite+ 安装版本与 `mise.toml`、catalog 保持一致。

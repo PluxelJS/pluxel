@@ -4,9 +4,9 @@ Tegami 管理公开包版本、Version Packages PR、npm publish lock、git tags
 
 ## 稳定交付
 
-按[分支与合并](../CONTRIBUTING.md#分支与合并)提交 `development` 到 `main` 的稳定批次。准备发布时，以最近已发布版本为基线，从最终差异整理[发布说明](#发布说明格式)，在 `development` 统一提交。保留用户可见的变化、包 bump 与迁移要求，省去已撤回的方案和中间提交。
+准备发布时，对比最近已发布版本与 `main` 的最终差异，统一整理[发布说明](#发布说明格式)，通过 PR 合入 `main`。保留用户可见的变化、包 bump 与迁移要求，省去已撤回的方案和中间提交。
 
-稳定批次通过[合并审查](CONTRIBUTION_REVIEW.md)后进入 `main`。Tegami 生成的版本 PR 仍以 `main` 为目标。版本 PR 合并后将版本号、changelog 和 lockfile 一起同步回 `development`。
+Tegami 生成的版本 PR 同样以 `main` 为目标。按[合并审查](CONTRIBUTION_REVIEW.md)核对版本号、changelog 和 lockfile，合并后由[自动流程](#自动流程)发布。
 
 ## 版本模型
 
@@ -39,7 +39,7 @@ package versions、内部依赖版本和 `.tegami/publish-lock.yaml` 由 Tegami 
 ## 自动流程
 
 1. PR CI 的 `governance:check` 校验已有 pending metadata、公开目标和版本一致性；有发布计划时检查新包初发 intent。
-2. 合并到 main 后，CI 执行 `workspace:ci`，范围见[工作区工具链](../docs/development/workspace-toolchain.md#github-actions-ci-配置)。
+2. 合并到 `main` 后，CI 运行全量检查，范围见[工作区工具链](../docs/development/workspace-toolchain.md#github-actions-ci-配置)。
 3. `.github/workflows/release.yml` 接收成功 CI 的 `workflow_run`，执行 `vp run tegami ci`。
 4. 有 pending changelog 时，Tegami 更新 versions、包 changelog 与 lockfile，创建或更新 `tegami/version-packages` PR，此阶段不构建或发布。
 5. 版本 PR 合并且同一提交 CI 成功后，从提交的 publish lock 发布 npm、创建 tags 与 GitHub Releases。

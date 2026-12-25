@@ -1,4 +1,4 @@
-<!-- Target development for day-to-day changes. Check CONTRIBUTING.md before targeting main. -->
+<!-- Target main. See CONTRIBUTING.md for the review process. -->
 
 ## Contribution agreement
 
@@ -12,7 +12,7 @@
 
 ## Verification
 
-<!-- List the checks you ran, their results and any gaps. For a promotion, link the tested development commit. -->
+<!-- List the checks you ran, their results and any gaps. -->
 
 ## Checklist
 
