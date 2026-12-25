@@ -16,11 +16,15 @@
 
 ## 提交与并发
 
-当前 section 使用原生 `form.handleSubmit`，保存全部从 dirty sections 构造一个原子 patch。待保存状态取决于可写值与保存基线的差异。字段改回原值、撤销尚未提交的布尔覆盖或仅调整 record 显示顺序，可以直接关闭文档。分区提交和保存全部通过 `useConfigSave` 发起。表单、YAML 和重试采用共用 `writePluginConfig`，确认后直接采用回执并刷新概览和依赖图。完整验证由 runtime 执行，字段校验失败保留输入。
+当前 section 使用原生 `form.handleSubmit`，保存全部从 dirty sections 构造一个原子 patch。待保存状态取决于可写值与保存基线的差异。字段改回原值、撤销尚未提交的布尔覆盖或仅调整 record 显示顺序，可以直接关闭文档。分区提交和保存全部通过 `useConfigSave` 发起。完整验证由 runtime 执行，字段校验失败保留输入。
+
+表单、YAML 和重试采用共用 `writePluginConfig`。确认后刷新概览和依赖图，写入开始前已在途的旧读取不能覆盖回执。若写入期间另一次读取仍在进行，或已经观察到不同的修订或采用结果，只回读一次核对当前值。核对前保留已读到的不同结果，核对失败仍返回原写入回执。编辑器只有在回执仍对应当前保存层修订时才能接受该基线。
 
 冲突、写入结果未知或连接失败时回读配置。回读失败保留原写入结果，已有快照的编辑器继续挂载，保留草稿和关闭保护。此时可以继续编辑，保存和恢复继承暂停。重试只读取配置，若保存层修订已变更，用户可选择放弃草稿或基于最新修订重新提交。
 
-分区直接消费 Management 的 V3 `sections`（含按当前 Workbench `locale` 解析的根 Schema `title`/`description` 及字段文案，切换语言时通过 `keepPreviousData` 保留本地未保存草稿）。控件、patch 和恢复继承使用同一字段写入范围及该分区的保存基线。`ConfigActionDock` 将未保存分区数以可点击浮层暴露，支持直接跳转或按分区单独撤销。响应只有在 form instance 与 draft 仍匹配提交快照时才能 reset 表单。保存全部的 validation errors 要求全部参与快照仍然有效，因为验证可能依赖原本 clean 的 section。同步 admission guard 阻止 React 尚未渲染 pending 时，两个 DOM submit 同时发起写入。
+分区直接消费 Management 的 V3 `sections`，按当前 Workbench `locale` 解析根 Schema 的 `title`、`description` 和字段文案。切换语言时，文档仅在同一管理会话和插件节点内保留上次成功显示的分区。新语言加载中或读取失败时保留草稿、暂停写入，其他语言的迟到响应只更新对应语言的查询。
+
+控件、patch 和恢复继承使用同一字段写入范围及该分区的保存基线。`ConfigActionDock` 将未保存分区数以可点击浮层暴露，支持直接跳转或按分区单独撤销。响应只有在 form instance 与 draft 仍匹配提交快照时才能 reset 表单。保存全部的 validation errors 要求全部参与快照仍然有效，因为验证可能依赖原本 clean 的 section。同步 admission guard 阻止 React 尚未渲染 pending 时，两个 DOM submit 同时发起写入。
 
 Host 返回的 issue 保留类型化路径。最长 occurrence 前缀确定分区，精确匹配且参与提交的挂载字段接收错误。其余 issue 在文档摘要按绝对路径出现一次。
 

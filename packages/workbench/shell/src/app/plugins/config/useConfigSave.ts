@@ -7,7 +7,7 @@ import {
 } from '@pluxel/services/management/client'
 
 import { notifyAndRecord } from '../../notifications/notifyBridge'
-import { writePluginConfig } from './usePluginConfig'
+import { isCurrentConfigWrite, writePluginConfig } from './usePluginConfig'
 
 type ConfigSaveVariables = {
 	request: () => Promise<ConfigResult>
@@ -38,7 +38,7 @@ export function useConfigSave({ owner }: { owner: PluginNodeAddress }) {
 				return
 			}
 
-			onSaved(result)
+			if (isCurrentConfigWrite(queryClient, owner, result)) onSaved(result)
 			const retention =
 				result.persistence.status === 'confirmed' ? result.persistence.retention : undefined
 			const persistenceMessage =

@@ -241,6 +241,7 @@ function parseBatch(
 	label: string,
 ): Readonly<{ ok: true; items: readonly unknown[] }> | Readonly<{ ok: false; error: string }> {
 	if (!Array.isArray(input)) return { ok: false, error: `${label} must be an array` }
+	if (input.length === 0) return { ok: false, error: `${label} must contain at least 1 item` }
 	if (input.length > MAX_CONTROL_BATCH_ITEMS) {
 		return { ok: false, error: `${label} must contain at most ${MAX_CONTROL_BATCH_ITEMS} items` }
 	}

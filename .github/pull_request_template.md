@@ -1,3 +1,5 @@
+<!-- Target development for day-to-day changes. Check CONTRIBUTING.md before targeting main. -->
+
 ## Contribution agreement
 
 <!-- Complete this yourself before requesting review. Maintainers verify acceptance before merging. -->
@@ -6,11 +8,11 @@
 
 ## What changed
 
-<!-- Explain the problem and the user-visible outcome. -->
+<!-- Describe one reviewable change, its migration impact and any related plugin or framework PR. -->
 
 ## Verification
 
-<!-- List the commands, tests, or manual checks you ran. -->
+<!-- List the checks you ran, their results and any gaps. For a promotion, link the tested development commit. -->
 
 ## Checklist
 

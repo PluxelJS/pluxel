@@ -1,7 +1,6 @@
 import {
 	parsePluginNodeAddress,
 	parsePluginDefinitionAddress,
-	comparePluginNodeAddress,
 	pluginDefinitionIndexKey,
 	pluginNodeIndexKey,
 	type Context,
@@ -49,14 +48,13 @@ export function projectPluginDependencyGraph(
 			'[runtime:dependency-graph] Runtime and Core committed node membership diverged',
 		)
 
-	const nodes = catalog.plugins
-		.map((status) =>
-			Object.freeze({
-				status,
-				effective: applied.has(pluginNodeIndexKey(status.address)),
-			}),
-		)
-		.sort((left, right) => comparePluginNodeAddress(left.status.address, right.status.address))
+	// Catalog projection already emits nodes in canonical address order, verified by finalizePluginDependencyGraph.
+	const nodes = catalog.plugins.map((status) =>
+		Object.freeze({
+			status,
+			effective: applied.has(pluginNodeIndexKey(status.address)),
+		}),
+	)
 	const requiredAdjacency = trackAdjacency(coreAdjacency.required, 'required')
 	const optionalAdjacency = trackAdjacency(coreAdjacency.optional, 'optional')
 	const edges: PluginDependencyGraphEdge[] = []

@@ -1,5 +1,6 @@
 import type { ConcretePluginDefinitionCandidate } from '../definition'
 import type { PluginDefinitionAddress, PluginNodeAddress } from '../identity'
+import type { CommitSummary } from './CommitPlan'
 
 const DEFAULT_RUNTIME_UPDATE_REASON: RuntimeUpdateReason = 'runtime-update'
 const CLOSED_MESSAGE = 'Core Plugin update transaction is already closed'
@@ -8,20 +9,21 @@ const PREPARED_MESSAGE = 'Core Plugin update transaction is already prepared'
 export type CascadeOptions = { cascadeDependents?: boolean }
 export type RuntimeUpdateReason = string
 export type RuntimeUpdateOptions = { reason?: RuntimeUpdateReason }
-export type RuntimeUpdateCommitMeta = { reason: RuntimeUpdateReason }
+export type RuntimeUpdateCommitResult =
+	| { ok: true; val: CommitSummary }
+	| { ok: false; err: unknown }
 export type PreparedRuntimeUpdateCommitOptions = Readonly<{
 	/** Runs synchronously and exactly once when the prepared Core graph becomes committed fact. */
 	onGraphCommitted?: () => void
 }>
 
-export interface PreparedRuntimeUpdate<TCommitResult = unknown> {
+export interface PreparedRuntimeUpdate {
 	readonly reason: RuntimeUpdateReason
-	commit(options?: PreparedRuntimeUpdateCommitOptions): Promise<TCommitResult>
+	commit(options?: PreparedRuntimeUpdateCommitOptions): Promise<RuntimeUpdateCommitResult>
 	rollback(): void
 }
 
-export interface RuntimeUpdateTransaction<TCommitResult = unknown> {
-	readonly reason: RuntimeUpdateReason
+interface RuntimeUpdateEdits {
 	materializeNode(address: PluginNodeAddress, candidate: ConcretePluginDefinitionCandidate): void
 	dematerializeNode(address: PluginNodeAddress, options?: CascadeOptions): void
 	restartNode(address: PluginNodeAddress): void
@@ -35,41 +37,26 @@ export interface RuntimeUpdateTransaction<TCommitResult = unknown> {
 		requirement: PluginDefinitionAddress,
 		provider: PluginNodeAddress | null,
 	): void
-	prepare(): PreparedRuntimeUpdate<TCommitResult>
-	commit(options?: PreparedRuntimeUpdateCommitOptions): Promise<TCommitResult>
+}
+
+export interface RuntimeUpdateTransaction extends RuntimeUpdateEdits {
+	readonly reason: RuntimeUpdateReason
+	prepare(): PreparedRuntimeUpdate
+	commit(options?: PreparedRuntimeUpdateCommitOptions): Promise<RuntimeUpdateCommitResult>
 	rollback(): void
 }
 
-export type RuntimeUpdateController<TCommitResult> = {
-	materializeNode(address: PluginNodeAddress, candidate: ConcretePluginDefinitionCandidate): void
-	dematerializeNode(address: PluginNodeAddress, options?: CascadeOptions): void
-	restartNode(address: PluginNodeAddress): void
-	replaceDefinition(
-		address: PluginDefinitionAddress,
-		candidate: ConcretePluginDefinitionCandidate,
-	): void
-	setProviderDefault(token: PluginDefinitionAddress, provider: PluginNodeAddress | null): void
-	setDependencyOverride(
-		consumer: PluginNodeAddress,
-		requirement: PluginDefinitionAddress,
-		provider: PluginNodeAddress | null,
-	): void
-	prepareDraft(
-		tx: RuntimeUpdateTransaction<TCommitResult>,
-		meta: RuntimeUpdateCommitMeta,
-	): PreparedRuntimeUpdate<TCommitResult>
-	rollbackDraft(tx: RuntimeUpdateTransaction<TCommitResult>): void
+export interface RuntimeUpdateController extends RuntimeUpdateEdits {
+	prepareDraft(tx: RuntimeUpdateTransaction): PreparedRuntimeUpdate['commit']
+	rollbackDraft(tx: RuntimeUpdateTransaction): void
 }
 
-export class PluginRuntimeUpdateTransaction<
-	TCommitResult,
-> implements RuntimeUpdateTransaction<TCommitResult> {
+export class PluginRuntimeUpdateTransaction implements RuntimeUpdateTransaction {
 	readonly reason: RuntimeUpdateReason
-	private state: 'open' | 'prepared' | 'closed' = 'open'
-	private prepared?: PreparedRuntimeUpdate<TCommitResult>
+	private state: 'open' | PreparedRuntimeUpdate | 'closed' = 'open'
 
 	constructor(
-		private readonly controller: RuntimeUpdateController<TCommitResult>,
+		private readonly controller: RuntimeUpdateController,
 		options: RuntimeUpdateOptions = {},
 	) {
 		this.reason = options.reason ?? DEFAULT_RUNTIME_UPDATE_REASON
@@ -112,37 +99,36 @@ export class PluginRuntimeUpdateTransaction<
 		this.controller.setDependencyOverride(consumer, requirement, provider)
 	}
 
-	prepare(): PreparedRuntimeUpdate<TCommitResult> {
-		if (this.state === 'prepared') return this.prepared!
+	prepare(): PreparedRuntimeUpdate {
+		if (typeof this.state === 'object') return this.state
 		this.assertOpen()
-		const prepared = this.controller.prepareDraft(this, { reason: this.reason })
-		this.prepared = prepared
-		this.state = 'prepared'
+		const commit = this.controller.prepareDraft(this)
+		const prepared: PreparedRuntimeUpdate = {
+			reason: this.reason,
+			commit: (options) => {
+				if (this.state !== prepared) throw new Error('Prepared Core Plugin update is closed')
+				// Both handles are consumed synchronously, before the queued commit can yield.
+				this.state = 'closed'
+				return commit(options)
+			},
+			rollback: () => this.rollback(),
+		}
+		this.state = prepared
 		return prepared
 	}
 
-	commit(options?: PreparedRuntimeUpdateCommitOptions): Promise<TCommitResult> {
+	commit(options?: PreparedRuntimeUpdateCommitOptions): Promise<RuntimeUpdateCommitResult> {
 		return this.prepare().commit(options)
 	}
 
 	rollback(): void {
 		if (this.state === 'closed') return
-		if (this.state === 'prepared') {
-			this.prepared!.rollback()
-			this.state = 'closed'
-			return
-		}
 		this.state = 'closed'
 		this.controller.rollbackDraft(this)
 	}
 
-	/** @internal Called by the prepared handle after logical commit. */
-	markCommitted(): void {
-		this.state = 'closed'
-	}
-
 	private assertOpen(): void {
 		if (this.state === 'closed') throw new Error(CLOSED_MESSAGE)
-		if (this.state === 'prepared') throw new Error(PREPARED_MESSAGE)
+		if (this.state !== 'open') throw new Error(PREPARED_MESSAGE)
 	}
 }

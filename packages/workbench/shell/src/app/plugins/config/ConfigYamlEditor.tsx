@@ -23,12 +23,22 @@ import {
 	IconWand,
 } from '@tabler/icons-react'
 import { useQueryClient } from '@tanstack/react-query'
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import type { PluginNodeAddress } from '@pluxel/core'
+import {
+	lazy,
+	Suspense,
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+	type ReactNode,
+} from 'react'
+import { pluginNodeIndexKey, type PluginNodeAddress } from '@pluxel/core'
 import { useRuntimeManagementClient } from '../../../runtime'
 import { useOptionalAppLocale } from '../../frames/AppLocaleProvider'
 import { useWorkbenchEditor } from '../../workbench/useWorkbenchEditor'
 import {
+	isCurrentConfigWrite,
 	writePluginConfig,
 	refreshPluginConfig,
 	type PluginConfigSection,
@@ -76,14 +86,14 @@ const EMPTY_SECTIONS: readonly PluginConfigSection[] = []
 export function ConfigYamlEditor({
 	owner,
 	snapshot,
-	readFailed = false,
+	readBlocked = false,
 	sections = EMPTY_SECTIONS,
 	onDirtyChange,
 	modeControl,
 }: {
 	owner: PluginNodeAddress
 	snapshot: PluginConfigSnapshot
-	readFailed?: boolean
+	readBlocked?: boolean
 	sections?: readonly PluginConfigSection[]
 	onDirtyChange: (dirty: boolean) => void
 	modeControl?: ReactNode
@@ -93,8 +103,8 @@ export function ConfigYamlEditor({
 	const management = useRuntimeManagementClient()
 	const cache = useQueryClient()
 	const editorRef = useRef<YamlCodeEditorHandle | null>(null)
-	const [baseline, setBaseline] = useState<Baseline>()
-	const [draft, setDraft] = useState<string>()
+	const [baseline, setBaselineState] = useState<Baseline>()
+	const [draft, setDraftState] = useState<string>()
 	const [pending, setPending] = useState(false)
 	const [conflicted, setConflicted] = useState(false)
 	const [message, setMessage] = useState('')
@@ -104,11 +114,33 @@ export function ConfigYamlEditor({
 	const [effectiveText, setEffectiveText] = useState('')
 	const guard = useRef(false)
 	const submittedSnapshot = useRef<PluginConfigSnapshot | undefined>(undefined)
+	const baselineRef = useRef<Baseline | undefined>(undefined)
+	const draftRef = useRef<string | undefined>(undefined)
+	const revisionRef = useRef(0)
+	const saveValidatedTextRef = useRef<string | undefined>(undefined)
+	const validationRunId = useRef(0)
+	const ownerKey = pluginNodeIndexKey(owner)
+	const ownerRef = useRef(owner)
+	useLayoutEffect(() => {
+		ownerRef.current = owner
+	})
+
+	const setBaseline = useCallback((next: Baseline | undefined) => {
+		baselineRef.current = next
+		revisionRef.current++
+		setBaselineState(next)
+	}, [])
+	const setDraft = useCallback((next: string | undefined) => {
+		saveValidatedTextRef.current = undefined
+		draftRef.current = next
+		revisionRef.current++
+		setDraftState(next)
+	}, [])
 
 	const currentText = draft ?? baseline?.text ?? ''
 	const dirty = draft !== undefined && draft !== baseline?.text
 	const newerRevision = baseline !== undefined && baseline.revision !== snapshot.managedRevision
-	const canWrite = !snapshot.readonly && !readFailed
+	const canWrite = !snapshot.readonly && !readBlocked
 
 	useEffect(() => {
 		if (
@@ -134,7 +166,7 @@ export function ConfigYamlEditor({
 		return () => {
 			active = false
 		}
-	}, [baseline?.revision, snapshot, dirty, pending])
+	}, [baseline?.revision, snapshot, dirty, pending, setBaseline, setDraft])
 
 	useEffect(() => {
 		if (!showEffective) return
@@ -157,20 +189,29 @@ export function ConfigYamlEditor({
 	// Each draft owns its timers and async replies, including a syntax import still in flight.
 	useEffect(() => {
 		if (!baseline || !dirty) {
+			validationRunId.current++
 			setValidation({ status: 'idle' })
 			return
 		}
-		if (pending) return
+		if (guard.current || saveValidatedTextRef.current === currentText) return
 		let active = true
+		const runId = ++validationRunId.current
+		const isCurrent = () => active && validationRunId.current === runId
 		let serverTimer: ReturnType<typeof setTimeout> | undefined
 		setValidation({ status: 'checking' })
 
 		const checkServer = async (input: Baseline['input']) => {
+			if (!isCurrent()) return
 			try {
-				const result = await management.config.validate(owner, yamlPatch(baseline.input, input), {
-					expectedManagedRevision: baseline.revision,
-				})
-				if (!active) return
+				const targetOwner = ownerRef.current
+				const result = await management.config.validate(
+					targetOwner,
+					yamlPatch(baseline.input, input),
+					{
+						expectedManagedRevision: baseline.revision,
+					},
+				)
+				if (!isCurrent()) return
 				if (result.ok) {
 					setValidation({ status: 'valid' })
 				} else if (result.code === 'validation_failed') {
@@ -183,12 +224,12 @@ export function ConfigYamlEditor({
 				} else if (result.code === 'revision_conflict') {
 					setValidation({ status: 'idle' })
 					setConflicted(true)
-					await refreshPluginConfig(cache, owner)
+					await refreshPluginConfig(cache, targetOwner)
 				} else {
 					setValidation({ status: 'unavailable', message: result.message })
 				}
 			} catch (error) {
-				if (active)
+				if (isCurrent())
 					setValidation({
 						status: 'unavailable',
 						message: error instanceof Error ? error.message : String(error),
@@ -196,15 +237,16 @@ export function ConfigYamlEditor({
 			}
 		}
 		const checkLocal = async () => {
+			if (!isCurrent()) return
 			const syntax = await validateYamlDraft(
 				currentText,
 				sections,
 				m['config.yamlSecretInPlaintext']({}, { locale }),
 			)
-			if (!active) return
+			if (!isCurrent()) return
 			if (!syntax.ok) {
 				setValidation({ status: 'invalid', diagnostics: syntax.diagnostics })
-			} else if (readFailed || newerRevision || conflicted) {
+			} else if (readBlocked || newerRevision || conflicted) {
 				setValidation({ status: 'idle' })
 			} else {
 				serverTimer = setTimeout(() => void checkServer(syntax.value), 350)
@@ -225,9 +267,8 @@ export function ConfigYamlEditor({
 		locale,
 		management.config,
 		newerRevision,
-		owner,
-		pending,
-		readFailed,
+		ownerKey,
+		readBlocked,
 		sections,
 	])
 
@@ -247,17 +288,22 @@ export function ConfigYamlEditor({
 		} catch (error) {
 			setMessage(error instanceof Error ? error.message : String(error))
 		}
-	}, [baseline, currentText, pending, snapshot.readonly])
+	}, [baseline, currentText, pending, setDraft, snapshot.readonly])
 
 	async function save(action: 'save' | 'replace' | 'inherit' = 'save') {
-		if (!baseline || guard.current || !canWrite || (action !== 'inherit' && !dirty)) return
+		const activeBaseline = baselineRef.current
+		const submittedDraft = draftRef.current
+		const isDirty = submittedDraft !== undefined && submittedDraft !== activeBaseline?.text
+		if (!activeBaseline || guard.current || !canWrite || (action !== 'inherit' && !isDirty)) return
 		guard.current = true
+		validationRunId.current++
+		revisionRef.current++
 		setPending(true)
 		setMessage('')
 		try {
 			const latest = action === 'replace'
 			const options = {
-				expectedManagedRevision: latest ? snapshot.managedRevision : baseline.revision,
+				expectedManagedRevision: latest ? snapshot.managedRevision : activeBaseline.revision,
 			}
 			let result
 			if (action === 'inherit') {
@@ -266,16 +312,17 @@ export function ConfigYamlEditor({
 				)
 			} else {
 				const syntax = await validateYamlDraft(
-					draft!,
+					submittedDraft!,
 					sections,
 					m['config.yamlSecretInPlaintext']({}, opts),
 				)
 				if (!syntax.ok) {
+					saveValidatedTextRef.current = submittedDraft
 					setValidation({ status: 'invalid', diagnostics: syntax.diagnostics })
 					setMessage(syntax.diagnostics.map((d) => `L${d.line}: ${d.message}`).join('\n'))
 					return
 				}
-				const previous = latest ? (snapshot.managedInput ?? {}) : baseline.input
+				const previous = latest ? (snapshot.managedInput ?? {}) : activeBaseline.input
 				const patch = yamlPatch(previous, syntax.value)
 				result = await writePluginConfig(cache, owner, () =>
 					management.config.patch(owner, patch, options),
@@ -284,7 +331,8 @@ export function ConfigYamlEditor({
 			if (result.ok === false) {
 				if (result.code === 'revision_conflict') setConflicted(true)
 				if (result.code === 'validation_failed') {
-					const schemaDiags = mapSchemaErrorsToYamlDiagnostics(draft ?? '', result.errors)
+					saveValidatedTextRef.current = submittedDraft
+					const schemaDiags = mapSchemaErrorsToYamlDiagnostics(submittedDraft ?? '', result.errors)
 					setValidation({ status: 'invalid', diagnostics: schemaDiags })
 					setMessage(
 						Object.values(result.errors)
@@ -298,20 +346,25 @@ export function ConfigYamlEditor({
 				return
 			}
 
-			submittedSnapshot.current = snapshot
-			tokenRef.current.token++
-			setDraft(undefined)
-			setConflicted(false)
-			setValidation({ status: 'idle' })
 			const receipt =
 				result.application === 'applied'
 					? m['config.yamlApplied']({}, opts)
 					: result.application === 'deferred'
 						? m['config.yamlDeferred']({}, opts)
 						: (result.applyFailure?.message ?? m['config.yamlNotApplied']({}, opts))
+			setMessage(receipt)
+			if (!isCurrentConfigWrite(cache, owner, result)) return
+			submittedSnapshot.current = snapshot
+			if (draftRef.current === submittedDraft) {
+				draftRef.current = undefined
+				saveValidatedTextRef.current = undefined
+			}
+			revisionRef.current++
+			setDraftState((current) => (current === submittedDraft ? undefined : current))
+			setConflicted(false)
+			setValidation({ status: 'idle' })
 			try {
 				setBaseline(await readBaseline(result))
-				setMessage(receipt)
 			} catch (error) {
 				setBaseline(undefined)
 				setMessage([receipt, error instanceof Error ? error.message : String(error)].join(' '))
@@ -320,6 +373,7 @@ export function ConfigYamlEditor({
 			setMessage(error instanceof Error ? error.message : String(error))
 		} finally {
 			guard.current = false
+			revisionRef.current++
 			setPending(false)
 		}
 	}
@@ -331,16 +385,15 @@ export function ConfigYamlEditor({
 		setMessage('')
 	}
 
-	const tokenRef = useRef({ draft, baseline, pending, token: 0 })
-	const prev = tokenRef.current
-	const changed = draft !== prev.draft || pending !== prev.pending || baseline !== prev.baseline
-	const nextToken = prev.token + Number(changed)
-	tokenRef.current = { draft, baseline, pending, token: nextToken }
-
 	useWorkbenchEditor({
 		dirty,
 		pending,
-		token: String(nextToken),
+		getState: () => ({
+			hasUnsavedChanges:
+				draftRef.current !== undefined && draftRef.current !== baselineRef.current?.text,
+			token: String(revisionRef.current),
+		}),
+		isWritePending: () => guard.current,
 		save: () => save(),
 	})
 
@@ -368,7 +421,7 @@ export function ConfigYamlEditor({
 		} catch (error) {
 			setMessage(error instanceof Error ? error.message : String(error))
 		}
-	}, [hasEffectiveValues, isReadOnly, snapshot.effectiveInput])
+	}, [hasEffectiveValues, isReadOnly, setDraft, snapshot.effectiveInput])
 
 	return (
 		<div className="plx-yamlEditor">
@@ -493,7 +546,7 @@ export function ConfigYamlEditor({
 						<Button
 							size="xs"
 							variant="default"
-							disabled={readFailed || !newerRevision || pending}
+							disabled={readBlocked || !newerRevision || pending}
 							onClick={discard}
 						>
 							{m['config.discardAndReload']({}, opts)}

@@ -1,5 +1,9 @@
 import type { CoreHostConfig, PluginInit } from '@pluxel/core'
-import type { CoreCommitPublication, CorePluginLifecycleHooks } from '@pluxel/core/internal'
+import {
+	consumePluginDefinitionCandidate,
+	type CoreCommitPublication,
+	type CorePluginLifecycleHooks,
+} from '@pluxel/core/internal'
 import { createCoreContextHost } from '@pluxel/core/host'
 import {
 	BasePlugin,
@@ -117,6 +121,38 @@ it('finalizes after author init and publishes before watchers and summary consum
 	expect(publications[1]).toMatchObject({ started: [], stopped: [instance.ctx], failed: [] })
 	await host.commit()
 	expect(publications[2]).toMatchObject({ started: [], stopped: [], failed: [] })
+})
+
+it('returns the exact published summary for each update and closes both handles together', async () => {
+	await using host = hostWithHooks({})
+	await host.start(Peer)
+	const registry = host.pluginService
+	const published = vi.fn()
+	host.ctx.effects.defer(registry.subscribeCommitted(published))
+	const update = registry.beginUpdate({ reason: 'replace peer' })
+	update.restartNode(Peer.nodeAddress())
+	const prepared = update.prepare()
+	expect(update.prepare()).toBe(prepared)
+	expect(() => update.restartNode(Peer.nodeAddress())).toThrow(/already prepared/)
+	const pending = prepared.commit()
+	update.rollback()
+	expect(() => prepared.commit()).toThrow(/closed/)
+	const applied = await pending
+	if (applied.ok === false) throw applied.err
+	expect(applied.val).toBe(published.mock.calls[0]![0])
+	expect(applied.val.runtimeUpdate.reason).toBe('replace peer')
+	expect(applied.val.pluginChanges.restarted).toHaveLength(1)
+	const discarded = registry.beginUpdate()
+	discarded.restartNode(Peer.nodeAddress())
+	const abandoned = discarded.prepare()
+	abandoned.rollback()
+	expect(() => abandoned.commit()).toThrow(/closed/)
+	const unchanged = await registry.beginUpdate({ reason: 'no change' }).commit()
+	if (unchanged.ok === false) throw unchanged.err
+	expect(unchanged.val).toBe(published.mock.calls[1]![0])
+	expect(unchanged.val.pluginChanges.restarted).toEqual([])
+	expect(registry.lastCommit).toBe(unchanged.val)
+	expect(applied.val).not.toBe(unchanged.val)
 })
 
 it('drains a generation rejected by the host finalizer and blocks its required consumer', async () => {
@@ -349,3 +385,102 @@ it.each(['prepare', 'publish', 'async publish'] as const)(
 		}
 	},
 )
+
+let onTeardownConsumerDrain: (() => void) | undefined
+
+@Plugin()
+class TeardownProvider extends BasePlugin {}
+
+@Plugin()
+class TeardownConsumer extends BasePlugin {
+	constructor(readonly provider: TeardownProvider) {
+		super()
+	}
+
+	override init() {
+		return () => {
+			onTeardownConsumerDrain?.()
+		}
+	}
+}
+
+@Plugin()
+class ToggleForkable extends BasePlugin {
+	static readonly forkable = true
+}
+
+it('keeps reads on the committed graph during teardown and publishes stopped generations if onGraphCommitted throws', async () => {
+	const publications: CoreCommitPublication[] = []
+	let seenProviderRunningDuringDrain: boolean | undefined
+	let seenProviderInstanceDuringDrain: BasePlugin | undefined
+
+	await using host = hostWithHooks({
+		publishCommit(fact) {
+			publications.push(fact)
+			return undefined
+		},
+	})
+	onTeardownConsumerDrain = () => {
+		seenProviderRunningDuringDrain = host.pluginService.isRunning(TeardownProvider)
+		seenProviderInstanceDuringDrain = host.pluginService.getInstance(TeardownProvider)
+	}
+	host.ctx.effects.defer(() => {
+		onTeardownConsumerDrain = undefined
+	})
+	const watched: Array<BasePlugin | undefined> = []
+	host.ctx.effects.defer(
+		host.pluginService.watchInstance(TeardownProvider.nodeAddress(), (instance) => {
+			watched.push(instance)
+		}),
+	)
+
+	host.add(TeardownProvider)
+	host.add(TeardownConsumer)
+	await host.commit()
+	const startedProvider = host.require(TeardownProvider)
+	const startedContexts = publications[0]!.started
+
+	const update = host.pluginService.beginUpdate({ reason: 'remove-all' })
+	update.dematerializeNode(TeardownConsumer.nodeAddress(), { cascadeDependents: false })
+	update.dematerializeNode(TeardownProvider.nodeAddress(), { cascadeDependents: false })
+	const commitFailure = new Error('catalog publication failed')
+	const result = await update.prepare().commit({
+		onGraphCommitted() {
+			throw commitFailure
+		},
+	})
+	expect(result).toMatchObject({ ok: false, err: commitFailure })
+	expect(seenProviderRunningDuringDrain).toBe(true)
+	expect(seenProviderInstanceDuringDrain).toBe(startedProvider)
+	expect(publications).toHaveLength(2)
+	expect(publications[1]?.started).toEqual([])
+	expect(publications[1]?.stopped).toEqual(startedContexts)
+	expect(host.pluginService.getInstance(TeardownProvider)).toBeUndefined()
+	expect(watched.at(-1)).toBeUndefined()
+	// Host remains healthy for subsequent updates.
+	const followUp = host.pluginService.beginUpdate({ reason: 'recover' })
+	followUp.rollback()
+})
+
+it('allows removing forkability and dematerializing existing forks in one atomic update', async () => {
+	await using host = hostWithHooks({})
+	const forkAddress = ToggleForkable.fork('east').nodeAddress()
+	const first = host.pluginService.beginUpdate({ reason: 'initial' })
+	const v1 = consumePluginDefinitionCandidate(ToggleForkable)
+	first.materializeNode(ToggleForkable.nodeAddress(), v1)
+	first.materializeNode(forkAddress, v1)
+	const firstResult = await first.commit()
+	expect(firstResult.ok).toBe(true)
+
+	const nonForkable = Object.freeze({
+		...v1,
+		declaration: Object.freeze({ ...v1.declaration, forkable: false }),
+	})
+	const next = host.pluginService.beginUpdate({ reason: 'drop-forkable' })
+	next.replaceDefinition(ToggleForkable.definitionAddress(), nonForkable)
+	next.dematerializeNode(forkAddress, { cascadeDependents: false })
+	const nextResult = await next.commit()
+	expect(nextResult.ok).toBe(true)
+	expect(host.pluginService.isMaterialized(ToggleForkable.nodeAddress())).toBe(true)
+	expect(host.pluginService.isMaterialized(forkAddress)).toBe(false)
+})

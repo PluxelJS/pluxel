@@ -458,6 +458,7 @@ function ConfigContent({
 			/>
 		)
 	const snapshot = config.data.snapshot
+	const readBlocked = config.loading || Boolean(config.error)
 	const hasForm = config.data.sections.some(({ fields }) => fields.some(hasVisibleConfigField))
 	const modeControl = hasForm ? (
 		<Tooltip label={m['config.modeSwitchDirtyHint']({}, opts)} disabled={!dirty} withArrow>
@@ -495,6 +496,10 @@ function ConfigContent({
 						</Button>
 					</Group>
 				</Alert>
+			) : config.loading ? (
+				<Text size="xs" c="dimmed" role="status">
+					{m['config.loading']({}, opts)}
+				</Text>
 			) : showRestartNotice || showRetryApply ? (
 				<Group gap="xs" className="plx-pluginWorkbench__configApplyBanner">
 					{showRestartNotice ? (
@@ -518,7 +523,7 @@ function ConfigContent({
 				<ConfigYamlEditor
 					owner={owner}
 					snapshot={snapshot}
-					readFailed={Boolean(config.error)}
+					readBlocked={readBlocked}
 					sections={config.data.sections}
 					onDirtyChange={setDirty}
 					modeControl={modeControl}
@@ -528,7 +533,7 @@ function ConfigContent({
 					owner={owner}
 					displayName={displayName}
 					snapshot={snapshot}
-					readFailed={Boolean(config.error)}
+					readBlocked={readBlocked}
 					sections={config.data.sections}
 					active={active}
 					onDirtyChange={setDirty}

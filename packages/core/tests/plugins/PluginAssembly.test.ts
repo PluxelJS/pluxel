@@ -2,14 +2,19 @@ import { expect, it } from 'vitest'
 import * as v from 'valibot'
 import {
 	BasePlugin,
+	definePluginRef,
+	parsePluginNodeAddress,
 	Plugin,
 	PluginPart,
-	definePluginRef,
 	type Context,
 	type PluginInit,
 } from '@pluxel/core'
 import { consumePluginDefinitionCandidate, requirePluginService } from '@pluxel/core/internal'
-import { createCoreTestHost, getCoreTestHostContext } from '@pluxel/core/internal/test'
+import {
+	createCoreInternalTestHost,
+	createCoreTestHost,
+	getCoreTestHostContext,
+} from '@pluxel/core/internal/test'
 import { lowerTestReplacement } from './lowering-helper'
 import { validateConfigRecord } from '../../src/services/config/ops'
 
@@ -217,6 +222,28 @@ class AlternateStore extends Counter {
 	}
 }
 
+it('does not reserve a definition when a rejected fork is followed by a valid edit', async () => {
+	await using host = createCoreInternalTestHost()
+	expect(() => host.fork(AlternateStore, 'east')).toThrow(/does not allow fork nodes/)
+	await host.add(OptionalCounterClient).commit()
+	expect(host.isRunning(OptionalCounterClient)).toBe(true)
+	expect(
+		host.has(
+			parsePluginNodeAddress({
+				definition: AlternateStore.definitionAddress(),
+				variant: 'fork',
+				forkId: 'east',
+			}),
+		),
+	).toBe(false)
+	expect(host.has(AlternateStore)).toBe(false)
+
+	const fresh = lowerTestReplacement(AlternateStore, class extends BasePlugin {})
+	const instance = await host.start(fresh)
+	expect(instance).toBeInstanceOf(fresh)
+	expect(instance.ctx.pluginInfo.definitionRevision).toBe(1)
+})
+
 it('does not let a remaining fork mask removal of the selected default node', async () => {
 	await using host = createCoreTestHost()
 	const spare = CounterStore.fork('spare')
@@ -417,3 +444,27 @@ it.each(['restart', 'replace'])(
 		expect(current.read()[0]?.source).toBe('primary')
 	},
 )
+
+@Plugin()
+class CounterPair extends BasePlugin {
+	constructor(
+		readonly api: Counter,
+		readonly store: CounterStore,
+	) {
+		super()
+	}
+}
+
+it('projects one edge when abstract and concrete inputs select the same store', async () => {
+	await using host = createCoreTestHost()
+	const provider = CounterStore.nodeAddress()
+	const consumer = CounterPair.nodeAddress()
+	await host.commit((change) => {
+		change.add(CounterStore, { initialConfig: { source: 'primary' } })
+		change.dependencies.setDefault({ token: Counter, provider: CounterStore })
+		return change.add(CounterPair)
+	})
+	const registry = requirePluginService(getCoreTestHostContext(host))
+	expect(registry.resolvedDependencies(consumer)).toEqual([provider, provider])
+	expect(registry.readCommittedDependencyAdjacency().required).toEqual([{ consumer, provider }])
+})

@@ -33,6 +33,7 @@ import {
 	catalogTransitionRejections,
 	emptyAppliedPluginGraphSnapshot,
 	reconcilePluginGraph,
+	selectPluginGraph,
 	type AppliedPluginGraphSnapshot,
 	type CorePluginOperation,
 	type PluginSessionIntent,
@@ -451,21 +452,41 @@ export class PluginHostCoordinator<TSummary = unknown> {
 		return this.enqueueMutation(async () => {
 			await this.policyStore.ready
 			signal?.throwIfAborted()
+			let active = true
+			const assertActive = () => {
+				if (!active) throw new Error('[host:reconciliation] exclusive session has ended')
+			}
 			const session: HostPluginGraphExclusiveSession<TSummary> = Object.freeze({
-				state: () => this.currentState(),
-				isRunning: (address: PluginNodeAddress) => this.core.isRunning(address),
+				state: () => {
+					assertActive()
+					return this.currentState()
+				},
+				isRunning: (address: PluginNodeAddress) => {
+					assertActive()
+					return this.core.isRunning(address)
+				},
 				validateGraphPolicyPatch: (
 					patch: HostGraphPolicyPatch,
 					expectedManagedRevision?: string,
 				) => {
+					assertActive()
 					this.policyStore.assertManagedRevision(expectedManagedRevision)
 					this.policyStore.prepareAction(this.catalog, patch)
 				},
-				report: () => this.currentReport(),
-				update: (update: HostPluginGraphUpdate) =>
-					this.applyUpdate(captureGraphUpdate(update, reason)),
+				report: () => {
+					assertActive()
+					return this.currentReport()
+				},
+				update: (update: HostPluginGraphUpdate) => {
+					assertActive()
+					return this.applyUpdate(captureGraphUpdate(update, reason))
+				},
 			})
-			return run(session)
+			try {
+				return await run(session)
+			} finally {
+				active = false
+			}
 		})
 	}
 
@@ -521,9 +542,15 @@ export class PluginHostCoordinator<TSummary = unknown> {
 			!update.sessionPatch &&
 			!update.lifecycleCommands &&
 			!update.retryStartNodes &&
+			!update.assertExternalDocumentCurrent &&
 			update.restartNodes !== undefined
 		) {
-			return this.applyRestartOnly(update.reason, update.restartNodes)
+			return this.applyRestartOnly(
+				update.reason,
+				update.restartNodes,
+				update.expectedManagedRevision,
+				update.onGraphCommitted,
+			)
 		}
 		for (;;) {
 			const committedCatalog = this.catalog
@@ -562,7 +589,7 @@ export class PluginHostCoordinator<TSummary = unknown> {
 						  )
 						? rebaseSessionForPolicyPatch(
 								baseSession,
-								this.desiredControl,
+								this.applied.nodes,
 								pinnedState.snapshot,
 								prospectiveState,
 							)
@@ -602,11 +629,7 @@ export class PluginHostCoordinator<TSummary = unknown> {
 				if (
 					!plan.applied.nodes.has(key) ||
 					this.core.isRunning(address) ||
-					operations.some(
-						(operation) =>
-							operation.type === 'materialize-node' &&
-							pluginNodeIndexKey(operation.address) === key,
-					)
+					!this.applied.nodes.has(key)
 				) {
 					continue
 				}
@@ -709,10 +732,13 @@ export class PluginHostCoordinator<TSummary = unknown> {
 	private async applyRestartOnly(
 		reason: string,
 		restartNodes: readonly PluginNodeAddress[],
+		expectedManagedRevision?: string,
+		onGraphCommitted?: () => void,
 	): Promise<PluginApplyReport<TSummary>> {
 		for (;;) {
 			const committedCatalog = this.catalog
 			const pinnedState = this.policyStore.versionedSnapshot()
+			this.policyStore.assertManagedRevision(expectedManagedRevision)
 			const operations: CorePluginOperation[] = []
 			const seen = new Set<string>()
 			for (const address of restartNodes) {
@@ -732,6 +758,7 @@ export class PluginHostCoordinator<TSummary = unknown> {
 			}
 
 			if (!prepared) {
+				onGraphCommitted?.()
 				return Object.freeze({
 					catalogRevision: committedCatalog.revision,
 					policyRevision: pinnedState.revision,
@@ -741,7 +768,9 @@ export class PluginHostCoordinator<TSummary = unknown> {
 					core: Object.freeze({ status: 'unchanged' as const }),
 				})
 			}
-			const summary = await prepared.commit({ onGraphCommitted: NOOP_GRAPH_COMMIT })
+			const summary = await prepared.commit({
+				onGraphCommitted: onGraphCommitted ?? NOOP_GRAPH_COMMIT,
+			})
 			return Object.freeze({
 				catalogRevision: committedCatalog.revision,
 				policyRevision: pinnedState.revision,
@@ -837,26 +866,51 @@ function applyCanonicalLifecycleCommands(
 ): ReadonlyMap<string, HostPluginSessionEntry> {
 	if (!commands || commands.length === 0) return current
 	const next = new Map(current)
+	const targets = new Map<
+		string,
+		Readonly<{ address: PluginNodeAddress; desiredState: 'running' | 'stopped' }>
+	>()
 	for (const command of commands) {
-		const key = pluginNodeIndexKey(command.address)
+		targets.set(pluginNodeIndexKey(command.address), command)
+	}
+	const stoppedTargets: Array<[string, PluginNodeAddress]> = []
+	const startedTargets: Array<[string, PluginNodeAddress]> = []
+	for (const [key, command] of targets) {
+		if (command.desiredState === 'stopped') {
+			next.set(key, Object.freeze({ address: command.address, intent: 'stop' as const }))
+			stoppedTargets.push([key, command.address])
+		} else {
+			startedTargets.push([key, command.address])
+		}
+	}
+	// Evaluate explicit starts against the post-stop base before inserting sibling starts
+	// so starting [Provider, Consumer] preserves both explicit run intents independently of order.
+	if (startedTargets.length > 0) {
+		const base = new Map(next)
+		for (const [key, address] of startedTargets) {
+			const withoutKey = base.has(key)
+				? new Map([...base].filter(([candidate]) => candidate !== key))
+				: base
+			const inherited = selectPluginGraph({
+				declarations: catalog.declarations,
+				graphPolicy: state,
+				sessionIntents: withoutKey,
+			})
+			if (inherited.desiredControl.has(key)) next.delete(key)
+			else next.set(key, Object.freeze({ address, intent: 'run' as const }))
+		}
+	}
+	// Canonicalize explicit stops against the final batch intents so multi-stop batches
+	// drop redundant stop intents independently of command order.
+	for (const [key, address] of stoppedTargets) {
 		next.delete(key)
-		const inherited = reconcilePluginGraph({
-			catalog,
+		const inherited = selectPluginGraph({
+			declarations: catalog.declarations,
 			graphPolicy: state,
-			policyRevision: 0,
 			sessionIntents: next,
 		})
-		const inheritedState = inherited.desiredControl.has(key) ? 'running' : 'stopped'
-		if (command.desiredState === inheritedState) {
-			continue
-		}
-		next.set(
-			key,
-			Object.freeze({
-				address: command.address,
-				intent: command.desiredState === 'running' ? ('run' as const) : ('stop' as const),
-			}),
-		)
+		if (!inherited.desiredControl.has(key)) continue
+		next.set(key, Object.freeze({ address, intent: 'stop' as const }))
 	}
 	return next
 }
@@ -864,7 +918,7 @@ function applyCanonicalLifecycleCommands(
 /** Keeps the already-requested process state stable while durable cold-boot policy changes. */
 function rebaseSessionForPolicyPatch(
 	current: ReadonlyMap<string, HostPluginSessionEntry>,
-	desired: ReadonlyMap<string, HostPluginDesiredControl>,
+	appliedNodes: ReadonlyMap<string, unknown>,
 	before: HostGraphPolicySnapshot,
 	after: HostGraphPolicySnapshot,
 ): ReadonlyMap<string, HostPluginSessionEntry> {
@@ -882,7 +936,7 @@ function rebaseSessionForPolicyPatch(
 		const autoStart = afterByKey.has(key)
 		if (wasAutoStart === autoStart) continue
 		didChange = true
-		const keepRunning = desired.has(key)
+		const keepRunning = appliedNodes.has(key) || current.get(key)?.intent === 'run'
 		if (keepRunning === autoStart) {
 			next.delete(key)
 			continue

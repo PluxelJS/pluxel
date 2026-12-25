@@ -31,6 +31,19 @@ class JournalReader extends BasePlugin {
 	}
 }
 
+const LocalJournalRef = definePluginRef<LocalJournal>()
+
+@Plugin()
+class HybridJournalReader extends BasePlugin {
+	constructor(readonly journal: Journal) {
+		super()
+	}
+
+	override init(setup: PluginInit) {
+		setup.optional(LocalJournalRef)
+	}
+}
+
 @Plugin()
 class ReceiptWriter extends BasePlugin {}
 
@@ -327,4 +340,61 @@ it('rejects a dependency cycle and keeps both the saved policy and the committed
 	).toMatchObject({ ok: false, code: 'graph_rejected', state: 'unchanged' })
 	expect(await client.policy.get()).toEqual(policy)
 	expect(await client.dependencies.graph()).toEqual(before)
+})
+
+it('keeps an optional concrete edge effective when an abstract required dependency is overridden to the same provider', async () => {
+	await using host = await createHost({
+		plugins: [
+			plugin(LocalJournal, { autoStart: true }),
+			plugin(HybridJournalReader, { autoStart: true }),
+		],
+		document: 'session',
+		services: [managementAccess(), management()],
+	})
+	await host.start()
+	using remote = new RpcStub(createHostManagementTarget(host.ctx))
+	const client = createRuntimeManagementClient(remote)
+	const reader = parsePluginNodeAddress(HybridJournalReader.nodeAddress())
+	const before = await client.dependencies.graph()
+	expect(before.edges).toEqual(
+		expect.arrayContaining([
+			{
+				consumer: reader,
+				requirement,
+				mode: 'required',
+				resolution: { state: 'resolved', via: 'provider-default', provider },
+				effective: true,
+			},
+			{
+				consumer: reader,
+				requirement: LocalJournal.definitionAddress(),
+				mode: 'optional',
+				resolution: { state: 'resolved', via: 'direct', provider },
+				effective: true,
+			},
+		]),
+	)
+
+	expect(
+		await client.dependencies.setConsumerOverride({ consumer: reader, requirement, provider }),
+	).toMatchObject({ ok: true })
+	const after = await client.dependencies.graph()
+	expect(after.edges).toEqual(
+		expect.arrayContaining([
+			{
+				consumer: reader,
+				requirement,
+				mode: 'required',
+				resolution: { state: 'resolved', via: 'dependency-override', provider },
+				effective: true,
+			},
+			{
+				consumer: reader,
+				requirement: LocalJournal.definitionAddress(),
+				mode: 'optional',
+				resolution: { state: 'resolved', via: 'direct', provider },
+				effective: true,
+			},
+		]),
+	)
 })

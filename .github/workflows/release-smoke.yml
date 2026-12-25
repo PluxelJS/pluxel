@@ -33,9 +33,14 @@ jobs:
     timeout-minutes: 5
     outputs:
       run: ${{ steps.decide.outputs.run }}
+    env:
+      RUN_SMOKE: >-
+        ${{ github.event_name != 'pull_request' ||
+            (github.base_ref == 'main' && github.head_ref == 'development') ||
+            contains(github.event.pull_request.labels.*.name, 'release-smoke') }}
     steps:
       - name: Checkout repository
-        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'release-smoke')
+        if: env.RUN_SMOKE != 'true'
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -44,15 +49,9 @@ jobs:
         id: decide
         run: |
           set -euo pipefail
-          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
+          if [[ "$RUN_SMOKE" == "true" ]]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "Triggered by ${{ github.event_name }}: running release smoke."
-            exit 0
-          fi
-
-          if [[ "${{ contains(github.event.pull_request.labels.*.name, 'release-smoke') }}" == "true" ]]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "Label 'release-smoke' is present: running release smoke."
+            echo "Running release smoke without a path filter."
             exit 0
           fi
 

@@ -9,6 +9,7 @@ import { buildPluginDependencyGraphProjection } from '../../../src/app/plugins/p
 import {
 	buildPluginGraphVisualModel,
 	describePluginGraphNode,
+	findPluginGraphFocusTarget,
 	pluginGraphSelectionKey,
 	pluginGraphPluginNodeId,
 	rebasePluginGraphSelection,
@@ -78,6 +79,18 @@ describe('plugin graph visual model', () => {
 			]),
 		)
 		expect(model.edges).toHaveLength(5)
+		expect(
+			model.components.map(({ nodes, edges }) => ({
+				nodes: nodes.map((member) => member.label),
+				edges: edges.map((edge) => model.edges.indexOf(edge)),
+			})),
+		).toEqual([
+			{
+				nodes: ['ConsumerPlugin', 'ProviderPlugin', 'AbsentOptional', 'UnresolvedRequirement'],
+				edges: [0, 1, 2],
+			},
+			{ nodes: ['InactiveA', 'InactiveB'], edges: [3, 4] },
+		])
 	})
 
 	it('filters edge modes without dropping status nodes', () => {
@@ -89,6 +102,28 @@ describe('plugin graph visual model', () => {
 		expect(optional.nodes.filter((item) => item.kind === 'plugin')).toHaveLength(5)
 		expect(required.edges.every((item) => item.mode === 'required')).toBe(true)
 		expect(optional.edges.every((item) => item.mode === 'optional')).toBe(true)
+	})
+
+	it('counts distinct hidden problems in the selected mode even when the filtered view is empty', () => {
+		const source = snapshot()
+		const graph = buildPluginDependencyGraphProjection({
+			...source,
+			edges: [...source.edges, resolvedEdge(isolated, absentOptional, 'optional', false)],
+		})
+		const effective = buildPluginGraphVisualModel(graph, 'effective', 'all', true)
+		expect(effective.nodes).toHaveLength(0)
+		expect(effective.hiddenDeclarationProblemCount).toBe(2)
+		expect(
+			buildPluginGraphVisualModel(graph, 'effective', 'optional').hiddenDeclarationProblemCount,
+		).toBe(1)
+		const declaration = buildPluginGraphVisualModel(graph, 'declaration', 'optional', true)
+		expect(declaration.problemCount).toBe(1)
+		expect(declaration.hiddenDeclarationProblemCount).toBe(0)
+		expect(declaration.nodes.map((item) => item.label)).toEqual([
+			'ConsumerPlugin',
+			isolated.definition.exportName,
+			'AbsentOptional',
+		])
 	})
 
 	it('keeps links and layout distinct for a required fork and its optional default', () => {
@@ -121,7 +156,17 @@ describe('plugin graph visual model', () => {
 			expect(
 				resolvePluginGraphFocus(buildPluginGraphVisualModel(graph, 'effective', other), focus),
 			).toBeNull()
+			expect(findPluginGraphFocusTarget(graph, focus)).toEqual({
+				kind: 'edge',
+				effective: edge.effective,
+				mode: edge.mode,
+			})
 		}
+		expect(findPluginGraphFocusTarget(graph, { kind: 'node', address: fork })).toEqual({
+			kind: 'node',
+			effective: true,
+		})
+		expect(findPluginGraphFocusTarget(graph, { kind: 'node', address: isolated })).toBeNull()
 	})
 
 	it('keeps auto-start policy independent from observed lifecycle state', () => {
@@ -321,27 +366,19 @@ function snapshot(
 	})
 }
 
-function resolvedEdge(
+function resolvedEdge<M extends PluginDependencyGraphEdge['mode']>(
 	consumerAddress: PluginNodeAddress,
 	providerAddress: PluginNodeAddress,
-	mode: 'required' | 'optional',
+	mode: M,
 	effective: boolean,
-): PluginDependencyGraphEdge {
-	return mode === 'optional'
-		? {
-				consumer: consumerAddress,
-				requirement: providerAddress.definition,
-				mode,
-				resolution: { state: 'resolved', provider: providerAddress, via: 'direct' },
-				effective,
-			}
-		: {
-				consumer: consumerAddress,
-				requirement: providerAddress.definition,
-				mode,
-				resolution: { state: 'resolved', provider: providerAddress, via: 'direct' },
-				effective,
-			}
+) {
+	return {
+		consumer: consumerAddress,
+		requirement: providerAddress.definition,
+		mode,
+		resolution: { state: 'resolved', provider: providerAddress, via: 'direct' } as const,
+		effective,
+	}
 }
 
 function definition(exportName: string): PluginDefinitionAddress {

@@ -1,32 +1,35 @@
-import { GraphBuildError, type GraphBuildIssue } from './errors'
 import { createErr, createOk, type Result } from '../plain-result'
-
-export type NodeKey = string | symbol | object
-export type Token = NodeKey
-
-type ProviderFactory = (...deps: readonly unknown[]) => unknown
+import { GraphBuildError, type GraphBuildIssue } from './errors'
+import {
+	MutableTokenIndex,
+	NodeKeySlotRegistry,
+	SlotTable,
+	type NodeKey,
+	type Slot,
+	type Token,
+	type TokenIndex,
+} from './indexes'
 
 export type ProviderDecl<M = unknown> = {
 	key: NodeKey
 	tokens?: readonly Token[]
 	deps?: readonly Token[]
-	/** Soft ordering/restart edges. Missing providers do not fail graph verification or DI activation. */
+	/** Missing optional inputs are allowed. They affect ordering, never constructor arguments. */
 	optionalDeps?: readonly Token[]
 	meta?: M
-	create: ProviderFactory
+	create: (...deps: readonly unknown[]) => unknown
 }
 
-type NormalizedProviderDecl<M> = {
-	key: NodeKey
-	explicitTokens: readonly Token[]
+type GraphDeclaration<M> = Readonly<{ key: NodeKey; meta: M | undefined }>
+
+type Declaration<M> = {
+	node: GraphDeclaration<M>
+	/** The first token is always the key. Only aliases need entries in the owner index. */
 	tokens: readonly Token[]
 	deps: readonly Token[]
 	optionalDeps: readonly Token[]
-	meta: M | undefined
-	create: ProviderFactory
+	create: ProviderDecl<M>['create']
 }
-
-type GraphDeclaration<M> = Pick<NormalizedProviderDecl<M>, 'key' | 'meta'>
 
 export type GraphDelta<K extends NodeKey = NodeKey> = {
 	added: readonly K[]
@@ -40,260 +43,23 @@ export type GraphDelta<K extends NodeKey = NodeKey> = {
 type GraphBuild<M> = {
 	graph: GraphSnapshot<M>
 	delta: GraphDelta
-	runtime: Runtime<M>
-	commit(replacements?: readonly NodeKey[]): GraphSnapshot<M>
+	commit(): GraphSnapshot<M>
 }
 
-type Activator = (runtime: Runtime<any>) => unknown
-type Slot = number
-type TokenOwnerLookup = Pick<TokenIndex<Slot>, 'get'>
-class SlotColors {
-	private readonly values: number[] = []
+const empty = Object.freeze([] as const)
 
-	get(slot: Slot): number {
-		return this.values[slot] ?? 0
-	}
-
-	set(slot: Slot, color: number): void {
-		this.values[slot] = color
-	}
-
-	has(slot: Slot): boolean {
-		return this.values[slot] !== undefined
+function normalize<M>(decl: ProviderDecl<M>): Declaration<M> {
+	return {
+		node: Object.freeze({ key: decl.key, meta: decl.meta }),
+		tokens: decl.tokens?.length ? [...new Set([decl.key, ...decl.tokens])] : [decl.key],
+		deps: decl.deps?.length ? [...decl.deps] : empty,
+		optionalDeps: decl.optionalDeps?.length ? [...decl.optionalDeps] : empty,
+		create: decl.create,
 	}
 }
 
-type DraftState<M = unknown> = {
-	base: SlotTable<NormalizedProviderDecl<M>>
-	changes: Map<Slot, NormalizedProviderDecl<M> | undefined>
-	slotLimit: number
-	activeCount: number
-}
-type PreviewCache<M = unknown> = {
-	builtAtVersion: number
-	builtState: DraftState<M>
-	result: Result<{ graph: GraphSnapshot<M>; delta: GraphDelta }, GraphBuildError>
-}
-const emptyArray = [] as const
-const indexCompactionMinChanges = 64
-const deletedMapValue: unique symbol = Symbol('deleted-map-value')
-const slotTableBits = 6
-const slotTableBranch = 1 << slotTableBits
-const slotTableMask = slotTableBranch - 1
-const slotTableMaxLength = slotTableBranch ** 4
-
-type SlotTableLeaf<T> = Array<T | undefined>
-type SlotTableLevel1<T> = Array<SlotTableLeaf<T> | undefined>
-type SlotTableLevel2<T> = Array<SlotTableLevel1<T> | undefined>
-type SlotTableRoot<T> = Array<SlotTableLevel2<T> | undefined>
-
-/**
- * Immutable, fixed-depth radix table specialized for dense numeric graph slots.
- *
- * Reads take four bounded array lookups. A batch update clones only the at-most-64-entry nodes
- * on paths that contain changed slots; its work is independent of the total graph size.
- */
-class SlotTable<T> {
-	constructor(
-		private readonly root: SlotTableRoot<T>,
-		public readonly length: number,
-	) {}
-
-	static empty<T>(): SlotTable<T> {
-		return new SlotTable<T>([], 0)
-	}
-
-	static fromArray<T>(values: readonly (T | undefined)[]): SlotTable<T> {
-		const builder = SlotTable.empty<T>().mutate()
-		for (let slot = 0; slot < values.length; slot++) {
-			const value = values[slot]
-			if (value !== undefined) builder.set(slot, value)
-		}
-		return builder.finish(values.length)
-	}
-
-	get(slot: Slot): T | undefined {
-		if (!Number.isInteger(slot) || slot < 0 || slot >= this.length) return undefined
-		const rootIndex = slot >>> (slotTableBits * 3)
-		const level2Index = (slot >>> (slotTableBits * 2)) & slotTableMask
-		const level1Index = (slot >>> slotTableBits) & slotTableMask
-		return this.root[rootIndex]?.[level2Index]?.[level1Index]?.[slot & slotTableMask]
-	}
-
-	mutate(): SlotTableBuilder<T> {
-		return new SlotTableBuilder(this, this.root)
-	}
-}
-
-class SlotTableBuilder<T> {
-	private readonly root: SlotTableRoot<T>
-	private readonly mutableLevel2 = new Map<number, SlotTableLevel2<T>>()
-	private readonly mutableLevel1 = new Map<number, SlotTableLevel1<T>>()
-	private readonly mutableLeaves = new Map<number, SlotTableLeaf<T>>()
-	private changed = false
-	private highestChangedSlot = -1
-
-	constructor(
-		private readonly base: SlotTable<T>,
-		root: SlotTableRoot<T>,
-	) {
-		this.root = root.slice()
-	}
-
-	get(slot: Slot): T | undefined {
-		if (!Number.isInteger(slot) || slot < 0 || slot >= slotTableMaxLength) return undefined
-		const rootIndex = slot >>> (slotTableBits * 3)
-		const level2Index = (slot >>> (slotTableBits * 2)) & slotTableMask
-		const level1Index = (slot >>> slotTableBits) & slotTableMask
-		return this.root[rootIndex]?.[level2Index]?.[level1Index]?.[slot & slotTableMask]
-	}
-
-	set(slot: Slot, value: T | undefined): void {
-		if (!Number.isInteger(slot) || slot < 0 || slot >= slotTableMaxLength) {
-			throw new RangeError(`Graph slot must be between 0 and ${slotTableMaxLength - 1}`)
-		}
-		if (this.get(slot) === value) return
-		const rootIndex = slot >>> (slotTableBits * 3)
-		const level2Index = (slot >>> (slotTableBits * 2)) & slotTableMask
-		const level1Index = (slot >>> slotTableBits) & slotTableMask
-		const pageIndex = slot >>> slotTableBits
-		let level2 = this.mutableLevel2.get(rootIndex)
-		if (!level2) {
-			level2 = [...(this.root[rootIndex] ?? [])]
-			this.mutableLevel2.set(rootIndex, level2)
-			this.root[rootIndex] = level2
-		}
-		const level1Path = (rootIndex << slotTableBits) | level2Index
-		let level1 = this.mutableLevel1.get(level1Path)
-		if (!level1) {
-			level1 = [...(level2[level2Index] ?? [])]
-			this.mutableLevel1.set(level1Path, level1)
-			level2[level2Index] = level1
-		}
-		let leaf = this.mutableLeaves.get(pageIndex)
-		if (!leaf) {
-			leaf = [...(level1[level1Index] ?? [])]
-			this.mutableLeaves.set(pageIndex, leaf)
-			level1[level1Index] = leaf
-		}
-		leaf[slot & slotTableMask] = value
-		this.changed = true
-		this.highestChangedSlot = Math.max(this.highestChangedSlot, slot)
-	}
-
-	finish(length?: number): SlotTable<T> {
-		const resolvedLength = length ?? Math.max(this.base.length, this.highestChangedSlot + 1)
-		if (
-			!Number.isInteger(resolvedLength) ||
-			resolvedLength < 0 ||
-			resolvedLength > slotTableMaxLength
-		) {
-			throw new RangeError(`Graph slot table length must be between 0 and ${slotTableMaxLength}`)
-		}
-		if (!this.changed && resolvedLength === this.base.length) return this.base
-		return new SlotTable(this.root, resolvedLength)
-	}
-}
-
-/** Append-only key interning keeps graph slot identity stable for the lifetime of one DraftGraph. */
-class NodeKeySlotRegistry {
-	private readonly slotByKey = new Map<NodeKey, Slot>()
-	private readonly keyBySlot: NodeKey[] = []
-
-	intern(key: NodeKey): Slot {
-		const current = this.slotByKey.get(key)
-		if (current !== undefined) return current
-		const slot = this.keyBySlot.length
-		if (slot >= slotTableMaxLength) throw new RangeError('Graph slot limit exceeded')
-		this.slotByKey.set(key, slot)
-		this.keyBySlot.push(key)
-		return slot
-	}
-
-	lookup(key: NodeKey): Slot | undefined {
-		return this.slotByKey.get(key)
-	}
-
-	keyAt(slot: Slot): NodeKey | undefined {
-		return this.keyBySlot[slot]
-	}
-}
-
-type TokenIndex<V> = ReadonlyMap<Token, V> | TokenIndexDelta<V>
-
-/** One coalesced overlay keeps immutable token lookups bounded across commits. */
-class TokenIndexDelta<V> {
-	constructor(
-		readonly base: ReadonlyMap<Token, V>,
-		readonly changes: ReadonlyMap<Token, V | typeof deletedMapValue>,
-	) {}
-
-	get(token: Token): V | undefined {
-		const changed = this.changes.get(token)
-		return changed === deletedMapValue ? undefined : (changed ?? this.base.get(token))
-	}
-}
-
-class MutableTokenIndex<V> {
-	private readonly base: ReadonlyMap<Token, V>
-	private readonly changes: Map<Token, V | typeof deletedMapValue>
-
-	constructor(previous: TokenIndex<V>) {
-		if (previous instanceof TokenIndexDelta) {
-			this.base = previous.base
-			this.changes = new Map(previous.changes)
-		} else {
-			this.base = previous
-			this.changes = new Map()
-		}
-	}
-
-	get(key: Token): V | undefined {
-		const changed = this.changes.get(key)
-		if (changed === deletedMapValue) return undefined
-		return changed ?? this.base.get(key)
-	}
-
-	set(key: Token, value: V | undefined): void {
-		if (value === undefined) return this.delete(key)
-		if (this.base.get(key) === value) this.changes.delete(key)
-		else this.changes.set(key, value)
-	}
-
-	delete(key: Token): void {
-		if (this.base.has(key)) this.changes.set(key, deletedMapValue)
-		else this.changes.delete(key)
-	}
-
-	finish(): TokenIndex<V> {
-		if (this.changes.size === 0) return this.base
-		const compactAt = Math.max(indexCompactionMinChanges, Math.ceil(this.base.size / 4))
-		if (this.changes.size <= compactAt) return new TokenIndexDelta(this.base, this.changes)
-		const compacted = new Map<Token, V>()
-		for (const [key, value] of this.base) {
-			if (!this.changes.has(key)) compacted.set(key, value)
-		}
-		for (const [key, value] of this.changes) {
-			if (value !== deletedMapValue) compacted.set(key, value)
-		}
-		return compacted
-	}
-}
-
-const cloneArray = <T>(value: readonly T[]): readonly T[] =>
-	value.length === 0 ? emptyArray : [...value]
-
-const finishArray = <T>(value: T[]): readonly T[] => (value.length === 0 ? emptyArray : value)
-
-const mergeUniqueSlots = (first: readonly Slot[], second: readonly Slot[]): readonly Slot[] => {
-	if (first.length === 0) return second
-	if (second.length === 0) return first
-	const out = [...first]
-	for (const slot of second) if (!out.includes(slot)) out.push(slot)
-	return out
-}
-
-const shallowArrayEqual = (a: readonly unknown[], b: readonly unknown[]): boolean => {
+function sameInputs(a: readonly unknown[], b: readonly unknown[]): boolean {
+	if (a === b) return true
 	if (a.length !== b.length) return false
 	for (let i = 0; i < a.length; i++) {
 		if (a[i] !== b[i]) return false
@@ -301,1140 +67,645 @@ const shallowArrayEqual = (a: readonly unknown[], b: readonly unknown[]): boolea
 	return true
 }
 
-const normalizeExplicitTokens = (decl: ProviderDecl<unknown>): readonly Token[] => {
-	const out: Token[] = []
-	const seen = new Set<Token>()
-	for (const token of decl.tokens ?? []) {
-		if (token === decl.key) continue
-		if (seen.has(token)) continue
-		seen.add(token)
-		out.push(token)
-	}
-	return finishArray(out)
+function sameDeclaration<M>(a: Declaration<M> | undefined, b: Declaration<M> | undefined): boolean {
+	return (
+		a === b ||
+		(!!a &&
+			!!b &&
+			a.node.meta === b.node.meta &&
+			a.create === b.create &&
+			sameInputs(a.tokens, b.tokens) &&
+			sameInputs(a.deps, b.deps) &&
+			sameInputs(a.optionalDeps, b.optionalDeps))
+	)
 }
 
-const normalizeDecl = <M>(decl: ProviderDecl<M>): NormalizedProviderDecl<M> => {
-	const explicitTokens = normalizeExplicitTokens(decl)
-	return {
-		key: decl.key,
-		explicitTokens,
-		tokens: [decl.key, ...explicitTokens],
-		deps: cloneArray(decl.deps ?? []),
-		optionalDeps: cloneArray(decl.optionalDeps ?? []),
-		meta: decl.meta,
-		create: decl.create,
-	}
-}
-
-const declEqual = (a: NormalizedProviderDecl<unknown>, b: NormalizedProviderDecl<unknown>) =>
-	a.key === b.key &&
-	a.meta === b.meta &&
-	a.create === b.create &&
-	shallowArrayEqual(a.explicitTokens, b.explicitTokens) &&
-	shallowArrayEqual(a.deps, b.deps) &&
-	shallowArrayEqual(a.optionalDeps, b.optionalDeps)
-
-const createDraftState = <M>(
-	base = SlotTable.empty<NormalizedProviderDecl<M>>(),
-	slotLimit = base.length,
-	activeCount = 0,
-): DraftState<M> => ({
-	base,
-	changes: new Map(),
-	slotLimit,
-	activeCount,
-})
-
-const draftDeclarationAt = <M>(
-	state: DraftState<M>,
-	slot: Slot,
-): NormalizedProviderDecl<M> | undefined =>
-	state.changes.has(slot) ? state.changes.get(slot) : state.base.get(slot)
-
-const setDraftDeclaration = <M>(
-	state: DraftState<M>,
-	slot: Slot,
-	declaration: NormalizedProviderDecl<M> | undefined,
-): void => {
-	const current = draftDeclarationAt(state, slot)
-	if (current === declaration) return
-	if (current === undefined && declaration !== undefined) state.activeCount += 1
-	else if (current !== undefined && declaration === undefined) state.activeCount -= 1
-	if (state.base.get(slot) === declaration) state.changes.delete(slot)
-	else state.changes.set(slot, declaration)
-	state.slotLimit = Math.max(state.slotLimit, slot + 1)
-}
-
-const finishDraftState = <M>(state: DraftState<M>): DraftState<M> => {
-	if (state.changes.size === 0) {
-		return createDraftState(state.base, state.slotLimit, state.activeCount)
-	}
-	const builder = state.base.mutate()
-	for (const [slot, declaration] of state.changes) builder.set(slot, declaration)
-	return createDraftState(builder.finish(state.slotLimit), state.slotLimit, state.activeCount)
-}
-
-const activeKeysOfState = <M>(state: DraftState<M>): readonly NodeKey[] => {
-	const out: NodeKey[] = []
-	for (let slot = 0; slot < state.slotLimit; slot++) {
-		const decl = draftDeclarationAt(state, slot)
-		if (decl !== undefined) out.push(decl.key)
-	}
-	return finishArray(out)
-}
-
-const cloneDraftState = <M>(state: DraftState<M>): DraftState<M> => ({
-	base: state.base,
-	changes: new Map(state.changes),
-	slotLimit: state.slotLimit,
-	activeCount: state.activeCount,
-})
-
-const computeDirtySlots = <M>(base: DraftState<M>, draft: DraftState<M>): Set<Slot> => {
-	const dirty = new Set<Slot>()
-	const candidates = new Set([...base.changes.keys(), ...draft.changes.keys()])
-	for (const slot of candidates) {
-		const baseDecl = draftDeclarationAt(base, slot)
-		const draftDecl = draftDeclarationAt(draft, slot)
-		if (baseDecl === undefined && draftDecl === undefined) continue
-		if (!baseDecl || !draftDecl || !declEqual(baseDecl, draftDecl)) dirty.add(slot)
-	}
-	return dirty
-}
-
-const createGraphDeclaration = <M>({
-	key,
-	meta,
-}: NormalizedProviderDecl<M>): GraphDeclaration<M> => ({
-	key,
-	meta,
-})
-
-const resolveTokenSlotFromTable = (
-	tokenOwnerSlots: TokenOwnerLookup,
-	slotOfKey: (key: NodeKey) => Slot | undefined,
-	token: Token,
-): Slot | undefined => tokenOwnerSlots.get(token) ?? slotOfKey(token)
-
-// Token consumers and resolved reverse edges both use copy-on-write lists.
-// A missing entry means no consumers. Never mutate a previous snapshot's list.
-type ConsumerIndex<K> = {
-	get(key: K): readonly Slot[] | undefined
-	set(key: K, consumers: readonly Slot[] | undefined): void
-}
-
-const addConsumer = <K>(index: ConsumerIndex<K>, key: K, slot: Slot, changed: Set<K>): void => {
-	const current = index.get(key)
-	if (current?.includes(slot)) return
-	if (current && changed.has(key)) {
-		;(current as Slot[]).push(slot)
-		return
-	}
-	index.set(key, current ? [...current, slot] : [slot])
-	changed.add(key)
-}
-
-const removeConsumer = <K>(index: ConsumerIndex<K>, key: K, slot: Slot, changed: Set<K>): void => {
-	const current = index.get(key)
-	if (!current) return
-	const position = current.indexOf(slot)
-	if (position < 0) return
-	if (current.length === 1) {
-		index.set(key, undefined)
-		return
-	}
-	if (changed.has(key)) {
-		;(current as Slot[]).splice(position, 1)
-		return
-	}
-	const next = [...current]
-	next.splice(position, 1)
-	index.set(key, next)
-	changed.add(key)
-}
-
-const addToSlotListMap = <K>(map: Map<K, Slot[]>, key: K, value: Slot): void => {
-	const current = map.get(key)
-	if (!current) {
-		map.set(key, [value])
-		return
-	}
-	if (!current.includes(value)) current.push(value)
-}
-
-const visitCycleSlots = (
-	slot: Slot,
-	depsOf: (slot: Slot) => readonly Slot[],
-	exists: (slot: Slot) => boolean,
-	keyOf: (slot: Slot) => NodeKey | undefined,
-	color: SlotColors,
-	stack: Slot[],
-	stackIndex: Map<Slot, number>,
-	issues: GraphBuildIssue[],
-) => {
-	const seen = color.get(slot) ?? 0
-	if (seen === 2) return
-	if (seen === 1) {
-		recordCycleIssue(slot, keyOf, stack, stackIndex, issues)
-		return
-	}
-
-	type Frame = { slot: Slot; deps: readonly Slot[]; next: number }
-	const frames: Frame[] = []
-	color.set(slot, 1)
-	stackIndex.set(slot, stack.length)
-	stack.push(slot)
-	frames.push({ slot, deps: depsOf(slot), next: 0 })
-
-	while (frames.length > 0) {
-		const frame = frames.at(-1)!
-		if (frame.next >= frame.deps.length) {
-			frames.pop()
-			stack.pop()
-			stackIndex.delete(frame.slot)
-			color.set(frame.slot, 2)
-			continue
-		}
-
-		const dep = frame.deps[frame.next++]!
-		if (!exists(dep)) continue
-		const depColor = color.get(dep) ?? 0
-		if (depColor === 2) continue
-		if (depColor === 1) {
-			recordCycleIssue(dep, keyOf, stack, stackIndex, issues)
-			continue
-		}
-
-		color.set(dep, 1)
-		stackIndex.set(dep, stack.length)
-		stack.push(dep)
-		frames.push({ slot: dep, deps: depsOf(dep), next: 0 })
-	}
-}
-
-const recordCycleIssue = (
-	slot: Slot,
-	keyOf: (slot: Slot) => NodeKey | undefined,
-	stack: readonly Slot[],
-	stackIndex: ReadonlyMap<Slot, number>,
-	issues: GraphBuildIssue[],
-) => {
-	const idx = stackIndex.get(slot) ?? -1
-	const start = idx >= 0 ? idx : 0
-	const chain: NodeKey[] = []
-	for (let i = start; i < stack.length; i++) {
-		const key = keyOf(stack[i]!)
-		if (key !== undefined) chain.push(key)
-	}
-	const closing = keyOf(slot)
-	if (closing !== undefined) chain.push(closing)
-	if (chain.length > 0) issues.push({ kind: 'circular_dependency', chain })
-}
-
-const compileActivator = (create: ProviderFactory, deps: readonly Slot[]): Activator => {
-	switch (deps.length) {
-		case 0:
-			return () => create()
-		case 1:
-			return (runtime) => create(runtime.ensureBySlot(deps[0]!))
-		case 2:
-			return (runtime) => create(runtime.ensureBySlot(deps[0]!), runtime.ensureBySlot(deps[1]!))
-		case 3:
-			return (runtime) =>
-				create(
-					runtime.ensureBySlot(deps[0]!),
-					runtime.ensureBySlot(deps[1]!),
-					runtime.ensureBySlot(deps[2]!),
-				)
-		default:
-			return (runtime) => {
-				const args = Array<unknown>(deps.length)
-				for (let i = 0; i < deps.length; i++) args[i] = runtime.ensureBySlot(deps[i]!)
-				return create(...args)
-			}
-	}
-}
-
-let readSnapshotTables: <M>(snapshot: GraphSnapshot<M>) => GraphSnapshotTables<M>
-let readSnapshotIndexes: (snapshot: GraphSnapshot<any>) => GraphSnapshotIndexes
-
-function getGraphSnapshotInternals<M>(snapshot: GraphSnapshot<M>): {
-	tables: GraphSnapshotTables<M>
-	indexes: GraphSnapshotIndexes
-} {
-	return {
-		tables: readSnapshotTables(snapshot),
-		indexes: readSnapshotIndexes(snapshot),
-	}
-}
-
-type GraphSnapshotTables<M> = Readonly<{
-	declarations: SlotTable<GraphDeclaration<M>>
-	creates: SlotTable<ProviderFactory>
-	deps: SlotTable<readonly Slot[]>
+type Edges = {
+	inputs: SlotTable<readonly Slot[]>
 	dependents: SlotTable<readonly Slot[]>
-	optionalDeps: SlotTable<readonly Slot[]>
-	optionalDependents: SlotTable<readonly Slot[]>
-}>
+	consumers: TokenIndex<readonly Slot[]>
+}
 
-type GraphSnapshotIndexes = Readonly<{
-	tokenConsumers: TokenIndex<readonly Slot[]>
-	optionalTokenConsumers: TokenIndex<readonly Slot[]>
-}>
+function emptyEdges(): Edges {
+	return { inputs: new SlotTable(), dependents: new SlotTable(), consumers: new Map() }
+}
 
+type GraphTables<M> = {
+	declarations: SlotTable<Declaration<M>>
+	count: number
+	owners: TokenIndex<Slot>
+	required: Edges
+	optional: Edges
+}
+
+/** Deduplicated ordering view for positional required inputs that repeat one provider slot. */
+const distinctRequiredInputs = new WeakMap<readonly Slot[], readonly Slot[]>()
+
+function hasDuplicateSlots(slots: readonly Slot[]): boolean {
+	const len = slots.length
+	if (len <= 1) return false
+	if (len === 2) return slots[0] === slots[1]
+	if (len <= 8) {
+		for (let i = 1; i < len; i++) {
+			const candidate = slots[i]!
+			for (let j = 0; j < i; j++) {
+				if (slots[j] === candidate) return true
+			}
+		}
+		return false
+	}
+	return new Set(slots).size !== len
+}
+
+function freezeRequiredInputs(resolved: Slot[]): readonly Slot[] {
+	const frozen = Object.freeze(resolved)
+	if (hasDuplicateSlots(frozen)) {
+		distinctRequiredInputs.set(frozen, Object.freeze([...new Set(frozen)]))
+	}
+	return frozen
+}
+
+function appendUnique<K>(index: Map<K, Slot[]>, key: K, slot: Slot): void {
+	const list = index.get(key)
+	if (!list) index.set(key, [slot])
+	else if (list[list.length - 1] !== slot) list.push(slot)
+}
+
+// Both inputs are already deduplicated.
+function mergeSlots(first: readonly Slot[], second: readonly Slot[]): readonly Slot[] {
+	if (first.length === 0) return second
+	if (second.length === 0) return first
+	if (second.length === 1) {
+		return first.includes(second[0]!) ? first : [...first, second[0]!]
+	}
+	const ordered = new Set(first)
+	for (const slot of second) ordered.add(slot)
+	return [...ordered]
+}
+
+function slotOf<M>(
+	slots: NodeKeySlotRegistry,
+	declarations: SlotTable<Declaration<M>>,
+	key: NodeKey,
+): Slot | undefined {
+	const slot = slots.lookup(key)
+	return slot !== undefined && declarations.get(slot) ? slot : undefined
+}
+
+/** Read-only view of a single publication. The shared key registry can grow, membership cannot. */
 export class GraphSnapshot<M = unknown> {
-	public readonly revision: number
-	private readonly activeNodeCount: number
-	private readonly keySlots: NodeKeySlotRegistry
-	private readonly slotLimit: number
-	private readonly tables: GraphSnapshotTables<M>
-	private readonly tokenOwnerSlotMap: TokenIndex<Slot>
-	private readonly tokenConsumerSlotsMap: TokenIndex<readonly Slot[]>
-	private readonly optionalTokenConsumerSlotsMap: TokenIndex<readonly Slot[]>
-	private readonly activatorsBySlot: Array<Activator | undefined> = []
+	constructor(
+		private readonly slots: NodeKeySlotRegistry,
+		private readonly tables: GraphTables<M>,
+	) {}
 
-	public constructor(args: {
-		revision: number
-		activeCount: number
-		keySlots: NodeKeySlotRegistry
-		slotCount: number
-		declarationsBySlot: SlotTable<GraphDeclaration<M>>
-		createsBySlot: SlotTable<ProviderFactory>
-		depsBySlot: SlotTable<readonly Slot[]>
-		dependentsBySlot: SlotTable<readonly Slot[]>
-		optionalDepsBySlot: SlotTable<readonly Slot[]>
-		optionalDependentsBySlot: SlotTable<readonly Slot[]>
-		tokenOwnerSlots: TokenIndex<Slot>
-		tokenConsumerSlots: TokenIndex<readonly Slot[]>
-		optionalTokenConsumerSlots: TokenIndex<readonly Slot[]>
-	}) {
-		this.revision = args.revision
-		this.activeNodeCount = args.activeCount
-		this.keySlots = args.keySlots
-		this.slotLimit = args.slotCount
-		this.tables = Object.freeze({
-			declarations: args.declarationsBySlot,
-			creates: args.createsBySlot,
-			deps: args.depsBySlot,
-			dependents: args.dependentsBySlot,
-			optionalDeps: args.optionalDepsBySlot,
-			optionalDependents: args.optionalDependentsBySlot,
-		})
-		this.tokenOwnerSlotMap = args.tokenOwnerSlots
-		this.tokenConsumerSlotsMap = args.tokenConsumerSlots
-		this.optionalTokenConsumerSlotsMap = args.optionalTokenConsumerSlots
-	}
-
-	static {
-		readSnapshotTables = (snapshot) => snapshot.tables
-		readSnapshotIndexes = (snapshot) => ({
-			tokenConsumers: snapshot.tokenConsumerSlotsMap,
-			optionalTokenConsumers: snapshot.optionalTokenConsumerSlotsMap,
-		})
-	}
-
-	public static empty<M = unknown>(
-		keySlots: NodeKeySlotRegistry = new NodeKeySlotRegistry(),
-	): GraphSnapshot<M> {
-		return new GraphSnapshot<M>({
-			revision: 0,
-			activeCount: 0,
-			keySlots,
-			slotCount: 0,
-			declarationsBySlot: SlotTable.empty(),
-			createsBySlot: SlotTable.empty(),
-			depsBySlot: SlotTable.empty(),
-			dependentsBySlot: SlotTable.empty(),
-			optionalDepsBySlot: SlotTable.empty(),
-			optionalDependentsBySlot: SlotTable.empty(),
-			tokenOwnerSlots: new Map(),
-			tokenConsumerSlots: new Map(),
-			optionalTokenConsumerSlots: new Map(),
-		})
-	}
-
-	public resolve(token: Token): NodeKey | undefined {
+	resolve(token: Token): NodeKey | undefined {
 		const slot = this.resolveSlot(token)
 		return slot === undefined ? undefined : this.keyOf(slot)
 	}
 
-	public resolveSlot(token: Token): Slot | undefined {
-		return this.tokenOwnerSlotMap.get(token) ?? this.slotOf(token)
+	resolveSlot(token: Token): Slot | undefined {
+		return this.tables.owners.get(token) ?? this.slotOf(token)
 	}
 
-	public has(nodeKey: NodeKey): boolean {
-		return this.slotOf(nodeKey) !== undefined
+	has(key: NodeKey): boolean {
+		return this.slotOf(key) !== undefined
 	}
 
-	public declaration(nodeKey: NodeKey): GraphDeclaration<M> | undefined {
-		const slot = this.slotOf(nodeKey)
-		return slot === undefined ? undefined : this.tables.declarations.get(slot)
+	declaration(key: NodeKey): GraphDeclaration<M> | undefined {
+		const slot = this.slots.lookup(key)
+		return slot === undefined ? undefined : this.declarationAtSlot(slot)
 	}
 
-	public hasRequiredDependency(consumer: NodeKey, provider: NodeKey): boolean {
+	hasRequiredDependency(consumer: NodeKey, provider: NodeKey): boolean {
 		const from = this.slotOf(consumer)
 		const to = this.slotOf(provider)
 		return from !== undefined && to !== undefined && this.depSlotsOf(from).includes(to)
 	}
 
-	public *keys(): IterableIterator<NodeKey> {
-		for (let slot = 0; slot < this.slotLimit; slot++) {
-			const key = this.keySlots.keyAt(slot)
-			if (key !== undefined && this.tables.declarations.get(slot) !== undefined) yield key
+	*keys(): IterableIterator<NodeKey> {
+		for (let slot = 0; slot < this.slotCount(); slot++) {
+			const key = this.keyOf(slot)
+			if (key !== undefined) yield key
 		}
 	}
 
-	public slotOf(nodeKey: NodeKey): Slot | undefined {
-		const slot = this.keySlots.lookup(nodeKey)
-		if (slot === undefined || slot >= this.slotLimit) return undefined
-		return this.tables.declarations.get(slot)?.key === nodeKey ? slot : undefined
+	slotOf(key: NodeKey): Slot | undefined {
+		return slotOf(this.slots, this.tables.declarations, key)
 	}
 
-	public keyOf(slot: Slot): NodeKey | undefined {
-		if (slot < 0 || slot >= this.slotLimit || !this.tables.declarations.get(slot)) return undefined
-		return this.keySlots.keyAt(slot)
+	keyOf(slot: Slot): NodeKey | undefined {
+		return this.declarationAtSlot(slot)?.key
 	}
 
-	public slotCount(): number {
-		return this.slotLimit
+	slotCount(): number {
+		return this.tables.declarations.length
 	}
 
-	public activeCount(): number {
-		return this.activeNodeCount
+	activeCount(): number {
+		return this.tables.count
 	}
 
-	public declarationAtSlot(slot: Slot): GraphDeclaration<M> | undefined {
-		return this.tables.declarations.get(slot)
+	declarationAtSlot(slot: Slot): GraphDeclaration<M> | undefined {
+		return this.tables.declarations.get(slot)?.node
 	}
 
-	public depSlotsOf(slot: Slot): readonly Slot[] {
-		return this.tables.deps.get(slot) ?? emptyArray
+	createAtSlot(slot: Slot, inputs: readonly unknown[]): unknown {
+		const { create } = this.tables.declarations.get(slot)!
+		return create(...inputs)
 	}
 
-	public dependentSlotsOf(slot: Slot): readonly Slot[] {
-		return this.tables.dependents.get(slot) ?? emptyArray
+	depSlotsOf(slot: Slot): readonly Slot[] {
+		return this.tables.required.inputs.get(slot) ?? empty
 	}
 
-	public optionalDepSlotsOf(slot: Slot): readonly Slot[] {
-		return this.tables.optionalDeps.get(slot) ?? emptyArray
+	dependentSlotsOf(slot: Slot): readonly Slot[] {
+		return this.tables.required.dependents.get(slot) ?? empty
 	}
 
-	public optionalDependentSlotsOf(slot: Slot): readonly Slot[] {
-		return this.tables.optionalDependents.get(slot) ?? emptyArray
+	optionalDepSlotsOf(slot: Slot): readonly Slot[] {
+		return this.tables.optional.inputs.get(slot) ?? empty
 	}
 
-	public orderDepSlotsOf(slot: Slot): readonly Slot[] {
-		return mergeUniqueSlots(this.depSlotsOf(slot), this.optionalDepSlotsOf(slot))
+	optionalDependentSlotsOf(slot: Slot): readonly Slot[] {
+		return this.tables.optional.dependents.get(slot) ?? empty
 	}
 
-	public orderDependentSlotsOf(slot: Slot): readonly Slot[] {
-		return mergeUniqueSlots(this.dependentSlotsOf(slot), this.optionalDependentSlotsOf(slot))
+	orderDepSlotsOf(slot: Slot): readonly Slot[] {
+		const required = this.depSlotsOf(slot)
+		const distinct =
+			required.length < 2 ? required : (distinctRequiredInputs.get(required) ?? required)
+		const optional = this.optionalDepSlotsOf(slot)
+		return optional.length === 0 ? distinct : mergeSlots(distinct, optional)
 	}
 
-	public tokenConsumerSlotsOf(token: Token): readonly Slot[] {
-		return this.tokenConsumerSlotsMap.get(token) ?? emptyArray
+	orderDependentSlotsOf(slot: Slot): readonly Slot[] {
+		const required = this.dependentSlotsOf(slot)
+		const optional = this.optionalDependentSlotsOf(slot)
+		return optional.length === 0 ? required : mergeSlots(required, optional)
 	}
 
-	public optionalTokenConsumerSlotsOf(token: Token): readonly Slot[] {
-		return this.optionalTokenConsumerSlotsMap.get(token) ?? emptyArray
+	tokenConsumerSlotsOf(token: Token): readonly Slot[] {
+		return this.tables.required.consumers.get(token) ?? empty
 	}
 
-	public tokenOwnerSlots(): TokenIndex<Slot> {
-		return this.tokenOwnerSlotMap
-	}
-
-	public activatorAtSlot(slot: Slot): Activator {
-		const cached = this.activatorsBySlot[slot]
-		if (cached) return cached
-		const create = this.tables.creates.get(slot)
-		if (!create) throw new Error('Unknown node key')
-		const activator = compileActivator(create, this.tables.deps.get(slot) ?? emptyArray)
-		this.activatorsBySlot[slot] = activator
-		return activator
+	optionalTokenConsumerSlotsOf(token: Token): readonly Slot[] {
+		return this.tables.optional.consumers.get(token) ?? empty
 	}
 }
 
-export class Runtime<M = unknown> {
-	private readonly resolving = new Set<Slot>()
+type Snapshot<M> = { graph: GraphSnapshot<M>; tables: GraphTables<M> }
 
-	public constructor(
-		public readonly graph: GraphSnapshot<M>,
-		private readonly instances: Map<NodeKey, unknown>,
-	) {}
-
-	public peekByKey<T>(nodeKey: NodeKey): T | undefined {
-		return this.instances.get(nodeKey) as T | undefined
-	}
-
-	public ensureBySlot<T>(slot: Slot): T {
-		const declaration = this.graph.declarationAtSlot(slot)
-		if (!declaration) throw new Error('Unknown node key')
-		const nodeKey = declaration.key
-		const cached = this.instances.get(nodeKey)
-		if (cached !== undefined || this.instances.has(nodeKey)) return cached as T
-		if (this.resolving.has(slot)) throw new Error('Unexpected runtime cycle')
-		this.resolving.add(slot)
-		try {
-			const value = this.graph.activatorAtSlot(slot)(this) as T
-			this.instances.set(nodeKey, value)
-			return value
-		} finally {
-			this.resolving.delete(slot)
-		}
-	}
-
-	public ensureByKey<T>(nodeKey: NodeKey): T {
-		const slot = this.graph.slotOf(nodeKey)
-		if (slot === undefined) throw new Error('Unknown node key')
-		return this.ensureBySlot(slot)
-	}
-
-	delete(node: NodeKey): void {
-		this.instances.delete(node)
-	}
-
-	deleteMany(nodes: Iterable<NodeKey>): void {
-		for (const node of nodes) this.instances.delete(node)
-	}
+function snapshot<M>(slots: NodeKeySlotRegistry, tables: GraphTables<M>): Snapshot<M> {
+	return { graph: new GraphSnapshot(slots, tables), tables }
 }
 
-const buildFullSnapshot = <M>(
-	state: DraftState<M>,
-	keySlots: NodeKeySlotRegistry,
-	revision: number,
-): Result<GraphSnapshot<M>, GraphBuildError> => {
-	const issues: GraphBuildIssue[] = []
-	const declarationsBySlot: Array<GraphDeclaration<M> | undefined> = []
-	const createsBySlot: Array<ProviderFactory | undefined> = []
-	const slotOfKey = (key: NodeKey): Slot | undefined => {
-		const slot = keySlots.lookup(key)
-		return slot !== undefined && draftDeclarationAt(state, slot)?.key === key ? slot : undefined
-	}
-	for (let slot = 0; slot < state.slotLimit; slot++) {
-		const decl = draftDeclarationAt(state, slot)
-		if (!decl) continue
-		declarationsBySlot[slot] = createGraphDeclaration(decl)
-		createsBySlot[slot] = decl.create
-	}
+type Edits<M> = ReadonlyMap<Slot, Declaration<M> | undefined>
 
-	const tokenOwnerSlots = new Map<Token, Slot>()
-	for (let slot = 0; slot < state.slotLimit; slot++) {
-		const decl = draftDeclarationAt(state, slot)
-		if (!decl) continue
-		for (const token of decl.explicitTokens) {
-			const ownerSlot = resolveTokenSlotFromTable(tokenOwnerSlots, slotOfKey, token)
-			if (ownerSlot === undefined || ownerSlot === slot) tokenOwnerSlots.set(token, slot)
-			else {
-				const ownerKey = keySlots.keyAt(ownerSlot)
-				if (ownerKey !== undefined) {
-					issues.push({
-						kind: 'token_conflict',
-						token,
-						owners: cloneArray([ownerKey, decl.key]),
-					})
-				}
+// Withdraw all edited aliases before assigning any of them. A token swap is independent of edit order.
+function updateOwners<M>(
+	previous: Snapshot<M>,
+	slots: NodeKeySlotRegistry,
+	edits: Edits<M>,
+	declarations: SlotTable<Declaration<M>>,
+	affected: Set<Slot>,
+	issues: GraphBuildIssue[],
+): TokenIndex<Slot> {
+	const { tables, graph } = previous
+	const baseOwners: TokenIndex<Slot> = graph.activeCount() === 0 ? new Map() : tables.owners
+	const touched = new Set<Token>()
+	let owners: MutableTokenIndex<Slot> | undefined
+	for (const [slot, after] of edits) {
+		const before = tables.declarations.get(slot)
+		if (sameInputs(before?.tokens ?? empty, after?.tokens ?? empty)) continue
+		if (before) {
+			for (const token of before.tokens) touched.add(token)
+			for (let i = 1; i < before.tokens.length; i++) {
+				owners ??= new MutableTokenIndex(baseOwners)
+				owners.delete(before.tokens[i]!)
 			}
 		}
+		if (after) for (const token of after.tokens) touched.add(token)
 	}
-
-	const depsBySlot: Array<readonly Slot[] | undefined> = Array(state.slotLimit)
-	const dependentsBySlot: Array<readonly Slot[] | undefined> = Array(state.slotLimit)
-	const optionalDepsBySlot: Array<readonly Slot[] | undefined> = Array(state.slotLimit)
-	const optionalDependentsBySlot: Array<readonly Slot[] | undefined> = Array(state.slotLimit)
-	const tokenConsumerSlots = new Map<Token, Slot[]>()
-	const optionalTokenConsumerSlots = new Map<Token, Slot[]>()
-
-	for (let slot = 0; slot < state.slotLimit; slot++) {
-		const decl = draftDeclarationAt(state, slot)
-		if (!decl) continue
-		const resolvedDeps: Slot[] = []
-		for (const depToken of decl.deps) {
-			addToSlotListMap(tokenConsumerSlots, depToken, slot)
-			const depSlot = resolveTokenSlotFromTable(tokenOwnerSlots, slotOfKey, depToken)
-			if (depSlot === undefined) {
-				issues.push({ kind: 'missing_dependency', nodeKey: decl.key, token: depToken })
-				continue
-			}
-			resolvedDeps.push(depSlot)
-			const dependents = dependentsBySlot[depSlot]
-			if (dependents) {
-				const next = dependents as Slot[]
-				if (!next.includes(slot)) next.push(slot)
-			} else dependentsBySlot[depSlot] = [slot]
-		}
-		depsBySlot[slot] = finishArray(resolvedDeps)
-		const resolvedOptionalDeps: Slot[] = []
-		for (const depToken of decl.optionalDeps) {
-			addToSlotListMap(optionalTokenConsumerSlots, depToken, slot)
-			const depSlot = resolveTokenSlotFromTable(tokenOwnerSlots, slotOfKey, depToken)
-			if (depSlot === undefined) continue
-			if (!resolvedOptionalDeps.includes(depSlot)) resolvedOptionalDeps.push(depSlot)
-			const dependents = optionalDependentsBySlot[depSlot]
-			if (dependents) {
-				const next = dependents as Slot[]
-				if (!next.includes(slot)) next.push(slot)
-			} else optionalDependentsBySlot[depSlot] = [slot]
-		}
-		optionalDepsBySlot[slot] = finishArray(resolvedOptionalDeps)
-	}
-
-	if (issues.length === 0) {
-		const color = new SlotColors()
-		const stack: Slot[] = []
-		const stackIndex = new Map<Slot, number>()
-		for (let slot = 0; slot < state.slotLimit; slot++) {
-			if (!declarationsBySlot[slot] || color.has(slot)) continue
-			visitCycleSlots(
-				slot,
-				(current) =>
-					mergeUniqueSlots(
-						depsBySlot[current] ?? emptyArray,
-						optionalDepsBySlot[current] ?? emptyArray,
-					),
-				(current) => declarationsBySlot[current] !== undefined,
-				(current) => keySlots.keyAt(current),
-				color,
-				stack,
-				stackIndex,
-				issues,
-			)
-		}
-	}
-
-	if (issues.length > 0) return createErr(new GraphBuildError(issues))
-
-	return createOk(
-		new GraphSnapshot<M>({
-			revision,
-			activeCount: state.activeCount,
-			keySlots,
-			slotCount: state.slotLimit,
-			declarationsBySlot: SlotTable.fromArray(declarationsBySlot),
-			createsBySlot: SlotTable.fromArray(createsBySlot),
-			depsBySlot: SlotTable.fromArray(depsBySlot),
-			dependentsBySlot: SlotTable.fromArray(dependentsBySlot),
-			optionalDepsBySlot: SlotTable.fromArray(optionalDepsBySlot),
-			optionalDependentsBySlot: SlotTable.fromArray(optionalDependentsBySlot),
-			tokenOwnerSlots,
-			tokenConsumerSlots,
-			optionalTokenConsumerSlots,
-		}),
-	)
-}
-
-const updateTokenOwnersForDirtySlots = <M>(args: {
-	prevState: DraftState<M>
-	nextState: DraftState<M>
-	dirty: ReadonlySet<Slot>
-	tokenOwnerSlots: MutableTokenIndex<Slot>
-	touchedTokens: Set<Token>
-	slotOfKey: (key: NodeKey) => Slot | undefined
-	keyOfSlot: (slot: Slot) => NodeKey | undefined
-	issues: GraphBuildIssue[]
-}): void => {
-	const {
-		prevState,
-		nextState,
-		dirty,
-		tokenOwnerSlots,
-		touchedTokens,
-		slotOfKey,
-		keyOfSlot,
-		issues,
-	} = args
-
-	for (const slot of dirty) {
-		const before = draftDeclarationAt(prevState, slot)
-		if (!before) continue
-		for (const token of before.tokens) touchedTokens.add(token)
-		for (const token of before.explicitTokens) {
-			const ownerSlot = tokenOwnerSlots.get(token)
-			if (ownerSlot !== undefined && ownerSlot === slot) tokenOwnerSlots.delete(token)
-		}
-	}
-
-	for (const slot of dirty) {
-		const after = draftDeclarationAt(nextState, slot)
-		if (!after) continue
-		for (const token of after.tokens) touchedTokens.add(token)
-		const selfOwner = tokenOwnerSlots.get(after.key)
-		if (selfOwner !== undefined && selfOwner !== slot) {
-			const ownerKey = keyOfSlot(selfOwner)
-			if (ownerKey !== undefined) {
+	if (touched.size === 0) return baseOwners
+	for (const [slot, after] of edits) {
+		if (!after || !touched.has(after.node.key)) continue
+		for (const token of after.tokens) {
+			const owner = (owners ?? baseOwners).get(token) ?? slotOf(slots, declarations, token)
+			if (owner !== undefined && owner !== slot) {
 				issues.push({
 					kind: 'token_conflict',
-					token: after.key,
-					owners: cloneArray([ownerKey, after.key]),
+					token,
+					owners: [declarations.get(owner)!.node.key, after.node.key],
 				})
+			} else if (token !== after.node.key) {
+				owners ??= new MutableTokenIndex(baseOwners)
+				owners.set(token, slot)
 			}
 		}
-		for (const token of after.explicitTokens) {
-			const ownerSlot = resolveTokenSlotFromTable(tokenOwnerSlots, slotOfKey, token)
-			if (ownerSlot === undefined || ownerSlot === slot) tokenOwnerSlots.set(token, slot)
-			else {
-				const ownerKey = keyOfSlot(ownerSlot)
-				if (ownerKey !== undefined) {
-					issues.push({
-						kind: 'token_conflict',
-						token,
-						owners: cloneArray([ownerKey, after.key]),
-					})
+	}
+	const result = owners?.finish() ?? baseOwners
+	if (graph.activeCount() > 0) {
+		for (const token of touched) {
+			if (graph.resolveSlot(token) === (result.get(token) ?? slotOf(slots, declarations, token)))
+				continue
+			for (const consumer of graph.tokenConsumerSlotsOf(token)) affected.add(consumer)
+			for (const consumer of graph.optionalTokenConsumerSlotsOf(token)) affected.add(consumer)
+		}
+	}
+	return result
+}
+
+// Record only changed memberships. Repeated arguments share one reverse edge.
+class ConsumerEdits<K> {
+	private readonly changes = new Map<K, Map<Slot, boolean>>()
+
+	set(key: K, consumer: Slot, present: boolean): void {
+		let edits = this.changes.get(key)
+		if (!edits) {
+			edits = new Map()
+			this.changes.set(key, edits)
+		}
+		edits.set(consumer, present)
+	}
+
+	apply(index: {
+		get(key: K): readonly Slot[] | undefined
+		set(key: K, consumers: readonly Slot[] | undefined): void
+	}): void {
+		for (const [key, edits] of this.changes) {
+			const current = index.get(key) ?? empty
+			let next: Slot[]
+			if (edits.size === 1) {
+				// A single leaf edit should not materialize a Set of all existing siblings.
+				const [slot, present] = edits.entries().next().value!
+				const position = current.indexOf(slot)
+				if (present === (position !== -1)) continue
+				next = [...current]
+				if (present) next.push(slot)
+				else next.splice(position, 1)
+			} else {
+				next = []
+				for (const slot of current) {
+					if (edits.get(slot) !== false) next.push(slot)
+					edits.delete(slot)
+				}
+				for (const [slot, present] of edits) if (present) next.push(slot)
+			}
+			index.set(key, next.length === 0 ? undefined : Object.freeze(next))
+		}
+	}
+}
+
+// Required input positions are constructor arguments. Optional inputs are distinct ordering edges.
+function updateEdges<M>(
+	kind: 'deps' | 'optionalDeps',
+	previous: GraphTables<M>,
+	declarations: SlotTable<Declaration<M>>,
+	affected: ReadonlySet<Slot>,
+	resolve: (token: Token) => Slot | undefined,
+	issues: GraphBuildIssue[],
+): Edges {
+	const required = kind === 'deps'
+	if (previous.count === 0) {
+		const inputs = new SlotTable<readonly Slot[]>().mutate()
+		const dependents = new SlotTable<readonly Slot[]>().mutate()
+		const byProvider = new Map<Slot, Slot[]>()
+		const byToken = new Map<Token, Slot[]>()
+		for (const slot of affected) {
+			const after = declarations.get(slot)
+			const tokens = after?.[kind] ?? empty
+			if (tokens.length === 0) continue
+			const resolved: Slot[] = []
+			for (const token of tokens) {
+				// Each slot is visited once, so comparing against the last entry deduplicates in O(1).
+				appendUnique(byToken, token, slot)
+				const provider = resolve(token)
+				if (provider === undefined) {
+					if (required) issues.push({ kind: 'missing_dependency', nodeKey: after!.node.key, token })
+				} else resolved.push(provider)
+			}
+			if (resolved.length === 0) continue
+			const next = required
+				? freezeRequiredInputs(resolved)
+				: Object.freeze(hasDuplicateSlots(resolved) ? [...new Set(resolved)] : resolved)
+			inputs.set(slot, next)
+			for (const provider of next) appendUnique(byProvider, provider, slot)
+		}
+		for (const [provider, list] of byProvider) dependents.set(provider, Object.freeze(list))
+		for (const list of byToken.values()) Object.freeze(list)
+		return { inputs: inputs.finish(), dependents: dependents.finish(), consumers: byToken }
+	}
+	const base = required ? previous.required : previous.optional
+	const inputs = base.inputs.mutate()
+	const dependents = base.dependents.mutate()
+	const byProvider = new ConsumerEdits<Slot>()
+	let byToken: ConsumerEdits<Token> | undefined
+	for (const slot of affected) {
+		const before = previous.declarations.get(slot)?.[kind] ?? empty
+		const after = declarations.get(slot)
+		const tokens = after?.[kind] ?? empty
+		if (before.length === 0 && tokens.length === 0) continue
+
+		// Keep the token index even for an unresolved optional input. It can acquire an owner later.
+		if (!sameInputs(before, tokens)) {
+			byToken ??= new ConsumerEdits<Token>()
+			for (const token of before) byToken.set(token, slot, false)
+			for (const token of tokens) byToken.set(token, slot, true)
+		}
+		const resolved: Slot[] = []
+		for (const token of tokens) {
+			const provider = resolve(token)
+			if (provider === undefined) {
+				if (required) issues.push({ kind: 'missing_dependency', nodeKey: after!.node.key, token })
+			} else resolved.push(provider)
+		}
+		const next = required || !hasDuplicateSlots(resolved) ? resolved : [...new Set(resolved)]
+		const old = base.inputs.get(slot) ?? empty
+		if (sameInputs(old, next)) continue
+		for (const provider of old) byProvider.set(provider, slot, false)
+		for (const provider of next) byProvider.set(provider, slot, true)
+		inputs.set(
+			slot,
+			next.length > 0 ? (required ? freezeRequiredInputs(next) : Object.freeze(next)) : undefined,
+		)
+	}
+	byProvider.apply(dependents)
+	let consumers = base.consumers
+	if (byToken) {
+		const index = new MutableTokenIndex(consumers)
+		byToken.apply(index)
+		consumers = index.finish()
+	}
+	return { inputs: inputs.finish(), dependents: dependents.finish(), consumers }
+}
+
+function checkCycles<M>(
+	graph: GraphSnapshot<M>,
+	affected: ReadonlySet<Slot>,
+	issues: GraphBuildIssue[],
+): void {
+	// A new cycle must include an edited input with at least one outgoing dependency.
+	// undefined = unvisited, -1 = done, >= 0 = active path index.
+	const slotCount = graph.slotCount()
+	if (slotCount > 2048 && affected.size * 4 < slotCount) {
+		// High slot count after churn with a small edit: avoid sparse V8 array dictionary mode.
+		const positions = new Map<Slot, number>()
+		const path: { slot: Slot; deps: readonly Slot[]; next: number }[] = []
+		for (const root of affected) {
+			if (!graph.declarationAtSlot(root) || positions.has(root)) continue
+			const rootDeps = graph.orderDepSlotsOf(root)
+			if (rootDeps.length === 0) {
+				positions.set(root, -1)
+				continue
+			}
+			positions.set(root, 0)
+			path.push({ slot: root, deps: rootDeps, next: 0 })
+			while (path.length > 0) {
+				const frame = path[path.length - 1]!
+				const dep = frame.deps[frame.next++]
+				if (dep === undefined) {
+					positions.set(frame.slot, -1)
+					path.pop()
+					continue
+				}
+				const position = positions.get(dep)
+				if (position === undefined) {
+					const deps = graph.orderDepSlotsOf(dep)
+					if (deps.length === 0) positions.set(dep, -1)
+					else {
+						positions.set(dep, path.length)
+						path.push({ slot: dep, deps, next: 0 })
+					}
+				} else if (position >= 0) {
+					const chain = path.slice(position).map(({ slot }) => graph.keyOf(slot)!)
+					chain.push(graph.keyOf(dep)!)
+					issues.push({ kind: 'circular_dependency', chain })
 				}
 			}
 		}
-	}
-}
-
-const canReuseTokenOwnerSlots = <M>(
-	prevState: DraftState<M>,
-	nextState: DraftState<M>,
-	dirty: ReadonlySet<Slot>,
-): boolean => {
-	for (const slot of dirty) {
-		const before = draftDeclarationAt(prevState, slot)
-		const after = draftDeclarationAt(nextState, slot)
-		if (
-			!before ||
-			!after ||
-			before.key !== after.key ||
-			!shallowArrayEqual(before.explicitTokens, after.explicitTokens)
-		) {
-			return false
-		}
-	}
-	return true
-}
-
-const collectGraphDelta = <M>(
-	prevState: DraftState<M>,
-	nextState: DraftState<M>,
-	dirtySlots: ReadonlySet<Slot>,
-	affectedSlots: ReadonlySet<Slot>,
-): GraphDelta => {
-	const removed: NodeKey[] = []
-	const added: NodeKey[] = []
-	const replaced: NodeKey[] = []
-	// Slot identity is append-only. Changing token ownership never pairs unrelated keys.
-	for (const slot of dirtySlots) {
-		const before = draftDeclarationAt(prevState, slot)
-		const after = draftDeclarationAt(nextState, slot)
-		if (before && !after) removed.push(before.key)
-		else if (!before && after) added.push(after.key)
-		else if (before && after && !declEqual(before, after)) replaced.push(after.key)
+		return
 	}
 
-	const affected: NodeKey[] = []
-	for (const slot of affectedSlots) {
-		const declaration = draftDeclarationAt(nextState, slot) ?? draftDeclarationAt(prevState, slot)
-		if (declaration) affected.push(declaration.key)
-	}
-	return { added, removed, replaced, affected }
-}
-
-const buildIncrementalSnapshot = <M>(
-	prev: GraphSnapshot<M>,
-	prevState: DraftState<M>,
-	nextState: DraftState<M>,
-	keySlots: NodeKeySlotRegistry,
-	dirty: ReadonlySet<Slot>,
-	revision: number,
-): Result<{ graph: GraphSnapshot<M>; delta: GraphDelta }, GraphBuildError> => {
-	const issues: GraphBuildIssue[] = []
-	const slotOfKey = (key: NodeKey): Slot | undefined => {
-		const slot = keySlots.lookup(key)
-		return slot !== undefined && draftDeclarationAt(nextState, slot)?.key === key ? slot : undefined
-	}
-	const keyOfSlot = (slot: Slot): NodeKey | undefined =>
-		draftDeclarationAt(nextState, slot) ? keySlots.keyAt(slot) : undefined
-
-	const touchedTokens = new Set<Token>()
-	const reuseTokenOwnerSlots = canReuseTokenOwnerSlots(prevState, nextState, dirty)
-	let tokenOwnerSlots: TokenIndex<Slot>
-	if (reuseTokenOwnerSlots) {
-		tokenOwnerSlots = prev.tokenOwnerSlots()
-	} else {
-		const mutableTokenOwnerSlots = new MutableTokenIndex(prev.tokenOwnerSlots())
-		updateTokenOwnersForDirtySlots({
-			prevState,
-			nextState,
-			dirty,
-			tokenOwnerSlots: mutableTokenOwnerSlots,
-			touchedTokens,
-			slotOfKey,
-			keyOfSlot,
-			issues,
-		})
-		tokenOwnerSlots = mutableTokenOwnerSlots.finish()
-	}
-
-	// Only a changed declaration or a changed token owner can alter a node's inputs.
-	// PluginService separately walks the live downstream chain when a generation stops.
-	const affectedSlots = new Set(dirty)
-	for (const token of touchedTokens) {
-		if (prev.resolveSlot(token) === resolveTokenSlotFromTable(tokenOwnerSlots, slotOfKey, token)) {
+	const positions: number[] = []
+	const path: { slot: Slot; deps: readonly Slot[]; next: number }[] = []
+	for (const root of affected) {
+		if (!graph.declarationAtSlot(root) || positions[root] !== undefined) continue
+		const rootDeps = graph.orderDepSlotsOf(root)
+		if (rootDeps.length === 0) {
+			positions[root] = -1
 			continue
 		}
-		for (const slot of prev.tokenConsumerSlotsOf(token)) affectedSlots.add(slot)
-		for (const slot of prev.optionalTokenConsumerSlotsOf(token)) affectedSlots.add(slot)
-	}
-
-	const { tables: previousTables, indexes: previousIndexes } = getGraphSnapshotInternals(prev)
-	const declarationsBySlot = previousTables.declarations.mutate()
-	const createsBySlot = previousTables.creates.mutate()
-	const depsBySlot = previousTables.deps.mutate()
-	const dependentsBySlot = previousTables.dependents.mutate()
-	const optionalDepsBySlot = previousTables.optionalDeps.mutate()
-	const optionalDependentsBySlot = previousTables.optionalDependents.mutate()
-	let tokenConsumerSlots: MutableTokenIndex<readonly Slot[]> | undefined
-	let optionalTokenConsumerSlots: MutableTokenIndex<readonly Slot[]> | undefined
-	const changedDependents = new Set<Slot>()
-	const changedOptionalDependents = new Set<Slot>()
-	const changedTokenConsumers = new Set<Token>()
-	const changedOptionalTokenConsumers = new Set<Token>()
-	const ensureTokenConsumerSlotsMutable = () => {
-		return (tokenConsumerSlots ??= new MutableTokenIndex(previousIndexes.tokenConsumers))
-	}
-	const ensureOptionalTokenConsumerSlotsMutable = () => {
-		return (optionalTokenConsumerSlots ??= new MutableTokenIndex(
-			previousIndexes.optionalTokenConsumers,
-		))
-	}
-
-	for (const slot of affectedSlots) {
-		const before = draftDeclarationAt(prevState, slot)
-		const after = draftDeclarationAt(nextState, slot)
-		const depsChanged = !before || !after || !shallowArrayEqual(before.deps, after.deps)
-		const optionalDepsChanged =
-			!before || !after || !shallowArrayEqual(before.optionalDeps, after.optionalDeps)
-		if (before && depsChanged) {
-			for (const token of before.deps) {
-				removeConsumer(ensureTokenConsumerSlotsMutable(), token, slot, changedTokenConsumers)
+		positions[root] = 0
+		path.push({ slot: root, deps: rootDeps, next: 0 })
+		while (path.length > 0) {
+			const frame = path[path.length - 1]!
+			const dep = frame.deps[frame.next++]
+			if (dep === undefined) {
+				positions[frame.slot] = -1
+				path.pop()
+				continue
+			}
+			const position = positions[dep]
+			if (position === undefined) {
+				const deps = graph.orderDepSlotsOf(dep)
+				if (deps.length === 0) positions[dep] = -1
+				else {
+					positions[dep] = path.length
+					path.push({ slot: dep, deps, next: 0 })
+				}
+			} else if (position >= 0) {
+				const chain = path.slice(position).map(({ slot }) => graph.keyOf(slot)!)
+				chain.push(graph.keyOf(dep)!)
+				issues.push({ kind: 'circular_dependency', chain })
 			}
 		}
-		if (before && optionalDepsChanged) {
-			for (const token of before.optionalDeps) {
-				removeConsumer(
-					ensureOptionalTokenConsumerSlotsMutable(),
-					token,
-					slot,
-					changedOptionalTokenConsumers,
-				)
-			}
-		}
+	}
+}
 
-		if (dirty.has(slot)) {
-			declarationsBySlot.set(slot, after && createGraphDeclaration(after))
-			createsBySlot.set(slot, after?.create)
-		}
-
-		const resolved: Slot[] = []
-		for (const token of after?.deps ?? emptyArray) {
-			if (depsChanged)
-				addConsumer(ensureTokenConsumerSlotsMutable(), token, slot, changedTokenConsumers)
-			const provider = resolveTokenSlotFromTable(tokenOwnerSlots, slotOfKey, token)
-			if (provider === undefined) {
-				issues.push({ kind: 'missing_dependency', nodeKey: after!.key, token })
-			} else resolved.push(provider)
-		}
-		const previous = prev.depSlotsOf(slot)
-		if (!shallowArrayEqual(previous, resolved)) {
-			for (const provider of previous)
-				removeConsumer(dependentsBySlot, provider, slot, changedDependents)
-			for (const provider of resolved)
-				addConsumer(dependentsBySlot, provider, slot, changedDependents)
-			depsBySlot.set(slot, resolved.length > 0 ? resolved : undefined)
-		}
-
-		const optional: Slot[] = []
-		for (const token of after?.optionalDeps ?? emptyArray) {
-			if (optionalDepsChanged)
-				addConsumer(
-					ensureOptionalTokenConsumerSlotsMutable(),
-					token,
-					slot,
-					changedOptionalTokenConsumers,
-				)
-			const provider = resolveTokenSlotFromTable(tokenOwnerSlots, slotOfKey, token)
-			if (provider !== undefined && !optional.includes(provider)) optional.push(provider)
-		}
-		const previousOptional = prev.optionalDepSlotsOf(slot)
-		if (!shallowArrayEqual(previousOptional, optional)) {
-			for (const provider of previousOptional)
-				removeConsumer(optionalDependentsBySlot, provider, slot, changedOptionalDependents)
-			for (const provider of optional)
-				addConsumer(optionalDependentsBySlot, provider, slot, changedOptionalDependents)
-			optionalDepsBySlot.set(slot, optional.length > 0 ? optional : undefined)
-		}
+function buildSnapshot<M>(
+	previous: Snapshot<M>,
+	slots: NodeKeySlotRegistry,
+	edits: Edits<M>,
+): Result<{ next: Snapshot<M>; delta: GraphDelta }, GraphBuildError> {
+	const added: NodeKey[] = []
+	const removed: NodeKey[] = []
+	const replaced: NodeKey[] = []
+	const nodes = previous.tables.declarations.mutate()
+	for (const [slot, after] of edits) {
+		const before = previous.tables.declarations.get(slot)
+		if (before && !after) removed.push(before.node.key)
+		else if (!before && after) added.push(after.node.key)
+		else if (before && after) replaced.push(after.node.key)
+		nodes.set(slot, after)
 	}
 
-	if (issues.length === 0) {
-		const color = new SlotColors()
-		const stack: Slot[] = []
-		const stackIndex = new Map<Slot, number>()
-		for (const slot of affectedSlots) {
-			if (declarationsBySlot.get(slot) === undefined || color.has(slot)) continue
-			visitCycleSlots(
-				slot,
-				(current) =>
-					mergeUniqueSlots(
-						depsBySlot.get(current) ?? emptyArray,
-						optionalDepsBySlot.get(current) ?? emptyArray,
-					),
-				(current) => declarationsBySlot.get(current) !== undefined,
-				(current) => keyOfSlot(current),
-				color,
-				stack,
-				stackIndex,
-				issues,
-			)
-		}
-	}
-
+	const declarations = nodes.finish()
+	const issues: GraphBuildIssue[] = []
+	const affected = new Set(edits.keys())
+	const owners = updateOwners(previous, slots, edits, declarations, affected, issues)
+	const resolve = (token: Token) => owners.get(token) ?? slotOf(slots, declarations, token)
+	const required = updateEdges('deps', previous.tables, declarations, affected, resolve, issues)
+	const optional = updateEdges(
+		'optionalDeps',
+		previous.tables,
+		declarations,
+		affected,
+		resolve,
+		issues,
+	)
 	if (issues.length > 0) return createErr(new GraphBuildError(issues))
 
-	return createOk({
-		graph: new GraphSnapshot<M>({
-			revision,
-			activeCount: nextState.activeCount,
-			keySlots,
-			slotCount: nextState.slotLimit,
-			declarationsBySlot: declarationsBySlot.finish(nextState.slotLimit),
-			createsBySlot: createsBySlot.finish(nextState.slotLimit),
-			depsBySlot: depsBySlot.finish(nextState.slotLimit),
-			dependentsBySlot: dependentsBySlot.finish(nextState.slotLimit),
-			optionalDepsBySlot: optionalDepsBySlot.finish(),
-			optionalDependentsBySlot: optionalDependentsBySlot.finish(),
-			tokenOwnerSlots,
-			tokenConsumerSlots: tokenConsumerSlots?.finish() ?? previousIndexes.tokenConsumers,
-			optionalTokenConsumerSlots:
-				optionalTokenConsumerSlots?.finish() ?? previousIndexes.optionalTokenConsumers,
-		}),
-		delta: collectGraphDelta(prevState, nextState, dirty, affectedSlots),
+	const next = snapshot(slots, {
+		declarations,
+		owners,
+		required,
+		optional,
+		count: previous.graph.activeCount() + added.length - removed.length,
 	})
+	checkCycles(next.graph, affected, issues)
+	if (issues.length > 0) return createErr(new GraphBuildError(issues))
+	const keys: NodeKey[] = []
+	for (const slot of affected) {
+		const key = next.graph.keyOf(slot) ?? previous.graph.keyOf(slot)
+		if (key !== undefined) keys.push(key)
+	}
+	return createOk({ next, delta: { added, removed, replaced, affected: keys } })
 }
 
 export class DraftGraph<M = unknown> {
-	private readonly keySlots = new NodeKeySlotRegistry()
-	private committedState = createDraftState<M>()
-	private draftState = createDraftState<M>()
-	private readonly sealedDraftStates = new WeakSet<DraftState<M>>()
-	private dirty = new Set<Slot>()
-	private mutationVersion = 0
-	private previewCache?: PreviewCache<M>
-	private committedGraph = GraphSnapshot.empty<M>(this.keySlots)
-	public readonly instances: Map<NodeKey, unknown> = new Map()
+	private readonly slots = new NodeKeySlotRegistry()
+	private committed = snapshot<M>(this.slots, {
+		declarations: new SlotTable(),
+		count: 0,
+		owners: new Map(),
+		required: emptyEdges(),
+		optional: emptyEdges(),
+	})
+	/** An explicit undefined withdraws the committed declaration at this slot. */
+	private readonly edits = new Map<Slot, Declaration<M> | undefined>()
+	private prepared?: Result<GraphBuild<M>, GraphBuildError>
+	private stagedConsumers?: Map<Token, Slot[]>
 
-	public get graph(): GraphSnapshot<M> {
-		return this.committedGraph
+	get graph(): GraphSnapshot<M> {
+		return this.committed.graph
 	}
 
-	public hasPendingChanges(): boolean {
-		return this.dirty.size > 0
+	hasPendingChanges(): boolean {
+		return this.edits.size > 0
 	}
 
-	/** Called with a materialized node. Follow only required edges in the current draft. */
-	public collectCascadeTargets(node: NodeKey): Set<NodeKey> {
-		const graph = this.committedGraph
-		const slots = new Set<Slot>()
+	private current(slot: Slot): Declaration<M> | undefined {
+		return this.edits.has(slot)
+			? this.edits.get(slot)
+			: this.committed.tables.declarations.get(slot)
+	}
+
+	put(decl: ProviderDecl<M>): void {
+		this.stage(this.slots.intern(decl.key), normalize(decl))
+	}
+
+	remove(key: NodeKey): void {
+		const slot = this.slots.lookup(key)
+		if (slot !== undefined) this.stage(slot, undefined)
+	}
+
+	private stage(slot: Slot, next: Declaration<M> | undefined): void {
+		if (sameDeclaration(this.committed.tables.declarations.get(slot), next)) {
+			if (!this.edits.delete(slot)) return
+		} else {
+			if (this.edits.has(slot) && sameDeclaration(this.edits.get(slot), next)) return
+			this.edits.set(slot, next)
+		}
+		this.prepared = undefined
+		this.stagedConsumers = undefined
+	}
+
+	reset(): void {
+		this.edits.clear()
+		this.prepared = undefined
+		this.stagedConsumers = undefined
+	}
+
+	/** Follow required edges in the draft, including bindings changed since the last publication. */
+	collectCascadeTargets(node: NodeKey): Set<NodeKey> {
+		const root = this.slots.lookup(node)
 		const affected = new Set<NodeKey>()
-		const root = this.keySlots.lookup(node)
-		if (root === undefined || !draftDeclarationAt(this.draftState, root)) return affected
-		slots.add(root)
-		if (this.dirty.size === 0) {
+		if (root === undefined || !this.current(root)) return affected
+		const slots = new Set([root])
+		if (this.edits.size === 0) {
 			for (const slot of slots) {
-				affected.add(graph.keyOf(slot)!)
-				for (const dependent of graph.dependentSlotsOf(slot)) slots.add(dependent)
+				affected.add(this.graph.keyOf(slot)!)
+				for (const dependent of this.graph.dependentSlotsOf(slot)) slots.add(dependent)
 			}
 			return affected
 		}
-
-		// A staged consumer can have changed providers. Its current deps supersede all old edges.
-		const staged = new Map<Token, Slot[]>()
-		for (const slot of this.dirty) {
-			const declaration = draftDeclarationAt(this.draftState, slot)
-			if (!declaration) continue
-			for (const token of declaration.deps) addToSlotListMap(staged, token, slot)
+		let staged = this.stagedConsumers
+		if (!staged) {
+			staged = new Map<Token, Slot[]>()
+			for (const [slot, declaration] of this.edits) {
+				if (!declaration) continue
+				for (const token of declaration.deps) {
+					const consumers = staged.get(token)
+					if (consumers) consumers.push(slot)
+					else staged.set(token, [slot])
+				}
+			}
+			this.stagedConsumers = staged
 		}
 		for (const slot of slots) {
-			const declaration = draftDeclarationAt(this.draftState, slot)!
-			affected.add(declaration.key)
+			const declaration = this.current(slot)!
+			affected.add(declaration.node.key)
 			for (const token of declaration.tokens) {
-				for (const consumer of graph.tokenConsumerSlotsOf(token)) {
-					if (!this.dirty.has(consumer)) slots.add(consumer)
+				for (const consumer of this.graph.tokenConsumerSlotsOf(token)) {
+					if (!this.edits.has(consumer)) slots.add(consumer)
 				}
-				for (const consumer of staged.get(token) ?? emptyArray) slots.add(consumer)
+				for (const consumer of staged.get(token) ?? empty) slots.add(consumer)
 			}
 		}
 		return affected
 	}
 
-	private ensureMutableDraftState() {
-		if (this.draftState !== this.committedState && !this.sealedDraftStates.has(this.draftState)) {
-			return
-		}
-		this.draftState = cloneDraftState(this.draftState)
-	}
-
-	public put(decl: ProviderDecl<M>): void {
-		const normalized = normalizeDecl(decl)
-		const slot = this.keySlots.intern(normalized.key)
-		const current = draftDeclarationAt(this.draftState, slot)
-		if (current && declEqual(current, normalized)) return
-		this.setDeclaration(slot, normalized)
-	}
-
-	public remove(nodeKey: NodeKey): void {
-		const slot = this.keySlots.lookup(nodeKey)
-		if (slot === undefined || !draftDeclarationAt(this.draftState, slot)) return
-		this.setDeclaration(slot, undefined)
-	}
-
-	private setDeclaration(slot: Slot, declaration: NormalizedProviderDecl<M> | undefined): void {
-		this.ensureMutableDraftState()
-		this.previewCache = undefined
-		setDraftDeclaration(this.draftState, slot, declaration)
-		this.dirty.add(slot)
-		this.mutationVersion += 1
-	}
-
-	public reset(): void {
-		this.previewCache = undefined
-		this.draftState = this.committedState
-		this.dirty.clear()
-		this.mutationVersion += 1
-	}
-
-	private createBuildArtifact(
-		graph: GraphSnapshot<M>,
-		delta: GraphDelta,
-		commit: GraphBuild<M>['commit'],
-	): GraphBuild<M> {
-		const instances = this.instances
-		let runtime: Runtime<M> | undefined
-		return {
-			graph,
-			delta,
-			get runtime() {
-				runtime ??= new Runtime(graph, instances)
-				return runtime
-			},
-			commit,
-		}
-	}
-
-	private emptyDelta(): GraphDelta {
-		return {
-			added: cloneArray([]),
-			removed: cloneArray([]),
-			replaced: cloneArray([]),
-			affected: cloneArray([]),
-		}
-	}
-
-	private dirtySlotsForBuild(builtState: DraftState<M>): Set<Slot> {
-		return builtState === this.committedState ? new Set() : new Set(this.dirty)
-	}
-
-	private buildSnapshotFromState(
-		builtState: DraftState<M>,
-		dirty: ReadonlySet<Slot>,
-	): Result<{ graph: GraphSnapshot<M>; delta: GraphDelta }, GraphBuildError> {
-		if (this.committedGraph.revision === 0) {
-			const nextGraphResult = buildFullSnapshot(
-				builtState,
-				this.keySlots,
-				this.committedGraph.revision + 1,
-			)
-			if (nextGraphResult.ok === false) return createErr(nextGraphResult.err)
-			const active = activeKeysOfState(builtState)
+	build(): Result<GraphBuild<M>, GraphBuildError> {
+		if (this.prepared) return this.prepared
+		const base = this.committed
+		if (this.edits.size === 0) {
 			return createOk({
-				graph: nextGraphResult.val,
-				delta: {
-					added: active,
-					removed: cloneArray([]),
-					replaced: cloneArray([]),
-					affected: active,
+				graph: base.graph,
+				delta: { added: empty, removed: empty, replaced: empty, affected: empty },
+				commit: () => {
+					if (this.committed !== base) throw new Error('Cannot commit a stale GraphSnapshot build')
+					return base.graph
 				},
 			})
 		}
 
-		return buildIncrementalSnapshot(
-			this.committedGraph,
-			this.committedState,
-			builtState,
-			this.keySlots,
-			dirty,
-			this.committedGraph.revision + 1,
-		)
-	}
-
-	private commitBuiltState(
-		builtState: DraftState<M>,
-		nextGraph: GraphSnapshot<M>,
-		delta: GraphDelta,
-		builtAtVersion: number,
-		replacements: readonly NodeKey[] = delta.replaced,
-	): GraphSnapshot<M> {
-		this.previewCache = undefined
-		for (const key of delta.removed) this.instances.delete(key)
-		for (const key of replacements) this.instances.delete(key)
-		this.committedGraph = nextGraph
-		this.committedState = finishDraftState(builtState)
-		if (builtAtVersion === this.mutationVersion) {
-			this.draftState = this.committedState
-			this.dirty.clear()
-		} else {
-			// Both drafts still carry their edits relative to the same base. Finishing a draft
-			// folds those edits into its table, losing keys later reverted to that base.
-			this.dirty = computeDirtySlots(builtState, this.draftState)
+		const result = buildSnapshot(base, this.slots, this.edits)
+		if (!result.ok) return (this.prepared = createErr(result.err))
+		const { next, delta } = result.val
+		const build: GraphBuild<M> = {
+			graph: next.graph,
+			delta,
+			commit: () => {
+				if (this.committed !== base) throw new Error('Cannot commit a stale GraphSnapshot build')
+				if (this.prepared?.ok && this.prepared.val === build) this.edits.clear()
+				else {
+					// Later edits describe the desired draft relative to the old publication.
+					// Rebase only the slots touched by this candidate, including reverted inputs.
+					for (const key of delta.affected) {
+						const slot = this.slots.lookup(key)!
+						const current = this.current(slot)
+						if (sameDeclaration(current, next.tables.declarations.get(slot)))
+							this.edits.delete(slot)
+						else this.edits.set(slot, current)
+					}
+				}
+				this.committed = next
+				this.prepared = undefined
+				this.stagedConsumers = undefined
+				return next.graph
+			},
 		}
-		return nextGraph
-	}
-
-	public preview(): Result<{ graph: GraphSnapshot<M>; delta: GraphDelta }, GraphBuildError> {
-		if (this.dirty.size === 0) {
-			return createOk({ graph: this.committedGraph, delta: this.emptyDelta() })
-		}
-
-		const builtAtVersion = this.mutationVersion
-		const builtState = this.draftState
-		const cached = this.previewCache
-		if (cached && cached.builtAtVersion === builtAtVersion && cached.builtState === builtState) {
-			return cached.result
-		}
-
-		const dirty = this.dirtySlotsForBuild(builtState)
-		const result = this.buildSnapshotFromState(builtState, dirty)
-		if (result.ok) this.sealedDraftStates.add(builtState)
-		this.previewCache = { builtAtVersion, builtState, result }
-		return result
-	}
-
-	public build(): Result<GraphBuild<M>, GraphBuildError> {
-		const builtAtVersion = this.mutationVersion
-		if (this.dirty.size === 0) {
-			const graph = this.committedGraph
-			return createOk(
-				this.createBuildArtifact(graph, this.emptyDelta(), () => {
-					if (builtAtVersion === this.mutationVersion) this.dirty.clear()
-					return this.committedGraph
-				}),
-			)
-		}
-
-		const builtState = this.draftState
-		const built = this.preview()
-		if (built.ok === false) return createErr(built.err)
-		return createOk(
-			this.createBuildArtifact(built.val.graph, built.val.delta, (replacements) =>
-				this.commitBuiltState(
-					builtState,
-					built.val.graph,
-					built.val.delta,
-					builtAtVersion,
-					replacements,
-				),
-			),
-		)
+		return (this.prepared = createOk(build))
 	}
 }

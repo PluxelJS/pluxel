@@ -1,3 +1,4 @@
+import { formatPluginDefinitionReference, formatPluginNodeReference } from '@pluxel/core'
 import {
 	BasePlugin,
 	Plugin,
@@ -22,6 +23,7 @@ class Provider extends BasePlugin {
 
 @Plugin()
 class Consumer extends BasePlugin {
+	static readonly forkable = true
 	constructor(readonly provider: Provider) {
 		super()
 	}
@@ -45,17 +47,29 @@ it('leaves a rejected graph running and drains a committed cascade consumer firs
 	releaseCleanup = Promise.withResolvers()
 	lifecycle.length = 0
 	await using host = createCoreInternalTestHost()
-	host.add([Consumer, Provider])
+	const target = host.fork(Consumer, 'billing')
+	host.add(Provider)
 	const first = await host.commit()
-	const consumer = host.require(Consumer)
+	const consumer = host.require(target)
 	expect(lifecycle).toEqual(['provider:init', 'consumer:init'])
 
 	host.remove(Provider, { cascadeDependents: false })
 	await expect(host.commit()).rejects.toMatchObject({
-		issues: [expect.objectContaining({ kind: 'missing_dependency' })],
+		code: 'graph_verification_failed',
+		message: expect.stringContaining(
+			`[missing_dependency] ${formatPluginNodeReference(target)} -> ${formatPluginDefinitionReference(Provider.definitionAddress())}`,
+		),
+		cause: expect.objectContaining({ code: 'graph_build_failed' }),
+		issues: [
+			{
+				kind: 'missing_dependency',
+				nodeKey: consumer.ctx.pluginInfo.nodeSlot,
+				token: host.require(Provider).ctx.pluginInfo.nodeSlot.definition,
+			},
+		],
 	})
 	expect(host.last()).toBe(first)
-	expect(host.require(Consumer)).toBe(consumer)
+	expect(host.require(target)).toBe(consumer)
 	expect(host.isRunning(Provider)).toBe(true)
 	expect(lifecycle).toEqual(['provider:init', 'consumer:init'])
 
@@ -68,12 +82,12 @@ it('leaves a rejected graph running and drains a committed cascade consumer firs
 		releaseCleanup.resolve()
 		await removing
 	}
-	assertPluginLifecycleIssue(await removing, Consumer, {
+	assertPluginLifecycleIssue(await removing, target, {
 		kind: 'drain_failed',
 		message: 'consumer cleanup failed',
 	})
 	expect(lifecycle.slice(2)).toEqual(['consumer:stop', 'consumer:reentrant', 'provider:stop'])
-	expect(host.has(Consumer)).toBe(false)
+	expect(host.has(target)).toBe(false)
 	expect(host.has(Provider)).toBe(false)
 })
 

@@ -18,6 +18,7 @@ import { requirePluginHostCoordinator } from './install'
 import { readHostPluginLifecycleIssues, type HostPluginLifecycleDiagnostic } from './diagnostics'
 import { indexHostGraphPolicy } from './state-helpers'
 import {
+	canonicalDefaultNode,
 	pluginReconciliationIssueKey,
 	type PluginActivationReason,
 	type PluginReconciliationIssue,
@@ -139,7 +140,7 @@ function createHostPluginStatusProjectionFromView(
 			Object.freeze({
 				id: issue.attachment
 					? JSON.stringify([key, issue.kind, issue.partPath ?? [], issue.attachment.site])
-					: `lifecycle:${key}:${issue.kind}`,
+					: JSON.stringify([key, issue.kind, issue.message]),
 				code: issue.kind,
 				message: issue.message,
 			}),
@@ -460,11 +461,7 @@ export function hostPluginCatalogEntriesFromView(
 	const definitions = definitionKey ? (selected ? [selected] : []) : view.catalog.entries
 	for (const entry of definitions) {
 		const declaration = entry.candidate.declaration
-		add(
-			{ definition: declaration.address, variant: 'default' },
-			declaration.displayName,
-			declaration.category,
-		)
+		add(canonicalDefaultNode(declaration.address), declaration.displayName, declaration.category)
 	}
 	for (const address of state.forks) {
 		const declaration = view.catalog.declarations.get(pluginDefinitionIndexKey(address.definition))
@@ -477,5 +474,8 @@ export function hostPluginCatalogEntriesFromView(
 	for (const { address } of view.applied.nodes.values()) add(address)
 	for (const address of stateIndex.bindingNodes.values()) add(address)
 
-	return [...entries.keys()].sort((a, b) => a.localeCompare(b)).map((key) => entries.get(key)!)
+	// Keys are fixed-width lowercase hex index keys, so code-point order matches comparePluginNodeAddress.
+	return [...entries.keys()]
+		.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
+		.map((key) => entries.get(key)!)
 }

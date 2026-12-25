@@ -13,34 +13,31 @@ import {
 } from '../composition/BasePlugin'
 import { createCallerGenerationView } from '../composition/caller-view'
 import type { PluginToken } from '../types'
-import { computeInitPlan, type InitPlan, startPluginsTopo, stopPluginsTopo } from './commit'
-import {
-	pluginDefinitionAddressOf,
-	type ConcretePluginDefinitionCandidate,
-	type PluginRef,
-} from './definition'
+import { dependencyOrder, startPluginsTopo, stopPluginsTopo } from './commit'
+import { pluginDefinitionAddressOf, type PluginRef } from './definition'
 import {
 	comparePluginNodeAddress,
+	formatPluginDefinitionReference,
 	formatPluginNodeReference,
+	isPluginDefinitionSlot,
 	isPluginNodeSlot,
 	type PluginDefinitionAddress,
 	type PluginDefinitionSlot,
 	type PluginNodeAddress,
 	type PluginNodeSlot,
+	type PluginSlotRegistry,
 } from './identity'
 import {
 	PluginDefinitions,
 	PluginGenerationConstructionError,
 	requirePluginGenerationInfo,
 	type PluginGraph,
-	type PluginGraphDelta,
 	type PluginRuntime,
 	type PreparedDefinitionBuild,
 } from './PluginDefinitions'
 import {
 	createCommitExecutionPlan,
 	createPluginCommitChanges,
-	createRuntimeUpdateSummary,
 	EMPTY_PLUGIN_COMMIT_CHANGES,
 	type CommitExecutionPlan,
 	type CommitSummary,
@@ -73,7 +70,7 @@ import {
 	type CascadeOptions,
 	type PreparedRuntimeUpdateCommitOptions,
 	type PreparedRuntimeUpdate,
-	type RuntimeUpdateCommitMeta,
+	type RuntimeUpdateCommitResult,
 	type RuntimeUpdateController,
 	type RuntimeUpdateOptions,
 	type RuntimeUpdateTransaction,
@@ -85,15 +82,6 @@ export type {
 	PluginReplacement,
 	RuntimeUpdateCommitSummary,
 } from './plugin-service/CommitPlan'
-
-type RuntimeUpdateCommitResult =
-	| { ok: true; val: { graph: PluginGraph; delta: PluginGraphDelta } }
-	| { ok: false; err: unknown }
-
-type RuntimeUpdateCheckpoint = {
-	pendingStart: Set<PluginNodeSlot>
-	pendingRestart: Set<PluginNodeSlot>
-}
 
 export type CommittedPluginDependencyEdge = Readonly<{
 	consumer: PluginNodeAddress
@@ -111,6 +99,15 @@ const RUNTIME_UPDATE_ALREADY_ACTIVE_MESSAGE =
 const RUNTIME_UPDATE_PENDING_DRAFT_MESSAGE =
 	'Cannot begin a Core Plugin update while a registry draft is pending'
 const STALE_PREPARED_UPDATE_MESSAGE = 'Prepared Core Plugin update is stale'
+
+function collectExistingSlots(graph: PluginGraph, ids: Iterable<PluginNodeSlot>): Set<number> {
+	const slots = new Set<number>()
+	for (const id of ids) {
+		const slot = graph.slotOf(id)
+		if (slot !== undefined) slots.add(slot)
+	}
+	return slots
+}
 
 function ensureError(error: unknown): Error {
 	return error instanceof Error ? error : new Error(String(error), { cause: error })
@@ -133,8 +130,14 @@ export class CorePluginGraphVerificationError extends Error {
 	override readonly cause: GraphBuildError
 	readonly issues: GraphBuildError['issues']
 
-	constructor(cause: GraphBuildError) {
-		super(`Core Plugin graph verification failed:\n${cause.format()}`, { cause })
+	constructor(cause: GraphBuildError, slots?: PluginSlotRegistry) {
+		const detail = cause.format((key) => {
+			if (slots && isPluginNodeSlot(key)) return formatPluginNodeReference(slots.nodeAddress(key))
+			if (slots && isPluginDefinitionSlot(key))
+				return formatPluginDefinitionReference(slots.definitionAddress(key))
+			return undefined
+		})
+		super(`Core Plugin graph verification failed:\n${detail}`, { cause })
 		this.cause = cause
 		this.issues = cause.issues
 		Object.setPrototypeOf(this, CorePluginGraphVerificationError.prototype)
@@ -149,16 +152,10 @@ export class PluginService {
 	>()
 	private _commitLock: Promise<unknown> = Promise.resolve()
 	private _lastCommit?: CommitSummary
-	private _activeGraph?: PluginGraph
-	private _activeRuntime?: PluginRuntime
 	private readonly commitListeners = new Set<(summary: CommitSummary) => void>()
-	private _pendingStart = new Set<PluginNodeSlot>()
-	private _pendingRestart = new Set<PluginNodeSlot>()
-	private activeRuntimeUpdate?: RuntimeUpdateTransaction<RuntimeUpdateCommitResult>
-	private readonly runtimeUpdateCheckpoints = new WeakMap<
-		RuntimeUpdateTransaction<RuntimeUpdateCommitResult>,
-		RuntimeUpdateCheckpoint
-	>()
+	private readonly _pendingStart = new Set<PluginNodeSlot>()
+	private readonly _pendingRestart = new Set<PluginNodeSlot>()
+	private activeRuntimeUpdate?: RuntimeUpdateTransaction
 	private commitRevision = 0
 	private order = 0
 	private attachments?: PluginAttachments
@@ -170,8 +167,8 @@ export class PluginService {
 	private hostInvariantFailure: unknown
 	private publishingHostCommit = false
 
-	private readonly runtimeUpdateController: RuntimeUpdateController<RuntimeUpdateCommitResult> = {
-		materializeNode: (address, candidate) => this.materializeNode(address, candidate),
+	private readonly runtimeUpdateController: RuntimeUpdateController = {
+		materializeNode: (address, candidate) => this.definitions.materializeNode(address, candidate),
 		dematerializeNode: (address, options) => this.dematerializeNode(address, options),
 		// Intermediate draft bindings must never decide which running consumers restart.
 		restartNode: (address) => {
@@ -182,7 +179,7 @@ export class PluginService {
 		setProviderDefault: (token, provider) => this.definitions.setProviderDefault(token, provider),
 		setDependencyOverride: (consumer, requirement, provider) =>
 			this.definitions.setDependencyOverride(consumer, requirement, provider),
-		prepareDraft: (tx, meta) => this.prepareRuntimeUpdate(tx, meta),
+		prepareDraft: (tx) => this.prepareRuntimeUpdate(tx),
 		rollbackDraft: (tx) => this.rollbackRuntimeUpdate(tx),
 	}
 
@@ -210,9 +207,7 @@ export class PluginService {
 		return this._lastCommit
 	}
 
-	beginUpdate(
-		options: RuntimeUpdateOptions = {},
-	): RuntimeUpdateTransaction<RuntimeUpdateCommitResult> {
+	beginUpdate(options: RuntimeUpdateOptions = {}): RuntimeUpdateTransaction {
 		if (this.hostInvariantFailed) {
 			throw new Error('Cannot update a Core Plugin root after host commit publication failed', {
 				cause: this.hostInvariantFailure,
@@ -221,10 +216,6 @@ export class PluginService {
 		if (this.activeRuntimeUpdate) throw new Error(RUNTIME_UPDATE_ALREADY_ACTIVE_MESSAGE)
 		if (this.definitions.hasPendingChanges()) throw new Error(RUNTIME_UPDATE_PENDING_DRAFT_MESSAGE)
 		const tx = new PluginRuntimeUpdateTransaction(this.runtimeUpdateController, options)
-		this.runtimeUpdateCheckpoints.set(tx, {
-			pendingStart: new Set(this._pendingStart),
-			pendingRestart: new Set(this._pendingRestart),
-		})
 		this.activeRuntimeUpdate = tx
 		return tx
 	}
@@ -234,19 +225,19 @@ export class PluginService {
 	}
 
 	isRunning(input: PluginNodeAddress | PluginNodeSlot | PluginToken): boolean {
-		const node = this.resolveGraphKey(this._activeGraph ?? this.graph, input)
+		const node = this.resolveGraphKey(this.activeRuntime().graph, input)
 		return Boolean(node && this.lifecycleManager.isRunning(this.getRuntimeInstance(node)))
 	}
 
 	getInstance<T extends PluginToken>(input: T): InstanceType<T> | undefined
 	getInstance(input: PluginNodeAddress | PluginNodeSlot): BasePlugin | undefined
 	getInstance(input: PluginNodeAddress | PluginNodeSlot | PluginToken): BasePlugin | undefined {
-		const node = this.resolveGraphKey(this._activeGraph ?? this.graph, input)
+		const node = this.resolveGraphKey(this.activeRuntime().graph, input)
 		return this.getRunningRuntimeInstance(node)
 	}
 
 	resolvedDependencies(input: PluginNodeAddress): readonly PluginNodeAddress[] {
-		const graph = this._activeGraph ?? this.graph
+		const graph = this.activeRuntime().graph
 		const node = this.resolveGraphKey(graph, input)
 		if (!node) return Object.freeze([])
 		const slot = graph.slotOf(node)
@@ -281,14 +272,14 @@ export class PluginService {
 		}
 		const projectEdges = (kind: 'required' | 'optional') => {
 			const edges: CommittedPluginDependencyEdge[] = []
-			for (const [slot, consumer] of addresses) {
-				const dependencies =
-					kind === 'required' ? graph.depSlotsOf(slot) : graph.optionalDepSlotsOf(slot)
-				for (const dependency of dependencies) {
-					const provider = addresses.get(dependency)
-					if (!provider)
+			for (const [slot, provider] of addresses) {
+				const dependents =
+					kind === 'required' ? graph.dependentSlotsOf(slot) : graph.optionalDependentSlotsOf(slot)
+				for (const dependent of dependents) {
+					const consumer = addresses.get(dependent)
+					if (!consumer)
 						throw new Error(
-							`[pluxel/core] Committed ${kind} Plugin dependency has no provider node`,
+							`[pluxel/core] Committed ${kind} Plugin dependency has no consumer node`,
 						)
 					edges.push(Object.freeze({ consumer, provider }))
 				}
@@ -313,7 +304,7 @@ export class PluginService {
 	resolvePluginNode(
 		input: PluginNodeAddress | PluginNodeSlot | PluginToken,
 	): PluginNodeSlot | undefined {
-		return this.resolveGraphKey(this._activeGraph ?? this.graph, input)
+		return this.resolveGraphKey(this.activeRuntime().graph, input)
 	}
 
 	internNodeAddress(address: PluginNodeAddress): PluginNodeSlot {
@@ -384,7 +375,7 @@ export class PluginService {
 	}
 
 	private optionalProvider(definition: PluginDefinitionSlot | undefined): BasePlugin | undefined {
-		const graph = this._activeGraph ?? this.graph
+		const graph = this.activeRuntime().graph
 		if (!definition) return undefined
 		const node = this.definitions.slots.defaultNode(definition)
 		return graph.has(node) ? this.getRunningRuntimeInstance(node) : undefined
@@ -397,7 +388,7 @@ export class PluginService {
 	): T | undefined {
 		const definition = this.definitions.lookupDefinition(pluginDefinitionAddressOf(token))
 		if (!definition) return undefined
-		const graph = this._activeGraph ?? this.graph
+		const graph = this.activeRuntime().graph
 		const resolved = graph.resolve(definition)
 		if (!isPluginNodeSlot(resolved)) return undefined
 		const provider = this.getRunningRuntimeInstance(resolved)
@@ -408,11 +399,7 @@ export class PluginService {
 		input: PluginNodeAddress | PluginNodeSlot | PluginToken,
 		callback: (instance: BasePlugin | undefined) => void,
 	): () => void {
-		return isPluginNodeSlot(input)
-			? this.watcherRegistry.watch(this._activeGraph ?? this.graph, input, callback)
-			: typeof input === 'function'
-				? this.watcherRegistry.watch(this._activeGraph ?? this.graph, input, callback)
-				: this.watcherRegistry.watch(this._activeGraph ?? this.graph, input, callback)
+		return this.watcherRegistry.watch(this.activeRuntime().graph, input, callback)
 	}
 
 	subscribeCommitted(listener: (summary: CommitSummary) => void): () => void {
@@ -429,12 +416,61 @@ export class PluginService {
 		else this.definitions.resetDraft()
 	}
 
-	private materializeNode(
-		address: PluginNodeAddress,
-		candidate: ConcretePluginDefinitionCandidate,
-	): void {
-		const node = this.definitions.materializeNode(address, candidate)
-		this._pendingStart.add(node)
+	/**
+	 * Drain every committed generation during Host shutdown.
+	 * Uses a normal Core update when healthy so Host services receive `host-close`, and falls back
+	 * to direct teardown if the Host invariant already failed so running generations never leak.
+	 */
+	async shutdown(reason = 'host-close'): Promise<readonly unknown[]> {
+		const failures: unknown[] = []
+		await this._commitLock
+		if (!this.hostInvariantFailed) {
+			if (this.activeRuntimeUpdate || this.definitions.hasPendingChanges()) this.resetDraft()
+			const nodes = this.definitions.committedNodeAddresses()
+			const providerDefaults = this.definitions.committedProviderDefaultAddresses()
+			if (nodes.length > 0 || providerDefaults.length > 0) {
+				try {
+					const update = this.beginUpdate({ reason })
+					for (const token of providerDefaults) update.setProviderDefault(token, null)
+					for (const node of nodes) update.dematerializeNode(node, { cascadeDependents: false })
+					const result = await update.commit()
+					if (result.ok === false) failures.push(result.err)
+					else {
+						for (const issue of result.val.lifecycleReport.issues) {
+							failures.push(issue.error ?? new Error(issue.message))
+						}
+					}
+				} catch (error) {
+					failures.push(error)
+				}
+			}
+		}
+
+		// Ensure no running generation leaks even when host publication failed earlier or during close.
+		const drainRemaining = this._commitLock.then(async (): Promise<undefined> => {
+			const graph = this.graph
+			const runtime = this.definitions.runtime
+			const runningSlots = new Set<number>()
+			for (let slot = 0; slot < graph.slotCount(); slot++) {
+				const node = graph.keyOf(slot)
+				if (isPluginNodeSlot(node) && this.getRunningRuntimeInstance(node)) runningSlots.add(slot)
+			}
+			if (runningSlots.size === 0) return undefined
+			const report = createLifecycleReport()
+			await this.applyTeardown(graph, runningSlots, report)
+			for (const slot of runningSlots) {
+				const node = graph.keyOf(slot)
+				if (node !== undefined) runtime.delete(node)
+			}
+			this.watcherRegistry.publish(graph)
+			for (const issue of finalizeLifecycleReport(report).issues) {
+				failures.push(issue.error ?? new Error(issue.message))
+			}
+			return undefined
+		})
+		this._commitLock = drainRemaining.catch((): undefined => undefined)
+		await drainRemaining
+		return failures
 	}
 
 	private dematerializeNode(address: PluginNodeAddress, options?: CascadeOptions): void {
@@ -448,44 +484,20 @@ export class PluginService {
 
 	private dematerializeSlot(node: PluginNodeSlot): void {
 		this.definitions.dematerializeNode(node)
-		this._pendingStart.delete(node)
 		this._pendingRestart.delete(node)
 	}
 
-	private prepareRuntimeUpdate(
-		tx: RuntimeUpdateTransaction<RuntimeUpdateCommitResult>,
-		meta: RuntimeUpdateCommitMeta,
-	): PreparedRuntimeUpdate<RuntimeUpdateCommitResult> {
+	private prepareRuntimeUpdate(tx: RuntimeUpdateTransaction): PreparedRuntimeUpdate['commit'] {
 		if (this.activeRuntimeUpdate !== tx) throw new Error(STALE_PREPARED_UPDATE_MESSAGE)
 		const action = this.definitions.build()
-		if (!action.ok) {
-			throw new CorePluginGraphVerificationError(action.err)
-		}
+		if (!action.ok) throw new CorePluginGraphVerificationError(action.err, this.definitions.slots)
 		const expectedRevision = this.commitRevision
-		let state: 'prepared' | 'committing' | 'closed' = 'prepared'
-		return {
-			reason: meta.reason,
-			commit: (options?: PreparedRuntimeUpdateCommitOptions) => {
-				if (state !== 'prepared') throw new Error('Prepared Core Plugin update is closed')
-				state = 'committing'
-				return this.enqueuePreparedCommit(action.val, meta, tx, expectedRevision, options).finally(
-					() => {
-						state = 'closed'
-					},
-				)
-			},
-			rollback: () => {
-				if (state !== 'prepared') return
-				state = 'closed'
-				this.rollbackRuntimeUpdate(tx)
-			},
-		}
+		return (options) => this.enqueuePreparedCommit(action.val, tx, expectedRevision, options)
 	}
 
 	private enqueuePreparedCommit(
 		action: PreparedDefinitionBuild,
-		meta: RuntimeUpdateCommitMeta,
-		tx: RuntimeUpdateTransaction<RuntimeUpdateCommitResult>,
+		tx: RuntimeUpdateTransaction,
 		expectedRevision: number,
 		options?: PreparedRuntimeUpdateCommitOptions,
 	): Promise<RuntimeUpdateCommitResult> {
@@ -495,23 +507,28 @@ export class PluginService {
 			}
 			let pointOfNoReturn = false
 			let graphCommitted = false
-			const confirmGraph = () => {
-				if (graphCommitted) return
+			const confirmGraph = (): unknown => {
+				if (graphCommitted) return undefined
 				action.confirm()
 				this.commitRevision += 1
 				graphCommitted = true
-				options?.onGraphCommitted?.()
+				try {
+					options?.onGraphCommitted?.()
+					return undefined
+				} catch (error) {
+					return error
+				}
 			}
 			try {
 				const result = await this.executePreparedCommit(
 					action,
-					meta,
+					tx.reason,
 					() => {
 						pointOfNoReturn = true
 					},
 					confirmGraph,
 				)
-				this.completeRuntimeUpdate(tx)
+				this.activeRuntimeUpdate = undefined
 				return result
 			} catch (caughtError) {
 				let resultError = caughtError
@@ -521,9 +538,8 @@ export class PluginService {
 					// Teardown has begun, so structural rollback is no longer valid. Force the
 					// already-prepared graph to become fact, then leave every non-running node
 					// eligible for a later reconciliation retry.
-					try {
-						confirmGraph()
-					} catch (confirmError) {
+					const confirmError = confirmGraph()
+					if (confirmError !== undefined) {
 						resultError = new AggregateError(
 							[caughtError, confirmError],
 							'Core Plugin update failed after teardown and graph confirmation also failed',
@@ -531,31 +547,20 @@ export class PluginService {
 					}
 					this.definitions.resetDraft()
 					this.recoverPendingStarts()
-					this.completeRuntimeUpdate(tx)
+					this.activeRuntimeUpdate = undefined
 				}
 				return createErr(resultError)
-			} finally {
-				;(tx as PluginRuntimeUpdateTransaction<RuntimeUpdateCommitResult>).markCommitted()
 			}
 		})
 		this._commitLock = next.catch((): undefined => undefined)
 		return next.catch((error) => createErr(error))
 	}
 
-	private rollbackRuntimeUpdate(tx: RuntimeUpdateTransaction<RuntimeUpdateCommitResult>): void {
+	private rollbackRuntimeUpdate(tx: RuntimeUpdateTransaction): void {
 		if (this.activeRuntimeUpdate !== tx) return
-		const checkpoint = this.runtimeUpdateCheckpoints.get(tx)
 		this.definitions.resetDraft()
-		if (checkpoint) {
-			this._pendingStart = new Set(checkpoint.pendingStart)
-			this._pendingRestart = new Set(checkpoint.pendingRestart)
-		}
-		this.completeRuntimeUpdate(tx)
-	}
-
-	private completeRuntimeUpdate(tx: RuntimeUpdateTransaction<RuntimeUpdateCommitResult>): void {
-		this.runtimeUpdateCheckpoints.delete(tx)
-		if (this.activeRuntimeUpdate === tx) this.activeRuntimeUpdate = undefined
+		this._pendingRestart.clear()
+		this.activeRuntimeUpdate = undefined
 	}
 
 	private createPluginContext(): PluxelContext {
@@ -563,26 +568,19 @@ export class PluginService {
 	}
 
 	private resolveGraphKey(
-		graph: PluginGraph | undefined,
+		graph: PluginGraph,
 		input: PluginNodeAddress | PluginNodeSlot | PluginToken,
 	): PluginNodeSlot | undefined {
 		if (typeof input === 'function') {
 			const definition = this.definitions.lookupDefinition(pluginDefinitionAddressOf(input))
 			if (!definition) return undefined
-			const resolved = graph?.resolve(definition)
+			const resolved = graph.resolve(definition)
 			if (isPluginNodeSlot(resolved)) return resolved
 			return undefined
 		}
 		const node = isPluginNodeSlot(input) ? input : this.definitions.slots.lookupNode(input)
 		if (!node) return undefined
-		return !graph || graph.has(node) ? node : undefined
-	}
-
-	private createLifecycleOperation(meta: RuntimeUpdateCommitMeta): CorePluginLifecycleOperation {
-		return Object.freeze({
-			revision: this.commitRevision + 1,
-			reason: meta.reason,
-		})
+		return graph.has(node) ? node : undefined
 	}
 
 	private captureRunningGenerationContexts(
@@ -597,57 +595,15 @@ export class PluginService {
 		}
 	}
 
-	private stableNodeOrder(graph: PluginGraph, nodes: Iterable<PluginNodeSlot>): PluginNodeSlot[] {
-		const unique = new Set<PluginNodeSlot>()
-		for (const node of nodes) {
-			if (graph.has(node)) unique.add(node)
-		}
-		return [...unique].sort((left, right) =>
-			comparePluginNodeAddress(this.nodeAddressOf(left), this.nodeAddressOf(right)),
-		)
-	}
-
 	private stableStartOrder(graph: PluginGraph, nodes: Iterable<PluginNodeSlot>): PluginNodeSlot[] {
-		const orderedNodes = this.stableNodeOrder(graph, nodes)
-		if (orderedNodes.length <= 1) return orderedNodes
-		const included = new Set(orderedNodes)
-		const remaining = new Map<PluginNodeSlot, number>()
-		const dependents = new Map<PluginNodeSlot, PluginNodeSlot[]>()
-		for (const node of orderedNodes) {
-			remaining.set(node, 0)
-			dependents.set(node, [])
-		}
-		for (const node of orderedNodes) {
-			const slot = graph.slotOf(node)
-			if (slot === undefined) continue
-			for (const dependencySlot of graph.orderDepSlotsOf(slot)) {
-				const dependency = graph.keyOf(dependencySlot)
-				if (!isPluginNodeSlot(dependency) || !included.has(dependency)) continue
-				remaining.set(node, remaining.get(node)! + 1)
-				dependents.get(dependency)!.push(node)
-			}
-		}
-
-		const compare = (left: PluginNodeSlot, right: PluginNodeSlot) =>
-			comparePluginNodeAddress(this.nodeAddressOf(left), this.nodeAddressOf(right))
-		let frontier = orderedNodes.filter((node) => remaining.get(node) === 0)
-		const out: PluginNodeSlot[] = []
-		while (frontier.length > 0) {
-			const next: PluginNodeSlot[] = []
-			for (const node of frontier) {
-				out.push(node)
-				for (const dependent of dependents.get(node)!) {
-					const count = remaining.get(dependent)! - 1
-					remaining.set(dependent, count)
-					if (count === 0) next.push(dependent)
-				}
-			}
-			frontier = next.sort(compare)
-		}
-		if (out.length < orderedNodes.length) {
-			for (const node of orderedNodes) if (remaining.get(node)! > 0) out.push(node)
-		}
-		return out
+		const slots = collectExistingSlots(graph, nodes)
+		const node = (slot: number) => graph.keyOf(slot) as PluginNodeSlot
+		return dependencyOrder(
+			slots,
+			(slot) => graph.orderDepSlotsOf(slot),
+			(left, right) =>
+				comparePluginNodeAddress(this.nodeAddressOf(node(left)), this.nodeAddressOf(node(right))),
+		).map(node)
 	}
 
 	private collectStartedGenerationContexts(
@@ -680,24 +636,16 @@ export class PluginService {
 		nodes: Set<PluginNodeSlot>
 		blockedBy: Map<PluginNodeSlot, PluginNodeSlot>
 	}> {
-		const nodes = new Set<PluginNodeSlot>()
+		const nodes = new Set(roots)
 		const blockedBy = new Map<PluginNodeSlot, PluginNodeSlot>()
-		const queue: Array<Readonly<{ node: PluginNodeSlot; root: PluginNodeSlot }>> = []
-		for (const root of roots) {
-			if (nodes.has(root)) continue
-			nodes.add(root)
-			queue.push({ node: root, root })
-		}
-		for (let cursor = 0; cursor < queue.length; cursor++) {
-			const current = queue[cursor]!
-			const slot = graph.slotOf(current.node)
+		for (const node of nodes) {
+			const slot = graph.slotOf(node)
 			if (slot === undefined) continue
 			for (const dependentSlot of graph.dependentSlotsOf(slot)) {
 				const dependent = graph.keyOf(dependentSlot)
 				if (!isPluginNodeSlot(dependent) || nodes.has(dependent)) continue
 				nodes.add(dependent)
-				blockedBy.set(dependent, current.root)
-				queue.push({ node: dependent, root: current.root })
+				blockedBy.set(dependent, blockedBy.get(node) ?? node)
 			}
 		}
 		return { nodes, blockedBy }
@@ -711,16 +659,17 @@ export class PluginService {
 		failed: Set<PluginNodeSlot>
 		report: MutableLifecycleReport
 		stopped: Set<PluginContext>
-	}): Promise<void> {
+	}): Promise<readonly PluginNodeSlot[] | undefined> {
 		const settle = this.lifecycleHooks.settleGenerations
-		if (!settle) return
+		if (!settle) return undefined
 		const { operation, graph, runtime, plan, failed, report, stopped } = args
 		const settled = new Set<PluginContext>()
 
 		while (true) {
+			const ordered = this.stableStartOrder(graph, plan.toStart)
 			const candidates: PluginContext[] = []
 			const nodeByContext = new Map<PluginContext, PluginNodeSlot>()
-			for (const node of this.stableStartOrder(graph, plan.toStart)) {
+			for (const node of ordered) {
 				if (failed.has(node)) continue
 				const instance = runtime.peekByKey<BasePlugin>(node)
 				if (!instance || !this.lifecycleManager.isRunning(instance)) continue
@@ -730,7 +679,7 @@ export class PluginService {
 				candidates.push(ctx)
 				nodeByContext.set(ctx, node)
 			}
-			if (candidates.length === 0) return
+			if (candidates.length === 0) return ordered
 
 			let returned: unknown
 			try {
@@ -744,13 +693,13 @@ export class PluginService {
 			} catch (error) {
 				this.poisonHost(error)
 			}
-			if (returned === undefined) continue
+			if (returned === undefined) return ordered
 			if (!Array.isArray(returned)) {
 				this.poisonHost(
 					new TypeError('[pluxel/core] settleGenerations must return an array of rejections'),
 				)
 			}
-			if (returned.length === 0) continue
+			if (returned.length === 0) return ordered
 
 			const rejectionByNode = new Map<PluginNodeSlot, unknown>()
 			for (const rejection of returned) {
@@ -797,8 +746,8 @@ export class PluginService {
 					message: `Plugin ${this.label(node)} was withdrawn because dependency ${this.label(blockedBy)} failed host settlement.`,
 				})
 			}
-			for (const node of requiredClosure) failed.add(node)
 			for (const node of requiredClosure) {
+				failed.add(node)
 				plan.toStop.add(node)
 				plan.toStart.add(node)
 			}
@@ -857,7 +806,7 @@ export class PluginService {
 	}
 
 	private activeRuntime(): PluginRuntime {
-		return this._activeRuntime ?? this.definitions.runtime
+		return this.definitions.runtime
 	}
 
 	private getRuntimeInstance(node: PluginNodeSlot | undefined): BasePlugin | undefined {
@@ -915,11 +864,10 @@ export class PluginService {
 	}
 
 	private async applyTeardown(
-		graph: PluginGraph | undefined,
+		graph: PluginGraph,
 		toStop: Set<number>,
 		report: MutableLifecycleReport,
 	): Promise<void> {
-		if (!graph || toStop.size === 0) return
 		await stopPluginsTopo(
 			(slot) => graph.orderDependentSlotsOf(slot),
 			toStop,
@@ -1090,26 +1038,18 @@ export class PluginService {
 		return false
 	}
 
-	private startPlugins(
+	private async startSlotSet(
 		runtime: PluginRuntime,
 		graph: PluginGraph,
-		plan: InitPlan<number>,
+		slots: ReadonlySet<number>,
 		report: MutableLifecycleReport,
 		operation: CorePluginLifecycleOperation,
-		previousFailures: ReadonlySet<PluginNodeSlot>,
-	): Promise<Set<number>> {
-		for (const slot of plan.leftovers) {
-			const node = graph.keyOf(slot)
-			if (!isPluginNodeSlot(node)) continue
-			recordLifecycleIssue(report, {
-				plugin: node,
-				phase: 'dependency',
-				kind: PLUGIN_LIFECYCLE_ISSUE_KIND.DependencyBlocked,
-				message: `Plugin ${this.label(node)} could not be scheduled because its dependency graph is cyclic.`,
-			})
-		}
-		return startPluginsTopo(
-			plan,
+		failed: Set<PluginNodeSlot>,
+	): Promise<void> {
+		if (slots.size === 0) return
+		const failures = await startPluginsTopo(
+			(slot) => graph.orderDepSlotsOf(slot),
+			slots,
 			(slot) => {
 				const node = graph.keyOf(slot)
 				return isPluginNodeSlot(node)
@@ -1119,10 +1059,18 @@ export class PluginService {
 			{
 				concurrency: this.execution.startConcurrency,
 				previousFailures:
-					previousFailures.size > 0
-						? Array.from(previousFailures, (node) => graph.slotOf(node)!)
-						: undefined,
+					failed.size > 0 ? Array.from(failed, (node) => graph.slotOf(node)!) : undefined,
 				blocks: (slot, dependency) => graph.depSlotsOf(slot).includes(dependency),
+				onUnscheduled: (slot) => {
+					const node = graph.keyOf(slot)
+					if (!isPluginNodeSlot(node)) return
+					recordLifecycleIssue(report, {
+						plugin: node,
+						phase: 'dependency',
+						kind: PLUGIN_LIFECYCLE_ISSUE_KIND.DependencyBlocked,
+						message: `Plugin ${this.label(node)} could not be scheduled because its dependency graph is cyclic.`,
+					})
+				},
 				onDependencyBlocked: (slot, dependency) => {
 					const node = graph.keyOf(slot)
 					const blockedBy = graph.keyOf(dependency)
@@ -1137,23 +1085,10 @@ export class PluginService {
 				},
 			},
 		)
-	}
-
-	private async startSlotSet(
-		runtime: PluginRuntime,
-		graph: PluginGraph,
-		slots: Set<number>,
-		report: MutableLifecycleReport,
-		operation: CorePluginLifecycleOperation,
-		failed = new Set<PluginNodeSlot>(),
-	): Promise<Set<PluginNodeSlot>> {
-		if (slots.size === 0) return failed
-		const plan = computeInitPlan(slots, (slot) => graph.orderDepSlotsOf(slot))
-		for (const slot of await this.startPlugins(runtime, graph, plan, report, operation, failed)) {
+		for (const slot of failures) {
 			const node = graph.keyOf(slot)
 			if (isPluginNodeSlot(node)) failed.add(node)
 		}
-		return failed
 	}
 
 	/** Walk the live binding chain only. An unavailable intermediate has no consumers to detach. */
@@ -1199,7 +1134,7 @@ export class PluginService {
 		stopped: Set<PluginContext>,
 	): Promise<Set<PluginNodeSlot>> {
 		const failed = new Set<PluginNodeSlot>()
-		let pending = plan.toStartSlots
+		let pending = collectExistingSlots(graph, plan.toStart)
 		while (pending.size > 0) {
 			// Only a retained optional consumer can still be live below a pending provider.
 			// Hold its downstream starts until we know whether that consumer will be replaced.
@@ -1247,32 +1182,40 @@ export class PluginService {
 
 	private async executePreparedCommit(
 		action: PreparedDefinitionBuild,
-		meta: RuntimeUpdateCommitMeta,
+		reason: string,
 		onPointOfNoReturn: () => void,
-		confirmGraph: () => void,
+		confirmGraph: () => unknown,
 	): Promise<RuntimeUpdateCommitResult> {
-		const oldGraph = this.graph
 		const oldRuntime = this.definitions.runtime
-		const { delta, graph, runtime } = action
-		const operation = this.createLifecycleOperation(meta)
-		this._activeGraph = graph
-		this._activeRuntime = runtime
+		const oldGraph = oldRuntime.graph
+		const { delta, runtime } = action
+		const { graph } = runtime
+		const operation = Object.freeze({ revision: this.commitRevision + 1, reason })
+		const runtimeUpdate = Object.freeze({ reason })
 		try {
-			const plan = this.buildCommitPlan(oldGraph, graph, delta)
-			this.includeRunningDependents(oldGraph, plan.toStopSlots)
-			for (const slot of plan.toStopSlots) {
+			const plan = createCommitExecutionPlan({
+				oldGraph,
+				graph,
+				delta,
+				restartRequested: this._pendingRestart,
+				pendingStart: this._pendingStart,
+			})
+			this._pendingRestart.clear()
+			const stopSlots = collectExistingSlots(oldGraph, plan.toStop)
+			this.includeRunningDependents(oldGraph, stopSlots)
+			for (const slot of stopSlots) {
 				const node = oldGraph.keyOf(slot) as PluginNodeSlot
 				if (plan.toStop.has(node)) continue
 				plan.toStop.add(node)
-				const nextSlot = graph.slotOf(node)
-				if (nextSlot !== undefined) {
-					plan.toStart.add(node)
-					plan.toStartSlots.add(nextSlot)
-				}
+				if (graph.has(node)) plan.toStart.add(node)
 			}
 			if (plan.toStop.size === 0 && plan.toStart.size === 0) {
 				onPointOfNoReturn()
-				confirmGraph()
+				const commitError = confirmGraph()
+				if (commitError !== undefined) {
+					this.watcherRegistry.publish(this.graph)
+					throw commitError
+				}
 				this.replacePendingStarts([])
 				if (this.lifecycleHooks.prepareCommit || this.lifecycleHooks.publishCommit) {
 					const publication: CoreCommitPublication = Object.freeze({
@@ -1284,12 +1227,12 @@ export class PluginService {
 					await this.prepareHostCommit(publication)
 					this.publishHostCommit(publication)
 				}
-				this.publishCommitSummary(this.graph, {
-					runtimeUpdate: createRuntimeUpdateSummary(meta),
+				const summary = this.publishCommitSummary(this.graph, {
+					runtimeUpdate,
 					pluginChanges: EMPTY_PLUGIN_COMMIT_CHANGES,
 					lifecycleReport: EMPTY_LIFECYCLE_REPORT,
 				})
-				return createOk({ graph: this.graph, delta })
+				return createOk(summary)
 			}
 
 			const report = createLifecycleReport()
@@ -1297,11 +1240,28 @@ export class PluginService {
 			const stopped = new Set<PluginContext>()
 			this.captureRunningGenerationContexts(oldRuntime, plan.toStop, stopped)
 			onPointOfNoReturn()
-			await this.applyTeardown(oldGraph, plan.toStopSlots, report)
-			// Point of no return: every structural check completed in prepare().
-			confirmGraph()
+			await this.applyTeardown(oldGraph, stopSlots, report)
 			runtime.deleteMany(plan.toStop)
 			runtime.deleteMany(plan.toStart)
+			// Point of no return: every structural check completed in prepare().
+			const commitError = confirmGraph()
+			if (commitError !== undefined) {
+				if (
+					stopped.size > 0 &&
+					(this.lifecycleHooks.prepareCommit || this.lifecycleHooks.publishCommit)
+				) {
+					const publication: CoreCommitPublication = Object.freeze({
+						operation,
+						started: Object.freeze([]),
+						stopped: this.stableContextOrder(stopped),
+						failed: Object.freeze([]),
+					})
+					await this.prepareHostCommit(publication)
+					this.publishHostCommit(publication)
+				}
+				this.watcherRegistry.publish(this.graph)
+				throw commitError
+			}
 			const failed = await this.startPlannedGenerations(
 				plan,
 				graph,
@@ -1310,7 +1270,7 @@ export class PluginService {
 				operation,
 				stopped,
 			)
-			await this.settleHostGenerations({
+			const settledOrder = await this.settleHostGenerations({
 				operation,
 				graph,
 				runtime,
@@ -1324,7 +1284,7 @@ export class PluginService {
 			this.replacePendingStarts(failed)
 			let publication: CoreCommitPublication | undefined
 			if (this.lifecycleHooks.prepareCommit || this.lifecycleHooks.publishCommit) {
-				const ordered = this.stableStartOrder(graph, plan.toStart)
+				const ordered = settledOrder ?? this.stableStartOrder(graph, plan.toStart)
 				publication = Object.freeze({
 					operation,
 					started: this.collectStartedGenerationContexts(runtime, ordered, failed),
@@ -1346,51 +1306,32 @@ export class PluginService {
 			if (publication) this.publishHostCommit(publication)
 			const lifecycleReport = finalizeLifecycleReport(report)
 			const summary = this.publishCommitSummary(this.graph, {
-				runtimeUpdate: createRuntimeUpdateSummary(meta),
+				runtimeUpdate,
 				pluginChanges,
 				lifecycleReport,
 			})
 			this.observeLateLifecycleIssues(report, summary)
-			return createOk({ graph: this.graph, delta })
+			return createOk(summary)
 		} finally {
 			this.attachmentReport = undefined
-			this._activeGraph = undefined
-			this._activeRuntime = undefined
 		}
 	}
 
-	private buildCommitPlan(
-		oldGraph: PluginGraph,
-		graph: PluginGraph,
-		delta: PluginGraphDelta,
-	): CommitExecutionPlan {
-		const restartRequested = new Set(this._pendingRestart)
-		this._pendingRestart.clear()
-		return createCommitExecutionPlan({
-			oldGraph,
-			graph,
-			delta,
-			restartRequested,
-			pendingStart: this._pendingStart,
-		})
+	private publishCommitSummary(graph: PluginGraph, summary: CommitSummary): CommitSummary {
+		this._lastCommit = Object.freeze(summary)
+		this.watcherRegistry.publish(graph)
+		this.notifyCommitListeners(summary)
+		return summary
 	}
 
-	private publishCommitSummary(graph: PluginGraph, summary: CommitSummary): CommitSummary {
-		const publicSummary: CommitSummary = Object.freeze({
-			pluginChanges: summary.pluginChanges,
-			runtimeUpdate: summary.runtimeUpdate,
-			lifecycleReport: summary.lifecycleReport,
-		})
-		this._lastCommit = publicSummary
-		this.watcherRegistry.publish(graph)
+	private notifyCommitListeners(summary: CommitSummary): void {
 		for (const listener of this.commitListeners) {
 			try {
-				listener(publicSummary)
+				listener(summary)
 			} catch (error) {
 				this.ctx.logger.error('Plugin commit listener failed', { error })
 			}
 		}
-		return publicSummary
 	}
 
 	private observeLateLifecycleIssues(
@@ -1407,13 +1348,7 @@ export class PluginService {
 			})
 			latestSummary = successor
 			if (this._lastCommit === previous) this._lastCommit = successor
-			for (const listener of this.commitListeners) {
-				try {
-					listener(successor)
-				} catch (error) {
-					this.ctx.logger.error('Plugin commit listener failed', { error })
-				}
-			}
+			this.notifyCommitListeners(successor)
 		})
 	}
 

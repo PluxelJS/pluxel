@@ -671,6 +671,181 @@ describe('Host Plugin graph publication', () => {
 			address: node(Plugin),
 		})
 	})
+
+	it('does not materialize orphan dependency-only providers of blocked consumers regardless of requires order', () => {
+		const depA = definition('OrphanDepA')
+		const depB = definition('OrphanDepB')
+		const missingC = definition('OrphanMissingC')
+		const consumerAB = definition('OrphanConsumerAB')
+		const consumerBA = definition('OrphanConsumerBA')
+
+		for (const [consumer, requires] of [
+			[consumerAB, [depA, depB]],
+			[consumerBA, [depB, depA]],
+		] as const) {
+			const catalog = createPluginCatalogSnapshot(1, [
+				{ candidate: candidate(depA) },
+				{ candidate: candidate(depB) },
+				{ candidate: candidate(consumer, { requires }) },
+			])
+			const stopped = reconcilePluginGraph({
+				catalog,
+				graphPolicy: state({ autoStart: [node(consumer)] }),
+				policyRevision: 1,
+				sessionIntents: new Map([
+					[pluginNodeIndexKey(node(depB)), { address: node(depB), intent: 'stop' as const }],
+				]),
+			})
+			expect(stopped.applied.nodes.size).toBe(0)
+			expect(stopped.desiredControl.has(pluginNodeIndexKey(node(depA)))).toBe(false)
+
+			const transitiveCatalog = createPluginCatalogSnapshot(1, [
+				{ candidate: candidate(depA) },
+				{ candidate: candidate(depB, { requires: [missingC] }) },
+				{ candidate: candidate(consumer, { requires }) },
+			])
+			const transitive = reconcilePluginGraph({
+				catalog: transitiveCatalog,
+				graphPolicy: state({ autoStart: [node(consumer)] }),
+				policyRevision: 1,
+			})
+			expect(transitive.applied.nodes.size).toBe(0)
+			expect(transitive.desiredControl.has(pluginNodeIndexKey(node(depA)))).toBe(false)
+		}
+	})
+
+	it('rejects a live catalog transition that drops provides from an implicitly selected provider', async () => {
+		const AbstractStore = definition('LiveAbstractStore')
+		const Impl = definition('LiveImplStore')
+		const Consumer = definition('LiveAbstractConsumer')
+		const first = createPluginCatalogSnapshot(1, [
+			{ candidate: candidate(Impl, { provides: AbstractStore }) },
+			{ candidate: candidate(Consumer, { requires: [AbstractStore] }) },
+		])
+		const broken = createPluginCatalogSnapshot(2, [
+			{ candidate: candidate(Impl) },
+			{ candidate: candidate(Consumer, { requires: [AbstractStore] }) },
+		])
+		const coordinator = new PluginHostCoordinator(
+			memoryStateStore(state({ autoStart: [node(Consumer)] })),
+			coreDriver(async ({ onGraphCommitted }) => {
+				onGraphCommitted()
+				return 'committed'
+			}),
+		)
+		await coordinator.reconcileStartup(first)
+		await expect(coordinator.updateCatalog(broken)).rejects.toMatchObject({
+			name: 'PluginGraphRejectedError',
+			issues: [
+				expect.objectContaining({
+					kind: 'missing_required_provider',
+					consumer: node(Consumer),
+					token: AbstractStore,
+				}),
+			],
+		})
+		expect(coordinator.catalogSnapshot()).toBe(first)
+	})
+
+	it('enforces expectedManagedRevision and invokes onGraphCommitted on restart-only updates', async () => {
+		const Worker = definition('RestartGuardedWorker')
+		const worker = node(Worker)
+		let running = true
+		const store = memoryStateStore(state({ autoStart: [worker] }))
+		store.assertManagedRevision = (expected?: string) => {
+			if (expected !== undefined && expected !== 'rev:1') throw new Error('revision mismatch')
+		}
+		const coordinator = new PluginHostCoordinator(
+			store,
+			coreDriver(
+				async ({ onGraphCommitted }) => {
+					onGraphCommitted()
+					return 'committed'
+				},
+				() => running,
+			),
+		)
+		await coordinator.reconcileStartup(
+			createPluginCatalogSnapshot(1, [{ candidate: candidate(Worker) }]),
+		)
+		await expect(
+			coordinator.update({
+				restartNodes: [worker],
+				reason: 'stale-restart',
+				expectedManagedRevision: 'rev:stale',
+			}),
+		).rejects.toThrow('revision mismatch')
+
+		const committed = vi.fn()
+		await coordinator.update({
+			restartNodes: [worker],
+			reason: 'guarded-restart',
+			expectedManagedRevision: 'rev:1',
+			onGraphCommitted: committed,
+		})
+		expect(committed).toHaveBeenCalledOnce()
+		running = false
+	})
+
+	it('canonicalizes multi-command lifecycle updates independently of command order', async () => {
+		const Provider = definition('BatchOrderProvider')
+		const Consumer = definition('BatchOrderConsumer')
+		const catalog = createPluginCatalogSnapshot(1, [
+			{ candidate: candidate(Provider) },
+			{ candidate: candidate(Consumer, { requires: [Provider] }) },
+		])
+		for (const commands of [
+			[
+				{ address: node(Provider), desiredState: 'stopped' as const },
+				{ address: node(Consumer), desiredState: 'stopped' as const },
+			],
+			[
+				{ address: node(Consumer), desiredState: 'stopped' as const },
+				{ address: node(Provider), desiredState: 'stopped' as const },
+			],
+		]) {
+			const coordinator = new PluginHostCoordinator(
+				memoryStateStore(state()),
+				coreDriver(async ({ onGraphCommitted }) => {
+					onGraphCommitted()
+					return 'committed'
+				}),
+			)
+			await coordinator.reconcileStartup(catalog)
+			await coordinator.startNode(node(Consumer))
+			await coordinator.update({ lifecycleCommands: commands, reason: 'stop-both' })
+			const intents = await coordinator.readCommitted(({ sessionIntents }) => sessionIntents.size)
+			expect(intents).toBe(0)
+		}
+
+		// Explicit multi-start preserves both run intents independently of order so stopping the
+		// consumer later keeps the explicitly started provider running.
+		for (const commands of [
+			[
+				{ address: node(Provider), desiredState: 'running' as const },
+				{ address: node(Consumer), desiredState: 'running' as const },
+			],
+			[
+				{ address: node(Consumer), desiredState: 'running' as const },
+				{ address: node(Provider), desiredState: 'running' as const },
+			],
+		]) {
+			const coordinator = new PluginHostCoordinator(
+				memoryStateStore(state()),
+				coreDriver(async ({ onGraphCommitted }) => {
+					onGraphCommitted()
+					return 'committed'
+				}),
+			)
+			await coordinator.reconcileStartup(catalog)
+			await coordinator.update({ lifecycleCommands: commands, reason: 'start-both' })
+			await coordinator.stopNode(node(Consumer))
+			const appliedKeys = await coordinator.readCommitted(({ applied }) => [
+				...applied.nodes.keys(),
+			])
+			expect(appliedKeys).toEqual([pluginNodeIndexKey(node(Provider))])
+		}
+	})
 })
 
 function coreDriver(

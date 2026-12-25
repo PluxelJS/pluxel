@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
+import { BasePlugin, formatPluginNodeReference, Plugin, PluginPart } from '@pluxel/core'
 import { createCoreTestHost } from '@pluxel/core/internal/test'
 
 type Phase = 'construction' | 'init' | 'close'
@@ -112,6 +112,10 @@ export class Source extends BasePlugin {
 
 it('identifies the Part constructor responsible for a dependency cycle', async () => {
 	await using host = createCoreTestHost()
-	await expect(host.add([Importer, Source])).rejects.toThrow(/Part index constructor \(required\)/)
+	const adding = host.add([Importer, Source])
+	await expect(adding).rejects.toThrow(
+		`${formatPluginNodeReference(Importer.nodeAddress())} -> ${formatPluginNodeReference(Source.nodeAddress())}`,
+	)
+	await expect(adding).rejects.toThrow(/Part index constructor \(required\)/)
 	expect(host.isRunning(Importer)).toBe(false)
 })

@@ -19,6 +19,8 @@ import { pinContextValue } from '../composition/context-projection'
 import type { PluginConstructor } from '../types'
 import type { ConcretePluginDefinitionCandidate, PluginConfigDefinition } from './definition'
 import {
+	formatPluginDefinitionReference,
+	formatPluginNodeReference,
 	isPluginNodeSlot,
 	parsePluginDefinitionAddress,
 	parsePluginNodeAddress,
@@ -108,7 +110,6 @@ type DefinitionFamilyDelta = {
 export type PluginGraphDelta = GraphDelta<PluginNodeSlot>
 
 export type PreparedDefinitionBuild = {
-	graph: PluginGraph
 	runtime: PluginRuntime
 	delta: PluginGraphDelta
 	confirm: () => void
@@ -167,7 +168,7 @@ class DefinitionMembers<T> {
 
 export class PluginDefinitions {
 	private readonly draft = new DraftGraph<PluginNodeRecord>()
-	private committedRuntime?: PluginRuntime
+	private committedRuntime = new Runtime(this.draft.graph)
 	readonly slots: PluginSlotRegistry = new PluginSlotRegistry()
 
 	private readonly definitions = new Map<PluginDefinitionSlot, ConcretePluginDefinitionRecord>()
@@ -197,6 +198,10 @@ export class PluginDefinitions {
 		ConcretePluginDefinitionCandidate
 	>()
 	private readonly nextRevision = new WeakMap<PluginDefinitionSlot, number>()
+	private readonly factories = new WeakMap<
+		PluginNodeRecord,
+		ProviderDecl<PluginNodeRecord>['create']
+	>()
 	private readonly dirtyDefinitions = new Set<PluginDefinitionSlot>()
 	private readonly dirtyConsumers = new Set<PluginNodeSlot>()
 	private readonly dirtyProviderTokens = new Set<PluginDefinitionSlot>()
@@ -212,9 +217,7 @@ export class PluginDefinitions {
 	}
 
 	get runtime(): PluginRuntime {
-		const graph = this.lastGraph
-		if (this.committedRuntime?.graph === graph) return this.committedRuntime
-		return (this.committedRuntime = new Runtime(graph, this.draft.instances))
+		return this.committedRuntime
 	}
 
 	internDefinition(address: PluginDefinitionAddress): PluginDefinitionSlot {
@@ -241,6 +244,14 @@ export class PluginDefinitions {
 		return this.nodes.has(slot) ? slot : undefined
 	}
 
+	committedNodeAddresses(): readonly PluginNodeAddress[] {
+		return Array.from(this.nodes.keys(), (slot) => this.slots.nodeAddress(slot))
+	}
+
+	committedProviderDefaultAddresses(): readonly PluginDefinitionAddress[] {
+		return Array.from(this.providerDefaults.keys(), (slot) => this.slots.definitionAddress(slot))
+	}
+
 	committedNodeRecord(slot: PluginNodeSlot): PluginNodeRecord | undefined {
 		this.slots.nodeAddress(slot)
 		return this.nodes.get(slot)
@@ -256,6 +267,9 @@ export class PluginDefinitions {
 	): PluginNodeSlot {
 		const parsedAddress = parsePluginNodeAddress(inputAddress)
 		this.assertCandidateAddress(candidate, parsedAddress.definition)
+		if (parsedAddress.variant === 'fork' && !candidate.declaration.forkable) {
+			throw new TypeError('[pluxel/core] Plugin definition does not allow fork nodes')
+		}
 		const node = this.slots.internNode(parsedAddress)
 		const definition = node.definition
 		const address = this.slots.nodeAddress(node)
@@ -269,9 +283,6 @@ export class PluginDefinitions {
 		} else {
 			record = this.createDefinitionRecord(definition, candidate)
 			this.setDefinitionRecord(definition, record)
-		}
-		if (address.variant === 'fork' && !record.forkable) {
-			throw new TypeError('[pluxel/core] Plugin definition does not allow fork nodes')
 		}
 		const current = this.nodeRecord(node)
 		if (current) {
@@ -318,12 +329,6 @@ export class PluginDefinitions {
 		const definition = this.slots.lookupDefinition(address)
 		if (!definition || !this.definitionRecord(definition)) return
 		const family = [...this.definitionNodes(definition)]
-		if (!candidate.declaration.forkable && family.some((node) => node.variant === 'fork')) {
-			throw new TypeError(
-				'[pluxel/core] Cannot remove forkability while fork nodes are materialized',
-			)
-		}
-
 		const next = this.createDefinitionRecord(definition, candidate)
 		this.setDefinitionRecord(definition, next)
 		for (const node of family) {
@@ -425,17 +430,17 @@ export class PluginDefinitions {
 		const replaced = built.val.delta.replaced.filter(
 			(node) => this.lastGraph.declaration(node)?.meta !== graph.declaration(node)?.meta,
 		)
-		const runtime =
-			this.committedRuntime?.graph === graph ? this.committedRuntime : built.val.runtime
+		const runtime = this.committedRuntime.forGraph(graph)
 		let confirmed = false
 		const ret: PreparedDefinitionBuild = {
-			graph,
 			runtime,
 			delta: { ...built.val.delta, replaced },
 			confirm: () => {
 				if (confirmed) return
 				confirmed = true
-				built.val.commit(replaced)
+				runtime.deleteMany(built.val.delta.removed)
+				runtime.deleteMany(replaced)
+				built.val.commit()
 				this.confirmPendingState()
 				this.committedRuntime = runtime
 			},
@@ -492,13 +497,17 @@ export class PluginDefinitions {
 		const deps = record.requires.map(
 			(requirement) => bindings.get(requirement)?.provider ?? requirement,
 		)
-		// optional() observes only the concrete default. A required override can move that
-		// same request to another fork, so deduplicate only after resolving the override.
+		// optional() observes only the concrete default. Only a required dependency on that
+		// same definition still targeting its default supersedes the optional edge.
+		const requiredTargetsDefault = (definition: PluginDefinitionSlot): boolean => {
+			if (!record.requires.includes(definition)) return false
+			const override = bindings.get(definition)?.provider
+			return !override || override === this.slots.defaultNode(definition)
+		}
 		const optionalDeps = new Set<PluginNodeSlot>()
 		for (const request of record.dependencyRequests) {
-			if (request.mode !== 'optional' || deps.includes(request.definition)) continue
-			const target = this.slots.defaultNode(request.definition)
-			if (!deps.includes(target)) optionalDeps.add(target)
+			if (request.mode !== 'optional' || requiredTargetsDefault(request.definition)) continue
+			optionalDeps.add(this.slots.defaultNode(request.definition))
 		}
 		const tokens: PluginDefinitionSlot[] = []
 		if (node.slot.variant === 'default') {
@@ -507,13 +516,18 @@ export class PluginDefinitions {
 				tokens.push(record.provides)
 			}
 		}
+		let create = this.factories.get(node)
+		if (!create) {
+			create = (...resolvedDependencies) => this.instantiateNode(node, resolvedDependencies)
+			this.factories.set(node, create)
+		}
 		return {
 			key: node.slot,
 			tokens,
 			deps,
 			optionalDeps: [...optionalDeps],
 			meta: node,
-			create: (...resolvedDependencies) => this.instantiateNode(node, resolvedDependencies),
+			create,
 		}
 	}
 
@@ -564,6 +578,10 @@ export class PluginDefinitions {
 
 	private validateStructuralState(): GraphBuildError | undefined {
 		for (const definition of this.dirtyDefinitions) {
+			for (const binding of this.inboundBindings.get(definition) ?? []) {
+				const issue = this.validateBinding(binding)
+				if (issue) return issue
+			}
 			const record = this.definitionRecord(definition)
 			if (!record) continue
 			if (this.providersByAbstract.get(definition)?.size) {
@@ -582,10 +600,6 @@ export class PluginDefinitions {
 				if (node.variant === 'fork' && !record.forkable) {
 					return invalidDeclaration(node, 'Plugin definition does not allow fork nodes')
 				}
-			}
-			for (const binding of this.inboundBindings.get(definition) ?? []) {
-				const issue = this.validateBinding(binding)
-				if (issue) return issue
 			}
 		}
 		for (const token of this.dirtyProviderTokens) {
@@ -644,12 +658,15 @@ export class PluginDefinitions {
 						this.requestTargetsProvider(consumer, request.definition, provider)
 							? 'required'
 							: 'optional'
-					return `${source} (${request.mode}${request.mode === effective ? '' : `; effective ${effective}`})`
+					const requirement = formatPluginDefinitionReference(
+						this.slots.definitionAddress(request.definition),
+					)
+					return `${source} (${request.mode}${request.mode === effective ? '' : `; effective ${effective}`}) via ${requirement}`
 				})
 				diagnostics.push({
 					kind: 'invalid_declaration',
 					nodeKey: consumer,
-					message: `Plugin dependency cycle edge to ${providerRecord.definition.address.exportName} was requested by ${sources.join(', ')}`,
+					message: `Plugin dependency cycle edge to ${formatPluginNodeReference(providerRecord.address)} was requested by ${sources.join(', ')}`,
 				})
 			}
 		}

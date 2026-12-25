@@ -189,7 +189,11 @@ export function OutboundHttpEditor({ snapshot }: { snapshot: ManagedOutboundHttp
 	useWorkbenchEditor({
 		dirty: draft !== undefined,
 		pending: mutation.isPending,
-		token: revision.current,
+		getState: () => ({
+			hasUnsavedChanges: draftRef.current !== undefined,
+			token: revision.current,
+		}),
+		isWritePending: () => pending.current,
 		save: () => save(),
 	})
 
