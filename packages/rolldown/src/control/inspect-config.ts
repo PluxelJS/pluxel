@@ -1,4 +1,4 @@
-import { NodeBuilderFlags, type Project, type Type } from 'typescript/unstable/sync'
+import { NodeBuilderFlags, type Printer, type Project, type Type } from 'typescript/sync'
 
 export interface ControlConfigDependency {
 	readonly source: string
@@ -28,6 +28,7 @@ export interface ControlConfigInspection {
 
 export function inspectControlConfig(
 	project: Project,
+	printer: Printer,
 	input: Type,
 	output: Type,
 	declaration: Type,
@@ -40,7 +41,7 @@ export function inspectControlConfig(
 			NodeBuilderFlags.InTypeAlias | NodeBuilderFlags.NoTruncation,
 		)
 		if (!node) throw new TypeError('Cannot render the generated control configuration type')
-		return project.emitter.printNode(node)
+		return printer.printNode(node)
 	}
 	function tuple(value: Type, location: string): readonly Type[] {
 		if (!value.isTypeReference() || !checker.isTupleType(value))

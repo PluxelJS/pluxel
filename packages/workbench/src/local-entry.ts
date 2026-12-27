@@ -185,7 +185,7 @@ export async function openLocalWorkbenchEntry<const Entry extends WorkbenchOpena
 	// Observe cancellation even after open has returned; ownership remains attached to the signal.
 	void aborted.catch((): undefined => undefined)
 	try {
-		const pending = (async () => {
+		const pending: Promise<unknown> = (async () => {
 			const layout = await readWorkbenchLayout(rpc, { target })
 			signal?.throwIfAborted()
 			const entry = layout.entries.find(
@@ -224,9 +224,9 @@ export async function openLocalWorkbenchEntry<const Entry extends WorkbenchOpena
 				...value,
 				dispose,
 				[Symbol.dispose]: dispose,
-			}) as WorkbenchOpenedLocalEntry<Entry>
+			})
 		})()
-		return await Promise.race([pending, aborted])
+		return (await Promise.race([pending, aborted])) as WorkbenchOpenedLocalEntry<Entry>
 	} catch (error) {
 		try {
 			dispose()

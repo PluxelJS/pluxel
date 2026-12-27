@@ -502,7 +502,7 @@ export function createWorkbenchRenderer<Descriptor extends WorkbenchRenderableDe
 			return WorkbenchScopedRenderer
 		},
 		useWorkbench() {
-			return useScopedOwner(scopeState).context
+			return useScopedOwner<Descriptor>(scopeState).context
 		},
 		query(factory) {
 			return createQueryResource(scopeState, false, factory as never) as never

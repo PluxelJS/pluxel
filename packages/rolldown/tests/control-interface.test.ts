@@ -1,7 +1,7 @@
 import { symlink } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { createDiskFixture } from '@pluxel/test/fixtures'
-import { Checker } from 'typescript/unstable/sync'
+import { Checker } from 'typescript/sync'
 import { expect, it, vi } from 'vitest'
 import { createControlInspector } from '../src/control/inspect-interface'
 
@@ -124,8 +124,12 @@ it('preserves all original overloads and their locations if the compiler cannot 
 		files: new Map([['entry.d.mts', source]]),
 		declarations: [declaration],
 	})
-	using printer = vi.spyOn(Checker.prototype, 'signatureToSignatureDeclaration')
-	printer.mockImplementationOnce(() => {
+	using printer = vi.spyOn(
+		Checker.prototype as unknown as { signatureToSignatureDeclaration: unknown },
+		'signatureToSignatureDeclaration',
+		'get',
+	)
+	printer.mockReturnValueOnce(() => {
 		throw new RangeError('Offset is outside the bounds of the DataView')
 	})
 	const {

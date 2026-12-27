@@ -1,5 +1,6 @@
-import { SyntaxKind, type Node, type SourceFile } from 'typescript/unstable/ast'
-import { API } from 'typescript/unstable/sync'
+import { SyntaxKind, type Node, type SourceFile } from 'typescript/ast'
+import { serverFS } from 'typescript/fs'
+import { API } from 'typescript/sync'
 import { describe, expect, it } from 'vitest'
 import { commentDirectiveLines, isImportSuppressed } from '../src/control/generate'
 
@@ -24,16 +25,24 @@ function checkSuppressed(source: string): boolean {
 					})
 				}
 				if (path === filePath) return source
-				return null
+				return undefined
 			},
 			fileExists(path) {
 				return path === tsconfigPath || path === filePath
 			},
+			directoryExists: serverFS.useOS,
+			getAccessibleEntries: serverFS.useOS,
+			realpath: serverFS.useOS,
+			stat: serverFS.useOS,
+			writeFile: serverFS.useOS,
+			removeFile: serverFS.useOS,
 		},
 	})
 	try {
-		using snapshot = api.updateSnapshot({ openProjects: [tsconfigPath] })
-		const file = snapshot.getProject(tsconfigPath)!.program.getSourceFile(filePath) as SourceFile
+		using snapshot = api.createSnapshot({ openProjects: [tsconfigPath] })
+		const file = snapshot
+			.getConfiguredProject(tsconfigPath)!
+			.program.getSourceFile(filePath) as SourceFile
 		let found: Node | undefined
 		const visit = (node: Node) => {
 			if (found) return

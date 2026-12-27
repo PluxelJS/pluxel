@@ -2,6 +2,7 @@ import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, resolve } from 'node:path'
 import { hash, randomUUID } from 'node:crypto'
 import { setImmediate } from 'node:timers/promises'
+import { serverFS } from 'typescript/fs'
 import {
 	API,
 	DiagnosticCategory,
@@ -9,7 +10,7 @@ import {
 	SymbolFlags,
 	TypeFlags,
 	type Diagnostic,
-} from 'typescript/unstable/async'
+} from 'typescript/async'
 import type { ScriptDiagnostic } from '@pluxel/host/internal/agent/runtime'
 
 export class ScriptTypecheckError extends Error {
@@ -200,24 +201,27 @@ export class ScriptInputs {
 		const api = new API({
 			cwd: dirname(parentConfig ?? file),
 			fs: {
-				readFile: (path) => this.read(path),
+				readFile: (path) => this.read(path) ?? undefined,
 				fileExists: (path) => this.read(path) !== null,
 				directoryExists: (path) => this.directoryExists(path),
 				// Native directory enumeration (e.g. ambient type discovery) is not a fixed read.
 				getAccessibleEntries: () => {
 					this.reusable = false
-					return undefined
+					return serverFS.useOS
 				},
 				realpath: (path) => this.canonical(path),
+				stat: serverFS.useOS,
+				writeFile: serverFS.useOS,
+				removeFile: serverFS.useOS,
 			},
 		})
 		const cancel = (): void => void api.close().catch((): undefined => undefined)
 		this.signal?.addEventListener('abort', cancel, { once: true })
 		try {
 			this.signal?.throwIfAborted()
-			const snapshot = await api.updateSnapshot({ openProjects: [config] })
+			const snapshot = await api.createSnapshot({ openProjects: [config] })
 			try {
-				const project = snapshot.getProject(config)
+				const project = snapshot.getConfiguredProject(config)
 				if (!project) throw new Error('Native TypeScript did not open the script project')
 				const groups = await Promise.all([
 					project.program.getConfigFileParsingDiagnostics(),

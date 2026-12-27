@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
 import { build as pack, type TsdownPlugin } from 'vite-plus/pack'
-import { API } from 'typescript/unstable/sync'
+import { API } from 'typescript/sync'
 import { pluginDefinitionIndexKey } from '@pluxel/core'
 import { generatePluginControl } from '../src/control/generate-plugin'
 import { openControl } from '../src/control/inspection'
@@ -35,8 +35,8 @@ afterEach(async () => {
 function checkTypeScriptProject(cwd: string, projectFile: string, checkedFile: string): void {
 	const checker = new API({ cwd })
 	try {
-		using snapshot = checker.updateSnapshot({ openProjects: [projectFile] })
-		const program = snapshot.getProject(projectFile)!.program
+		using snapshot = checker.createSnapshot({ openProjects: [projectFile] })
+		const program = snapshot.getConfiguredProject(projectFile)!.program
 		const diagnostics = [
 			...program.getSyntacticDiagnostics(checkedFile),
 			...program.getSemanticDiagnostics(checkedFile),

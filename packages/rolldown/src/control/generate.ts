@@ -4,13 +4,14 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { version } from 'typescript'
+import { serverFS } from 'typescript/fs'
 import {
 	API,
 	DiagnosticCategory,
 	SymbolFlags,
 	type Project,
 	type Symbol as NativeSymbol,
-} from 'typescript/unstable/sync'
+} from 'typescript/sync'
 import {
 	CommentDirectiveType,
 	createScanner,
@@ -25,7 +26,7 @@ import {
 	type SourceFile,
 	type StringLiteral,
 	type VariableDeclaration,
-} from 'typescript/unstable/ast'
+} from 'typescript/ast'
 import { parseSync, Visitor, type Node as OxcNode } from 'oxc-parser'
 import type { PluginDefinitionAddress } from '@pluxel/core'
 import type { InspectedSemanticOwner } from '../compiler/semantics.ts'
@@ -547,11 +548,11 @@ export async function generateControl(options: {
 		captured.set(key, overrides.get(key) ?? content)
 		return captured.get(key)!
 	}
-	let activeReadFile: (path: string) => string | null = read
-	let activeFileExists: (path: string) => boolean | undefined = (path) => {
+	let activeReadFile: (path: string) => string | undefined = (path) => read(path) ?? undefined
+	let activeFileExists: (path: string) => boolean | typeof serverFS.useOS = (path) => {
 		const key = resolve(path)
 		if (captured.has(key)) return true
-		if (!shouldTrackMissingPath(key, root, projectDir, temporary)) return undefined
+		if (!shouldTrackMissingPath(key, root, projectDir, temporary)) return serverFS.useOS
 		try {
 			return statSync(key).isFile()
 		} catch (error) {
@@ -574,11 +575,16 @@ export async function generateControl(options: {
 		fs: {
 			readFile: (path) => activeReadFile(path),
 			fileExists: (path) => activeFileExists(path),
+			directoryExists: serverFS.useOS,
+			getAccessibleEntries: serverFS.useOS,
 			realpath: (path) => activeRealpath(path),
+			stat: serverFS.useOS,
+			writeFile: serverFS.useOS,
+			removeFile: serverFS.useOS,
 		},
 	})
-	let sourceSnapshot: ReturnType<API['updateSnapshot']> | undefined
-	let declarationSnapshot: ReturnType<API['updateSnapshot']> | undefined
+	let sourceSnapshot: ReturnType<API['createSnapshot']> | undefined
+	let declarationSnapshot: ReturnType<API['createSnapshot']> | undefined
 	try {
 		// Type directives resolve from the project directory. Keep this virtual config
 		// there while all physical emitter inputs stay outside the watched workspace.
@@ -724,10 +730,10 @@ export async function generateControl(options: {
 			classDocumentation: string
 		}>
 		const sourceFacts = new Map<(typeof definitions)[number], SourceDefinitionFacts>()
-		sourceSnapshot = api.updateSnapshot({ openProjects: [config] })
+		sourceSnapshot = api.createSnapshot({ openProjects: [config] })
 		{
 			const project =
-				sourceSnapshot.getProject(config) ??
+				sourceSnapshot.getConfiguredProject(config) ??
 				fail('Native TypeScript did not open the control program')
 			const configurationErrors = project.program
 				.getProgramDiagnostics()
@@ -749,9 +755,10 @@ export async function generateControl(options: {
 					defaultLibraries.add(name)
 				}
 			}
-			strictNullChecks = project.compilerOptions.strictNullChecks ?? false
-			projectTypeRoots = project.compilerOptions.typeRoots
-			projectCustomConditions = project.compilerOptions.customConditions
+			const compilerOptions = project.program.getCompilerOptions()
+			strictNullChecks = compilerOptions.strictNullChecks ?? false
+			projectTypeRoots = compilerOptions.typeRoots
+			projectCustomConditions = compilerOptions.customConditions
 			// Native standard-library and automatic type discovery may use its internal cache.
 			// Ensure every program source is frozen in `captured` and `originals` without
 			// eagerly fetching binary ASTs for unchanged `.d.ts` files.
@@ -840,18 +847,18 @@ export async function generateControl(options: {
 		)
 		activeReadFile = (path) => {
 			const key = resolve(path)
-			return declarationFiles.get(key) ?? captured.get(key) ?? null
+			return declarationFiles.get(key) ?? captured.get(key)
 		}
 		activeFileExists = (path) => {
 			const key = resolve(path)
 			if (declarationFiles.has(key) || captured.has(key)) return true
-			return shouldTrackMissingPath(key, root, projectDir, temporary) ? false : undefined
+			return shouldTrackMissingPath(key, root, projectDir, temporary) ? false : serverFS.useOS
 		}
 		activeRealpath = (path) => realpaths.get(resolve(path)) ?? path
-		declarationSnapshot = api.updateSnapshot({
+		declarationSnapshot = sourceSnapshot.update({
 			openProjects: [declarationConfig],
 			closeProjects: [config],
-			fileChanges: {
+			fileNotifications: {
 				created: [declarationConfig],
 				changed: changedDeclarationFiles,
 			},
@@ -859,11 +866,11 @@ export async function generateControl(options: {
 		sourceSnapshot.dispose()
 		sourceSnapshot = undefined
 		let declarationProject =
-			declarationSnapshot.getProject(declarationConfig) ??
+			declarationSnapshot.getConfiguredProject(declarationConfig) ??
 			fail('Native TypeScript did not open the emitted declaration program')
 		let declarationProgramNames = declarationProject.program.getSourceFileNames()
 		if (defaultLibraries.size > 0) {
-			const declarationNameSet = new Set(declarationProgramNames)
+			const declarationNameSet = new Set<string>(declarationProgramNames)
 			const missingDefaultLibs = [...defaultLibraries].filter(
 				(name) => !declarationNameSet.has(name),
 			)
@@ -873,12 +880,13 @@ export async function generateControl(options: {
 					JSON.stringify({ ...baseConfig, files: [...nonDefaultNames, ...missingDefaultLibs] }),
 				)
 				const previousDeclarationSnapshot = declarationSnapshot
-				declarationSnapshot = api.updateSnapshot({
-					fileChanges: { changed: [declarationConfig] },
+				declarationSnapshot = previousDeclarationSnapshot.update({
+					openProjects: [declarationConfig],
+					fileNotifications: { changed: [declarationConfig] },
 				})
 				previousDeclarationSnapshot.dispose()
 				declarationProject =
-					declarationSnapshot.getProject(declarationConfig) ??
+					declarationSnapshot.getConfiguredProject(declarationConfig) ??
 					fail('Native TypeScript did not open the emitted declaration program')
 				declarationProgramNames = declarationProject.program.getSourceFileNames()
 			}
@@ -1913,7 +1921,7 @@ function schemaDependencies(
 				if (symbol && symbol.flags & SymbolFlags.Alias)
 					symbol = project.checker.getAliasedSymbol(symbol)
 				for (const handle of symbol?.declarations ?? []) {
-					let declaration = handle.resolve()
+					let declaration: Node | undefined = handle.resolve()
 					const file = declaration?.getSourceFile()
 					const json = file?.scriptKind === ScriptKind.JSON
 					if (
