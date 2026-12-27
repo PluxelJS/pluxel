@@ -20,7 +20,6 @@ function fixture(size: number): CommandManifest {
 }
 
 for (const size of [100, 1_000, 10_000]) {
-	// oxlint-disable-next-line vitest/expect-expect -- Measure a fixed workload without timing assertions.
 	test(`command catalog, ${size} paths`, async ({ bench }) => {
 		const manifest = fixture(size)
 		const catalog = createCommandCatalog(manifest)

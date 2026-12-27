@@ -50,7 +50,6 @@ beforeAll(async () => {
 
 afterAll(async () => host.close())
 
-// oxlint-disable-next-line vitest/expect-expect -- A Vitest 5 benchmark test measures the registered work rather than asserting a result.
 test('shared worker binary transport', async ({ bench }) => {
 	const copied = new Uint8Array(byteLength)
 

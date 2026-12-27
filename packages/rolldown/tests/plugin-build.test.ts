@@ -181,8 +181,8 @@ const buildFixtures = {
 		'node_modules/react/index.d.ts': reactExportNames
 			.map((name) => `export declare const ${name}: string`)
 			.join('\n'),
-		...fixturePackage('@mantine/core', '9.7.4', ['.']),
-		...fixturePackage('@mantine/hooks', '9.7.4', ['.']),
+		...fixturePackage('@mantine/core', '9.9.2', ['.']),
+		...fixturePackage('@mantine/hooks', '9.9.2', ['.']),
 		...fixturePackage('@pluxel/workbench', '0.1.0', [
 			'.',
 			'./client',
@@ -232,8 +232,8 @@ export function createWorkbenchBridge(identity, Renderer) {
 				version: '1.0.0',
 				type: 'module',
 				dependencies: {
-					'@mantine/core': '9.7.4',
-					'@mantine/hooks': '9.7.4',
+					'@mantine/core': '9.9.2',
+					'@mantine/hooks': '9.9.2',
 					'@pluxel/workbench': '0.1.0',
 					react: '19.3.1',
 					'react-dom': '19.3.1',
@@ -775,6 +775,8 @@ process.stdout.write('recovered\\n', () => process.exit(0))
 	it('preserves lazyPackPlugins pre/post ordering relative to pluginPackage and rejects nested tsdownConfig', async () => {
 		await withBuildFixture('basicModule', async (fixtureDir) => {
 			const order: string[] = []
+			let preCode: string | undefined
+			let postCode: string | undefined
 			const result = await build({
 				config: false,
 				report: false,
@@ -788,7 +790,7 @@ process.stdout.write('recovered\\n', () => process.exit(0))
 						transform(code, id) {
 							if (id.endsWith('src/index.ts')) {
 								order.push('pre')
-								expect(code).not.toContain('__setPluginDefinition')
+								preCode = code
 							}
 							return null
 						},
@@ -799,7 +801,7 @@ process.stdout.write('recovered\\n', () => process.exit(0))
 						transform(code, id) {
 							if (id.endsWith('src/index.ts')) {
 								order.push('post')
-								expect(code).toContain('__setPluginDefinition')
+								postCode = code
 							}
 							return null
 						},
@@ -808,6 +810,8 @@ process.stdout.write('recovered\\n', () => process.exit(0))
 			})
 			await Promise.all(result.bundles.map((bundle) => bundle[Symbol.asyncDispose]()))
 			expect(order).toEqual(['pre', 'post'])
+			expect(preCode).not.toContain('__setPluginDefinition')
+			expect(postCode).toContain('__setPluginDefinition')
 
 			await expect(
 				build({

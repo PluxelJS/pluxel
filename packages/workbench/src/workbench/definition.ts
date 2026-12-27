@@ -309,18 +309,17 @@ export type WorkbenchContentBinding<Slots extends WorkbenchContentSlotMap> = ([
 	WorkbenchContentDataKey<Slots>,
 ] extends [never]
 	? Readonly<{ load?: never; subscribe?: never; store?: never }>
-	:
-			| Readonly<{
-					load(): WorkbenchContentDataValues<Slots> | Promise<WorkbenchContentDataValues<Slots>>
-					/** Subscribe before the first load. This open releases the returned subscription. */
-					subscribe?(changed: () => void): Disposable | (() => void) | Subscription
-					store?: undefined
-			  }>
-			| Readonly<{
-					store: StoreReader<WorkbenchContentDataValues<Slots>>
-					load?: undefined
-					subscribe?: undefined
-			  }>) &
+	: | Readonly<{
+				load(): WorkbenchContentDataValues<Slots> | Promise<WorkbenchContentDataValues<Slots>>
+				/** Subscribe before the first load. This open releases the returned subscription. */
+				subscribe?(changed: () => void): Disposable | (() => void) | Subscription
+				store?: undefined
+		  }>
+		| Readonly<{
+				store: StoreReader<WorkbenchContentDataValues<Slots>>
+				load?: undefined
+				subscribe?: undefined
+		  }>) &
 	([WorkbenchContentActionKey<Slots>] extends [never]
 		? Readonly<{ actions?: never }>
 		: Readonly<{ actions: WorkbenchContentActionHandlers<Slots> }>)

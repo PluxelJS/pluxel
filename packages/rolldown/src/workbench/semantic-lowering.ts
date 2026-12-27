@@ -2487,13 +2487,13 @@ function readProjectionImport(
 	const namedSpecifier = (specifier: Node): string => {
 		const start = object(specifier.imported)?.start
 		if (typeof start !== 'number' || typeof specifier.end !== 'number')
-			throw new Error(
+			throw new TypeError(
 				`[workbench-semantic] named renderer import has no source range: ${module.path}`,
 			)
 		return module.source.slice(start, specifier.end)
 	}
 	if (typeof statement.start !== 'number')
-		throw new Error(`[workbench-semantic] renderer import has no source range: ${module.path}`)
+		throw new TypeError(`[workbench-semantic] renderer import has no source range: ${module.path}`)
 	return {
 		start: statement.start,
 		localName,

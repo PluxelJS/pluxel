@@ -586,7 +586,7 @@ describe('Workbench publication', () => {
 		expect(updates[0]).toMatchObject({ ok: true, data: { status: { count: 2 } } })
 
 		if (!(opened.value.root instanceof WorkbenchContentTarget))
-			throw new Error('expected local Content root')
+			throw new TypeError('expected local Content root')
 		opened.value.root[Symbol.dispose]()
 		expect(contentUnsubscribed - disposedBefore).toBe(1)
 		expect(contentSignal?.aborted).toBe(true)

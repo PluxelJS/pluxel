@@ -52,7 +52,7 @@ export function matchesPublisher(config: Record<string, unknown>): boolean {
 
 export function validatePublishLock(lock: unknown, names: string[]): void {
 	const entries = (lock as Record<string, unknown> | null)?.['npm:packages']
-	if (!Array.isArray(entries)) throw new Error('A complete Tegami publish lock is required.')
+	if (!Array.isArray(entries)) throw new TypeError('A complete Tegami publish lock is required.')
 	const ids = entries.map((entry) => entry?.id)
 	if (
 		ids.length !== names.length ||

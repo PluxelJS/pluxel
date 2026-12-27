@@ -243,7 +243,7 @@ function collectSourceMapInputs(
 		if (!isAbsolute(source) || source.includes('\0') || source.includes('/node_modules/')) continue
 		const content = sourcesContent[index]
 		if (typeof content !== 'string')
-			throw new Error(`Evaluated source map omits its input: ${source}`)
+			throw new TypeError(`Evaluated source map omits its input: ${source}`)
 		const path = normalizePath(source)
 		if (local.has(path) && local.get(path) !== content)
 			throw new Error(`Evaluated graph contains different inputs for ${path}`)

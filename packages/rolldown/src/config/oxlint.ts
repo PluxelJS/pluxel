@@ -35,6 +35,8 @@ export function pluxelOxlintConfig(options: PluxelOxlintConfigOptions = {}): Oxl
 		'import/namespace': ['error', { allowComputed: true }],
 		// Service declarations merge an abstract class with the installed native API.
 		'typescript/no-unsafe-declaration-merging': 'off',
+		// Pluxel runtime proxies and test doubles intentionally satisfy class tokens structurally.
+		'typescript/no-unsafe-class-instance-assignment': 'off',
 		// Error-suffixed APIs can be factories (TaggedError).
 		'unicorn/throw-new-error': 'off',
 		// Pluxel uses Vitest; keep overlapping Jest rules disabled so diagnostics come from Vitest.

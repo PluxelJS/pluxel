@@ -139,14 +139,25 @@ if (
 const vitePlusVersion = /^"github:voidzero-dev\/vite-plus"\s*=\s*["']([^"']+)["']/m.exec(
 	miseConfig,
 )?.[1]
+const vitePlusManifest = JSON.parse(
+	await readFile(resolve(root, 'node_modules/vite-plus/package.json'), 'utf8'),
+)
+const viteCoreAlias = vitePlusManifest.dependencies?.vite
+const viteCoreVersion =
+	typeof viteCoreAlias === 'string'
+		? /^npm:@voidzero-dev\/vite-plus-core@(.+)$/.exec(viteCoreAlias)?.[1]
+		: undefined
 if (
 	workspace.catalogs?.build?.['vite-plus'] !== vitePlusVersion ||
-	workspace.peerDependencyRules?.allowedVersions?.vite !== vitePlusVersion ||
-	workspace.catalogs?.build?.vite !== `npm:@voidzero-dev/vite-plus-core@${vitePlusVersion}` ||
-	workspace.overrides?.['vite@*'] !== `npm:@voidzero-dev/vite-plus-core@${vitePlusVersion}`
+	vitePlusManifest.version !== vitePlusVersion ||
+	!isSemver(viteCoreVersion) ||
+	workspace.peerDependencyRules?.allowedVersions?.vite !== viteCoreVersion ||
+	workspace.catalogs?.build?.vite !== viteCoreAlias ||
+	workspace.catalogs?.tooling?.vite !== viteCoreAlias ||
+	workspace.overrides?.['vite@*'] !== viteCoreAlias
 ) {
 	errors.push(
-		'mise Vite+, the vite-plus catalog, Vite Core aliases and peer allowance must pin the same version',
+		'mise Vite+ and the vite-plus catalog must pin the same version, and Vite Core aliases and peer allowance must match the vite-plus-core version bundled by vite-plus',
 	)
 }
 const workspacePatterns = new Set(workspace.packages)

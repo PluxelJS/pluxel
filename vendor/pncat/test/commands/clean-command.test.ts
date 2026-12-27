@@ -69,7 +69,9 @@ describe('cleanCommand', () => {
     }))
 
     const workspaceYaml = parsePnpmWorkspaceYaml(await readFile(WORKSPACE_PATH, 'utf-8')).toJSON()
-    expect(workspaceYaml.catalogs?.frontend?.react).toBe('^18.3.1')
-    expect(workspaceYaml.overrides?.react).toBe('catalog:frontend')
+    const frontend = workspaceYaml.catalogs?.frontend as Record<string, string> | undefined
+    const overrides = workspaceYaml.overrides as Record<string, string> | undefined
+    expect(frontend?.react).toBe('^18.3.1')
+    expect(overrides?.react).toBe('catalog:frontend')
   })
 })

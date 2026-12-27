@@ -11,7 +11,7 @@ export function dependencyPolicy(contents) {
 		if (catalog === 'peer' || entries === undefined) continue
 		for (const [name, range] of Object.entries(entries)) {
 			if (typeof range !== 'string')
-				throw new Error(`Invalid dependency policy: ${catalog}.${name}`)
+				throw new TypeError(`Invalid dependency policy: ${catalog}.${name}`)
 			if (range.startsWith('workspace:')) continue
 			if (versions[name] !== undefined && versions[name] !== range)
 				throw new Error(

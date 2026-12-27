@@ -15,12 +15,12 @@ catalogs:
     elysia: 2.0.0-rc.5
     typebox: 1.4.4
   frontend:
-    '@mantine/core': 9.7.4
-    '@mantine/hooks': 9.7.4
-    '@tabler/icons-react': ^3.50.0
-    '@types/react': ^19.3.0
+    '@mantine/core': 9.9.2
+    '@mantine/hooks': 9.9.2
+    '@tabler/icons-react': ^3.62.0
+    '@types/react': ^19.3.4
     '@types/react-dom': ^19.3.0
-    '@vitejs/plugin-react': ^6.2.1
+    '@vitejs/plugin-react': ^6.4.0
     # Published Workbench producers require this exact shared React version.
     react: 19.3.1
     react-dom: 19.3.1
@@ -36,18 +36,18 @@ catalogs:
     '@pluxel/host-vite': ^1.1.0
     '@pluxel/test': ^1.1.0
   validation:
-    valibot: ^1.5.0
+    valibot: ^1.6.0
   test:
-    # Match the Vitest runtime bundled with vite-plus 1.4.0.
-    vitest: 5.0.5
+    # Match the Vitest runtime bundled with vite-plus 1.12.0.
+    vitest: 5.1.2
   tooling:
-    vite-plus: 1.4.0
-    '@types/bun': ^1.4.5
-    '@types/node': ^26.6.6
-    typescript: 7.0.2
-    vite: npm:@voidzero-dev/vite-plus-core@1.4.0
+    vite-plus: 1.12.0
+    '@types/bun': ^1.5.0
+    '@types/node': ^26.6.12
+    typescript: ^7.1.2
+    vite: npm:@voidzero-dev/vite-plus-core@8.4.5000
 overrides:
-  'vite@*': npm:@voidzero-dev/vite-plus-core@1.4.0
+  'vite@*': npm:@voidzero-dev/vite-plus-core@8.4.5000
   typebox: catalog:backend
 
 # rc.5 has the same npm publisher as rc.0 and a verified registry signature, without trusted-publisher evidence.
@@ -57,4 +57,4 @@ trustPolicyExclude:
 # Vite+ Core uses its own version while bundling the compatible Vite engine.
 peerDependencyRules:
   allowedVersions:
-    vite: 1.4.0
+    vite: 8.4.5000

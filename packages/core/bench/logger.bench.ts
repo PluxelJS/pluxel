@@ -33,7 +33,6 @@ function record(input: Partial<LogRecord> = {}): LogRecord {
 	}
 }
 
-// oxlint-disable-next-line vitest/expect-expect -- A Vitest 5 benchmark test measures the registered work rather than asserting a result.
 test('runtime logger micro-bench', async ({ bench }) => {
 	const policy = new RuntimePluginLogPolicy({
 		version: 3,

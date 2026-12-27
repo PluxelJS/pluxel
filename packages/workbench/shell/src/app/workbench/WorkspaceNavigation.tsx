@@ -16,7 +16,7 @@ import {
 import {
 	IconArrowUpRight,
 	IconChevronRight,
-	IconCommand,
+	IconPrompt,
 	IconExternalLink,
 	IconPlayerPlay,
 	IconPlugConnected,
@@ -722,7 +722,7 @@ function NavigationResults({
 									key={command.id}
 									label={command.label}
 									description={command.description}
-									icon={<IconCommand size={15} stroke={1.7} aria-hidden />}
+									icon={<IconPrompt size={15} stroke={1.7} aria-hidden />}
 									shortcut={command.shortcut}
 									disabled={command.disabled}
 									onOpen={() => runCommand(command)}

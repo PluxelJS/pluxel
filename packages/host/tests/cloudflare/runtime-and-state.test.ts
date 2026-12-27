@@ -435,7 +435,7 @@ describe('Cloudflare workerd runtime and state (shared Miniflare)', () => {
 			}
 			expect(snapshots).toHaveLength(2)
 			const counts = snapshots.map((text) => {
-				if (typeof text !== 'string') throw new Error('Expected document text')
+				if (typeof text !== 'string') throw new TypeError('Expected document text')
 				return JSON.parse(text).state.count
 			})
 			expect(counts.sort()).toEqual([0, 2])

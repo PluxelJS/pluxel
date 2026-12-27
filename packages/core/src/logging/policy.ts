@@ -70,7 +70,8 @@ export function normalizePluginLogPolicySnapshot(input: unknown): PluginLogPolic
 	const raw = input as Record<string, unknown>
 	if (raw.version !== 3)
 		throw new Error(`Unsupported plugin log policy version: ${String(raw.version)}`)
-	if (!Array.isArray(raw.overrides)) throw new Error('Plugin log policy overrides must be an array')
+	if (!Array.isArray(raw.overrides))
+		throw new TypeError('Plugin log policy overrides must be an array')
 	if (raw.overrides.length > MAX_PLUGIN_OVERRIDES)
 		throw new Error(`Plugin log policy has too many overrides: ${raw.overrides.length}`)
 	const seen = new Set<string>()

@@ -40,8 +40,8 @@ export function fixtureFiles(): Record<string, string> {
 			name: '@example/semantic-plugin',
 			type: 'module',
 			devDependencies: {
-				'@mantine/core': '9.7.4',
-				'@mantine/hooks': '9.7.4',
+				'@mantine/core': '9.9.2',
+				'@mantine/hooks': '9.9.2',
 				'@pluxel/workbench': '0.1.0',
 				react: '19.3.0',
 				'react-dom': '19.3.0',
@@ -74,8 +74,8 @@ export function fixtureFiles(): Record<string, string> {
 		'node_modules/react/index.d.ts': reactExportNames
 			.map((name) => `export declare const ${name}: string`)
 			.join('\n'),
-		...packageFiles('@mantine/core', '9.7.4', ['.']),
-		...packageFiles('@mantine/hooks', '9.7.4', ['.']),
+		...packageFiles('@mantine/core', '9.9.2', ['.']),
+		...packageFiles('@mantine/hooks', '9.9.2', ['.']),
 		...packageFiles('@pluxel/core', '1.1.0', ['.']),
 		'node_modules/@pluxel/core/index.js': `
 export class BasePlugin {}

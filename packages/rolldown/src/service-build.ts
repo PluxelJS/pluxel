@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 import * as contracts from '@pluxel/core/internal/control-manifest'
 import { formatPluginDefinitionReference, pluginDefinitionIndexKey } from '@pluxel/core'
-import MagicString from 'magic-string'
+import { MagicString } from 'magic-string'
 import type { TsdownPlugin } from 'vite-plus/pack'
 import { generateControl } from './control/generate'
 import {

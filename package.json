@@ -40,7 +40,7 @@
 	"devDependencies": {
 		"@fumapress/tegami": "catalog:prod",
 		"@types/node": "catalog:types",
-		"tegami": "1.5.1",
+		"tegami": "1.6.1",
 		"typescript": "catalog:dev",
 		"vite": "catalog:build",
 		"vite-plus": "catalog:build",
@@ -51,7 +51,7 @@
 		"node": ">=26",
 		"pnpm": ">=11 <12"
 	},
-	"packageManager": "pnpm@11.28.10",
+	"packageManager": "pnpm@11.29.1",
 	"pluxel": {
 		"sourceBuildTask": "source:compile",
 		"dev": "projects/plugin-host"

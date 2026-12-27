@@ -78,15 +78,14 @@ type HasExplicitDefaultOrFallback<S, Depth extends 0[] = []> =
 		? false
 		: Depth['length'] extends 10
 			? false
-			:
-					| (S extends { readonly default: infer Value } ? IsExplicitValue<Value> : false)
-					| (S extends { readonly fallback: infer Value } ? IsExplicitValue<Value> : false)
-					| (S extends { readonly pipe: readonly [infer Root, ...unknown[]] }
-							? HasExplicitDefaultOrFallback<Root, [...Depth, 0]>
-							: false)
-					| (S extends { readonly wrapped: infer Inner }
-							? HasExplicitDefaultOrFallback<Inner, [...Depth, 0]>
-							: false)
+			: | (S extends { readonly default: infer Value } ? IsExplicitValue<Value> : false)
+				| (S extends { readonly fallback: infer Value } ? IsExplicitValue<Value> : false)
+				| (S extends { readonly pipe: readonly [infer Root, ...unknown[]] }
+						? HasExplicitDefaultOrFallback<Root, [...Depth, 0]>
+						: false)
+				| (S extends { readonly wrapped: infer Inner }
+						? HasExplicitDefaultOrFallback<Inner, [...Depth, 0]>
+						: false)
 
 type SecretSchemaGuard<S extends ValibotSchemaV1> =
 	true extends ContainsSecretInput<StandardSchemaV1.InferInput<S>>

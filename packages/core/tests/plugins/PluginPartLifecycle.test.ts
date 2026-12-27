@@ -24,7 +24,7 @@ class IndexPart extends PluginPart<WorkspacePart> {
 }
 
 class WorkspacePart extends PluginPart<Search> {
-	private readonly index = this.$use.part(IndexPart)
+	readonly index = this.$use.part(IndexPart)
 
 	protected override init() {
 		events.push('attach workspace')
@@ -36,7 +36,7 @@ class WorkspacePart extends PluginPart<Search> {
 
 @Plugin()
 export class Search extends BasePlugin {
-	private readonly workspace = this.$use.part(WorkspacePart)
+	readonly workspace = this.$use.part(WorkspacePart)
 
 	protected override init() {
 		events.push('publish search')
@@ -100,7 +100,7 @@ class CrossIndex extends PluginPart<Importer> {
 
 @Plugin()
 export class Importer extends BasePlugin {
-	private readonly index = this.$use.part(CrossIndex)
+	readonly index = this.$use.part(CrossIndex)
 }
 
 @Plugin()

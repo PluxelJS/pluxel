@@ -66,7 +66,6 @@ const removal = hostGraphPolicyPatch(
 	})),
 )
 
-// oxlint-disable-next-line vitest/expect-expect -- A Vitest 5 benchmark test measures the registered work rather than asserting a result.
 test('Host graph policy indexed mutation', async ({ bench }) => {
 	const snapshot = freezeTrustedHostGraphPolicy({ ...state, forks: consumers })
 	const reread = freezeTrustedHostGraphPolicy(structuredClone(snapshot))
@@ -88,7 +87,6 @@ test('Host graph policy indexed mutation', async ({ bench }) => {
 	}).run({ iterations: 5, warmupIterations: 1 })
 })
 
-// oxlint-disable-next-line vitest/expect-expect -- A Vitest 5 benchmark test measures the registered work rather than asserting a result.
 test('stopped durable fork projection', async ({ bench }) => {
 	const projections = forkProjectionSizes.map((size) => {
 		const graphPolicy: HostGraphPolicySnapshot = Object.freeze({

@@ -1,8 +1,11 @@
 import { readFile } from 'node:fs/promises'
 import { dirname, isAbsolute, resolve } from 'node:path'
-import type { Plugin, TransformPluginContext } from 'rolldown'
+import type { Plugin } from 'rolldown'
 import { resolveWithOxc } from '../../resolver/oxc'
-import { createConfigSchemaSourceResolver } from '../config-schema.ts'
+import {
+	createConfigSchemaSourceResolver,
+	type ConfigSchemaModuleResolver,
+} from '../config-schema.ts'
 import { parseStaticRuntimeDeclaration, type StaticRuntimeDeclarationFacts } from './analyze.ts'
 import { parseStandaloneWithLang } from '../ast.ts'
 
@@ -28,7 +31,7 @@ export function deployEnvPlugin(options: DeployEnvPluginOptions): Plugin {
 			if (!ast) this.error(`[static-application] failed to parse entry: ${entry}`)
 			// Modules builds keep package imports external, so fall back to filesystem resolution when
 			// inspecting external Plugin declarations and config bindings.
-			const resolverContext: Pick<TransformPluginContext, 'resolve'> = {
+			const resolverContext: ConfigSchemaModuleResolver = {
 				resolve: async (source, importer, resolveOptions) => {
 					const resolved = await this.resolve(source, importer, resolveOptions)
 					if (resolved && !resolved.external && isAbsolute(resolved.id)) return resolved
@@ -36,9 +39,7 @@ export function deployEnvPlugin(options: DeployEnvPluginOptions): Plugin {
 					const fallback = resolveWithOxc(dirname(importer), source, {
 						conditionNames: ['node', 'import', 'module', 'production', 'default'],
 					})
-					return fallback
-						? { id: fallback.path, external: false, moduleSideEffects: null, meta: {} }
-						: resolved
+					return fallback ? { id: fallback.path, external: false } : resolved
 				},
 			}
 			const facts = await parseStaticRuntimeDeclaration({

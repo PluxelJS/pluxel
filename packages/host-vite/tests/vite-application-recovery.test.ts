@@ -53,7 +53,8 @@ async function pendingRecovery(root = '/tmp', dynamic = false) {
 	recovery.begin(entry)
 	if (dynamic) recovery.includeEntry(importer)
 	const resolveId = recovery.plugin.resolveId
-	if (typeof resolveId !== 'function') throw new Error('Expected a recovery resolution observer')
+	if (typeof resolveId !== 'function')
+		throw new TypeError('Expected a recovery resolution observer')
 	expect(recovery.plugin.enforce).toBe('post')
 	const nestedResolve = vi.fn()
 	await Reflect.apply(resolveId, { resolve: nestedResolve }, [

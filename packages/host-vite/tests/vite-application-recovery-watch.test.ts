@@ -35,7 +35,8 @@ it('observes an installation after overlapping missing-package search roots fini
 	try {
 		recovery.begin(entry)
 		const resolveId = recovery.plugin.resolveId
-		if (typeof resolveId !== 'function') throw new Error('Expected a recovery resolution observer')
+		if (typeof resolveId !== 'function')
+			throw new TypeError('Expected a recovery resolution observer')
 		await Reflect.apply(resolveId, { resolve: async () => null }, [
 			'hmr-recovery-test-package',
 			entry,
@@ -103,7 +104,8 @@ it('closes the recovery observer and drains a rejected hook accepted before upda
 	try {
 		recovery.begin(entry)
 		const resolveId = recovery.plugin.resolveId
-		if (typeof resolveId !== 'function') throw new Error('Expected a recovery resolution observer')
+		if (typeof resolveId !== 'function')
+			throw new TypeError('Expected a recovery resolution observer')
 		await Reflect.apply(resolveId, { resolve: async () => null }, [
 			'recovery-close-test',
 			entry,

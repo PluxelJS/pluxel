@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { lowerServiceModule, type ServiceSemanticDefinition } from '../service-semantics'
 export type { ServiceSemanticDefinition } from '../service-semantics'
-import MagicString from 'magic-string'
+import { MagicString } from 'magic-string'
 import { hasPluginSourceEntry, readSourceExportEntries } from '../source-exports'
 import {
 	dollarUseCall,

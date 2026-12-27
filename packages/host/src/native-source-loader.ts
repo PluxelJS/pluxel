@@ -93,13 +93,11 @@ export async function createNativeSourceLoader(options: {
 					try {
 						actual = next(specifier, context)
 					} catch (cause) {
-						if (
-							!(
-								cause instanceof Error &&
-								'code' in cause &&
-								['MODULE_NOT_FOUND', 'ERR_MODULE_NOT_FOUND'].includes(String(cause.code))
-							)
-						)
+						if (!(
+							cause instanceof Error &&
+							'code' in cause &&
+							['MODULE_NOT_FOUND', 'ERR_MODULE_NOT_FOUND'].includes(String(cause.code))
+						))
 							throw cause
 					}
 					const admission = {

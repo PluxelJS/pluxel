@@ -50,7 +50,7 @@ it('reports recovery watcher and pre-update hook errors without duplicating cand
 	try {
 		recovery.begin(entry)
 		const resolveId = recovery.plugin.resolveId
-		if (typeof resolveId !== 'function') throw new Error('Missing resolution observer')
+		if (typeof resolveId !== 'function') throw new TypeError('Missing resolution observer')
 		await Reflect.apply(resolveId, { resolve: async () => null }, [
 			'missing-package',
 			entry,

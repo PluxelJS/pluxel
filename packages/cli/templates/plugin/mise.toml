@@ -1,4 +1,4 @@
 [tools]
-node = "26.15.0"
-pnpm = "11.28.10"
-"github:voidzero-dev/vite-plus" = "1.4.0"
+node = "26.15.1"
+pnpm = "11.29.1"
+"github:voidzero-dev/vite-plus" = "1.12.0"

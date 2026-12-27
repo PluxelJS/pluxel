@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import MagicString from 'magic-string'
+import { MagicString } from 'magic-string'
 import { relative, resolve } from 'pathe'
 import type { Plugin } from 'vite'
 import { findDatabasePackageRoot } from './artifact.ts'

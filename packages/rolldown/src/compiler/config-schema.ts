@@ -9,7 +9,7 @@ import { verifyStaticSecretPlacement } from './deploy-env/schema.ts'
  * shape, cardinality, secret placement and source capture.
  */
 import { readFile } from 'node:fs/promises'
-import MagicString from 'magic-string'
+import { MagicString } from 'magic-string'
 import { visitorKeys, type Program } from 'oxc-parser'
 import { analyzeConfigDeclarations, mayUseConfigs, partUse } from './config-declarations.ts'
 import { pluginClassBindings } from './plugin-ast.ts'
@@ -490,8 +490,16 @@ export function createSourceSymbolResolver(
 	}
 }
 
+export interface ConfigSchemaModuleResolver {
+	resolve(
+		source: string,
+		importer?: string,
+		options?: { readonly skipSelf?: boolean },
+	): Promise<{ readonly id: string; readonly external?: boolean | 'absolute' | 'relative' } | null>
+}
+
 export function createConfigSchemaSourceResolver(
-	context: Pick<TransformPluginContext, 'resolve'>,
+	context: ConfigSchemaModuleResolver,
 	readSource: (id: string) => Promise<string> = (id) => readFile(id, 'utf8'),
 	options: { readonly cache?: boolean } = {},
 ): ConfigSchemaSourceResolver {

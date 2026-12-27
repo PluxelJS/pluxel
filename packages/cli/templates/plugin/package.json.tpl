@@ -5,7 +5,7 @@
 	"version": "0.1.0",
 	"type": "module",
 	"types": "./dist/index.d.mts",
-	"packageManager": "pnpm@11.28.10",
+	"packageManager": "pnpm@11.29.1",
 	"exports": {
 		".": {
 			"@pluxel/hmr": "./src/{{pluginName}}.ts",

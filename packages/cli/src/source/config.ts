@@ -59,7 +59,7 @@ export function parseSourceProjectConfig(contents: string, path = SOURCE_CONFIG_
 		throw new Error(`${path}: sources must not contain duplicate repositories`)
 	}
 	const rawSingletons = value.singletons ?? []
-	if (!Array.isArray(rawSingletons)) throw new Error(`${path}: singletons must be an array`)
+	if (!Array.isArray(rawSingletons)) throw new TypeError(`${path}: singletons must be an array`)
 	const singletons = rawSingletons.map((singleton, index) => {
 		if (typeof singleton !== 'string' || !isPackageName(singleton)) {
 			throw new Error(`${path}: singletons[${index}] must be a lowercase npm package name`)

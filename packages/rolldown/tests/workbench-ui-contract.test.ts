@@ -61,8 +61,8 @@ function producerFixtureFiles(): Record<string, string> {
 			private: true,
 			type: 'module',
 			devDependencies: {
-				'@mantine/core': '9.7.4',
-				'@mantine/hooks': '9.7.4',
+				'@mantine/core': '9.9.2',
+				'@mantine/hooks': '9.9.2',
 				'@pluxel/workbench': '0.1.0',
 				react: '19.3.0',
 				'react-dom': '19.3.0',
@@ -75,8 +75,8 @@ function producerFixtureFiles(): Record<string, string> {
 		'node_modules/react/index.js': reactExportNames
 			.map((name) => `export const ${name} = 'must-not-bundle-react-${name}'`)
 			.join('\n'),
-		...packageFiles('@mantine/core', '9.7.4', ['.']),
-		...packageFiles('@mantine/hooks', '9.7.4', ['.']),
+		...packageFiles('@mantine/core', '9.9.2', ['.']),
+		...packageFiles('@mantine/hooks', '9.9.2', ['.']),
 		...packageFiles('@pluxel/workbench', '0.1.0', ['.', './client', './react']),
 	}
 }
@@ -127,7 +127,7 @@ describe('Workbench Profile 1 shared compatibility contract', () => {
 				minify: false,
 				packageMode: 'development',
 			}),
-		).rejects.toThrow('Profile 1 requires @mantine/core@9.7.4, resolved 9.5.0')
+		).rejects.toThrow('Profile 1 requires @mantine/core@9.9.2, resolved 9.5.0')
 	})
 
 	it('hard-fails when a producer-resolved platform shared version is not exact', async () => {
@@ -161,7 +161,7 @@ describe('Workbench Profile 1 shared compatibility contract', () => {
 		await using fixture = await createFixture(files)
 
 		expect(() => resolveWorkbenchFederationShared(fixture.path)).toThrow(
-			'Profile 1 requires @mantine/core@9.7.4, resolved 9.5.0',
+			'Profile 1 requires @mantine/core@9.9.2, resolved 9.5.0',
 		)
 	})
 

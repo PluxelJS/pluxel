@@ -187,7 +187,7 @@
 		"node": ">=26"
 	},
 	"inlinedDependencies": {
-		"@noble/hashes": "2.4.0",
+		"@noble/hashes": "2.5.1",
 		"@zenfs/core": "2.8.3",
 		"@zenfs/dom": "1.2.14",
 		"@zenfs/streams": "1.0.2",

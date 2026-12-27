@@ -628,7 +628,7 @@ export class WorkspaceSession {
 		const model = this.workbench.model
 		const container = model.getNodeById(id)
 		if (!(container instanceof BorderNode))
-			throw new Error('保存的布局缺少工具区域，请恢复默认布局。')
+			throw new TypeError('保存的布局缺少工具区域，请恢复默认布局。')
 		const nextSelected =
 			container.getSelected() >= 0
 				? -1

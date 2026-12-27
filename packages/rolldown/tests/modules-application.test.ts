@@ -120,8 +120,8 @@ it('records verified Workbench transport in modules deployments and omits it fro
 					'export declare const jsx: any; export declare const jsxs: any; export declare const Fragment: any\n',
 			}),
 			writeStubPackage(root, 'react-dom', '19.3.1', ['.', './client']),
-			writeStubPackage(root, '@mantine/core', '9.7.4', ['.']),
-			writeStubPackage(root, '@mantine/hooks', '9.7.4', ['.']),
+			writeStubPackage(root, '@mantine/core', '9.9.2', ['.']),
+			writeStubPackage(root, '@mantine/hooks', '9.9.2', ['.']),
 			writeStubPackage(
 				root,
 				'@pluxel/workbench',

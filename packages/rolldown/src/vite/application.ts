@@ -1,5 +1,5 @@
 import { basename } from 'node:path'
-import MagicString from 'magic-string'
+import { MagicString } from 'magic-string'
 import { visitorKeys } from 'oxc-parser'
 import type { Plugin } from 'vite'
 import {
