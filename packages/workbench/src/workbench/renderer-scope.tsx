@@ -336,27 +336,23 @@ export interface WorkbenchRendererScope<Descriptor extends WorkbenchRenderableDe
 	>
 }
 
-type ScopeState<Descriptor extends WorkbenchRenderableDescriptor = WorkbenchRenderableDescriptor> =
-	{
-		context: ReturnType<typeof createContext<RendererOwner<Descriptor> | null>>
-		token: object
-		nextResourceId: number
-	}
+type ScopeState<Context = unknown> = {
+	context: ReturnType<typeof createContext<RendererOwner<Context> | null>>
+	token: object
+	nextResourceId: number
+}
 
 type QueryDefinition<
-	Descriptor extends WorkbenchRenderableDescriptor,
+	Context,
 	Input,
 	QueryKey extends readonly WorkbenchResourceKey[],
 	Value,
 > = Readonly<{
-	scope: ScopeState<Descriptor>
+	scope: ScopeState<Context>
 	resource: object
 	resourceId: number
 	family: boolean
-	factory: (
-		context: WorkbenchHookValue<Descriptor>,
-		input: Input,
-	) => WorkbenchQueryOptions<QueryKey, Value>
+	factory: (context: Context, input: Input) => WorkbenchQueryOptions<QueryKey, Value>
 }>
 
 type NormalizedQueryOptions<
@@ -400,15 +396,11 @@ type QueryObserverLease = {
 	active: boolean
 }
 
-type MutationDefinition<
-	Descriptor extends WorkbenchRenderableDescriptor,
-	Input,
-	Result,
-> = Readonly<{
-	scope: ScopeState<Descriptor>
+type MutationDefinition<Context, Input, Result> = Readonly<{
+	scope: ScopeState<Context>
 	factory: (
-		context: WorkbenchMutationExecutionContext<WorkbenchHookValue<Descriptor>>,
-	) => WorkbenchMutationOptions<Descriptor, Input, Result>
+		context: WorkbenchMutationExecutionContext<Context>,
+	) => WorkbenchMutationOptions<unknown, Input, Result>
 }>
 
 type NormalizedMutationOptions<Descriptor, Input, Result> = Readonly<{
@@ -461,8 +453,8 @@ export function createWorkbenchRenderer<Descriptor extends WorkbenchRenderableDe
 		)
 	}
 
-	const scopeState: ScopeState<Descriptor> = {
-		context: createContext<RendererOwner<Descriptor> | null>(null),
+	const scopeState: ScopeState<WorkbenchHookValue<Descriptor>> = {
+		context: createContext<RendererOwner<WorkbenchHookValue<Descriptor>> | null>(null),
 		token: Object.freeze({}),
 		nextResourceId: 0,
 	}
@@ -502,27 +494,42 @@ export function createWorkbenchRenderer<Descriptor extends WorkbenchRenderableDe
 			return WorkbenchScopedRenderer
 		},
 		useWorkbench() {
-			return useScopedOwner<Descriptor>(scopeState).context
+			return useScopedOwner(scopeState).context
 		},
 		query(factory) {
-			return createQueryResource(scopeState, false, factory as never) as never
+			return createQueryResource<
+				Descriptor,
+				WorkbenchHookValue<Descriptor>,
+				unknown,
+				readonly WorkbenchResourceKey[],
+				unknown
+			>(scopeState, false, factory as never) as never
 		},
 		queryFamily(factory) {
-			return createQueryResource(scopeState, true, factory as never) as never
+			return createQueryResource<
+				Descriptor,
+				WorkbenchHookValue<Descriptor>,
+				unknown,
+				readonly WorkbenchResourceKey[],
+				unknown
+			>(scopeState, true, factory as never) as never
 		},
 		mutation(factory) {
-			return createMutationResource(scopeState, factory as never) as never
+			return createMutationResource<WorkbenchHookValue<Descriptor>, unknown, unknown>(
+				scopeState,
+				factory as never,
+			) as never
 		},
 	}
 	return Object.freeze(scope)
 }
 
-class RendererOwner<Descriptor extends WorkbenchRenderableDescriptor> implements Disposable {
+class RendererOwner<Context = unknown> implements Disposable {
 	readonly id = ++nextOwnerId
-	readonly context: WorkbenchHookValue<Descriptor>
+	readonly context: Context
 	readonly signal: AbortSignal
 	readonly queryClient: QueryClient
-	readonly #scope: ScopeState<Descriptor>
+	readonly #scope: ScopeState<Context>
 	readonly #abort = new AbortController()
 	readonly #entries = new Map<object, Map<string, AnyQueryEntry>>()
 	readonly #entriesByQueryKey = new Map<readonly unknown[], AnyQueryEntry>()
@@ -535,11 +542,7 @@ class RendererOwner<Descriptor extends WorkbenchRenderableDescriptor> implements
 	#activeEntries = 0
 	#entryCount = 0
 
-	constructor(
-		scope: ScopeState<Descriptor>,
-		context: WorkbenchHookValue<Descriptor>,
-		ownerSignal: AbortSignal,
-	) {
+	constructor(scope: ScopeState<Context>, context: Context, ownerSignal: AbortSignal) {
 		if (ownerSignal.aborted) {
 			throw rendererError('workbench_renderer_closed', 'Workbench renderer instance is closed')
 		}
@@ -572,7 +575,7 @@ class RendererOwner<Descriptor extends WorkbenchRenderableDescriptor> implements
 	}
 
 	resolve<Input, QueryKey extends readonly WorkbenchResourceKey[], Value>(
-		definition: QueryDefinition<Descriptor, Input, QueryKey, Value>,
+		definition: QueryDefinition<Context, Input, QueryKey, Value>,
 		input: Input,
 	): QueryEntry<QueryKey, Value> {
 		this.#requireActive()
@@ -819,7 +822,7 @@ class RendererOwner<Descriptor extends WorkbenchRenderableDescriptor> implements
 	}
 
 	#resolveOptions<Input, QueryKey extends readonly WorkbenchResourceKey[], Value>(
-		definition: QueryDefinition<Descriptor, Input, QueryKey, Value>,
+		definition: QueryDefinition<Context, Input, QueryKey, Value>,
 		input: Input,
 	): NormalizedQueryOptions<QueryKey, Value> {
 		let declared: unknown
@@ -831,7 +834,7 @@ class RendererOwner<Descriptor extends WorkbenchRenderableDescriptor> implements
 		return normalizeQueryOptions<QueryKey, Value>(declared)
 	}
 
-	#requireScope(scope: ScopeState): void {
+	#requireScope(scope: ScopeState<Context>): void {
 		if (scope.token !== this.#scope.token) {
 			throw rendererError(
 				'workbench_renderer_scope_mismatch',
@@ -994,17 +997,15 @@ class RendererOwner<Descriptor extends WorkbenchRenderableDescriptor> implements
 }
 
 function createQueryResource<
-	Descriptor extends WorkbenchRenderableDescriptor,
+	Descriptor,
+	Context,
 	Input,
 	QueryKey extends readonly WorkbenchResourceKey[],
 	Value,
 >(
-	scope: ScopeState<Descriptor>,
+	scope: ScopeState<Context>,
 	family: boolean,
-	factory: (
-		context: WorkbenchHookValue<Descriptor>,
-		input: Input,
-	) => WorkbenchQueryOptions<QueryKey, Value>,
+	factory: (context: Context, input: Input) => WorkbenchQueryOptions<QueryKey, Value>,
 ):
 	| WorkbenchQueryResource<Descriptor, WorkbenchResolvedResult<Value>>
 	| WorkbenchQueryFamilyResource<Descriptor, Input, WorkbenchResolvedResult<Value>> {
@@ -1012,7 +1013,7 @@ function createQueryResource<
 		throw new TypeError('[workbench/react] query() requires an options factory')
 	}
 	const resource = {} as Record<string, unknown>
-	const definition: QueryDefinition<Descriptor, Input, QueryKey, Value> = Object.freeze({
+	const definition: QueryDefinition<Context, Input, QueryKey, Value> = Object.freeze({
 		scope,
 		resource,
 		resourceId: ++scope.nextResourceId,
@@ -1025,10 +1026,10 @@ function createQueryResource<
 				return useQueryResource(definition, input)
 			},
 			target(input: Input) {
-				return createInvalidationTarget(scope, definition, input, false)
+				return createInvalidationTarget<Descriptor, Context>(scope, definition, input, false)
 			},
 			all() {
-				return createInvalidationTarget(scope, definition, undefined, true)
+				return createInvalidationTarget<Descriptor, Context>(scope, definition, undefined, true)
 			},
 		})
 	} else {
@@ -1045,13 +1046,8 @@ function createQueryResource<
 	return Object.freeze(resource) as never
 }
 
-function useQueryResource<
-	Descriptor extends WorkbenchRenderableDescriptor,
-	Input,
-	QueryKey extends readonly WorkbenchResourceKey[],
-	Value,
->(
-	definition: QueryDefinition<Descriptor, Input, QueryKey, Value>,
+function useQueryResource<Context, Input, QueryKey extends readonly WorkbenchResourceKey[], Value>(
+	definition: QueryDefinition<Context, Input, QueryKey, Value>,
 	input: Input,
 ): WorkbenchQueryResult<WorkbenchSnapshot<WorkbenchResolvedResult<Value>>> {
 	type SnapshotValue = WorkbenchSnapshot<WorkbenchResolvedResult<Value>>
@@ -1158,16 +1154,16 @@ function projectQueryResult<Value>(
 	})
 }
 
-function createMutationResource<Descriptor extends WorkbenchRenderableDescriptor, Input, Result>(
-	scope: ScopeState<Descriptor>,
+function createMutationResource<Context, Input, Result>(
+	scope: ScopeState<Context>,
 	factory: (
-		context: WorkbenchMutationExecutionContext<WorkbenchHookValue<Descriptor>>,
-	) => WorkbenchMutationOptions<Descriptor, Input, Result>,
+		context: WorkbenchMutationExecutionContext<Context>,
+	) => WorkbenchMutationOptions<unknown, Input, Result>,
 ): WorkbenchMutationResource<Input, WorkbenchResolvedResult<Result>> {
 	if (typeof factory !== 'function') {
 		throw new TypeError('[workbench/react] mutation() requires an options factory')
 	}
-	const definition: MutationDefinition<Descriptor, Input, Result> = Object.freeze({
+	const definition: MutationDefinition<Context, Input, Result> = Object.freeze({
 		scope,
 		factory,
 	})
@@ -1178,8 +1174,8 @@ function createMutationResource<Descriptor extends WorkbenchRenderableDescriptor
 	}) as WorkbenchMutationResource<Input, WorkbenchResolvedResult<Result>>
 }
 
-function useMutationResource<Descriptor extends WorkbenchRenderableDescriptor, Input, Result>(
-	definition: MutationDefinition<Descriptor, Input, Result>,
+function useMutationResource<Context, Input, Result>(
+	definition: MutationDefinition<Context, Input, Result>,
 ): WorkbenchMutationState<
 	Input,
 	WorkbenchSnapshotResolvedMutationResult<WorkbenchResolvedResult<Result>>
@@ -1188,16 +1184,16 @@ function useMutationResource<Descriptor extends WorkbenchRenderableDescriptor, I
 	const owner = useScopedOwner(definition.scope)
 	const options = useMemo(() => {
 		const context = Object.freeze({
-			...owner.context,
+			...(owner.context as object),
 			signal: owner.signal,
-		}) as WorkbenchMutationExecutionContext<WorkbenchHookValue<Descriptor>>
+		}) as WorkbenchMutationExecutionContext<Context>
 		let declared: unknown
 		try {
 			declared = definition.factory(context)
 		} catch (cause) {
 			throw new TypeError('[workbench/react] mutation options factory failed', { cause })
 		}
-		return normalizeMutationOptions<Descriptor, Input, Result>(declared)
+		return normalizeMutationOptions<unknown, Input, Result>(declared)
 	}, [definition, owner])
 	const mounted = useRef(true)
 	const pending = useRef(false)
@@ -1242,7 +1238,7 @@ function useMutationResource<Descriptor extends WorkbenchRenderableDescriptor, I
 				const declared =
 					typeof options.invalidates === 'function'
 						? args.length === 0
-							? (options.invalidates as () => readonly WorkbenchQueryInvalidation<Descriptor>[])()
+							? (options.invalidates as () => readonly WorkbenchQueryInvalidation<unknown>[])()
 							: options.invalidates(input)
 						: (options.invalidates ?? [])
 				if (!Array.isArray(declared)) {
@@ -1353,9 +1349,7 @@ function useMutationResource<Descriptor extends WorkbenchRenderableDescriptor, I
 	) as WorkbenchMutationState<Input, SnapshotResult>
 }
 
-function useScopedOwner<Descriptor extends WorkbenchRenderableDescriptor>(
-	scope: ScopeState<Descriptor>,
-): RendererOwner<Descriptor> {
+function useScopedOwner<Context>(scope: ScopeState<Context>): RendererOwner<Context> {
 	const owner = useContext(scope.context)
 	if (!owner) {
 		throw rendererError(
@@ -1562,9 +1556,9 @@ function reportedQueryError(error: unknown): unknown {
 	return error instanceof WorkbenchQueryFailure ? error.reported : error
 }
 
-function createInvalidationTarget<Descriptor extends WorkbenchRenderableDescriptor>(
-	scope: ScopeState<Descriptor>,
-	definition: QueryDefinition<Descriptor, any, any, any>,
+function createInvalidationTarget<Descriptor, Context>(
+	scope: ScopeState<Context>,
+	definition: QueryDefinition<Context, any, any, any>,
 	input: unknown,
 	all: boolean,
 ): WorkbenchQueryInvalidation<Descriptor> {
@@ -1573,9 +1567,9 @@ function createInvalidationTarget<Descriptor extends WorkbenchRenderableDescript
 	return target as WorkbenchQueryInvalidation<Descriptor>
 }
 
-function createInvalidationMetadata<Descriptor extends WorkbenchRenderableDescriptor>(
-	scope: ScopeState<Descriptor>,
-	definition: QueryDefinition<Descriptor, any, any, any>,
+function createInvalidationMetadata<Context>(
+	scope: ScopeState<Context>,
+	definition: QueryDefinition<Context, any, any, any>,
 	input: unknown,
 	all: boolean,
 ): InvalidationMetadata {
@@ -1587,7 +1581,7 @@ function createInvalidationMetadata<Descriptor extends WorkbenchRenderableDescri
 			if (all) return ''
 			let declared: unknown
 			try {
-				declared = definition.factory(context as WorkbenchHookValue<Descriptor>, input)
+				declared = definition.factory(context as Context, input)
 			} catch (cause) {
 				throw new TypeError('[workbench/react] query options factory failed', { cause })
 			}

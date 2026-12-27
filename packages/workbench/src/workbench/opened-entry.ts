@@ -76,17 +76,23 @@ type WorkbenchOpenedFederatedState = WorkbenchOpenedState & {
 
 type ViewStub<Api> = 0 extends 1 & Api ? any : Api extends RpcTarget ? RpcStub<Api> : never
 
+// Factor State and Api into a separate generic alias so deferred checks on generic descriptors
+// do not eagerly substitute WorkbenchDescriptorApi<D>'s RpcTarget constraint into capnweb's
+// recursive RpcStub<T> conditional types (which otherwise blows past TypeScript 7.1's 5M limit).
+type WorkbenchViewClientContextFor<State, Api> = [State] extends [never]
+	? Readonly<{ api: ViewStub<Api> }>
+	: [Api] extends [never]
+		? Readonly<{ store: ReadonlyStore<WorkbenchSnapshot<State>> }>
+		: Readonly<{
+				store: ReadonlyStore<WorkbenchSnapshot<State>>
+				api: ViewStub<Api>
+			}>
+
 /** @internal The same typed reads and commands are available to React and local test opens. */
-export type WorkbenchViewClientContext<Descriptor> = [
+export type WorkbenchViewClientContext<Descriptor> = WorkbenchViewClientContextFor<
 	WorkbenchDescriptorState<Descriptor>,
-] extends [never]
-	? Readonly<{ api: ViewStub<WorkbenchDescriptorApi<Descriptor>> }>
-	: Readonly<{
-			store: ReadonlyStore<WorkbenchSnapshot<WorkbenchDescriptorState<Descriptor>>>
-		}> &
-			([WorkbenchDescriptorApi<Descriptor>] extends [never]
-				? {}
-				: Readonly<{ api: ViewStub<WorkbenchDescriptorApi<Descriptor>> }>)
+	WorkbenchDescriptorApi<Descriptor>
+>
 
 type WorkbenchOpenedContentState = WorkbenchOpenedState & {
 	value: OpenedContentValue

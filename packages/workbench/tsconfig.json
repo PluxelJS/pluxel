@@ -3,7 +3,7 @@
 	"include": ["src", "tests", "vitest.config.ts"],
 	"compilerOptions": {
 		"jsx": "react-jsx",
-		"lib": ["ES2024", "DOM"],
+		"lib": ["ES2024", "DOM", "DOM.Iterable"],
 		"types": ["vite/client", "node"],
 		"customConditions": ["@pluxel/source"]
 	}
