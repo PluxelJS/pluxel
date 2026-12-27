@@ -82,7 +82,7 @@ docs 从当前 owning checkout（Git）或 dist/resources（npm）读取，拒�
 
 根 pnpm-workspace 拥有安装范围；CLI workspace/dependencies.ts 读取、报告并调内联 pncat/sync plan/apply，不复制 writer。Git 读 owning checkout，npm 读构建的 dependency-policy.json。peer catalog 不作安装版本政策，其他同名冲突拒绝。
 
-workspace sync 显式写，check/doctor 只读。pncat 从同一份 YAML 读取成员规则与 catalog，计划直接保留参与分析的成员列表与文件原文。apply 在首次异步操作前消费计划，写入前重新核对成员、文件和配置，变化时拒绝写入。source install 在锁内检查依赖政策，偏差由相应 workspace 的显式 sync 处理。只更新已有 catalog 版本，裸声明迁移归 pncat；peer-only catalog 保留，共享 peer 引用变更报冲突，不暗改 manifest。CLI fingerprint/build inputs 包括权威 catalog 和 pncat 源码。
+workspace sync 显式写，check/doctor 只读。pncat 从同一份 YAML 读取成员规则与 catalog，计划直接保留参与分析的成员列表与文件原文。apply 在首次异步操作前消费计划，写入前重新核对成员、文件和配置，变化时拒绝写入。source install 在锁内检查依赖政策，偏差由相应 workspace 的显式 sync 处理。一致性检查在保持 npm alias 相同的条件下，接受目标策略的语义子集范围（例如 `7.1.2` 或 `^7.1.3` 满足 `^7.1.2`），也接受在 `pnpm-lock.yaml` 中声明未过期且实际解析版本满足策略的 catalog 条目（例如 `^7.0.2` 实际锁定 `7.0.2` 满足 `7.0.2`）；缺失、过期或解析偏离策略时仍阻断。只更新已有 catalog 版本，裸声明迁移归 pncat；peer-only catalog 保留，共享 peer 引用变更报冲突，不暗改 manifest。CLI fingerprint/build inputs 包括权威 catalog 和 pncat 源码。
 
 若同一种清单错误反复需要人工修复，先用实际样本确认 inventory 或编译结果能给出正确值，再扩展显式维护工具。预览列出字段、原值、期望值、依据和冲突。写入前复核文件快照，完成后重查并报告部分失败。安装树无法确定作者期望的 peer 角色或范围，这些字段继续由作者决定。
 
