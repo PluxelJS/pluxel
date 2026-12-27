@@ -77,7 +77,7 @@ export class SearchPlugin extends BasePlugin {
 
 1. **直接继承 `PluginPart`**：Part 类必须直接继承 `PluginPart<Parent>`，类上方无需添加 `@Plugin()` 装饰器。
 2. **顶层属性初始化**：`this.$use.part(PartClass)` 必须作为类的普通属性初值声明（构造结束后 `$use` 即闭闸）。参数须为本文件声明或通过值导入取得的 Part 类标识符。不要在构造函数体、普通方法或循环中动态挂载。带配置的 Part 需同步列在宿主类的 `declare static readonly $spec` 的 `parts` 中（可运行 `vp exec pluxel lint --fix` 自动同步）。
-3. **使用 TypeScript 属性**：属性使用常规的 `private`、`protected` 或 `readonly`，不要使用 JavaScript 原生 `#private` 私有字段。
+3. **挂载字段使用 TypeScript 属性**：`this.$use.part(...)` 与 `this.$use.config(...)` 挂载字段使用常规 `private`、`protected` 或 `readonly`，不要使用原生 `#private` 私有字段（Part 本身不经 dependency facade，其他普通内部私有字段不受此限制）。
 
 ## 依赖写在实际 consumer
 

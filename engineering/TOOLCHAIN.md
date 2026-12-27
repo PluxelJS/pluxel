@@ -88,7 +88,7 @@ semantic pass 在 TS 擦除前建立 root named export table并提取：
 - `init(setup: PluginInit)` 第一参数词法追踪下的顶层 `setup.optional(Ref)` 重启边与 `setup.attachTo(Ref, cb)` 目标及声明区间（允许 `super.init(setup)`），以及类字段中 `this.$use.config(...)` 与 `this.$use.part(...)` 的有序挂载关系；
 - 唯一 object config/source、Part config path、abstract token/provider 关系。
 
-同一 pass 服务插件包、静态应用和 Vite。Part 参数采用与 Plugin 相同的 simple type/direct import/order/duplicate 规则，多个 occurrence 请求同 definition 合法。无法证明 provenance、多根名称、非法 subpath/re-export、条件分支中的可选声明或异步 attachTo setup、动态/abstract/inherited Part、@Plugin Part 和 containment cycle 在构建时拒绝。普通 dynamic import 不建立 Plugin 语义；Part 变化沿静态图失效全部 owner，不独立 replacement。
+同一 pass 服务插件包、静态应用和 Vite。Part 参数采用与 Plugin 相同的 simple type/direct import/order/duplicate 规则，多个 occurrence 请求同 definition 合法。无法证明 provenance、多根名称、非法 subpath/re-export、条件分支中的可选声明或异步 attachTo setup、动态/abstract/inherited Part、@Plugin Part 和 containment cycle 在构建时拒绝。普通 dynamic import 不建立 Plugin 语义（普通非插件库及受 `import.meta.pluxel.target` 保护的条件导入仍可正常使用；运行期跨包动态加载插件须经预编译产物与 Host [动态来源](../docs/host/configuration.md#动态来源)接纳）；Part 变化沿静态图失效全部 owner，不独立 replacement。
 
 package plan 将可信根映为 package entry，其余源码用 native realpath、最具体 containing source root 和 POSIX 相对路径。越界、symlink escape、重复 physical root、缺 mapping 失败；Core codec 仅解析身份，见 [Entry canonicalization](PLUGIN_IDENTITY.md#entry-canonicalization)。
 

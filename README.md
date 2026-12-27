@@ -36,6 +36,7 @@ const BillingConfig = v.object({
 
 @Plugin({ displayName: 'Billing' })
 export class BillingPlugin extends BasePlugin {
+	// 暴露配置类型给宿主与测试（可由 pluxel lint --fix 自动同步）
 	declare static readonly $spec: typeof BillingConfig
 	private readonly config = this.$use.config(BillingConfig)
 

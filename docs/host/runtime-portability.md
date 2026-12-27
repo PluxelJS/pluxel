@@ -3,7 +3,7 @@ title: 跨平台宿主契约
 description: 为已有应用选择 Host 入口，接入目标平台的存储、网络和原生能力。
 ---
 
-同一份已编译的插件可以交给不同宿主运行。插件清单、启停和配置沿用同一套应用声明。给插件加开关和保存配置见[内置插件教程](./fixed-plugins.md)。下文的 `projects/` 路径均相对于与文档版本一致的框架源码仓库。[Pluxel 源码仓库](https://github.com/PluxelJS/pluxel)
+同一份已编译的插件可以交给不同宿主运行，前提是由目标宿主打包器完成 `import.meta.pluxel` 死分支剪枝、宿主与插件共享同一份 `@pluxel/core` 单例，并遵循目标平台的能力边界（例如 Cloudflare Workers 不提供 `ctx.fs()`）。插件清单、启停和配置沿用同一套应用声明。给插件加开关和保存配置见[内置插件教程](./fixed-plugins.md)。下文的 `projects/` 路径均相对于与文档版本一致的框架源码仓库。[Pluxel 源码仓库](https://github.com/PluxelJS/pluxel)
 
 ## 选择宿主入口
 

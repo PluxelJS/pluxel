@@ -14,6 +14,7 @@ description: 使用 defineHostApplication（及跨平台 defineApplication）统
 | [应用入口配置](#应用入口)                         | 插件声明、节点配置、启动意图与应用生命周期              |
 | [Vite 开发模式](#vite-开发)                       | 开发期间的 HMR 热更新与控制台支持                       |
 | [动态插件来源](#动态来源)                         | 监听本地目录动态装载插件                                |
+| [Vite 生产运行](#vite-生产)                       | 需要在线消费动态来源的托管 Node 服务                    |
 | [环境变量与配置绑定](#声明配置与凭据)             | 将系统环境变量映射到插件的 Valibot 配置                 |
 | [文件系统后端](#选择文件后端)                     | 挂载纯内存、本地磁盘或浏览器存储后端                    |
 | [配置与策略持久化](#保存配置和运行策略)           | 配置的 `declared-first`、`saved-first` 模式与热应用机制 |
@@ -119,7 +120,7 @@ export default defineHostApplication(async (startup) => {
 
 ### 插件装配与地址选择
 
-`plugins` 数组采用平铺节点模型：无单节点选项时直接写裸插件类 `FooPlugin` 或裸 fork `QueuePlugin.fork('standby')`，需要单节点配置/策略时用 `plugin(target, options)` 包装。`config`、`autoStart`、`category`、`configMode`、`policyMode`、`startTimeoutMs`、绑定和 `dependencyOverrides` 均写在该节点的选项中。声明了 `static readonly forkable = true` 的插件可通过 `QueuePlugin.fork('id')` 平铺声明额外节点（未声明 `static readonly forkable = true` 的插件在编译期拒绝 `.fork()`）。静态 `plugins` 中若声明了 `P.fork(id)`，必须同时显式声明其默认节点 `P`（若只想自动启动 fork，可显式写 `plugin(P, { autoStart: false })`）。
+`plugins` 数组采用平铺节点模型：无单节点选项时直接写裸插件类 `FooPlugin` 或裸 fork `QueuePlugin.fork('standby')`，需要单节点配置/策略时用 `plugin(target, options)` 包装。`config`、`autoStart`、`category`、`configMode`、`policyMode`、`startTimeoutMs`、绑定和 `dependencyOverrides` 均写在该节点的选项中。声明了 `static readonly forkable = true` 的插件可通过 `QueuePlugin.fork('id')` 平铺声明额外节点（未声明 `static readonly forkable = true` 的插件在编译期拒绝 `.fork()`）。静态 `plugins` 中若声明了 `P.fork(id)`，必须同时显式声明其默认节点 `P`，由默认节点在 catalog 中锚定该定义的所有权（若只想自动启动 fork，可显式写 `plugin(P, { autoStart: false })`）。
 
 ```ts no-twoslash
 import { defineHostApplication, plugin } from '@pluxel/host'
@@ -183,7 +184,10 @@ export default defineConfig({
 
 开发机上的 Vite 调用 Pluxel 编译器提取插件声明与依赖，Host 把定义交给 Core 构建运行图。可以通过命令行控制台调试 Node Host 中的插件状态。
 
-只修改插件实现时，Vite 可以保留 Host、已安装的服务和无关插件实例。把每个插件类作为具名导入，在内联箭头工厂（或 `const app: HostApplicationFactory = defineHostApplication(...); export default app`）返回的 `plugins` 数组中写 `MyPlugin`、`MyPlugin.fork('east')`、`plugin(MyPlugin, options)` 或 `plugin(MyPlugin.fork('east'), options)`（包括工厂顶层局部 `const east = MyPlugin.fork('east')`）；在工厂直接返回对象字面量的纯身份声明槽位（`dependencyOverrides[*].{token, provider}`、`policy.providerDefaults[*].{token, provider}`、`externalPlugins[*].target`、`vaultInventory[*].owner`）中直接引用已装配的插件类（或其 `.fork()` / `*Address()`）同样保持局部热替换。抽象令牌以及 `services`（如 `initialShortcuts`）、`prepare` 等非声明字面量位置推荐使用独立的 `import type` + `definePluginRef<T>().nodeAddress()`，避免触发局部 HMR 退化（开发日志会在退化时输出类名、行列号和修改建议）。
+只修改插件实现时，Vite 可以保留 Host、已安装的服务和无关插件实例。以下静态字面量要求仅作用于应用工厂的声明外壳，不影响插件业务逻辑内部；在 `vite dev` 中超出范围时只会安全退化为整宿主重装（不会报错，日志会给出行列号与建议），仅在 `standalone` 打包或离线 `.env.example` 生成时作为静态约束：
+
+- **可保持局部热替换的写法**：将插件类具名导入，在内联箭头工厂（或 `const app: HostApplicationFactory = defineHostApplication(...); export default app`）直接返回的 `plugins` 数组中写 `MyPlugin`、`MyPlugin.fork('east')`、`plugin(MyPlugin, options)` 或 `plugin(MyPlugin.fork('east'), options)`（含工厂顶层局部 `const east = MyPlugin.fork('east')`）；以及在返回对象字面量的纯身份槽位（`dependencyOverrides[*].{token, provider}`、`policy.providerDefaults[*].{token, provider}`、`externalPlugins[*].target`、`vaultInventory[*].owner`）中直接引用已装配的插件类或其 `.fork()` / `*Address()`。
+- **容易触发退化的位置**：抽象令牌以及 `services`（如 `initialShortcuts`）、`prepare` 等非声明字面量位置，推荐使用 `import type` + `definePluginRef<T>().nodeAddress()`，避免误把插件实现绑进应用入口。
 
 如果 `prepare` 等回调或工厂外顶层变量直接引用了插件类，或者插件列表由运行时代码计算，修改实现会重新装配 Host。应用入口、服务或工厂依赖的共享模块变更也会重新装配。插件有按配置类型解析的外部输入或凭据时，更新它需要重新读取这些绑定。实际更新范围和生命周期问题可在[开发控制台](../development/dev-console.md#hmr-批次控制)查看。
 
@@ -231,9 +235,9 @@ Node 包来源可从同一入口调用 `await readPackageSourceDefinitions(packa
 
 ## Vite 生产
 
-此入口适用于需要在线消费插件来源的托管 Node 服务。嵌入式应用与 Worker 按目标交付已编译插件。 [跨平台开发与交付](./runtime-portability.md#开发与交付)
+此入口适用于需要在线消费插件来源的托管 Node 服务。不需要在线发现或重载来源的 Node 服务，优先使用下方 [生产构建与启动判定](#生产构建与启动判定) 中的 `standalone` 或 `modules` 原生启动；嵌入式应用与 Worker 按目标交付已编译插件。[跨平台开发与交付](./runtime-portability.md#开发与交付)
 
-在生产环境中，使用 Node 原生生产启动器加载构建产物：
+使用 `@pluxel/host-vite/run` 提供的 Vite 运行时启动器托管生产服务：
 
 ```ts no-twoslash
 // start-vite.mjs
@@ -654,13 +658,13 @@ export default {
 } satisfies ExportedHandler<MarketBindings>
 ```
 
-`run` 的 `env` 只传影响装配的部署变量，包括节点声明映射的 Secret。驱动按键和值比较快照，顺序不影响复用。变量变化时，新事件等待新根通过启动验收，此前接纳的事件继续使用原根，最后一个事件结束后释放原根。新配置启动失败会返回错误，下一次调用可以重试。请求参数和用户身份属于业务调用。D1、R2、请求体等原生资源直接传给本次借用的插件方法。Cloudflare 更新 bindings 时可能继续使用原 isolate。 [Market 的部署投影](https://github.com/PluxelJS/pluxel/blob/5acd5b22dbe62cf96b50421fa37f95f507d5ce02/projects/plugin-market/src/bindings.ts) · [Cloudflare bindings 更新语义](https://developers.cloudflare.com/workers/runtime-apis/bindings/#making-changes-to-bindings)
+`run` 的 `env` 只传影响装配的部署变量，包括节点声明映射的 Secret。驱动按键和值比较快照，顺序不影响复用。变量变化时，新事件等待新根通过启动验收，此前接纳的事件继续使用原根，最后一个事件结束后释放原根。新配置启动失败会返回错误，下一次调用可以重试。请求参数和用户身份属于业务调用。D1、R2、请求体等原生资源直接传给本次借用的插件方法。Cloudflare 更新 bindings 时可能继续使用原 isolate。 [Market 的部署投影](https://github.com/PluxelJS/pluxel/blob/main/projects/plugin-market/src/bindings.ts) · [Cloudflare bindings 更新语义](https://developers.cloudflare.com/workers/runtime-apis/bindings/#making-changes-to-bindings)
 
 ### 事件作用域和资源释放
 
 `ctx` 提供原生 `waitUntil`，维持事件内启动和事件收尾的执行时间。当平台触发传入的 `request.signal` 时，驱动取消本次等待并通知 SDK 作用域，业务方法可将同一信号传给出站 I/O。共享启动和其他请求独立结算。并发冷启动依赖 `handle_cross_request_promise_resolution`，在 2024-10-14 起的 compatibility date 默认开启。HTTP 断连后仍受平台的 `waitUntil` 时限约束。 [Promise 上下文](https://developers.cloudflare.com/workers/configuration/compatibility-flags/#handle-cross-request-promise-resolution-correctly) · [执行上下文](https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil) · [入站取消信号](https://developers.cloudflare.com/workers/configuration/compatibility-flags/#enable-requestsignal-for-incoming-requests)
 
-JSON 和可直接转交的原生响应在回调结束时释放作用域。如果响应流在后续 `pull` 中还要调用插件，在事件参数中加 `responseBody: 'scope'` 并传入 `request.signal`。驱动在接纳事件时固定响应体模式和 signal 引用。作用域保持到流读完、出错或取消，原 signal 仍可随时触发取消。 [流与并发回归](https://github.com/PluxelJS/pluxel/blob/5acd5b22dbe62cf96b50421fa37f95f507d5ce02/packages/host/tests/cloudflare/runtime.test.ts)
+JSON 和可直接转交的原生响应在回调结束时释放作用域。如果响应流在后续 `pull` 中还要调用插件，在事件参数中加 `responseBody: 'scope'` 并传入 `request.signal`。驱动在接纳事件时固定响应体模式和 signal 引用。作用域保持到流读完、出错或取消，原 signal 仍可随时触发取消。 [流与并发回归](https://github.com/PluxelJS/pluxel/blob/main/packages/host/tests/cloudflare/runtime-and-state.test.ts)
 
 本地开发时，插件实现的 Vite 接受边界调用 `worker.updateCatalog(({ env }) => selectPlugins(env), { onGraphCommitted })`。选择函数收到当前已验收根的部署变量，在提交回调中同步发布新的插件引用。驱动等待已接纳的事件和依赖插件的响应体结算，将更新应用到同一个 Host，再放行新事件。`createWorkerHost` 在根启动前接到更新时只发布引用，首次启动读取更新后的声明。服务或应用装配变化走入口重载，开发入口用 `await closeOnHotReload(import.meta.hot, worker)` 在模块替换时排空旧根。`updateCatalog` 和 `close` 均由事件回调之外的所有者调用。示例见框架仓库的 `projects/plugin-market/src/application.ts`。
 
@@ -672,6 +676,14 @@ JSON 和可直接转交的原生响应在回调结束时释放作用域。如果
 <span id="生产构建"></span>
 
 ## 生产构建与启动判定
+
+Node 生产部署提供三种交付形态，按是否需要运行期来源与是否带 Vite 选型：
+
+| 形态                        | 启动入口                                               | 动态插件来源                                        | 适用场景                                                 |
+| --------------------------- | ------------------------------------------------------ | --------------------------------------------------- | -------------------------------------------------------- |
+| **`standalone`**            | 生成的单体独立产物（纯 Node，无 Vite）                 | 固定插件清单（不含动态来源）                        | 追求零编译开销、最小发行闭包的固定应用                   |
+| **`modules`**               | `runHostApplication` / `startHost`（纯 Node，无 Vite） | 启动时扫描预编译 `.js` / `.mjs`（不提供生产热替换） | 保留真实包边界、允许随外部安装目录在重启后接入插件的服务 |
+| **[Vite 生产](#vite-生产)** | `runViteApplication`（`@pluxel/host-vite/run`）        | 在线观察并接纳受管插件来源                          | 需要运行中动态消费新插件来源的托管 Node 服务             |
 
 在生产启动阶段，宿主严格按顺序执行以下阶段：
 

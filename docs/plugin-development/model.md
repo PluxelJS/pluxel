@@ -64,16 +64,16 @@ import { AccountsPlugin } from '@acme/accounts'
 
 ### 代理视图机制与写法限制
 
-框架注入到消费方构造函数中的不是裸实例，而是绑定了调用方上下文与生命周期版本的**代理视图（Facade）**。当提供方被热重载或重启时，旧的代理视图会自动失效，防止下游消费方继续向已卸载的旧实例发起调用。
+框架注入到消费方构造函数中的不是裸实例，而是按每次调用切换 `this` 接收者的**代理视图（Facade）**。它使提供方无需在方法参数里透传上下文，即可自动获知调用方身份（`ctx.caller`）以隔离缓存、限流与日志归属，执行并发准入控制，并在任一方停止或热重载后立即撤回旧引用。
 
-为了保证代理视图能够稳定转发调用并保持上下文感知，请遵守以下写法规范：
+为保证代理视图能正确重绑 `this` 并保持稳定的属性结构，Plugin 继承链需遵守三条写法约束（普通辅助类不受此限制）：
 
 > [!NOTE]
 > **语法限制**
 >
-> 1. **使用 TypeScript `private` 代替 JS `#private`**：代理视图无法穿透原生 JavaScript 私有字段（`#field`），构建工具会拦截并报错 `plugin_caller_view_private_brand_unsupported`。请使用常规的 `private` 关键字修饰内部状态。
-> 2. **对外暴露的方法请声明为原型方法**：对外提供调用的方法请直接写为标准的类方法（`method() {}`）。不要使用箭头函数字段（如 `handler = () => {}`）或在属性上使用 `.bind(this)`，这类属性会直接捕获原始实例导致调用方上下文丢失，构建工具会提示 `plugin_caller_view_callable_field_unsupported`。
-> 3. **显式声明公开字段**：公开属性请在类定义中声明并赋初值，不要只使用 `declare field` 占位或在运行时动态挂载字段。
+> 1. **使用 TypeScript `private` 代替 JS `#private`**：原生实例私有字段（`#field`）会做严格品牌检查，代理视图无法穿透（`plugin_caller_view_private_brand_unsupported`）。内部状态请使用常规 `private` 修饰。
+> 2. **方法统一声明为原型方法，不用函数值实例字段**：箭头函数字段（如 `handler = () => {}`）或 `.bind(this)` 字段在构造时即锁死 `this` 指向原始实例，会绕过代理视图（无论 `public` 或 `private`，均报 `plugin_caller_view_callable_field_unsupported`）。类方法请直接写成标准原型方法 `method() {}`，事件回调可写在 `init()` 或方法体内部。
+> 3. **显式初始化实例字段**：实例属性请在类定义中声明并赋初值，不要只使用纯类型 `declare field` 占位或在运行时动态挂载对外字段（`plugin_caller_view_declared_field_unsupported`）。
 
 ## 可选依赖与可选接入
 
@@ -320,7 +320,7 @@ export class GreetingPlugin extends BasePlugin {
 
 ## 插件身份、目标与地址
 
-在日志、配置持久化与跨进程通信中，插件拥有确定的身份定位：
+普通插件业务代码很少需要直接操作这些对象；它们主要用于宿主装配、测试、自动化脚本和多实例 `fork`。在日志、配置持久化与跨进程通信中，插件拥有确定的身份定位：
 
 - **定义地址（Definition Address）**：由包名（或源码路径）与导出的类名唯一确定（如 `@acme/billing::BillingPlugin`）。
 - **节点地址（Node Address）**：区分默认实例与多实例分叉（Fork）。如果一个插件支持多实例，在类体声明 `static readonly forkable = true`（无需 `as const`），它的不同分叉拥有独立的节点地址（例如 `...#fork=east`），各自管理独立的配置与运行生命周期。
