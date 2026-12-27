@@ -3,7 +3,7 @@ import { builtinModules } from 'node:module'
 import { realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { rolldown, type Plugin } from 'rolldown'
-import { MagicString } from 'magic-string'
+import { RolldownMagicString, toSourceMap } from './magic-string.ts'
 import type { BindingPattern, ModuleExportName, Program } from 'oxc-parser'
 import type { ScriptArtifact, ScriptDiagnostic } from '@pluxel/host/internal/agent/runtime'
 import { ScriptInputs, ScriptTypecheckError, type ScriptReadSet } from './script-inputs'
@@ -41,7 +41,7 @@ export class ScriptCompileError extends Error {
 
 /** Lower standard ESM syntax, without depending on a bundler's interop helpers. */
 function scriptFactory(code: string, program: Program, filename: string) {
-	const output = new MagicString(code)
+	const output = new RolldownMagicString(code)
 	const exports = new Map<string, string>()
 	const fresh = (base: string): string => {
 		while (code.includes(base)) base += '$'
@@ -190,7 +190,7 @@ function scriptFactory(code: string, program: Program, filename: string) {
 	)
 	return {
 		code: output.toString(),
-		map: output.generateMap({ hires: true, source: filename, includeContent: true }),
+		map: toSourceMap(output, { hires: true, source: filename, includeContent: true }),
 	}
 }
 

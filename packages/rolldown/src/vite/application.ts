@@ -1,5 +1,5 @@
 import { basename } from 'node:path'
-import { MagicString } from 'magic-string'
+import { RolldownMagicString, toSourceMap } from '../magic-string'
 import { visitorKeys } from 'oxc-parser'
 import type { Plugin } from 'vite'
 import {
@@ -257,8 +257,8 @@ function splitApplication(
 		}
 	}
 
-	const assembly = new MagicString(code)
-	const entry = new MagicString(code)
+	const assembly = new RolldownMagicString(code)
+	const entry = new RolldownMagicString(code)
 	const detached = new Set(names.keys())
 	const blockingRefs = new Map<string, AstNode>()
 	const escapedAliases = new Map<string, AstNode>()
@@ -366,9 +366,9 @@ export * from ${source}
 import { bindViteApplication as __pluxelBind } from '@pluxel/host/internal'
 export default __pluxelBind(__pluxelAssembly, [${args.join(',')}])
 `)
-	const output = (result: MagicString) => ({
+	const output = (result: RolldownMagicString) => ({
 		code: result.toString(),
-		map: result.generateMap({ hires: true }),
+		map: toSourceMap(result, { hires: true }),
 	})
 	return { entry: output(entry), assembly: output(assembly) }
 }

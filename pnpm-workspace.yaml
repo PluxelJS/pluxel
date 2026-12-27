@@ -196,7 +196,6 @@ catalogs:
     '@formatjs/intl-pluralrules': 8.0.0
     '@tanstack/store': ^0.11.3
     ignore: 7.0.18
-    magic-string: ^1.5.3
     modern-tar: ^0.8.7
     '@noble/hashes': 2.5.1
     '@r4ai/typst-ast-node': 0.3.0

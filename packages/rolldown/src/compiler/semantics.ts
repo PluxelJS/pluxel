@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { lowerServiceModule, type ServiceSemanticDefinition } from '../service-semantics'
 export type { ServiceSemanticDefinition } from '../service-semantics'
-import { MagicString } from 'magic-string'
+import { RolldownMagicString, toSourceMap } from '../magic-string'
 import { hasPluginSourceEntry, readSourceExportEntries } from '../source-exports'
 import {
 	dollarUseCall,
@@ -574,7 +574,7 @@ export function createSemanticsPlugin(
 						else facts.serviceDefinitionsByModule.set(key, lowered.services)
 					})
 					if (lowered.replacements.length === 0) return null
-					const output = new MagicString(code)
+					const output = new RolldownMagicString(code)
 					for (const replacement of lowered.replacements)
 						output.overwrite(replacement.start, replacement.end, replacement.text)
 					const imports = [
@@ -584,7 +584,7 @@ export function createSemanticsPlugin(
 						lowered.hasRefs ? '__defineServiceRef as __pluxelDefineServiceRef' : undefined,
 					].filter(Boolean)
 					output.prepend(`import { ${imports.join(', ')} } from '@pluxel/core/toolchain';\n`)
-					return { code: output.toString(), map: output.generateMap({ hires: true }) }
+					return { code: output.toString(), map: toSourceMap(output, { hires: true }) }
 				}
 
 				// Reserve before any asynchronous disk/provenance/resolution work, not just collect().
@@ -1563,7 +1563,7 @@ async function lowerModule(options: SemanticModuleOptions) {
 		end,
 		text: `__pluxelDefinePluginRef(${JSON.stringify({ abiVersion: PLUGIN_LOWERING_ABI_VERSION, definition })})`,
 	}))
-	const transformed = new MagicString(options.code)
+	const transformed = new RolldownMagicString(options.code)
 	for (const owner of owners)
 		for (const site of owner.attachments)
 			transformed.appendLeft(site.callbackEnd, `, ${site.start}`)
@@ -1639,7 +1639,7 @@ async function lowerModule(options: SemanticModuleOptions) {
 	}
 	return {
 		code: transformed.toString(),
-		map: transformed.generateMap({ source: options.id, includeContent: true, hires: true }),
+		map: toSourceMap(transformed, { source: options.id, includeContent: true, hires: true }),
 		definitions,
 		dependencyInventory,
 		requiredSources,

@@ -9,7 +9,7 @@ import { verifyStaticSecretPlacement } from './deploy-env/schema.ts'
  * shape, cardinality, secret placement and source capture.
  */
 import { readFile } from 'node:fs/promises'
-import { MagicString } from 'magic-string'
+import { RolldownMagicString, toSourceMap } from '../magic-string.ts'
 import { visitorKeys, type Program } from 'oxc-parser'
 import { analyzeConfigDeclarations, mayUseConfigs, partUse } from './config-declarations.ts'
 import { pluginClassBindings } from './plugin-ast.ts'
@@ -186,10 +186,10 @@ export function configSchemaPlugin(options: ConfigSchemaPluginOptions = {}): Vit
 						`${helper}(${declaration.className}, { abiVersion: ${PLUGIN_LOWERING_ABI_VERSION}, fieldName: ${JSON.stringify(declaration.fieldName)}, schema: ${declaration.schemaExpression}, source: ${JSON.stringify(declaration.source)} });`,
 					)
 				}
-				const transformed = new MagicString(code).append(`\n${lines.join('\n')}\n`)
+				const transformed = new RolldownMagicString(code).append(`\n${lines.join('\n')}\n`)
 				return {
 					code: transformed.toString(),
-					map: transformed.generateMap({ source: id, includeContent: true, hires: true }),
+					map: toSourceMap(transformed, { source: id, includeContent: true, hires: true }),
 				}
 			},
 		},

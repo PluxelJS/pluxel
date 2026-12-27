@@ -928,9 +928,6 @@ catalogs:
     kerium:
       specifier: ^1.5.0
       version: 1.5.0
-    magic-string:
-      specifier: ^1.5.3
-      version: 1.5.3
     mdast-util-directive:
       specifier: ^3.2.1
       version: 3.2.1
@@ -1579,9 +1576,6 @@ importers:
       libpg-query:
         specifier: catalog:backend
         version: 18.3.0
-      magic-string:
-        specifier: catalog:prod
-        version: 1.5.3
       mdast-util-directive:
         specifier: catalog:prod
         version: 3.2.1(supports-color@10.2.2)

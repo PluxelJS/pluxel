@@ -3,7 +3,7 @@ import { realpath } from 'node:fs/promises'
 import { isAbsolute, resolve, sep } from 'node:path'
 import type { HostRuntime, PluginDefinitionAddress, PrebuildKey } from '@pluxel/core'
 import { DEFAULT_HOST_RUNTIME } from '@pluxel/core/plugin-targets'
-import { MagicString } from 'magic-string'
+import { RolldownMagicString, toSourceMap } from '../magic-string'
 import { findApplicationFactoryCalls } from '../compiler/application-ast'
 import { parseStandaloneWithLang, type EstreeNode } from '../compiler/ast'
 import type { ViteCompatPlugin } from '../compiler/compat'
@@ -237,7 +237,7 @@ export function createPrebuildPlugin(options: {
 				const calls = findApplicationFactoryCalls(ast as unknown as EstreeNode)
 				if (calls.length === 0) return null
 
-				const output = new MagicString(code)
+				const output = new RolldownMagicString(code)
 				hasBoundApplication = true
 				output.prepend(
 					`import { __bindApplicationPrebuild as __pluxelBindPrebuild } from '@pluxel/core/toolchain';\nimport __pluxelPrebuildPayload from ${JSON.stringify(virtualPayloadId)};\n`,
@@ -248,7 +248,7 @@ export function createPrebuildPlugin(options: {
 				}
 				return {
 					code: output.toString(),
-					map: output.generateMap({ hires: true }),
+					map: toSourceMap(output, { hires: true }),
 				}
 			},
 		},
@@ -269,7 +269,7 @@ export function createPrebuildPlugin(options: {
 			payloadTask ??= runContributors(this)
 			const payload = await payloadTask
 
-			const output = new MagicString(code)
+			const output = new RolldownMagicString(code)
 			slotLiteralPattern.lastIndex = 0
 			let match: RegExpExecArray | null
 			let replaced = false
@@ -280,7 +280,7 @@ export function createPrebuildPlugin(options: {
 			if (!replaced) return null
 			return {
 				code: output.toString(),
-				map: output.generateMap({ hires: true }),
+				map: toSourceMap(output, { hires: true }),
 			}
 		},
 		generateBundle(_, bundle) {
