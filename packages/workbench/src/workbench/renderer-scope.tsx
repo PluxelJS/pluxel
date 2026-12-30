@@ -288,7 +288,7 @@ export class WorkbenchRendererError extends Error {
 	}
 }
 
-export interface WorkbenchRendererScope<Descriptor extends WorkbenchRenderableDescriptor> {
+export interface WorkbenchRendererScope<in out Descriptor extends WorkbenchRenderableDescriptor> {
 	render(component: ComponentType<WorkbenchZeroProps>): ComponentType<WorkbenchZeroProps>
 	/** Borrow this open's shared roots and host. Does not acquire or duplicate RPC references; do not dispose them. */
 	useWorkbench(): WorkbenchHookValue<Descriptor>
