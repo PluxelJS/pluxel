@@ -1,7 +1,7 @@
 import { symlink } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { createDiskFixture } from '@pluxel/test/fixtures'
-import { Checker } from 'typescript/sync'
+import { Checker } from 'tsrs/sync'
 import { expect, it, vi } from 'vitest'
 import { createControlInspector } from '../src/control/inspect-interface'
 

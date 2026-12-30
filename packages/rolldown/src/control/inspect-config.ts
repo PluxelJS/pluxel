@@ -1,4 +1,4 @@
-import { NodeBuilderFlags, type Printer, type Project, type Type } from 'typescript/sync'
+import { NodeBuilderFlags, type Printer, type Project, type Type } from 'tsrs/sync'
 
 export interface ControlConfigDependency {
 	readonly source: string

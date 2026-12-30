@@ -2,7 +2,7 @@ import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, resolve } from 'node:path'
 import { hash, randomUUID } from 'node:crypto'
 import { setImmediate } from 'node:timers/promises'
-import { serverFS } from 'typescript/fs'
+import { serverFS } from 'tsrs/fs'
 import {
 	API,
 	DiagnosticCategory,
@@ -10,7 +10,7 @@ import {
 	SymbolFlags,
 	TypeFlags,
 	type Diagnostic,
-} from 'typescript/async'
+} from 'tsrs/async'
 import type { ScriptDiagnostic } from '@pluxel/host/internal/agent/runtime'
 
 export class ScriptTypecheckError extends Error {

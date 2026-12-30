@@ -1,7 +1,9 @@
 import { readFile } from 'node:fs/promises'
 import { dirname, isAbsolute } from 'node:path'
 import { formatPluginDefinitionReference, pluginDefinitionIndexKey } from '@pluxel/core'
-import { version } from 'typescript'
+import tsrs from 'tsrs'
+
+const version = tsrs.typescriptVersion
 import {
 	findServicePackage,
 	readServicePackageMaterial,

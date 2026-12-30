@@ -13,7 +13,7 @@ export default defineConfig({
 	run: {
 		tasks: repositoryTasks({
 			compile: 'vp pack',
-			'check-types': 'tsc --noEmit --pretty false',
+			'check-types': {},
 		}),
 	},
 })

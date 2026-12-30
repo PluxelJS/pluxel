@@ -70,6 +70,7 @@
 		"@pluxel/core": "catalog:",
 		"@pluxel/rolldown": "catalog:",
 		"@pluxel/test": "catalog:",
+		"tsrs": "catalog:",
 		"typescript": "catalog:",
 		"vite-plus": "catalog:",
 		"vite": "catalog:",

@@ -68,6 +68,10 @@
 			"@pluxel/source": "./src/tsdown/pack-runtime.ts",
 			"default": "./dist/internal/pack-runtime.mjs"
 		},
+		"./internal/typecheck": {
+			"@pluxel/source": "./src/typescript/typecheck.ts",
+			"default": "./dist/internal/typecheck.mjs"
+		},
 		"./internal/vite": {
 			"@pluxel/source": "./src/vite/internal.ts",
 			"default": "./dist/internal/vite.mjs"
@@ -117,6 +121,7 @@
 			"./internal/i18n": "./dist/internal/i18n.mjs",
 			"./internal/node-artifact": "./dist/internal/node-artifact.mjs",
 			"./internal/pack-runtime": "./dist/internal/pack-runtime.mjs",
+			"./internal/typecheck": "./dist/internal/typecheck.mjs",
 			"./internal/vite": "./dist/internal/vite.mjs",
 			"./internal/workbench-ui": "./dist/internal/workbench-ui.mjs",
 			"./internal/workspace": "./dist/internal/workspace.mjs",
@@ -160,7 +165,7 @@
 		"oxc-resolver": "catalog:prod",
 		"picomatch": "catalog:prod",
 		"rolldown": "catalog:build",
-		"typescript": "catalog:dev",
+		"tsrs": "catalog:dev",
 		"unplugin-macros": "catalog:build",
 		"unplugin-preprocessor-directives": "catalog:build",
 		"valibot": "catalog:validation",
@@ -183,6 +188,7 @@
 		"fs-fixture": "catalog:dev",
 		"pathe": "catalog:node",
 		"tsx": "catalog:dev",
+		"typescript": "catalog:dev",
 		"vite": "catalog:build"
 	},
 	"peerDependencies": {

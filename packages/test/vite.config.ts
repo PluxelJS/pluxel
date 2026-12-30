@@ -54,7 +54,7 @@ export default defineConfig({
 				},
 			},
 			'check-tests': { command: 'vp test run --config vitest.config.ts', dependsOn: ['compile'] },
-			'check-types': 'tsc -p tsconfig.json --noEmit',
+			'check-types': {},
 		}),
 	},
 })

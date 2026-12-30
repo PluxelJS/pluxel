@@ -1,6 +1,6 @@
-import { SyntaxKind, type Node, type SourceFile } from 'typescript/ast'
-import { serverFS } from 'typescript/fs'
-import { API } from 'typescript/sync'
+import { SyntaxKind, type Node, type SourceFile } from 'tsrs/ast'
+import { serverFS } from 'tsrs/fs'
+import { API } from 'tsrs/sync'
 import { describe, expect, it } from 'vitest'
 import { commentDirectiveLines, isImportSuppressed } from '../src/control/generate'
 

@@ -190,7 +190,6 @@ export default defineConfig({
 				},
 			},
 			'check-types': {
-				command: 'tsc --noEmit --pretty false',
 				dependsOn: ['prepare:docs'],
 			},
 			'generate:playground-types': {

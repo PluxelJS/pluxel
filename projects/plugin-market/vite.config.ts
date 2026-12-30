@@ -61,8 +61,8 @@ export default defineConfig({
 			},
 			'check-types': {
 				command: [
-					'tsc --noEmit --pretty false',
-					'tsc --noEmit --pretty false -p web/tsconfig.json',
+					'tsrs --noEmit --pretty false',
+					'tsrs --noEmit --pretty false -p web/tsconfig.json',
 				],
 				dependsOn: workerPrerequisites,
 			},

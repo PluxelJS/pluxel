@@ -19,6 +19,7 @@
 		"@pluxel/agent-sdk": "catalog:pluxel",
 		"@pluxel/cli": "catalog:pluxel",
 		"@pluxel/rolldown": "catalog:pluxel",
+		"tsrs": "catalog:tooling",
 		"typescript": "catalog:tooling",
 		"vite-plus": "catalog:tooling",
 		"vitest": "catalog:test"

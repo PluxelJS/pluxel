@@ -63,7 +63,7 @@ export default defineConfig({
 					output: ['dist/**'],
 				},
 			},
-			'check-types': 'tsc --noEmit --pretty false',
+			'check-types': {},
 		}),
 	},
 })

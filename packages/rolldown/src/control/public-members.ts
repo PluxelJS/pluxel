@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { findPackageJSON } from 'node:module'
 import { pathToFileURL } from 'node:url'
-import type { Project, Symbol as TypeSymbol, Type } from 'typescript/sync'
+import type { Project, Symbol as TypeSymbol, Type } from 'tsrs/sync'
 import {
 	SyntaxKind,
 	isGetAccessorDeclaration,
@@ -14,7 +14,7 @@ import {
 	type NamedMemberBase,
 	type Node,
 	type ParameterDeclaration,
-} from 'typescript/ast'
+} from 'tsrs/ast'
 
 export function readDocumentation(nodes: readonly Node[], summary: boolean): string | undefined {
 	const comments = new Set(

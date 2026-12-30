@@ -25,7 +25,7 @@ export default defineConfig({
 				dependsOn: ['@pluxel/host#compile', '@pluxel/rolldown#compile', '@pluxel/services#compile'],
 				cache: { output: ['dist/**'] },
 			},
-			'check-types': 'tsc --noEmit --pretty false',
+			'check-types': {},
 			'check-tests': { command: 'vp test run', dependsOn: ['compile'] },
 		}),
 	},

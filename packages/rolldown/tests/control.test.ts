@@ -1,13 +1,10 @@
-import { execFile } from 'node:child_process'
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { promisify } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
 import { build as pack, type TsdownPlugin } from 'vite-plus/pack'
-import { API } from 'typescript/sync'
+import { API } from 'tsrs/sync'
 import { pluginDefinitionIndexKey } from '@pluxel/core'
 import { generatePluginControl } from '../src/control/generate-plugin'
 import { openControl } from '../src/control/inspection'
@@ -20,11 +17,10 @@ import {
 } from '../src/control/manifest'
 import { createSemanticsPlugin } from '../src/compiler/semantics'
 import { configSchemaPlugin } from '../src/compiler/config-schema'
+import { typecheckProject } from '../src/typescript/typecheck'
 
-const run = promisify(execFile)
 const fixtures: string[] = []
 const root = resolve(import.meta.dirname, '..')
-const require = createRequire(import.meta.url)
 
 afterEach(async () => {
 	await Promise.all(
@@ -1209,17 +1205,11 @@ void [same,self,inherited,exact,text,number,input,output,forged,missing]
 				files: ['usage.mts'],
 			}),
 		)
-		await run(
-			process.execPath,
-			[
-				resolve(dirname(require.resolve('typescript/package.json')), 'bin/tsc'),
-				'--project',
-				resolve(consumer, 'tsconfig.json'),
-				'--pretty',
-				'false',
-			],
-			{ maxBuffer: 1024 * 1024 },
-		)
+		const checked = typecheckProject({
+			cwd: consumer,
+			tsconfig: 'tsconfig.json',
+		})
+		expect(checked.format()).toBe('')
 	}, 45_000)
 
 	it('rejects a scalar configuration output before publishing an invalid descriptor declaration', async () => {

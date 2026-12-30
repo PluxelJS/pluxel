@@ -495,6 +495,9 @@ catalogs:
     tinybench:
       specifier: ^6.2.6
       version: 6.2.6
+    tsrs:
+      specifier: ^7.1.0
+      version: 7.1.0
     tsx:
       specifier: ^4.23.16
       version: 4.23.16
@@ -1126,6 +1129,9 @@ importers:
       tegami:
         specifier: 1.6.1
         version: 1.6.1
+      tsrs:
+        specifier: catalog:dev
+        version: 7.1.0
       typescript:
         specifier: catalog:dev
         version: 7.1.2
@@ -1606,9 +1612,9 @@ importers:
       rolldown:
         specifier: catalog:build
         version: 1.6.0
-      typescript:
+      tsrs:
         specifier: catalog:dev
-        version: 7.1.2
+        version: 7.1.0
       unplugin-macros:
         specifier: catalog:build
         version: 0.23.6(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(sass-embedded@1.109.0)(sass@1.109.0)(sugarss@5.0.2(postcss@8.5.35))(terser@5.50.0)(tsx@4.23.16)(typescript@7.1.2)(unrun@0.3.1)(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.6.0)(unrun@0.3.1)(vitest@5.1.2)(webpack@5.109.2(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.35))
@@ -1673,6 +1679,9 @@ importers:
       tsx:
         specifier: catalog:dev
         version: 4.23.16
+      typescript:
+        specifier: catalog:dev
+        version: 7.1.2
 
   packages/services:
     dependencies:

@@ -50,6 +50,7 @@ export default defineConfig({
 			'internal/i18n': 'src/i18n/internal.ts',
 			'internal/node-artifact': 'src/artifacts/node-artifact.ts',
 			'internal/pack-runtime': 'src/tsdown/pack-runtime.ts',
+			'internal/typecheck': 'src/typescript/typecheck.ts',
 			'internal/vite': 'src/vite/internal.ts',
 			'internal/workbench-ui': 'src/workbench/ui.ts',
 			'internal/workspace': 'src/workspace/internal-entry.ts',
@@ -150,7 +151,7 @@ export default defineConfig({
 					output: ['dist/**'],
 				},
 			},
-			'check-types': 'tsc --noEmit --pretty false',
+			'check-types': {},
 		}),
 	},
 })

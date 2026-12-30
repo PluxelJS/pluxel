@@ -442,7 +442,7 @@ export const resolved = () => import(import.meta.resolve('./heavy.ts'))`,
 				'-e',
 				`
 			import { registerHooks } from 'node:module'
-			const heavy = new Set(['oxc-parser', 'oxc-resolver', 'typescript', 'nf3', 'rolldown', 'vite'])
+			const heavy = new Set(['oxc-parser', 'oxc-resolver', 'tsrs', 'typescript', 'nf3', 'rolldown', 'vite'])
 			registerHooks({
 				resolve(specifier, context, next) {
 					if (heavy.has(specifier.split('/')[0])) throw new Error('Loaded compiler: ' + specifier)

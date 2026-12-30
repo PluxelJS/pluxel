@@ -49,7 +49,7 @@ export default defineConfig({
 				},
 			},
 			'check-types':
-				'tsc --noEmit --pretty false && tsc --project tsconfig.control.json --pretty false',
+				'tsrs --noEmit --pretty false && tsrs --project tsconfig.control.json --pretty false',
 			'check-tests-unit': 'vp test run --project unit',
 			'check-tests-integration': 'vp test run --project integration',
 			'check-tests-browser': {

@@ -17,7 +17,7 @@ import {
 	type PluxelPackagePrebuildContributor,
 } from '../prebuild'
 import { packageTargetsPlugin } from '../targets/package-plugin'
-import { resolveTsconfigDecoratorOptions } from '../typescript/tsconfig'
+import { loadEffectiveTsconfig, resolveTsconfigDecoratorOptions } from '../typescript/tsconfig'
 import { preparePluginDtsCache, type DtsCacheController } from './dts-cache'
 import { applyCompilerInputOptions } from './input-options'
 import { createPluginDependencyMetadataHook } from './package-metadata'
@@ -98,6 +98,28 @@ export async function applyPluginPackage(
 	const restarting = pendingPackageWatchRestarts.get(inline)?.delete(root) === true
 	const semantics = createSemanticsPlugin({ root, packageJsonPath })
 	const tsconfigDecorators = await resolveTsconfigDecoratorOptions(root, config.tsconfig)
+	if (
+		config.dts &&
+		(config.dts === true || (typeof config.dts === 'object' && config.dts.generator === undefined))
+	) {
+		const dtsObject = typeof config.dts === 'object' ? config.dts : {}
+		const hasCustomOverrides =
+			Boolean(dtsObject.compilerOptions && Object.keys(dtsObject.compilerOptions).length > 0) ||
+			Boolean(dtsObject.tsconfigRaw && Object.keys(dtsObject.tsconfigRaw).length > 0) ||
+			Boolean(dtsObject.vue) ||
+			Boolean(dtsObject.tsc?.vue) ||
+			Boolean(dtsObject.customLanguages && dtsObject.customLanguages.length > 0)
+		if (!hasCustomOverrides) {
+			const dtsTsconfig = dtsObject.tsconfig ?? config.tsconfig
+			const effectiveTsconfig =
+				typeof dtsTsconfig === 'string'
+					? await loadEffectiveTsconfig(resolve(root, dtsTsconfig))
+					: undefined
+			if (effectiveTsconfig?.compilerOptions.isolatedDeclarations !== true) {
+				config.dts = { ...dtsObject, generator: 'tsrs' }
+			}
+		}
+	}
 	let lint = lintOverride
 	let verifiedSources: ReadonlyMap<string, string> | undefined
 	const pipeline = createPipeline(

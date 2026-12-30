@@ -37,7 +37,7 @@ export default defineConfig({
 		tasks: {
 			compile: { command: 'vp pack', cache: { output: ['dist/**'] } },
 			'check-tests': { command: 'vp test run', cache: true },
-			'check-types': { command: 'tsc --noEmit', cache: true },
+			'check-types': { command: 'tsrs --noEmit --pretty false', cache: true },
 			check: { command: [], dependsOn: ['format:check', 'lint', 'check-types'] },
 			'bench:compare': {
 				command: 'node tinybench/onlyEmit.ts',

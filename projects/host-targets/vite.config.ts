@@ -39,7 +39,10 @@ export default defineConfig(({ command, isPreview, mode }) => {
 					cache: false,
 				},
 				'check-types': {
-					command: ['tsc --noEmit --pretty false', 'tsc --noEmit --pretty false -p src/cloudflare'],
+					command: [
+						'tsrs --noEmit --pretty false',
+						'tsrs --noEmit --pretty false -p src/cloudflare',
+					],
 					dependsOn: ['prepare-dev'],
 				},
 			}),

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
+import { typecheckProject } from '@pluxel/rolldown/internal/typecheck'
 import { dependencyPolicy } from '../scripts/dependency-policy.mjs'
 import {
 	diagnoseWorkspaceDependencies,
@@ -362,15 +363,10 @@ describe('workspace dependency policy', () => {
 		expect(await readFile(resolve(consumer, 'pncat.config.ts'), 'utf8')).toContain(
 			"from '@pluxel/cli/pncat'",
 		)
-		const tsc = await execute([
-			resolve(cliRoot, 'node_modules/typescript/bin/tsc'),
-			'--project',
-			resolve(consumer, 'tsconfig.json'),
-		])
-		expect({ status: tsc.status, stdout: tsc.stdout, stderr: tsc.stderr }).toEqual({
-			status: 0,
-			stdout: '',
-			stderr: '',
+		const checked = typecheckProject({
+			cwd: consumer,
+			tsconfig: 'tsconfig.json',
 		})
+		expect(checked.format()).toBe('')
 	}, 45_000)
 })

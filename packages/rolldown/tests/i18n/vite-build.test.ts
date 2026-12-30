@@ -1,12 +1,13 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { readFile, readdir, writeFile } from 'node:fs/promises'
-import { dirname, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createFixture } from 'fs-fixture'
 import { build, createServer, type Plugin } from 'vite'
 import { expect, it } from 'vitest'
 import { i18nVitePlugin } from '../../src/i18n/vite-plugin.ts'
+import { typecheckProject } from '../../src/typescript/typecheck.ts'
 
 const messageFormat = fileURLToPath(import.meta.resolve('@inlang/plugin-message-format'))
 const imports = {
@@ -147,28 +148,20 @@ m.unknown()`
 			return { code: chunk.code, map: map.source }
 		}
 		const cold = await runBuild()
-		const tsc = resolve(
-			dirname(fileURLToPath(import.meta.resolve('typescript/package.json'))),
-			'bin/tsc',
-		)
-		execFileSync(
-			process.execPath,
-			[
-				tsc,
-				'--noEmit',
-				'--strict',
-				'--skipLibCheck',
-				'--module',
-				'ESNext',
-				'--moduleResolution',
-				'Bundler',
-				'types.ts',
-			],
-			{
-				cwd: resolve(root, 'two'),
-				stdio: 'pipe',
+		const twoTypes = typecheckProject({
+			cwd: resolve(root, 'two'),
+			tsconfig: {
+				compilerOptions: {
+					noEmit: true,
+					strict: true,
+					skipLibCheck: true,
+					module: 'ESNext',
+					moduleResolution: 'Bundler',
+				},
+				files: ['types.ts'],
 			},
-		)
+		})
+		expect(twoTypes.format()).toBe('')
 		const live = await server.ssrLoadModule('/entry.js')
 		expect({ one: live.one, two: live.two }).toEqual(expected)
 		const publicOutput = resolve(root, 'one/.pluxel/i18n')

@@ -111,7 +111,7 @@ const MF_TYPES_API_FILE = '@mf-types.d.ts'
 const MF_TYPES_ZIP_FILE = '@mf-types.zip'
 const WORKBENCH_ARTIFACT_CACHE_KEEP = 3
 const WORKBENCH_RUNTIME_CACHE_VERSION = 1
-const WORKBENCH_DTS_CACHE_VERSION = 1
+const WORKBENCH_DTS_CACHE_VERSION = 2
 const STALE_TEMP_AGE_MS = 5 * 60 * 1000
 const FILE_IO_BATCH_SIZE = 64
 
@@ -134,7 +134,7 @@ function workbenchToolVersions(): string {
 	if (cachedWorkbenchToolVersions !== undefined) return cachedWorkbenchToolVersions
 	cachedWorkbenchToolVersions = JSON.stringify({
 		vite: readToolchainVersion('vite'),
-		typescript: readToolchainVersion('typescript'),
+		tsrs: readToolchainVersion('tsrs'),
 		moduleFederationVite: readToolchainVersion('@module-federation/vite'),
 		runtimeCacheVersion: WORKBENCH_RUNTIME_CACHE_VERSION,
 		dtsCacheVersion: WORKBENCH_DTS_CACHE_VERSION,
@@ -156,8 +156,7 @@ function workbenchRuntimeToolVersions(): string {
 function workbenchTypeScriptVersion(): string {
 	if (cachedTypeScriptToolVersion !== undefined) return cachedTypeScriptToolVersion
 	cachedTypeScriptToolVersion = JSON.stringify({
-		typescript: readToolchainVersion('typescript'),
-		nativePreview: readToolchainVersion('@typescript/native-preview'),
+		tsrs: readToolchainVersion('tsrs'),
 		dtsCacheVersion: WORKBENCH_DTS_CACHE_VERSION,
 	})
 	return cachedTypeScriptToolVersion

@@ -31,8 +31,8 @@ export default defineConfig({
 			'compile-plugin': 'vp pack',
 			'check-types': {
 				command: [
-					'tsc --noEmit --pretty false',
-					'tsc --noEmit --pretty false --project scripts/fixtures',
+					'tsrs --noEmit --pretty false',
+					'tsrs --noEmit --pretty false --project scripts/fixtures',
 				],
 			},
 			// Invokes git clone, Cargo, and the compiled Rust/LLRT host binary outside Vite Task's inputs.

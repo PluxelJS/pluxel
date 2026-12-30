@@ -70,7 +70,7 @@ describe('built-in outbound HTTP', () => {
 		expect(found.value).toEqual({ id: 'alice', name: 'Alice' })
 
 		const missing = await customers.findCustomer('missing')
-		if (!Result.isError(missing)) throw new Error('Expected a missing customer')
+		if (!Result.isError(missing)) throw new TypeError('Expected a missing customer')
 		expect(missing.error).toBeInstanceOf(CustomerNotFound)
 		expect(missing.error.id).toBe('missing')
 

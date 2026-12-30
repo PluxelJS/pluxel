@@ -112,7 +112,7 @@ export default defineConfig({
 				cache: false,
 			},
 			'check-types':
-				'tsc --noEmit --pretty false && tsc --noEmit --pretty false -p tsconfig.isolated-declarations.json',
+				'tsrs --noEmit --pretty false && tsrs --noEmit --pretty false -p tsconfig.isolated-declarations.json',
 		}),
 	},
 })

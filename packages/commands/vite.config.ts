@@ -53,7 +53,7 @@ export default defineConfig({
 				command: 'vp test run',
 				dependsOn: ['compile', '@pluxel/test#compile'],
 			},
-			'check-types': 'tsc --noEmit --pretty false',
+			'check-types': {},
 			compile: {
 				command: 'vp pack',
 				dependsOn: ['@pluxel/core#compile', '@pluxel/rolldown#compile'],

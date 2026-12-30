@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process'
-import { createRequire } from 'node:module'
 import { readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
-import { dirname, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createFixture } from 'fs-fixture'
 import { rolldown } from 'rolldown'
@@ -14,9 +13,8 @@ import {
 	PLUXEL_PARAGLIDE_SETTINGS,
 	readPluxelParaglideProject,
 } from '../../src/i18n/compiler.ts'
+import { typecheckProject } from '../../src/typescript/typecheck.ts'
 
-const require = createRequire(import.meta.url)
-const tsc = resolve(dirname(require.resolve('typescript/package.json')), 'bin/tsc')
 const messageFormat = fileURLToPath(import.meta.resolve('@inlang/plugin-message-format'))
 const packageManifest = JSON.stringify({
 	type: 'module',
@@ -127,21 +125,20 @@ describe('package Paraglide compiler', () => {
 				console.log(JSON.stringify(m.hello()))`,
 			),
 		).toBe('Plugin override')
-		execFileSync(
-			process.execPath,
-			[
-				tsc,
-				'--noEmit',
-				'--strict',
-				'--skipLibCheck',
-				'--module',
-				'ESNext',
-				'--moduleResolution',
-				'Bundler',
-				'types.ts',
-			],
-			{ cwd: firstRoot, stdio: 'pipe' },
-		)
+		const firstTypes = typecheckProject({
+			cwd: firstRoot,
+			tsconfig: {
+				compilerOptions: {
+					noEmit: true,
+					strict: true,
+					skipLibCheck: true,
+					module: 'ESNext',
+					moduleResolution: 'Bundler',
+				},
+				files: ['types.ts'],
+			},
+		})
+		expect(firstTypes.format()).toBe('')
 	})
 
 	it('keeps last successful output on input failure and repairs stale or missing output', async () => {
@@ -315,21 +312,20 @@ describe('package Paraglide compiler', () => {
 			['en', 'en-GB'],
 		])
 
-		execFileSync(
-			process.execPath,
-			[
-				tsc,
-				'--noEmit',
-				'--strict',
-				'--skipLibCheck',
-				'--module',
-				'ESNext',
-				'--moduleResolution',
-				'Bundler',
-				'types.ts',
-			],
-			{ cwd: pkgARoot, stdio: 'pipe' },
-		)
+		const pkgATypes = typecheckProject({
+			cwd: pkgARoot,
+			tsconfig: {
+				compilerOptions: {
+					noEmit: true,
+					strict: true,
+					skipLibCheck: true,
+					module: 'ESNext',
+					moduleResolution: 'Bundler',
+				},
+				files: ['types.ts'],
+			},
+		})
+		expect(pkgATypes.format()).toBe('')
 	})
 
 	it.each([

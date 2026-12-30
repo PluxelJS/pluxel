@@ -2,7 +2,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { findPackageJSON } from 'node:module'
 import { basename, dirname, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { serverFS } from 'typescript/fs'
+import { serverFS } from 'tsrs/fs'
 import {
 	API,
 	NodeBuilderFlags,
@@ -13,7 +13,7 @@ import {
 	type Project,
 	type Symbol as TypeSymbol,
 	type Type,
-} from 'typescript/sync'
+} from 'tsrs/sync'
 import {
 	SyntaxKind,
 	isBinaryExpression,
@@ -32,7 +32,7 @@ import {
 	isTypeReferenceNode,
 	isVariableDeclaration,
 	type Node,
-} from 'typescript/ast'
+} from 'tsrs/ast'
 import { inspectControlConfig, type ControlConfigInspection } from './inspect-config'
 import { publicInstanceMembers, readDocumentation } from './public-members'
 

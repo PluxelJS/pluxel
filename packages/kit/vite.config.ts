@@ -37,7 +37,7 @@ export default defineConfig({
 	run: {
 		tasks: repositoryTasks({
 			compile: 'vp pack',
-			'check-types': 'tsc --noEmit --pretty false',
+			'check-types': {},
 			'check-tests': {
 				command: 'vp test run && node tests/installed-package.smoke.mjs',
 				dependsOn: ['compile'],

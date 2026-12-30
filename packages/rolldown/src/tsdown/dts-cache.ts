@@ -29,7 +29,7 @@ import {
 } from '../typescript/tsconfig'
 import { flattenPlugins } from './plugins'
 
-const DTS_CACHE_VERSION = 6
+const DTS_CACHE_VERSION = 7
 const CONTROL_DIR_PREFIX = 'control/'
 const TRUSTED_TOOL_PLUGIN_NAMES = new Set(['vite-plus:external-dts-type-only'])
 const DTS_FILE_RE = /\.d\.[cm]?ts(?:\.map)?$/
@@ -104,6 +104,7 @@ function toolVersionsFingerprint(packageJsonPath: string): string {
 		readPackageVersionFrom(import.meta.url, specifier) ??
 		'absent'
 	const fingerprint = JSON.stringify({
+		tsrs: readVersion('tsrs'),
 		typescript: readVersion('typescript'),
 		vitePlus: readVersion('vite-plus'),
 	})
@@ -1316,7 +1317,7 @@ function moduleFilePath(id: string): string | undefined {
 /**
  * Content-addressed DTS cache for non-`isolatedDeclarations` ESM plugin builds.
  *
- * Under TS7, `rolldown-plugin-dts` spawns a fresh uncached `tsgo` subprocess on every build.
+ * For non-`isolatedDeclarations` plugins, `rolldown-plugin-dts` invokes `tsrs` on every cold build.
  * When `tsconfig` (or `dts.compilerOptions`) enables `isolatedDeclarations`, Oxc runs in-process
  * in milliseconds so this cache stays out of the way. Otherwise, cache hits disable `resolved.dts`
  * before tsdown instantiates `rolldown-plugin-dts` and replay the verified declaration assets.

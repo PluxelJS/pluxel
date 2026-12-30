@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process'
 import { readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import {
@@ -6,11 +5,12 @@ import {
 	workbenchFederationBuildOutDir,
 } from '@pluxel/core/federation'
 import { createFixture } from 'fs-fixture'
-import { dirname, resolve } from 'pathe'
+import { resolve } from 'pathe'
 import { rolldown } from 'rolldown'
 import { describe, expect, it } from 'vitest'
 import { createSemanticsPlugin } from '../src/compiler/semantics'
 import { artifactBuildPlugin } from '../src/artifacts/build-plugin'
+import { typecheckProject } from '../src/typescript/typecheck'
 import { buildWorkbenchFederationProducer } from '../src/workbench/ui'
 import { validateWorkbenchFederationArtifact } from '../src/workbench/artifact'
 import { resolveWorkbenchFederationShared } from '../src/workbench/build-contract'
@@ -18,7 +18,6 @@ import { createWorkbenchSemanticLowering } from '../src/workbench/semantic-lower
 import { collectModule, fixtureFiles, owner } from './_helpers/workbench-lowering-fixture'
 
 const testRequire = createRequire(import.meta.url)
-const typescriptBin = resolve(dirname(testRequire.resolve('typescript/package.json')), 'bin/tsc')
 
 describe('Workbench semantic lowering', () => {
 	it('builds relocated type assets for mixed renderer imports without executing server code', async () => {
@@ -177,35 +176,22 @@ class SemanticPlugin {
 		expect(rendererTypes).toContain('SettingsChange as Change')
 		expect(rendererTypes).toContain('EditorChange = Change')
 		await rm(resolve(fixture.path, 'src'), { recursive: true, force: true })
-		try {
-			execFileSync(
-				process.execPath,
-				[
-					typescriptBin,
-					'--ignoreConfig',
-					'--noEmit',
-					'--pretty',
-					'false',
-					'--module',
-					'ESNext',
-					'--moduleResolution',
-					'Bundler',
-					'--target',
-					'ES2022',
-					'--lib',
-					'ES2024,DOM,DOM.Iterable,ESNext.Disposable',
-					settingsDeclarationPath,
-					rendererDeclarationPath,
-				],
-				{ cwd: fixture.path, stdio: 'pipe' },
-			)
-		} catch (error) {
-			const output = error as { stdout?: Buffer; stderr?: Buffer }
-			throw new Error(
-				`packaged Workbench declaration did not resolve:\n${output.stdout?.toString() ?? ''}${output.stderr?.toString() ?? ''}`,
-				{ cause: error },
-			)
-		}
+		const checked = typecheckProject({
+			cwd: fixture.path,
+			tsconfig: {
+				compilerOptions: {
+					noEmit: true,
+					module: 'ESNext',
+					moduleResolution: 'Bundler',
+					target: 'ES2022',
+					lib: ['ES2024', 'DOM', 'DOM.Iterable', 'ESNext.Disposable'],
+				},
+				files: [settingsDeclarationPath, rendererDeclarationPath],
+			},
+		})
+		expect(checked.ok, `packaged Workbench declaration did not resolve:\n${checked.format()}`).toBe(
+			true,
+		)
 		const compatibility = resolveWorkbenchFederationShared(fixture.path).compatibility
 		const validation = await validateWorkbenchFederationArtifact(outDir, {
 			plan: plans[0]!,

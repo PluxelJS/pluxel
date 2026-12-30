@@ -1,17 +1,18 @@
+import { randomUUID } from 'node:crypto'
 import { readFileSync, realpathSync, existsSync, globSync, statSync } from 'node:fs'
-import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
-import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
-import { version } from 'typescript'
-import { serverFS } from 'typescript/fs'
+import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
+import tsrs from 'tsrs'
+import { serverFS } from 'tsrs/fs'
 import {
 	API,
 	DiagnosticCategory,
 	SymbolFlags,
+	type Diagnostic,
 	type Project,
 	type Symbol as NativeSymbol,
-} from 'typescript/sync'
+} from 'tsrs/sync'
 import {
 	CommentDirectiveType,
 	createScanner,
@@ -26,7 +27,7 @@ import {
 	type SourceFile,
 	type StringLiteral,
 	type VariableDeclaration,
-} from 'typescript/ast'
+} from 'tsrs/ast'
 import { parseSync, Visitor, type Node as OxcNode } from 'oxc-parser'
 import type { PluginDefinitionAddress } from '@pluxel/core'
 import type { InspectedSemanticOwner } from '../compiler/semantics.ts'
@@ -40,7 +41,8 @@ import type {
 	PluginControlManifest,
 } from '@pluxel/core/internal/control-manifest'
 import { publicInstanceMembers, readDocumentation } from './public-members'
-import { emitNativeDeclarations } from '../typescript/emit-declarations'
+
+const version = tsrs.typescriptVersion
 
 type CompilerContracts = Pick<
 	typeof import('@pluxel/core/internal/control-manifest'),
@@ -80,7 +82,7 @@ export type PluginControlGeneration = Readonly<{
 const posix = (path: string): string => path.split(sep).join('/')
 const moduleFile = (id: string): string => resolve(id.split(/[?#]/, 1)[0]!)
 const NODE_MODULES_SEGMENT = `${sep}node_modules${sep}`
-const CONTROL_CACHE_VERSION = 5
+const CONTROL_CACHE_VERSION = 6
 const MAX_TRACKED_MISSING_PATHS = 2048
 const FILE_IO_BATCH_SIZE = 64
 const SYMBOL_QUERY_BATCH_SIZE = 1024
@@ -289,13 +291,8 @@ function listAmbientDeclarationFiles(projectDir: string): string[] | undefined {
 	}
 }
 
-function shouldTrackMissingPath(
-	candidate: string,
-	root: string,
-	projectDir: string,
-	temporary: string,
-): boolean {
-	if (candidate.startsWith(temporary + sep) || candidate.includes(NODE_MODULES_SEGMENT)) {
+function shouldTrackMissingPath(candidate: string, root: string, projectDir: string): boolean {
+	if (candidate.includes(NODE_MODULES_SEGMENT)) {
 		return false
 	}
 	const inScope = isPathInside(root, candidate) || isPathInside(projectDir, candidate)
@@ -484,6 +481,7 @@ export async function generateControl(options: {
 						version: CONTROL_CACHE_VERSION,
 						format: options.contracts.PLUGIN_CONTROL_MANIFEST_FORMAT,
 						compiler: `typescript@${version}`,
+						engine: `tsrs@${tsrs.version}`,
 						nodeTypes: nodeTypesRealpath,
 						root,
 						tsconfig: projectConfig ?? false,
@@ -518,14 +516,14 @@ export async function generateControl(options: {
 		})
 		if (cached) return cached
 	}
-	const temporary = await mkdtemp(resolve(tmpdir(), 'pluxel-control-'))
+	const sessionId = randomUUID()
 	const captured = new Map<string, string>(),
 		originals = new Map<string, string>(),
 		realpaths = new Map<string, string>(),
 		missingPaths = new Set<string>()
 	let missingPathsOverflow = false
 	const recordMissing = (key: string): void => {
-		if (!missingPathsOverflow && shouldTrackMissingPath(key, root, projectDir, temporary)) {
+		if (!missingPathsOverflow && shouldTrackMissingPath(key, root, projectDir)) {
 			if (missingPaths.size >= MAX_TRACKED_MISSING_PATHS) missingPathsOverflow = true
 			else missingPaths.add(key)
 		}
@@ -552,7 +550,7 @@ export async function generateControl(options: {
 	let activeFileExists: (path: string) => boolean | typeof serverFS.useOS = (path) => {
 		const key = resolve(path)
 		if (captured.has(key)) return true
-		if (!shouldTrackMissingPath(key, root, projectDir, temporary)) return serverFS.useOS
+		if (!shouldTrackMissingPath(key, root, projectDir)) return serverFS.useOS
 		try {
 			return statSync(key).isFile()
 		} catch (error) {
@@ -584,11 +582,12 @@ export async function generateControl(options: {
 		},
 	})
 	let sourceSnapshot: ReturnType<API['createSnapshot']> | undefined
+	let emitSnapshot: ReturnType<API['createSnapshot']> | undefined
 	let declarationSnapshot: ReturnType<API['createSnapshot']> | undefined
 	try {
-		// Type directives resolve from the project directory. Keep this virtual config
-		// there while all physical emitter inputs stay outside the watched workspace.
-		const config = resolve(projectDir, `.tsconfig-${basename(temporary)}.json`)
+		// Type directives resolve from the project directory. Keep virtual configs
+		// in memory there without writing anything to the watched workspace.
+		const config = resolve(projectDir, `.tsconfig-${sessionId}.json`)
 		const authorConfig = projectConfig ? api.parseConfigFile(projectConfig) : undefined
 		const ambientRoots = authorConfig?.fileNames.filter((path) => /\.d\.[cm]?ts$/.test(path)) ?? []
 		const owners = new Map<string, InspectedSemanticOwner>()
@@ -815,36 +814,83 @@ export async function generateControl(options: {
 				})
 			}
 		}
-		const declarationFiles = await emitDeclarations({
-			temporary,
-			root,
-			projectConfig,
-			config,
+		options.signal?.throwIfAborted()
+		const emitConfig = resolve(dirname(config), `.tsconfig-emit-${sessionId}.json`)
+		captured.set(
+			emitConfig,
+			JSON.stringify({
+				...(projectConfig ? { extends: projectConfig } : {}),
+				files: names.filter((name) => !defaultLibraries.has(name)),
+				include: [],
+				compilerOptions: {
+					...(projectConfig ? {} : { target: 'ES2023', lib: [...DEFAULT_NO_PROJECT_LIB] }),
+					module: 'ESNext',
+					moduleResolution: 'bundler',
+					experimentalDecorators: true,
+					customConditions: projectCustomConditions,
+					types: [],
+					typeRoots: projectTypeRoots,
+					noEmit: false,
+					declaration: true,
+					removeComments: false,
+					emitDeclarationOnly: true,
+					declarationMap: false,
+					sourceMap: false,
+					noEmitOnError: true,
+					incremental: false,
+					composite: false,
+					skipLibCheck: true,
+					allowImportingTsExtensions: true,
+				},
+			}),
+		)
+		activeReadFile = (path) => {
+			const key = resolve(path)
+			const content = captured.get(key)
+			if (content === undefined) return undefined
+			const extra = emittedLocalTypeImports.get(key)
+			return extra ? content + extra : content
+		}
+		activeFileExists = (path) => {
+			const key = resolve(path)
+			if (captured.has(key)) return true
+			return shouldTrackMissingPath(key, root, projectDir) ? false : serverFS.useOS
+		}
+		activeRealpath = (path) => realpaths.get(resolve(path)) ?? path
+		const emitChangedFiles = [...emittedLocalTypeImports.keys()]
+		emitSnapshot = sourceSnapshot.update({
+			openProjects: [emitConfig],
+			closeProjects: [config],
+			fileNotifications: {
+				created: [emitConfig],
+				...(emitChangedFiles.length > 0 ? { changed: emitChangedFiles } : {}),
+			},
+		})
+		sourceSnapshot.dispose()
+		sourceSnapshot = undefined
+		const emitProject =
+			emitSnapshot.getConfiguredProject(emitConfig) ??
+			fail('Native TypeScript did not open the emit project')
+		const declarationFiles = emitDeclarationsInMemory({
+			project: emitProject,
 			names,
-			defaultLibraries,
 			jsonFiles,
 			captured,
-			originals,
-			localTypeImports: emittedLocalTypeImports,
 			realpaths,
-			typeRoots: projectTypeRoots,
-			customConditions: projectCustomConditions,
 			signal: options.signal,
 		})
 		// Native emitted references exclude implementation imports that must not couple
-		// independent Plugins. Reuse the same native TS7 process and already-loaded
+		// independent Plugins. Reuse the same native tsrs process and already-loaded
 		// lib/node_modules declarations by switching the active project snapshot while
-		// keeping Snapshot #1 alive until Snapshot #2 retains unchanged source files.
-		const declarationConfig = resolve(
-			dirname(config),
-			`.tsconfig-types-${basename(temporary)}.json`,
-		)
+		// keeping the previous snapshot alive until the next snapshot retains unchanged files.
+		const declarationConfig = resolve(dirname(config), `.tsconfig-types-${sessionId}.json`)
 		const baseConfig = JSON.parse(captured.get(config)!)
 		const nonDefaultNames = names.filter((name) => !defaultLibraries.has(name))
 		captured.set(declarationConfig, JSON.stringify({ ...baseConfig, files: nonDefaultNames }))
-		const changedDeclarationFiles = [...declarationFiles.keys()].filter(
-			(path) => declarationFiles.get(path) !== captured.get(path),
-		)
+		const changedDeclarationFiles = [...declarationFiles.keys()].filter((path) => {
+			const previousContent = (captured.get(path) ?? '') + (emittedLocalTypeImports.get(path) ?? '')
+			return declarationFiles.get(path) !== previousContent
+		})
 		activeReadFile = (path) => {
 			const key = resolve(path)
 			return declarationFiles.get(key) ?? captured.get(key)
@@ -852,19 +898,19 @@ export async function generateControl(options: {
 		activeFileExists = (path) => {
 			const key = resolve(path)
 			if (declarationFiles.has(key) || captured.has(key)) return true
-			return shouldTrackMissingPath(key, root, projectDir, temporary) ? false : serverFS.useOS
+			return shouldTrackMissingPath(key, root, projectDir) ? false : serverFS.useOS
 		}
 		activeRealpath = (path) => realpaths.get(resolve(path)) ?? path
-		declarationSnapshot = sourceSnapshot.update({
+		declarationSnapshot = emitSnapshot.update({
 			openProjects: [declarationConfig],
-			closeProjects: [config],
+			closeProjects: [emitConfig],
 			fileNotifications: {
 				created: [declarationConfig],
 				changed: changedDeclarationFiles,
 			},
 		})
-		sourceSnapshot.dispose()
-		sourceSnapshot = undefined
+		emitSnapshot.dispose()
+		emitSnapshot = undefined
 		let declarationProject =
 			declarationSnapshot.getConfiguredProject(declarationConfig) ??
 			fail('Native TypeScript did not open the emitted declaration program')
@@ -1004,8 +1050,7 @@ export async function generateControl(options: {
 		)
 		const definitionInputs: Record<string, readonly string[]> = {}
 		const sharedMetadata = [...originals.keys()].filter(
-			(path) =>
-				!jsonFiles.has(path) && !/\.[cm]?[jt]sx?$/.test(path) && !path.startsWith(temporary + sep),
+			(path) => !jsonFiles.has(path) && !/\.[cm]?[jt]sx?$/.test(path),
 		)
 		const configurationSources: string[] = []
 		const hasRestrictedService = definitions.some(
@@ -1276,9 +1321,7 @@ export async function generateControl(options: {
 		materials['manifest.json'] = `${encodeControlData(manifest)}\n`
 		await verifyPluginControlMaterial(manifest, materials)
 		const inputs: Record<string, string> = {}
-		const originalEntries = [...originals.entries()].filter(
-			([path]) => !path.startsWith(temporary + sep),
-		)
+		const originalEntries = [...originals.entries()]
 		for (let index = 0; index < originalEntries.length; index += FILE_IO_BATCH_SIZE) {
 			const verified = await Promise.all(
 				originalEntries.slice(index, index + FILE_IO_BATCH_SIZE).map(async ([path, content]) => {
@@ -1315,9 +1358,9 @@ export async function generateControl(options: {
 		return result
 	} finally {
 		sourceSnapshot?.dispose()
+		emitSnapshot?.dispose()
 		declarationSnapshot?.dispose()
 		api.close()
-		await rm(temporary, { recursive: true, force: true })
 	}
 }
 
@@ -2101,147 +2144,72 @@ function localTypeImports(project: Project, names: readonly string[]): ReadonlyM
 	return imports
 }
 
-async function emitDeclarations(options: {
-	temporary: string
-	root: string
-	projectConfig?: string
-	config: string
+function formatNativeDiagnostics(diagnostics: readonly Diagnostic[]): string {
+	const flatten = (item: Diagnostic): string =>
+		[item.text, ...(item.messageChain ?? []).map(flatten)].join('\n')
+	return diagnostics
+		.map((item) => `${item.fileName ?? 'tsrs'}: error TS${item.code}: ${flatten(item)}`)
+		.join('\n')
+}
+
+function emitDeclarationsInMemory(options: {
+	project: Project
 	names: readonly string[]
-	defaultLibraries: ReadonlySet<string>
 	jsonFiles: ReadonlySet<string>
 	captured: ReadonlyMap<string, string>
-	originals: ReadonlyMap<string, string>
-	localTypeImports: ReadonlyMap<string, string>
 	realpaths: ReadonlyMap<string, string>
-	typeRoots?: readonly string[]
-	customConditions?: readonly string[]
 	signal?: AbortSignal
-}): Promise<Map<string, string>> {
-	const mirror = resolve(options.temporary, 'fs'),
-		output = resolve(options.temporary, 'declarations')
-	const mirrorPath = (path: string) => resolve(mirror, posix(resolve(path)).replace(/^\/+/, ''))
-	const createdDirs = new Map<string, Promise<unknown>>()
-	const ensureDir = (dir: string) => {
-		let pending = createdDirs.get(dir)
-		if (!pending) {
-			pending = mkdir(dir, { recursive: true })
-			createdDirs.set(dir, pending)
-		}
-		return pending
-	}
-	const skippedDefaultLibs = new Set<string>()
-	const mirrorEntries: [string, string][] = []
-	for (const [path, content] of options.captured.entries()) {
-		if (
-			options.defaultLibraries.has(path) &&
-			options.originals.get(path) === content &&
-			!options.localTypeImports.has(path) &&
-			!path.includes(`${NODE_MODULES_SEGMENT}@typescript${sep}lib-`)
-		) {
-			skippedDefaultLibs.add(path)
-			continue
-		}
-		mirrorEntries.push([path, content])
-	}
-	for (let index = 0; index < mirrorEntries.length; index += FILE_IO_BATCH_SIZE) {
-		await Promise.all(
-			mirrorEntries.slice(index, index + FILE_IO_BATCH_SIZE).map(async ([path, content]) => {
-				const target = mirrorPath(path)
-				await ensureDir(dirname(target))
-				const actual = options.realpaths.get(path) ?? path
-				const unchangedInstalledReadOnly =
-					options.originals.get(path) === content &&
-					!options.localTypeImports.has(path) &&
-					path.includes(NODE_MODULES_SEGMENT) &&
-					actual.includes(NODE_MODULES_SEGMENT) &&
-					(/(?:\.d\.[cm]?ts|\.json)$/.test(path) || options.jsonFiles.has(path))
-				if (unchangedInstalledReadOnly) {
-					try {
-						await link(actual, target)
-						return
-					} catch (error) {
-						if ((error as NodeJS.ErrnoException).code === 'EEXIST') return
-						// Never symlink outside `mirror`: escaping the mirror root creates duplicate
-						// module identities for libraries with `private`/`protected` class brands.
-					}
-				}
-				await writeFile(target, content + (options.localTypeImports.get(path) ?? ''))
-			}),
-		)
-	}
-	for (const [path, actual] of options.realpaths) {
-		if (
-			path === actual ||
-			skippedDefaultLibs.has(path) ||
-			skippedDefaultLibs.has(actual) ||
-			existsSync(mirrorPath(path))
-		)
-			continue
-		const target = mirrorPath(path)
-		await ensureDir(dirname(target))
-		await symlink(mirrorPath(actual), target).catch((error) => {
-			if (error.code !== 'EEXIST') throw error
-		})
-	}
-	// Default type-reference roots follow the config directory. Preserve the analyzed
-	// project's location inside the frozen filesystem instead of resolving from tmpdir.
-	const config = mirrorPath(options.config)
-	await writeFile(
-		config,
-		JSON.stringify({
-			...(options.projectConfig ? { extends: mirrorPath(options.projectConfig) } : {}),
-			files: options.names.filter((name) => !options.defaultLibraries.has(name)).map(mirrorPath),
-			include: [],
-			compilerOptions: {
-				...(options.projectConfig ? {} : { target: 'ES2023', lib: [...DEFAULT_NO_PROJECT_LIB] }),
-				module: 'ESNext',
-				moduleResolution: 'bundler',
-				experimentalDecorators: true,
-				customConditions: options.customConditions,
-				types: [],
-				typeRoots: options.typeRoots?.map(mirrorPath),
-				noEmit: false,
-				declaration: true,
-				removeComments: false,
-				emitDeclarationOnly: true,
-				declarationMap: false,
-				sourceMap: false,
-				noEmitOnError: true,
-				incremental: false,
-				composite: false,
-				rootDir: mirror,
-				outDir: output,
-				skipLibCheck: true,
-				allowImportingTsExtensions: true,
-			},
-		}),
-	)
-	try {
-		await emitNativeDeclarations(config, { cwd: options.root, signal: options.signal })
-	} catch (error) {
-		fail(
-			`Native declaration emit failed (${options.names.length} files; ${options.names.filter((file) => file.includes('@types/node')).length} Node declarations; ${options.names.filter((file) => file.includes('esnext.disposable')).length} disposable libraries):\n${String(error.stdout || error.stderr || error.message).slice(0, 6000)}`,
-		)
-	}
+}): Map<string, string> {
+	options.signal?.throwIfAborted()
+	const emitTargets: string[] = []
 	const files = new Map<string, string>()
-	const emittedTargets: { source: string; target: string }[] = []
 	for (const source of options.names) {
 		if (options.jsonFiles.has(source) || /\.d\.(?:ts|mts|cts)$/.test(source)) {
 			files.set(source, options.captured.get(source) ?? readFileSync(source, 'utf8'))
 			continue
 		}
 		if (!/\.[cm]?tsx?$/.test(source)) continue
-		const declaration = source.replace(/\.([cm]?)tsx?$/, '.d.$1ts')
-		const target = resolve(output, posix(declaration).replace(/^\/+/, ''))
-		if (!existsSync(target)) fail(`Native emitter omitted ${source}`)
-		emittedTargets.push({ source, target })
+		emitTargets.push(source)
 	}
-	for (let index = 0; index < emittedTargets.length; index += FILE_IO_BATCH_SIZE) {
-		const batch = emittedTargets.slice(index, index + FILE_IO_BATCH_SIZE)
-		const texts = await Promise.all(batch.map(({ target }) => readFile(target, 'utf8')))
-		for (let i = 0; i < batch.length; i++) {
-			files.set(batch[i]!.source, texts[i]!)
+	const preEmitErrors = [
+		...options.project.program.getConfigFileParsingDiagnostics(),
+		...options.project.program.getProgramDiagnostics(),
+		...options.project.program.getGlobalDiagnostics(),
+		...options.project.program.getSyntacticDiagnostics(),
+		...options.project.program.getSemanticDiagnostics(),
+	].filter((item) => item.category === DiagnosticCategory.Error)
+	if (preEmitErrors.length > 0) {
+		fail(
+			`Native declaration emit failed (${options.names.length} files; ${options.names.filter((file) => file.includes('@types/node')).length} Node declarations; ${options.names.filter((file) => file.includes('esnext.disposable')).length} disposable libraries):\n${formatNativeDiagnostics(preEmitErrors).slice(0, 6000)}`,
+		)
+	}
+	if (emitTargets.length === 0) return files
+	options.signal?.throwIfAborted()
+	const result = options.project.program.getDeclarationEmit(emitTargets)
+	const emitErrors = result.diagnostics.filter((item) => item.category === DiagnosticCategory.Error)
+	if (emitErrors.length > 0 || result.emitSkipped) {
+		fail(
+			`Native declaration emit failed (${options.names.length} files; ${options.names.filter((file) => file.includes('@types/node')).length} Node declarations; ${options.names.filter((file) => file.includes('esnext.disposable')).length} disposable libraries):\n${formatNativeDiagnostics(emitErrors).slice(0, 6000) || 'emit skipped'}`,
+		)
+	}
+	const bySource = new Map<string, string>()
+	const byOutput = new Map<string, string>()
+	for (const [outputPath, emitted] of result.outputFiles) {
+		byOutput.set(resolve(outputPath), emitted.text)
+		if (emitted.sourceFileName) {
+			bySource.set(resolve(emitted.sourceFileName), emitted.text)
 		}
+	}
+	for (const source of emitTargets) {
+		const resolvedSource = resolve(source)
+		const realSource = options.realpaths.get(resolvedSource)
+		const expectedOutput = resolve(source.replace(/\.([cm]?)tsx?$/, '.d.$1ts'))
+		const text =
+			bySource.get(resolvedSource) ??
+			(realSource ? bySource.get(resolve(realSource)) : undefined) ??
+			byOutput.get(expectedOutput)
+		if (text === undefined) fail(`Native emitter omitted ${source}`)
+		files.set(source, text)
 	}
 	return files
 }

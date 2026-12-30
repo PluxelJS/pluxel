@@ -1,10 +1,10 @@
-import { spawnSync } from 'node:child_process'
-import { realpathSync, statSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { readFileSync, realpathSync, statSync } from 'node:fs'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { serverFS } from 'tsrs/fs'
+import { API, DiagnosticCategory } from 'tsrs/sync'
 import {
 	nativeConsumerPackages,
 	repositoryPackages,
@@ -88,21 +88,41 @@ function toImportSpecifier(fromDir, dtsPath) {
 		.replace(/\.d\.ts$/, '.js')
 }
 
-function resolveTscBin(root = repositoryRoot) {
-	for (const base of [
-		resolve(root, 'package.json'),
-		resolve(root, 'packages/rolldown/package.json'),
-		resolve(repositoryRoot, 'package.json'),
-		resolve(repositoryRoot, 'packages/rolldown/package.json'),
-	]) {
-		try {
-			const req = createRequire(base)
-			return resolve(dirname(req.resolve('typescript/package.json')), 'bin/tsc')
-		} catch {
-			// Try next workspace base.
+function flattenDiagnosticText(diagnostic) {
+	const parts = [diagnostic.text]
+	if (diagnostic.messageChain) {
+		for (const child of diagnostic.messageChain) {
+			parts.push(flattenDiagnosticText(child))
 		}
 	}
-	return resolve(repositoryRoot, 'node_modules/.bin/tsc')
+	return parts.join('\n')
+}
+
+function formatNativeDiagnostic(diagnostic, root, virtualFiles) {
+	const text = flattenDiagnosticText(diagnostic)
+	if (!diagnostic.fileName) {
+		return `error TS${diagnostic.code}: ${text}`
+	}
+	const file = toPosix(relative(root, diagnostic.fileName))
+	let lineCol = ''
+	if (typeof diagnostic.pos === 'number' && diagnostic.pos >= 0) {
+		const content =
+			virtualFiles.get(resolve(diagnostic.fileName)) ??
+			(() => {
+				try {
+					return readFileSync(diagnostic.fileName, 'utf8')
+				} catch {
+					return undefined
+				}
+			})()
+		if (typeof content === 'string') {
+			const prefix = content.slice(0, diagnostic.pos)
+			const line = (prefix.match(/\n/g)?.length ?? 0) + 1
+			const column = prefix.length - prefix.lastIndexOf('\n')
+			lineCol = `(${line},${column})`
+		}
+	}
+	return `${file}${lineCol}: error TS${diagnostic.code}: ${text}`
 }
 
 export function resolveScopePackages(packages, scope = 'workspace') {
@@ -243,22 +263,19 @@ export async function runEmittedDeclarationCheck({
 		}
 	}
 
-	const cacheParent = resolve(root, 'node_modules/.cache')
-	await mkdir(cacheParent, { recursive: true })
-	const tempDir = await mkdtemp(resolve(cacheParent, 'pluxel-dts-check-'))
-
-	try {
-		const probePath = resolve(tempDir, 'probe.ts')
-		const tsconfigPath = resolve(tempDir, 'tsconfig.json')
-		const probeLines = declarations.map(
-			(dtsPath, index) =>
-				`import type * as _d${index} from ${JSON.stringify(toImportSpecifier(tempDir, dtsPath))}`,
-		)
-		probeLines.push(
-			`export type __Checked = [${declarations.map((_, index) => `typeof _d${index}`).join(', ')}]`,
-		)
-		await writeFile(probePath, `${probeLines.join('\n')}\n`, 'utf8')
-		await writeFile(
+	const virtualDir = resolve(root, `node_modules/.cache/pluxel-dts-check-${randomUUID()}`)
+	const probePath = resolve(virtualDir, 'probe.ts')
+	const tsconfigPath = resolve(virtualDir, 'tsconfig.json')
+	const probeLines = declarations.map(
+		(dtsPath, index) =>
+			`import type * as _d${index} from ${JSON.stringify(toImportSpecifier(virtualDir, dtsPath))}`,
+	)
+	probeLines.push(
+		`export type __Checked = [${declarations.map((_, index) => `typeof _d${index}`).join(', ')}]`,
+	)
+	const virtualFiles = new Map([
+		[probePath, `${probeLines.join('\n')}\n`],
+		[
 			tsconfigPath,
 			`${JSON.stringify(
 				{
@@ -277,31 +294,58 @@ export async function runEmittedDeclarationCheck({
 				null,
 				2,
 			)}\n`,
-			'utf8',
-		)
+		],
+	])
 
-		const tscBin = resolveTscBin(root)
-		const result = spawnSync(
-			process.execPath,
-			[tscBin, '--noEmit', '--pretty', 'false', '-p', tsconfigPath],
-			{
-				cwd: root,
-				encoding: 'utf8',
-				maxBuffer: 16 * 1024 * 1024,
-			},
-		)
-		if (result.error) throw result.error
-		const rawOutput = [result.stdout?.trim(), result.stderr?.trim()].filter(Boolean).join('\n')
-		const { ownDiagnostics, externalDiagnostics } =
-			result.status === 0
-				? { ownDiagnostics: [], externalDiagnostics: 0 }
-				: collectOwnDiagnostics(rawOutput, tempDir, root)
-		if (ownDiagnostics.length > 0 || (result.status !== 0 && externalDiagnostics === 0)) {
+	const api = new API({
+		cwd: root,
+		fs: {
+			fileExists: (path) => (virtualFiles.has(resolve(path)) ? true : serverFS.useOS),
+			readFile: (path) => virtualFiles.get(resolve(path)) ?? serverFS.useOS,
+			directoryExists: (path) => (resolve(path) === virtualDir ? true : serverFS.useOS),
+			getAccessibleEntries: serverFS.useOS,
+			realpath: (path) =>
+				virtualFiles.has(resolve(path)) || resolve(path) === virtualDir
+					? resolve(path)
+					: serverFS.useOS,
+			stat: serverFS.useOS,
+			writeFile: serverFS.useOS,
+			removeFile: serverFS.useOS,
+		},
+	})
+	let snapshot
+	try {
+		snapshot = api.createSnapshot({ openProjects: [tsconfigPath] })
+		const project = snapshot.getConfiguredProject(tsconfigPath)
+		if (!project) {
+			throw new Error(`tsrs did not open declaration check project ${tsconfigPath}`)
+		}
+		const errorDiagnostics = [
+			...project.program.getConfigFileParsingDiagnostics(),
+			...project.program.getProgramDiagnostics(),
+			...project.program.getGlobalDiagnostics(),
+			...project.program.getSyntacticDiagnostics(),
+			...project.program.getSemanticDiagnostics(),
+		].filter((item) => item.category === DiagnosticCategory.Error)
+
+		const ownDiagnostics = []
+		let externalDiagnostics = 0
+		for (const diagnostic of errorDiagnostics) {
+			const file = diagnostic.fileName ? toPosix(relative(root, diagnostic.fileName)) : undefined
+			const isProbe =
+				diagnostic.fileName !== undefined && resolve(diagnostic.fileName) === probePath
+			if (!file || isProbe || !isThirdPartyNodeModulesFile(file, root)) {
+				ownDiagnostics.push(formatNativeDiagnostic(diagnostic, root, virtualFiles))
+			} else {
+				externalDiagnostics++
+			}
+		}
+		if (ownDiagnostics.length > 0) {
 			return {
 				ok: false,
 				checkedPackages,
 				declarationCount: declarations.length,
-				message: `Emitted declaration check failed:\n${ownDiagnostics.join('\n') || rawOutput || `tsc exited with ${result.status}`}`,
+				message: `Emitted declaration check failed:\n${ownDiagnostics.join('\n')}`,
 			}
 		}
 		const ignoredNote =
@@ -315,7 +359,8 @@ export async function runEmittedDeclarationCheck({
 			message: `Emitted declaration check passed (${declarations.length} declarations across ${checkedPackages} packages, scope=${scope})${ignoredNote}`,
 		}
 	} finally {
-		await rm(tempDir, { recursive: true, force: true })
+		snapshot?.dispose()
+		api.close()
 	}
 }
 

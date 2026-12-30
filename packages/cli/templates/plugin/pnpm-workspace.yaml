@@ -8,6 +8,7 @@ catalog:
   '@pluxel/core': ^1.1.0
   '@pluxel/rolldown': ^1.1.0
   '@pluxel/test': ^1.1.0
+  tsrs: ^7.1.0
   typescript: ^7.1.2
   vite: npm:@voidzero-dev/vite-plus-core@8.4.5000
   vitest: 5.1.2

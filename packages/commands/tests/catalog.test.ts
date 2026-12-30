@@ -1,16 +1,8 @@
-import { spawnSync } from 'node:child_process'
-import {
-	existsSync,
-	mkdirSync,
-	mkdtempSync,
-	readdirSync,
-	rmSync,
-	symlinkSync,
-	writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { createTypecheckSession } from '@pluxel/rolldown/internal/typecheck'
 import { RpcStub } from 'capnweb'
 import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
 import { Result, TaggedError } from '@pluxel/core/better-result'
@@ -533,11 +525,9 @@ describe('CommandGateway catalog and declarations', () => {
 			reason: 'response_too_large',
 		})
 
-		// Real standalone tsc --noEmit verification in an isolated temp dir containing ONLY capnweb
+		// Standalone typecheck verification in an isolated dir containing ONLY capnweb
 		const req = createRequire(import.meta.url)
 		const capnwebRoot = findPackageRoot(req.resolve('capnweb'))
-		const tsRoot = findPackageRoot(req.resolve('typescript'))
-		const tscBin = join(tsRoot, 'bin/tsc')
 
 		const tempDir = mkdtempSync(join(tmpdir(), 'pluxel-commands-dts-'))
 		try {
@@ -548,117 +538,92 @@ describe('CommandGateway catalog and declarations', () => {
 			// Verify ZERO @pluxel/* packages exist in tempDir/node_modules
 			expect(readdirSync(nodeModulesDir)).toEqual(['capnweb'])
 
-			writeFileSync(join(tempDir, 'commands.d.ts'), full1.declarations, 'utf8')
-			writeFileSync(
-				join(tempDir, 'tsconfig.json'),
-				JSON.stringify(
-					{
-						compilerOptions: {
-							target: 'ES2024',
-							module: 'ESNext',
-							moduleResolution: 'bundler',
-							lib: ['ES2024', 'ESNext.Disposable', 'DOM'],
-							strict: true,
-							noEmit: true,
-							skipLibCheck: true,
-							types: [],
-						},
-						include: ['commands.d.ts', 'valid.ts'],
-					},
-					null,
-					2,
-				),
-				'utf8',
-			)
-			writeFileSync(
-				join(tempDir, 'valid.ts'),
-				[
-					"import type { CommandClient, CommandPaths } from './commands';",
-					'',
-					"export async function verifyClient(client: CommandClient<CommandPaths>, subset: CommandClient<Pick<CommandPaths, 'notes.read-note'>>) {",
-					"  const note = client.invoke('notes.read-note', { id: 'n1' });",
-					"  const subNote = await subset.invoke('notes.read-note', { id: 'n2' });",
-					"  const len: number = await client.invoke('notes.count', { text: note.text });",
-					"  const users = client.invoke('users.list', {});",
-					'  const profiles: ReadonlyArray<{ readonly id: string; readonly displayName: string; readonly verified: boolean }> = await users.map((u) =>',
-					"    client.invoke('users.fetchUserProfile', { id: u.id }),",
-					'  );',
-					"  const tree = await client.invoke('tree.inspect', {",
-					"    root: { label: 'root', children: [{ label: 'leaf' }] },",
-					'  });',
-					'  return { len, profiles, label: tree.label, subText: subNote.text };',
-					'}',
-					'',
-				].join('\n'),
-				'utf8',
-			)
+			const baseCompilerOptions = {
+				target: 'ES2024',
+				module: 'ESNext',
+				moduleResolution: 'bundler',
+				lib: ['ES2024', 'ESNext.Disposable', 'DOM'],
+				strict: true,
+				noEmit: true,
+				skipLibCheck: true,
+				types: [] as string[],
+			}
+			const validSource = [
+				"import type { CommandClient, CommandPaths } from './commands';",
+				'',
+				"export async function verifyClient(client: CommandClient<CommandPaths>, subset: CommandClient<Pick<CommandPaths, 'notes.read-note'>>) {",
+				"  const note = client.invoke('notes.read-note', { id: 'n1' });",
+				"  const subNote = await subset.invoke('notes.read-note', { id: 'n2' });",
+				"  const len: number = await client.invoke('notes.count', { text: note.text });",
+				"  const users = client.invoke('users.list', {});",
+				'  const profiles: ReadonlyArray<{ readonly id: string; readonly displayName: string; readonly verified: boolean }> = await users.map((u) =>',
+				"    client.invoke('users.fetchUserProfile', { id: u.id }),",
+				'  );',
+				"  const tree = await client.invoke('tree.inspect', {",
+				"    root: { label: 'root', children: [{ label: 'leaf' }] },",
+				'  });',
+				'  return { len, profiles, label: tree.label, subText: subNote.text };',
+				'}',
+				'',
+			].join('\n')
+
+			using session = createTypecheckSession({ cwd: tempDir })
 
 			// 1) Valid usage compiles cleanly with zero errors
-			const validResult = spawnSync(
-				process.execPath,
-				[tscBin, '--noEmit', '--pretty', 'false', '-p', join(tempDir, 'tsconfig.json')],
-				{ cwd: tempDir, encoding: 'utf8' },
-			)
+			const validResult = session.check({
+				tsconfig: {
+					compilerOptions: baseCompilerOptions,
+					files: ['commands.d.ts', 'valid.ts'],
+				},
+				files: {
+					'commands.d.ts': full1.declarations,
+					'valid.ts': validSource,
+				},
+			})
 			expect(
-				validResult.status,
-				`Expected tsc --noEmit to pass:\n${validResult.stdout}\n${validResult.stderr}\n--- commands.d.ts ---\n${full1.declarations}`,
-			).toBe(0)
+				validResult.ok,
+				`Expected typecheck to pass:\n${validResult.format()}\n--- commands.d.ts ---\n${full1.declarations}`,
+			).toBe(true)
 
-			// 2) Wrong path must fail tsc --noEmit
-			writeFileSync(
-				join(tempDir, 'bad-path.ts'),
-				[
-					"import type { CommandClient } from './commands';",
-					'export function badPath(client: CommandClient) {',
-					"  return client.invoke('notes.does_not_exist', {});",
-					'}',
-					'',
-				].join('\n'),
-				'utf8',
-			)
-			writeFileSync(
-				join(tempDir, 'tsconfig.bad-path.json'),
-				JSON.stringify({
-					extends: './tsconfig.json',
-					include: ['commands.d.ts', 'bad-path.ts'],
-				}),
-				'utf8',
-			)
-			const badPathResult = spawnSync(
-				process.execPath,
-				[tscBin, '--noEmit', '--pretty', 'false', '-p', join(tempDir, 'tsconfig.bad-path.json')],
-				{ cwd: tempDir, encoding: 'utf8' },
-			)
-			expect(badPathResult.status).not.toBe(0)
-			expect(badPathResult.stdout + badPathResult.stderr).toContain('notes.does_not_exist')
+			// 2) Wrong path must fail typecheck
+			const badPathResult = session.check({
+				tsconfig: {
+					compilerOptions: baseCompilerOptions,
+					files: ['commands.d.ts', 'bad-path.ts'],
+				},
+				files: {
+					'commands.d.ts': full1.declarations,
+					'bad-path.ts': [
+						"import type { CommandClient } from './commands';",
+						'export function badPath(client: CommandClient) {',
+						"  return client.invoke('notes.does_not_exist', {});",
+						'}',
+						'',
+					].join('\n'),
+				},
+			})
+			expect(badPathResult.ok).toBe(false)
+			expect(badPathResult.format()).toContain('notes.does_not_exist')
 
-			// 3) Wrong input shape must fail tsc --noEmit
-			writeFileSync(
-				join(tempDir, 'bad-input.ts'),
-				[
-					"import type { CommandClient } from './commands';",
-					'export function badInput(client: CommandClient) {',
-					"  return client.invoke('notes.read-note', { id: 123 });",
-					'}',
-					'',
-				].join('\n'),
-				'utf8',
-			)
-			writeFileSync(
-				join(tempDir, 'tsconfig.bad-input.json'),
-				JSON.stringify({
-					extends: './tsconfig.json',
-					include: ['commands.d.ts', 'bad-input.ts'],
-				}),
-				'utf8',
-			)
-			const badInputResult = spawnSync(
-				process.execPath,
-				[tscBin, '--noEmit', '--pretty', 'false', '-p', join(tempDir, 'tsconfig.bad-input.json')],
-				{ cwd: tempDir, encoding: 'utf8' },
-			)
-			expect(badInputResult.status).not.toBe(0)
-			expect(badInputResult.stdout + badInputResult.stderr).toContain('number')
+			// 3) Wrong input shape must fail typecheck
+			const badInputResult = session.check({
+				tsconfig: {
+					compilerOptions: baseCompilerOptions,
+					files: ['commands.d.ts', 'bad-input.ts'],
+				},
+				files: {
+					'commands.d.ts': full1.declarations,
+					'bad-input.ts': [
+						"import type { CommandClient } from './commands';",
+						'export function badInput(client: CommandClient) {',
+						"  return client.invoke('notes.read-note', { id: 123 });",
+						'}',
+						'',
+					].join('\n'),
+				},
+			})
+			expect(badInputResult.ok).toBe(false)
+			expect(badInputResult.format()).toContain('number')
 		} finally {
 			rmSync(tempDir, { recursive: true, force: true })
 		}
@@ -717,33 +682,27 @@ describe('CommandGateway catalog and declarations', () => {
 		// Compile under BOTH strict:true and exactOptionalPropertyTypes:true in isolated zero-Pluxel tempdir
 		const require = createRequire(import.meta.url)
 		const capnwebRoot = findPackageRoot(require.resolve('capnweb'))
-		const tscBin = join(findPackageRoot(require.resolve('typescript')), 'bin/tsc')
 		const tempDir = mkdtempSync(join(tmpdir(), 'pluxel-cmd-dts-edge-'))
 		try {
 			mkdirSync(join(tempDir, 'node_modules'), { recursive: true })
 			symlinkSync(capnwebRoot, join(tempDir, 'node_modules', 'capnweb'), 'dir')
-			writeFileSync(join(tempDir, 'commands.d.ts'), declarations, 'utf8')
-			writeFileSync(
-				join(tempDir, 'check.ts'),
-				[
-					"import type { CommandClient, CommandPaths } from './commands';",
-					'export async function check(c: CommandClient<CommandPaths>) {',
-					"  const out = await c.invoke('edge.openNested', {",
-					'    nestedOpen: { opt: "a", extra: 1 },',
-					'    nestedClosed: {},',
-					'    items: [{}],',
-					'  });',
-					"  const rec = await c.invoke('edge.recursive', { head: { value: 'v', next: { value: 'n' } } });",
-					'  return { a: out.nested.a, value: rec.value };',
-					'}',
-					'',
-				].join('\n'),
-				'utf8',
-			)
+			const checkSource = [
+				"import type { CommandClient, CommandPaths } from './commands';",
+				'export async function check(c: CommandClient<CommandPaths>) {',
+				"  const out = await c.invoke('edge.openNested', {",
+				'    nestedOpen: { opt: "a", extra: 1 },',
+				'    nestedClosed: {},',
+				'    items: [{}],',
+				'  });',
+				"  const rec = await c.invoke('edge.recursive', { head: { value: 'v', next: { value: 'n' } } });",
+				'  return { a: out.nested.a, value: rec.value };',
+				'}',
+				'',
+			].join('\n')
+			using session = createTypecheckSession({ cwd: tempDir })
 			for (const exactOptionalPropertyTypes of [false, true]) {
-				writeFileSync(
-					join(tempDir, 'tsconfig.json'),
-					JSON.stringify({
+				const result = session.check({
+					tsconfig: {
 						compilerOptions: {
 							target: 'ES2023',
 							module: 'ESNext',
@@ -753,19 +712,17 @@ describe('CommandGateway catalog and declarations', () => {
 							noEmit: true,
 							skipLibCheck: true,
 						},
-						include: ['commands.d.ts', 'check.ts'],
-					}),
-					'utf8',
-				)
-				const result = spawnSync(
-					process.execPath,
-					[tscBin, '--noEmit', '--pretty', 'false', '-p', join(tempDir, 'tsconfig.json')],
-					{ cwd: tempDir, encoding: 'utf8' },
-				)
+						files: ['commands.d.ts', 'check.ts'],
+					},
+					files: {
+						'commands.d.ts': declarations,
+						'check.ts': checkSource,
+					},
+				})
 				expect(
-					result.status,
-					`exactOptionalPropertyTypes=${exactOptionalPropertyTypes} failed:\n${result.stdout}\n${result.stderr}\n${declarations}`,
-				).toBe(0)
+					result.ok,
+					`exactOptionalPropertyTypes=${exactOptionalPropertyTypes} failed:\n${result.format()}\n${declarations}`,
+				).toBe(true)
 			}
 		} finally {
 			rmSync(tempDir, { recursive: true, force: true })

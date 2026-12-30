@@ -11,6 +11,7 @@ import {
 const DEPENDENCY_BUILDS: NonNullable<ViteTask['dependsOn']> = [
 	{ task: 'compile', from: ['dependencies', 'devDependencies', 'peerDependencies'] },
 ]
+const DEFAULT_TYPECHECK_COMMAND = 'tsrs --noEmit --pretty false'
 
 function i18nTask(options: { workspaceBase?: boolean } = {}): ViteTask {
 	return {
@@ -37,7 +38,7 @@ export type PluxelMemberTasksOptions = Readonly<{
 	testDependsOnSelfCompile?: boolean
 	/** Override cache configuration for `check-tests`, or set `false` to disable caching. */
 	testCache?: false | Partial<ViteTaskCache>
-	/** Command for `check-types`. @defaultValue 'tsc --noEmit --pretty false' */
+	/** Command for `check-types`. @defaultValue 'tsrs --noEmit --pretty false' */
 	typecheckCommand?: string
 	/** Additional tasks that must finish before `check-types` runs. */
 	typecheckDependsOn?: NonNullable<ViteTask['dependsOn']>
@@ -79,7 +80,7 @@ export function pluxelMemberTasks(
 			cache: testCache,
 		},
 		'check-types': {
-			command: options.typecheckCommand ?? 'tsc --noEmit --pretty false',
+			command: options.typecheckCommand ?? DEFAULT_TYPECHECK_COMMAND,
 			dependsOn: [...baseDeps, ...(options.typecheckDependsOn ?? [])],
 			cache: pluxelTaskCache(
 				buildOutputExclusions.length > 0 ? { input: buildOutputExclusions } : {},
@@ -151,7 +152,7 @@ export function pluxelHostTasks(options: PluxelHostTasksOptions = {}): Record<st
 			cache: pluxelTaskCache({ output: buildOutput }),
 		},
 		'check-types': {
-			command: 'tsc --noEmit --pretty false',
+			command: DEFAULT_TYPECHECK_COMMAND,
 			dependsOn: [...baseDeps, ...(options.typecheckDependsOn ?? [])],
 			cache: pluxelTaskCache(typecheckExclusions.length > 0 ? { input: typecheckExclusions } : {}),
 		},
@@ -199,7 +200,7 @@ export function pluxelStandalonePluginTasks(
 			}),
 		},
 		'check-types': {
-			command: 'tsc --noEmit --pretty false',
+			command: DEFAULT_TYPECHECK_COMMAND,
 			...(i18nDeps.length > 0 ? { dependsOn: i18nDeps } : {}),
 			cache: pluxelTaskCache(
 				buildOutputExclusions.length > 0 ? { input: buildOutputExclusions } : {},

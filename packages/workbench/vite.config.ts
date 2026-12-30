@@ -73,7 +73,7 @@ export default defineConfig({
 			},
 			'check-types': {
 				command:
-					'tsc --noEmit --pretty false && tsc --noEmit --pretty false -p shell/tsconfig.json',
+					'tsrs --noEmit --pretty false && tsrs --noEmit --pretty false -p shell/tsconfig.json',
 				dependsOn: [
 					'prepare-i18n',
 					{ task: 'compile', from: ['dependencies', 'devDependencies', 'peerDependencies'] },

@@ -28,7 +28,6 @@ export default defineConfig({
 				cache: { output: ['dist/**'] },
 			},
 			'check-types': {
-				command: 'tsc --noEmit --pretty false',
 				dependsOn: dependencyBuilds,
 			},
 			'check-tests': {

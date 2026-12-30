@@ -85,7 +85,7 @@ export default defineConfig({
 					'@pluxel/rolldown#compile',
 				],
 			},
-			'check-types': 'tsc --noEmit --pretty false',
+			'check-types': {},
 		}),
 	},
 })

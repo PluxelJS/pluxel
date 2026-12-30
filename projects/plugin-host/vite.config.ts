@@ -38,7 +38,6 @@ export default defineConfig({
 					dependsOn: ['compile'],
 				},
 				'check-types': {
-					command: 'tsc --noEmit --pretty false',
 					dependsOn: [
 						'compile-report-card-css',
 						{ task: 'compile', from: ['dependencies', 'devDependencies', 'peerDependencies'] },
