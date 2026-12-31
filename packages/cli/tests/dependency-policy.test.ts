@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
+import { typecheckProject } from '@pluxel/rolldown/internal/typecheck'
 import { dependencyPolicy } from '../scripts/dependency-policy.mjs'
 import {
 	diagnoseWorkspaceDependencies,
@@ -72,6 +73,108 @@ describe('workspace dependency policy', () => {
 		expect(manifest.dependencies.yaml).toBe('catalog:runtime')
 		expect(manifest.peerDependencies.yaml).toBe('>=2')
 		expect(await diagnoseWorkspaceDependencies(root, source)).toEqual([])
+	})
+
+	it('accepts stricter ranges and lockfile-proven versions while still blocking real drift', async () => {
+		const policyRoot = await fixture({
+			'dist/resources/dependency-policy.json': JSON.stringify({
+				typescript: '7.0.2',
+				yaml: '^2.9.1',
+				valibot: '^1.6.0',
+				vite: 'npm:@voidzero-dev/vite-plus-core@8.4.5000',
+			}),
+		})
+		const source: DevelopmentSource = { kind: 'release', root: policyRoot, version: '1' }
+
+		// Caret range locked to the exact policy version + stricter pin inside a caret policy + newer caret subset all pass.
+		const consistentRoot = await fixture({
+			'package.json': JSON.stringify({
+				name: 'consistent',
+				packageManager: 'pnpm@11.28.10',
+				dependencies: {
+					yaml: 'catalog:prod',
+					valibot: 'catalog:prod',
+				},
+				devDependencies: {
+					typescript: 'catalog:tooling',
+					vite: 'catalog:tooling',
+				},
+			}),
+			'pnpm-workspace.yaml': [
+				'packages: []',
+				'catalogs:',
+				'  tooling:',
+				'    typescript: ^7.0.2',
+				'    vite: npm:@voidzero-dev/vite-plus-core@^8.4.5000',
+				'  prod:',
+				'    yaml: ^2.9.0',
+				'    valibot: 1.6.0',
+				'',
+			].join('\n'),
+			'pnpm-lock.yaml': [
+				"lockfileVersion: '9.0'",
+				'catalogs:',
+				'  tooling:',
+				'    typescript:',
+				'      specifier: ^7.0.2',
+				'      version: 7.0.2',
+				'    vite:',
+				'      specifier: npm:@voidzero-dev/vite-plus-core@^8.4.5000',
+				'      version: 8.4.5000',
+				'  prod:',
+				'    yaml:',
+				'      specifier: ^2.9.0',
+				'      version: 2.9.1',
+				'',
+			].join('\n'),
+		})
+		expect(await diagnoseWorkspaceDependencies(consistentRoot, source)).toEqual([])
+		expect(await syncWorkspaceDependencies(consistentRoot, () => {}, source)).toBe(0)
+
+		// Locked version outside policy range, stale lockfile specifier, or mismatched npm alias still block.
+		const driftedRoot = await fixture({
+			'package.json': JSON.stringify({
+				name: 'drifted',
+				packageManager: 'pnpm@11.28.10',
+				dependencies: { yaml: 'catalog:prod' },
+				devDependencies: {
+					typescript: 'catalog:tooling',
+					vite: 'catalog:tooling',
+				},
+			}),
+			'pnpm-workspace.yaml': [
+				'packages: []',
+				'catalogs:',
+				'  tooling:',
+				'    typescript: ^7.0.2',
+				'    vite: ^8.4.5000',
+				'  prod:',
+				'    yaml: ^2.9.0',
+				'',
+			].join('\n'),
+			'pnpm-lock.yaml': [
+				"lockfileVersion: '9.0'",
+				'catalogs:',
+				'  tooling:',
+				'    typescript:',
+				'      specifier: ^7.0.2',
+				'      version: 7.1.2',
+				'  prod:',
+				'    yaml:',
+				'      specifier: ^2.8.0',
+				'      version: 2.9.1',
+				'',
+			].join('\n'),
+		})
+		const diagnostics = await diagnoseWorkspaceDependencies(driftedRoot, source)
+		expect(diagnostics).toHaveLength(3)
+		expect(diagnostics.join('\n')).toContain(
+			'(catalogs.tooling.typescript): ^7.0.2 (locked 7.1.2) → 7.0.2',
+		)
+		expect(diagnostics.join('\n')).toContain(
+			'(catalogs.tooling.vite): ^8.4.5000 → npm:@voidzero-dev/vite-plus-core@8.4.5000',
+		)
+		expect(diagnostics.join('\n')).toContain('(catalogs.prod.yaml): ^2.9.0 → ^2.9.1')
 	})
 
 	it('runs the release artifact without a Git checkout or an external pncat installation', async ({
@@ -260,15 +363,10 @@ describe('workspace dependency policy', () => {
 		expect(await readFile(resolve(consumer, 'pncat.config.ts'), 'utf8')).toContain(
 			"from '@pluxel/cli/pncat'",
 		)
-		const tsc = await execute([
-			resolve(cliRoot, 'node_modules/typescript/bin/tsc'),
-			'--project',
-			resolve(consumer, 'tsconfig.json'),
-		])
-		expect({ status: tsc.status, stdout: tsc.stdout, stderr: tsc.stderr }).toEqual({
-			status: 0,
-			stdout: '',
-			stderr: '',
+		const checked = typecheckProject({
+			cwd: consumer,
+			tsconfig: 'tsconfig.json',
 		})
+		expect(checked.format()).toBe('')
 	}, 45_000)
 })

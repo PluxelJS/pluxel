@@ -7,10 +7,10 @@ import type {
   ResolverResult,
 } from '../types'
 import * as p from '@clack/prompts'
-import c from 'ansis'
 import { isGreaterThan } from 'verkit'
 import { PACKAGE_MANAGER_CONFIG } from '../constants'
 import { cleanSpec, inferCatalogName, toCatalogSpecifier } from '../utils'
+import c from '../utils/color'
 import { WorkspaceManager } from '../workspace-manager'
 import {
   COMMAND_ERROR_CODES,

@@ -23,15 +23,18 @@ export type ListenElysiaOptions = Readonly<
 		publicDir?: string
 		/** Trusted public HTTP(S) origin supplied by the listener owner. */
 		publicOrigin?: string
+		/** Bind process SIGINT/SIGTERM handlers to close the Host. @defaultValue true */
+		signals?: boolean
 	}
 >
 
-/** Start srvx under the Host's effects. Host close(), listener close() and process signals share shutdown. */
+/** Start srvx under the Host's effects. Host close(), listener close() and optional process signals share shutdown. */
 export async function listenElysia(
 	host: PluginHost,
 	options: ListenElysiaOptions = {},
 ): Promise<
-	Readonly<{ address: Readonly<{ host: string; port: number }>; close: () => Promise<void> }>
+	Readonly<{ address: Readonly<{ host: string; port: number }>; close: () => Promise<void> }> &
+		AsyncDisposable
 > {
 	if (!options || typeof options !== 'object' || Array.isArray(options))
 		throw new TypeError('[host] listener options must be an object')
@@ -47,7 +50,16 @@ export async function listenElysia(
 			throw new TypeError(
 				'[host] listenElysia requires TCP; use createElysiaHandler with srvx for IPC transports',
 			)
-	const { publicDir: inputPublicDir, publicOrigin: inputPublicOrigin, ...serverOptions } = options
+	const {
+		publicDir: inputPublicDir,
+		publicOrigin: inputPublicOrigin,
+		signals: inputSignals,
+		...serverOptions
+	} = options
+	if (inputSignals !== undefined && typeof inputSignals !== 'boolean') {
+		throw new TypeError('[host] signals must be a boolean')
+	}
+	const bindSignals = inputSignals ?? true
 	const http = resolveContextService(host.ctx, ElysiaRuntime)
 	const hostname = serverOptions.hostname ?? '0.0.0.0'
 	const port = serverOptions.port ?? 3000
@@ -86,8 +98,10 @@ export async function listenElysia(
 	let disposing: Promise<void> | undefined
 	const dispose = (): Promise<void> =>
 		(disposing ??= (async () => {
-			process.off('SIGINT', signal)
-			process.off('SIGTERM', signal)
+			if (bindSignals) {
+				process.off('SIGINT', signal)
+				process.off('SIGTERM', signal)
+			}
 			startup?.signal.removeEventListener('abort', stopAccepting)
 			stopAccepting()
 			const failures: unknown[] = []
@@ -138,8 +152,10 @@ export async function listenElysia(
 		await server.serve()
 		await server.ready()
 		startup.signal.throwIfAborted()
-		process.once('SIGINT', signal)
-		process.once('SIGTERM', signal)
+		if (bindSignals) {
+			process.once('SIGINT', signal)
+			process.once('SIGTERM', signal)
+		}
 		const url = new URL(server.url)
 		const address = node.address()
 		if (!address || typeof address === 'string')
@@ -147,6 +163,7 @@ export async function listenElysia(
 		return Object.freeze({
 			address: Object.freeze({ host: url.hostname, port: address.port }),
 			close,
+			[Symbol.asyncDispose]: close,
 		})
 	} catch (error) {
 		// close() first drains root admission; never wait for it while holding this lease.

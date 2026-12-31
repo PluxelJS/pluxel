@@ -80,7 +80,7 @@ type NonFunctionPropertyNames<T extends object> = {
 }[keyof T]
 
 type PluginOwnFields<T extends PluginConstructor> = Omit<InstanceType<T>, keyof BasePlugin>
-type PluginConfigFieldValue<T> = T extends PluginPart<any, any> ? Record<string, unknown> : T
+type PluginConfigFieldValue<T> = T extends PluginPart<any> ? Record<string, unknown> : T
 
 export type CoreHostConfigPatch<T extends PluginConstructor> = Partial<{
 	[K in NonFunctionPropertyNames<PluginOwnFields<T>>]: PluginConfigFieldValue<PluginOwnFields<T>[K]>
@@ -327,7 +327,7 @@ export function createCoreInternalTestHost(
 		override: (consumer, requirement, provider) => {
 			currentUpdate().setDependencyOverride(
 				targetAddress(consumer),
-				typeof requirement === 'function' ? requirement.address() : requirement,
+				typeof requirement === 'function' ? requirement.definitionAddress() : requirement,
 				provider,
 			)
 			return host
@@ -437,6 +437,8 @@ export type {
 	PluginTestDependencyOverrideTarget,
 	PluginTestProviderDefault,
 	PluginInitialConfigOptions,
+	PluginConstructorOf,
+	PluginTestConfigInput,
 	PluginTestFailureCommitSummary,
 	PluginInstanceFor,
 	PluginInstances,

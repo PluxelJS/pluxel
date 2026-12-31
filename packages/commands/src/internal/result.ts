@@ -7,6 +7,11 @@ type FailureData<F extends CommandFailure> = F extends CommandFailure
 
 export type CommandFailureData = FailureData<CommandFailure>
 
+export type CommandPublicFailure = CommandFailureData & {
+	/** Canonical public path, present only when the gateway matched a command. */
+	readonly path?: string
+}
+
 /** Shared execution-boundary check; callers supervise throwing property access. */
 export function isCommandResult(value: unknown): value is BetterResult<unknown, AnyTaggedError> {
 	return (

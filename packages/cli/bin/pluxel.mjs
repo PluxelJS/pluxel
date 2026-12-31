@@ -39,9 +39,7 @@ const isHelpOrVersion = cliArgsBeforeSeparator.some((arg) =>
 )
 
 if (!isHelpOrVersion) {
-	const raw = process.argv[2] === 'cmd' ? [] : rawCliArgs
-	const separator = raw.indexOf('--')
-	const args = separator === -1 ? raw : raw.slice(0, separator)
+	const args = cliArgsBeforeSeparator
 	const rootOption = args[0] === 'pncat' ? '--cwd' : '--root'
 	const target = resolve(startupCwd, optionValue(args, rootOption) ?? '.')
 	let directory = target

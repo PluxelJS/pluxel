@@ -105,7 +105,13 @@ export function parseSource(
 ): SourceParse {
 	const parsed = parseModule(code, id, options.cache === false ? 'off' : 'read-write')
 	const problem = parsed.errors[0]
-	if (!problem) return { program: parsed.program }
+	// Syntax-only callers can check errors without deserializing the full JS AST.
+	if (!problem)
+		return {
+			get program() {
+				return parsed.program
+			},
+		}
 	return {
 		error: {
 			message: problem.message,
@@ -150,6 +156,14 @@ export function getNodeField(node: EstreeNode, key: string): EstreeNode | null {
 export function getNodeArrayField(node: EstreeNode, key: string): EstreeNode[] {
 	const value = node[key]
 	return Array.isArray(value) ? value.filter(isNodeLike) : []
+}
+
+/** Return the canonical UTF-16 [start, end] span of an OXC or ESTree/Oxlint AST node. */
+export function nodeSpan(node: EstreeNode): readonly [number, number] {
+	if (node.range) return [node.range[0], node.range[1]]
+	const start = typeof node.start === 'number' ? node.start : 0
+	const end = typeof node.end === 'number' ? node.end : start
+	return [start, end]
 }
 
 export function unwrapExpression(node: unknown): EstreeNode | null {

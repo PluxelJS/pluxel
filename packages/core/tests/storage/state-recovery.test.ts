@@ -60,7 +60,7 @@ describe('State retained writer recovery', () => {
 			zenfs: { mounts: { '/': { backend: Passthrough, fs: disk.native, prefix: disk.prefix } } },
 		})
 		const manager = requireStateHost(getCoreTestHostContext(host))
-		const owner = await host.add(RecoverOwner.nodeAddress())
+		const owner = await host.add(RecoverOwner)
 		await owner.state.flush()
 		const savedWrites = disk.writes()
 		disk.intercept(async () => {
@@ -68,15 +68,13 @@ describe('State retained writer recovery', () => {
 		})
 		owner.store.setState((previous) => ({ ...previous, candidate: 'retained' }))
 		await expect(owner.state.flush()).rejects.toMatchObject({ code: 'save_failed' })
-		await expect(manager.recover(RecoverOwner.nodeAddress(), 'retry')).rejects.toMatchObject({
+		await expect(manager.recover(RecoverOwner, 'retry')).rejects.toMatchObject({
 			code: 'writer_blocked',
 		})
-		await host.commitExpectFail((change) => change.remove(RecoverOwner.nodeAddress()))
-		expect(host.isRunning(RecoverOwner.nodeAddress())).toBe(false)
-		await host.commitExpectFail((change) => change.add(RecoverOwner.nodeAddress()))
-		await expect(manager.recover(RecoverOwner.nodeAddress(), 'retry')).rejects.toThrow(
-			'write rejected',
-		)
+		await host.commitExpectFail((change) => change.remove(RecoverOwner))
+		expect(host.isRunning(RecoverOwner)).toBe(false)
+		await host.commitExpectFail((change) => change.add(RecoverOwner))
+		await expect(manager.recover(RecoverOwner, 'retry')).rejects.toThrow('write rejected')
 		expect(manager.status()).toMatchObject([{ phase: 'faulted', outcome: 'unknown' }])
 		const entered = Promise.withResolvers<void>()
 		const release = Promise.withResolvers<void>()
@@ -84,22 +82,22 @@ describe('State retained writer recovery', () => {
 			entered.resolve()
 			await release.promise
 		})
-		const first = manager.recover(RecoverOwner.nodeAddress(), 'retry')
+		const first = manager.recover(RecoverOwner, 'retry')
 		const second = manager.recover(RecoverOwner.nodeAddress(), 'retry')
 		try {
 			await entered.promise
 			expect(disk.writes()).toBe(savedWrites + 3)
-			await expect(manager.recover(RecoverOwner.nodeAddress(), 'discard')).rejects.toMatchObject({
+			await expect(manager.recover(RecoverOwner, 'discard')).rejects.toMatchObject({
 				code: 'writer_blocked',
 			})
-			await host.commitExpectFail((change) => change.add(RecoverOwner.nodeAddress()))
+			await host.commitExpectFail((change) => change.add(RecoverOwner))
 		} finally {
 			release.resolve()
 		}
 		await Promise.all([first, second])
 		expect(manager.status()).toEqual([])
 		disk.intercept()
-		const replacement = await host.add(RecoverOwner.nodeAddress())
+		const replacement = await host.add(RecoverOwner)
 		expect(replacement.store.state.candidate).toBe('retained')
 		replacement.store.setState((previous) => ({ ...previous, candidate: 'replacement confirmed' }))
 		await replacement.state.flush()
@@ -120,7 +118,7 @@ describe('State retained writer recovery', () => {
 			zenfs: { mounts: { '/': { backend: Passthrough, fs: disk.native, prefix: disk.prefix } } },
 		})
 		const manager = requireStateHost(getCoreTestHostContext(host))
-		const owner = await host.add(RecoverOwner.nodeAddress())
+		const owner = await host.add(RecoverOwner)
 		owner.store.setState((previous) => ({ ...previous, value: 'confirmed' }))
 		await owner.state.flush()
 		const confirmed = await readFile(disk.file, 'utf8')
@@ -129,19 +127,19 @@ describe('State retained writer recovery', () => {
 		})
 		owner.store.setState((previous) => ({ ...previous, value: 'unconfirmed' }))
 		await expect(owner.state.flush()).rejects.toMatchObject({ code: 'save_failed' })
-		await host.commitExpectFail((change) => change.remove(RecoverOwner.nodeAddress()))
+		await host.commitExpectFail((change) => change.remove(RecoverOwner))
 		const failedWrites = disk.writes()
 		await writeFile(disk.file, '{broken')
-		await expect(manager.recover(RecoverOwner.nodeAddress(), 'discard')).rejects.toMatchObject({
+		await expect(manager.recover(RecoverOwner, 'discard')).rejects.toMatchObject({
 			code: 'snapshot_invalid',
 		})
-		await host.commitExpectFail((change) => change.add(RecoverOwner.nodeAddress()))
+		await host.commitExpectFail((change) => change.add(RecoverOwner))
 		expect(await readFile(disk.file, 'utf8')).toBe('{broken')
 		await writeFile(disk.file, confirmed)
-		await manager.recover(RecoverOwner.nodeAddress(), 'discard')
+		await manager.recover(RecoverOwner, 'discard')
 		expect(disk.writes()).toBe(failedWrites)
 		disk.intercept()
-		const replacement = await host.add(RecoverOwner.nodeAddress())
+		const replacement = await host.add(RecoverOwner)
 		expect(replacement.store.state.value).toBe('confirmed')
 		await replacement.state.flush()
 	})
@@ -157,7 +155,7 @@ describe('State retained writer recovery', () => {
 		const release = Promise.withResolvers<void>()
 		let disposal: Promise<void> | undefined
 		try {
-			const owner = await host.add(RecoverOwner.nodeAddress())
+			const owner = await host.add(RecoverOwner)
 			await owner.state.flush()
 			const savedWrites = disk.writes()
 			disk.intercept(async () => {
@@ -174,7 +172,7 @@ describe('State retained writer recovery', () => {
 			)
 			let settled = false
 			disposal = (async () => {
-				await host.dispose()
+				await host.close()
 				settled = true
 			})()
 			await setImmediate()
@@ -185,7 +183,7 @@ describe('State retained writer recovery', () => {
 			expect(JSON.parse(await readFile(disk.file, 'utf8')).state).toEqual({ progress: 'in flight' })
 		} finally {
 			release.resolve()
-			await (disposal ?? host.dispose())
+			await (disposal ?? host.close())
 		}
 	})
 })

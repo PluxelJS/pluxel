@@ -31,7 +31,7 @@ import {
 	type ServiceControlManifestEntry,
 } from '../../src/control-manifest'
 import { plugin } from '@pluxel/host/bindings'
-import type { NodeApplication } from '../../src'
+import type { HostApplicationFactory } from '../../src'
 
 @Plugin()
 class Published extends BasePlugin {
@@ -51,8 +51,9 @@ const ownerServiceInstallation = installRootService(OwnerService, {
 
 async function material(instance: string) {
 	const descriptor = {
-		format: 2 as const,
-		definition: Published.address(),
+		format: 3 as const,
+		definition: Published.definitionAddress(),
+		forkable: false,
 		contracts: { config: null as null, instance },
 	}
 	const files = {
@@ -66,6 +67,7 @@ async function material(instance: string) {
 		definitions: [
 			{
 				definition: descriptor.definition,
+				forkable: descriptor.forkable,
 				contracts: descriptor.contracts,
 				exportName: 'Published',
 				module: 'index.mjs',
@@ -149,7 +151,7 @@ it('validates the exact loaded owner and preserves the first constructor control
 		const second = `sha256:${'2'.repeat(64)}`
 		await publish(root, first)
 		const owner = installedPackageFacts(module)!
-		expect(readLoadedPluginControl(owner, Published.address())).toMatchObject({
+		expect(readLoadedPluginControl(owner, Published.definitionAddress())).toMatchObject({
 			state: 'available',
 			contracts: { instance: first },
 		})
@@ -162,12 +164,12 @@ it('validates the exact loaded owner and preserves the first constructor control
 		})
 		await writeFile(resolve(root, 'control/index.mjs'), 'throw new Error("must never execute")\n')
 		expect(
-			readLoadedPluginControl(installedPackageFacts(module)!, Published.address()),
+			readLoadedPluginControl(installedPackageFacts(module)!, Published.definitionAddress()),
 		).toMatchObject({ state: 'unavailable', reason: 'analysis_failed' })
 		const manifestPath = resolve(root, 'control/manifest.json')
 		const previous = { ...JSON.parse(await readFile(manifestPath, 'utf8')), format: 3 }
 		await writeFile(manifestPath, JSON.stringify(previous))
-		expect(readLoadedPluginControl(owner, Published.address())).toMatchObject({
+		expect(readLoadedPluginControl(owner, Published.definitionAddress())).toMatchObject({
 			state: 'unavailable',
 			reason: 'analysis_failed',
 			message: expect.stringContaining(`format 3 in ${manifestPath}`),
@@ -184,7 +186,7 @@ it('binds standalone materials to the generated factory module without a package
 		await writeFile(module, 'export {}\n')
 		const instance = `sha256:${'3'.repeat(64)}`
 		await publish(root, instance)
-		const factory: NodeApplication = () => ({ plugins: [plugin(Published)] })
+		const factory: HostApplicationFactory = () => ({ plugins: [plugin(Published)] })
 		recordLoadedHostApplication(factory, pathToFileURL(module).href, {
 			controlManifest: './control/manifest.json',
 		})

@@ -1,15 +1,21 @@
 import { m } from '#i18n/messages'
 import { ActionIcon, Tooltip } from '@mantine/core'
+import { formatPluginNodeReference } from '@pluxel/core'
+import type { WorkbenchIcon } from '@pluxel/workbench'
 import { IconLayoutSidebarLeftCollapse, IconX } from '@tabler/icons-react'
 import { useWorkbenchState } from '@worksplit/react'
 import { BorderNode, TabNode } from 'flexlayout-react'
 import { useSyncExternalStore } from 'react'
+import { useWorkbenchTargetSnapshot } from '../../workbench/runtime'
 import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
+import type { PanelIdentity } from './panelTabs'
 import { useWorkspaceSession } from './workspaceContext'
+import { WorkbenchEntryIcon } from './WorkbenchEntryIcon'
 
 interface LeftPanelTab {
 	id: string
 	label: string
+	icon?: WorkbenchIcon
 	closable: boolean
 }
 
@@ -18,7 +24,10 @@ export function LeftPanelHeader() {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
 	useWorkbenchState(session.workbench, (state) => state.revision)
+	const activeId = useWorkbenchState(session.workbench, (state) => state.activeDocumentId)
 	useSyncExternalStore(session.subscribeContentState, session.getContentRevision)
+	const owner = activeId ? session.documents.get(activeId)?.plugin : undefined
+	const ownerSnapshot = useWorkbenchTargetSnapshot(owner ?? null)
 
 	const border = session.workbench.model.getNodeById('border_left')
 	if (!(border instanceof BorderNode)) return null
@@ -36,10 +45,21 @@ export function LeftPanelHeader() {
 			closable: false,
 		})
 	}
+	const layoutEntries = ownerSnapshot?.layout?.entries ?? []
 	for (const node of pluginPanels) {
+		const panel = (node.getConfig() as { pluginPanel?: PanelIdentity } | undefined)?.pluginPanel
+		const matched = panel
+			? layoutEntries.find(
+					(entry) =>
+						entry.placement.kind === 'panel' &&
+						entry.descriptor.key === panel.key &&
+						formatPluginNodeReference(entry.target.node) === panel.owner,
+				)
+			: undefined
 		tabs.push({
 			id: node.getId(),
 			label: node.getName(),
+			...(matched?.placement.icon ? { icon: matched.placement.icon } : {}),
 			closable: true,
 		})
 	}
@@ -70,6 +90,13 @@ export function LeftPanelHeader() {
 										.catch((error: unknown) => session.report(error))
 								}}
 							>
+								{tab.icon ? (
+									<WorkbenchEntryIcon
+										icon={tab.icon}
+										icons={ownerSnapshot?.layout?.icons}
+										size={13}
+									/>
+								) : null}
 								<span>{tab.label}</span>
 							</button>
 							{tab.closable && (

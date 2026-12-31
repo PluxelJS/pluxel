@@ -37,32 +37,21 @@
 		"test": "vp run check-tests"
 	},
 	"dependencies": {
-		"jiti": "catalog:prod",
 		"@clack/prompts": "catalog:prod",
-		"ansis": "catalog:prod",
 		"cac": "catalog:prod",
-		"find-up": "catalog:prod",
+		"diff": "catalog:prod",
 		"package-manager-detector": "catalog:prod",
 		"pathe": "catalog:node",
 		"pnpm-workspace-yaml": "catalog:prod",
-		"tinyexec": "catalog:prod",
-		"tinyglobby": "catalog:prod",
-		"unconfig": "catalog:prod",
-		"@antfu/utils": "catalog:prod",
-		"deepmerge": "catalog:prod",
-		"detect-indent": "catalog:prod",
-		"diff": "catalog:prod",
-		"get-npm-meta": "catalog:prod",
-		"tildify": "catalog:prod",
-		"verkit": "catalog:prod",
-		"yaml": "catalog:prod",
-		"tsx": "catalog:dev"
+		"verkit": "catalog:prod"
 	},
 	"devDependencies": {
 		"@types/node": "catalog:types",
+		"tsx": "catalog:dev",
 		"typescript": "catalog:dev",
+		"vite-plus": "catalog:build",
 		"vitest": "catalog:test",
-		"vite-plus": "catalog:build"
+		"yaml": "catalog:prod"
 	},
 	"private": true,
 	"bin": {

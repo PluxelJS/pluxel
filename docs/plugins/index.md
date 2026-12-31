@@ -37,7 +37,7 @@ import { FontsPlugin } from '@pluxel/plugin-fonts'
 import { ReportsPlugin } from './reports-plugin'
 
 export default defineHostApplication(() => ({
-	plugins: [plugin(FontsPlugin), plugin(ReportsPlugin, { autoStart: true })],
+	plugins: [FontsPlugin, plugin(ReportsPlugin, { autoStart: true })],
 }))
 ```
 

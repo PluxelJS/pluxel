@@ -1,5 +1,6 @@
 import { formatPluginNodeRoute } from '@pluxel/core'
 import type { PluginCatalogSection } from '@pluxel/services/management/client'
+import type { WorkbenchIcon } from '@pluxel/workbench'
 import type { WorkbenchLayoutEntry } from '@pluxel/workbench/client'
 
 export type PageEntry = WorkbenchLayoutEntry & {
@@ -55,7 +56,10 @@ export function publicationNavigation({ placement, descriptor }: PageEntry) {
 }
 
 export function groupPublicationEntries(entries: readonly PageEntry[]) {
-	const groups = new Map<string, { label: string; explicit: boolean; entries: PageEntry[] }>()
+	const groups = new Map<
+		string,
+		{ label: string; icon?: WorkbenchIcon; explicit: boolean; entries: PageEntry[] }
+	>()
 	for (const entry of entries) {
 		const { group } = publicationNavigation(entry)
 		const key = JSON.stringify([formatPluginNodeRoute(entry.target.node), group?.id ?? null])
@@ -63,6 +67,7 @@ export function groupPublicationEntries(entries: readonly PageEntry[]) {
 		if (!section) {
 			section = {
 				label: [entry.target.displayName, group?.label].filter(Boolean).join(' · '),
+				...(group?.icon ? { icon: group.icon } : {}),
 				explicit: !!group,
 				entries: [],
 			}

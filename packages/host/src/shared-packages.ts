@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { satisfies } from 'semver'
+import { satisfies } from 'verkit'
 export { resolveNativeImport } from './native-import'
 
 const hostDirectory = dirname(fileURLToPath(import.meta.url))

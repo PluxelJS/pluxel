@@ -45,7 +45,7 @@ export default defineConfig({
 				},
 			},
 			'check-tests': 'vp test run',
-			'check-types': 'tsc --noEmit --pretty false',
+			'check-types': {},
 		}),
 	},
 })

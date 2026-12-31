@@ -1,5 +1,9 @@
 import { assertDataObject } from './config-records'
-import type { ApplicationEnvironment, HostStartInputs, PortableApplication } from './application'
+import type {
+	ApplicationEnvironment,
+	HostStartInputs,
+	PortableApplicationFactory,
+} from './application'
 import { startApplicationRoot } from './embedded-application'
 import { captureEnv } from './input-refs'
 import type { CoreFacilitiesConfig, PluginConstructor } from '@pluxel/core'
@@ -10,10 +14,6 @@ import type { PluginApplyReport } from './coordinator'
 import type { ScriptSdk } from './agent/sdk-types'
 import type { PluginHost } from './host'
 
-export type { PluginHost } from './host'
-export { defineHostService, type HostService, type HostServiceDependencies } from './services'
-export { HostApplicationStartupError } from './application-start'
-
 export type WorkerCoreConfig = Omit<CoreFacilitiesConfig, 'zenfs' | 'logtape' | 'vault'> &
 	Readonly<{
 		zenfs?: never
@@ -21,7 +21,7 @@ export type WorkerCoreConfig = Omit<CoreFacilitiesConfig, 'zenfs' | 'logtape' | 
 		vault?: Exclude<NonNullable<CoreFacilitiesConfig['vault']>, { backend: 'encrypted' }>
 	}>
 
-type Env = ApplicationEnvironment['env']
+type Env = Readonly<Record<string, string | undefined>>
 type EventContext = { waitUntil(promise: Promise<unknown>): void }
 export type WorkerHostEventOptions = Readonly<{
 	env?: Env
@@ -57,7 +57,10 @@ export interface WorkerHost extends AsyncDisposable {
 		select: (
 			startup: ApplicationEnvironment,
 		) => readonly PluginConstructor[] | Promise<readonly PluginConstructor[]>,
-		options: { readonly onGraphCommitted: () => undefined },
+		options?: Readonly<{
+			onGraphCommitted?: () => undefined
+			signal?: AbortSignal
+		}>,
 	): Promise<PluginApplyReport | undefined>
 	close(): Promise<void>
 }
@@ -96,7 +99,7 @@ function untilAbort<T>(task: Promise<T>, signal?: AbortSignal): Promise<T> {
  * Use createWorkerHost if the application needs an event to start.
  */
 export async function startWorkerHost(
-	application: PortableApplication<WorkerCoreConfig>,
+	application: PortableApplicationFactory<WorkerCoreConfig>,
 	input: HostStartInputs = {},
 ): Promise<WorkerHost> {
 	if (typeof application !== 'function') throw new TypeError('[host] Application must be a factory')
@@ -111,6 +114,7 @@ export async function startWorkerHost(
 			snapshotWorkerCoreFacilitiesConfig,
 			env,
 			() => starting,
+			'cloudflare',
 		)
 		return workerDriver(application, undefined, {
 			env,
@@ -127,7 +131,7 @@ export async function startWorkerHost(
 
 /** Create once in module scope. The first event starts the application inside a live I/O context. */
 export function createWorkerHost(
-	application: PortableApplication<WorkerCoreConfig>,
+	application: PortableApplicationFactory<WorkerCoreConfig>,
 	options: WorkerHostOptions = {},
 ): WorkerHost {
 	if (typeof application !== 'function') throw new TypeError('[host] Application must be a factory')
@@ -148,7 +152,7 @@ export function createWorkerHost(
 }
 
 function workerDriver(
-	application: PortableApplication<WorkerCoreConfig>,
+	application: PortableApplicationFactory<WorkerCoreConfig>,
 	documents?: HostDocumentProvider,
 	initial?: Resident,
 ): WorkerHost {
@@ -193,6 +197,8 @@ function workerDriver(
 					application,
 					(input) => snapshotWorkerCoreFacilitiesConfig(input, documents),
 					env,
+					undefined,
+					'cloudflare',
 				),
 			),
 		}
@@ -331,21 +337,50 @@ function workerDriver(
 
 	return {
 		run,
-		async updateCatalog(select, { onGraphCommitted }) {
+		async updateCatalog(select, options = {}) {
 			if (shutdown) throw new Error('[host] WorkerHost is closed')
-			if (typeof select !== 'function' || typeof onGraphCommitted !== 'function')
+			if (typeof select !== 'function')
+				throw new TypeError('[host] Worker catalog updates require a select callback')
+			assertDataObject(options, 'WorkerHost.updateCatalog options', ['onGraphCommitted', 'signal'])
+			const { onGraphCommitted, signal } = options
+			if (onGraphCommitted !== undefined && typeof onGraphCommitted !== 'function')
 				throw new TypeError(
-					'[host] Worker catalog updates require select and onGraphCommitted callbacks',
+					'[host] WorkerHost.updateCatalog options.onGraphCommitted must be a function',
 				)
+			signal?.throwIfAborted()
+			const notifyCommitted = onGraphCommitted
+				? (): undefined => {
+						if (onGraphCommitted() !== undefined)
+							throw new TypeError(
+								'[host] WorkerHost.updateCatalog onGraphCommitted must return undefined',
+							)
+						return undefined
+					}
+				: undefined
 			return exclusive(async () => {
-				await Promise.all(Array.from(roots, (root) => Promise.all(root.events)))
+				signal?.throwIfAborted()
+				await untilAbort(Promise.all(Array.from(roots, (root) => Promise.all(root.events))), signal)
 				// Aborting the last cold waiter leaves its boot alive under waitUntil.
-				if (pending) await pending.ready.catch(() => {})
+				if (pending)
+					await untilAbort(
+						pending.ready.catch(() => {}),
+						signal,
+					)
+				signal?.throwIfAborted()
 				if (current) {
-					const plugins = await select(Object.freeze({ env: current.env }))
-					return current.host!.updateCatalog(plugins, { onGraphCommitted })
+					const plugins = await untilAbort(
+						Promise.resolve(
+							select(Object.freeze({ env: current.env as ApplicationEnvironment['env'] })),
+						),
+						signal,
+					)
+					signal?.throwIfAborted()
+					return current.host!.updateCatalog(plugins, {
+						...(notifyCommitted ? { onGraphCommitted: notifyCommitted } : {}),
+						...(signal ? { signal } : {}),
+					})
 				}
-				onGraphCommitted()
+				notifyCommitted?.()
 				return undefined
 			})
 		},
@@ -418,5 +453,48 @@ function retainResponseBody(
 	return wrapped
 }
 
-export { definePortableApplication, portablePlugin, type PortableApplication } from './application'
-export { fromEnv, fromSecret, InputBindingError } from './bindings'
+export * from './shared-exports'
+
+export {
+	defineApplication,
+	plugin,
+	type ApplicationEnvironment,
+	type PortableApplication,
+	type PortableApplicationFactory,
+} from './application'
+
+export type {
+	DeploymentReloadFailure,
+	DeploymentReloadSnapshot,
+	PluginApplyReportSnapshot,
+	PluginApplyCommitSummary,
+	PluginApplyLifecycleIssue,
+	PluginApplyLifecycleErrorInfo,
+} from './apply-report'
+
+export { ScriptError } from './agent/sdk-outcomes'
+export type {
+	PluginControlTarget,
+	Script,
+	ScriptContext,
+	ScriptSdk,
+	ScriptPlugin,
+	ScriptPluginConfig,
+	ScriptPluginSnapshot,
+	ScriptPluginListOptions,
+	ScriptPluginListError,
+	ScriptLogWaitOptions,
+	ScriptRunError,
+	ScriptOperationError,
+	ScriptTargetError,
+	ScriptControlError,
+	ScriptConfigSnapshot,
+	ScriptConfigError,
+	ScriptPolicySnapshot,
+	ScriptPolicyError,
+	ScriptInstanceError,
+	ScriptLifecycleError,
+	ScriptLogSnapshot,
+	ScriptLogError,
+	ScriptErrorDetails,
+} from './agent'

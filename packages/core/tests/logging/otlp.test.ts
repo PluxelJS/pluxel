@@ -90,6 +90,7 @@ it.each([
 				services: [],
 			})
 			try {
+				await host.start()
 				await host.startNode(RemoteLoggedOwner.nodeAddress())
 				host.ctx.logger.debug('filtered runtime debug')
 				host.ctx.logger.error('remote failure', { error: new Error('fixture failure') })

@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+	PluginLogPolicyRevisionConflictError,
 	RuntimePluginLogPolicy,
 	parsePluginLogPolicySnapshot,
 	serializePluginLogPolicySnapshot,
+	type PluginLogPolicyOverride,
 	type PluginLogPolicySnapshot,
 	type PluginLogPolicyStore,
 } from '@pluxel/core/logging'
@@ -88,7 +90,21 @@ describe('RuntimePluginLogPolicy', () => {
 		const policy = new RuntimePluginLogPolicy()
 		policy.assertRevision(0)
 		policy.setDefaultLevel('debug')
-		expect(() => policy.assertRevision(0)).toThrow('revision conflict')
+		let caught: unknown
+		try {
+			policy.assertRevision(0)
+		} catch (error) {
+			caught = error
+		}
+		expect(caught).toBeInstanceOf(PluginLogPolicyRevisionConflictError)
+		expect(caught).toMatchObject({
+			name: 'PluginLogPolicyRevisionConflictError',
+			code: 'plugin_log_policy_revision_conflict',
+			expectedRevision: 0,
+			currentRevision: 1,
+		})
+		const override: PluginLogPolicyOverride = { owner: pluginA, level: 'debug' }
+		expect(override.level).toBe('debug')
 		policy.assertRevision(1)
 	})
 

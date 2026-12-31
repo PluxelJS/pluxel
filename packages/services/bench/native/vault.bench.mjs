@@ -27,7 +27,7 @@ if (process.argv[2] === '--measure') {
 	const start = performance.now()
 	const ciphertext = Uint8Array.fromBase64(base64)
 	const host = await createHost({
-		document: false,
+		document: 'session',
 		plugins: [plugin(Credentials, { autoStart: true })],
 		coreConfig: { vault: { backend: 'sealed', ciphertext, deployIdentity } },
 	})
@@ -66,11 +66,9 @@ if (process.argv[2] === '--measure') {
 		await host.close()
 	}
 } else {
-	const host = await createHost({ plugins: [], document: false })
+	const host = await createHost({ plugins: [], document: 'session' })
 	try {
-		const { publicKey, privateKey } = await requireVaultHost(
-			host.ctx,
-		).admin.generateVaultDeployKey()
+		const { publicKey, privateKey } = await requireVaultHost(host.ctx).admin.generateDeployKey()
 		for (const count of [1_000, 10_000]) {
 			for (const blobBytes of [0, 65_536]) {
 				const records = Array.from({ length: count }, (_, i) => ({

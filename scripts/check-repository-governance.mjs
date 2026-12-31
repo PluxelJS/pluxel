@@ -67,7 +67,6 @@ for (const [tool, requiredMajor] of [
 	['node', 26],
 	['pnpm', 11],
 	['"github:voidzero-dev/vite-plus"', 1],
-	['hk', 2],
 	['pitchfork', 2],
 ]) {
 	const configured = new RegExp(`^${tool}\\s*=\\s*["']([^"']+)["']`, 'm').exec(miseConfig)?.[1]
@@ -85,6 +84,17 @@ for (const [tool, requiredMajor] of [
 }
 if (/^bun\s*=/m.test(miseConfig)) {
 	errors.push('mise.toml must not configure Bun; repository scripts use Node.js')
+}
+const preCommitHookPath = resolve(root, '.vite-hooks/pre-commit')
+const preCommitHook = await readOptionalFile(preCommitHookPath)
+if (preCommitHook === undefined || !preCommitHook.includes('vp staged')) {
+	errors.push('.vite-hooks/pre-commit must exist and invoke `vp staged`')
+} else if (process.platform !== 'win32' && (statSync(preCommitHookPath).mode & 0o111) === 0) {
+	errors.push('.vite-hooks/pre-commit must be executable')
+}
+const rootViteConfig = await readOptionalFile(resolve(root, 'vite.config.ts'))
+if (rootViteConfig === undefined || !/\bstaged\s*:/.test(rootViteConfig)) {
+	errors.push('root vite.config.ts must configure `staged` rules for Vite+ commit hooks')
 }
 if (rootManifest.repository?.url !== repositoryUrl) {
 	errors.push(`root repository.url must be ${repositoryUrl}`)
@@ -129,14 +139,25 @@ if (
 const vitePlusVersion = /^"github:voidzero-dev\/vite-plus"\s*=\s*["']([^"']+)["']/m.exec(
 	miseConfig,
 )?.[1]
+const vitePlusManifest = JSON.parse(
+	await readFile(resolve(root, 'node_modules/vite-plus/package.json'), 'utf8'),
+)
+const viteCoreAlias = vitePlusManifest.dependencies?.vite
+const viteCoreVersion =
+	typeof viteCoreAlias === 'string'
+		? /^npm:@voidzero-dev\/vite-plus-core@(.+)$/.exec(viteCoreAlias)?.[1]
+		: undefined
 if (
 	workspace.catalogs?.build?.['vite-plus'] !== vitePlusVersion ||
-	workspace.peerDependencyRules?.allowedVersions?.vite !== vitePlusVersion ||
-	workspace.catalogs?.build?.vite !== `npm:@voidzero-dev/vite-plus-core@${vitePlusVersion}` ||
-	workspace.overrides?.['vite@*'] !== `npm:@voidzero-dev/vite-plus-core@${vitePlusVersion}`
+	vitePlusManifest.version !== vitePlusVersion ||
+	!isSemver(viteCoreVersion) ||
+	workspace.peerDependencyRules?.allowedVersions?.vite !== viteCoreVersion ||
+	workspace.catalogs?.build?.vite !== viteCoreAlias ||
+	workspace.catalogs?.tooling?.vite !== viteCoreAlias ||
+	workspace.overrides?.['vite@*'] !== viteCoreAlias
 ) {
 	errors.push(
-		'mise Vite+, the vite-plus catalog, Vite Core aliases and peer allowance must pin the same version',
+		'mise Vite+ and the vite-plus catalog must pin the same version, and Vite Core aliases and peer allowance must match the vite-plus-core version bundled by vite-plus',
 	)
 }
 const workspacePatterns = new Set(workspace.packages)

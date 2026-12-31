@@ -1,8 +1,3 @@
-import { parsePluginNodeAddress, type PluginNodeAddress } from '@pluxel/core'
-import {
-	DetachedPluginNodeAddressError,
-	readPluginNodeAddressEvidence,
-} from '@pluxel/core/internal/plugin-address-evidence'
 import { ScriptError, type ScriptErrorDetails } from './sdk-outcomes'
 
 /** Script control and artifact versions are independent from application/Plugin ABI. */
@@ -323,17 +318,7 @@ export function snapshotJson(
 				'class instance',
 				'Return a plain JSON projection, not a class instance or capability',
 			)
-		// Only the original frozen value can shed execution evidence at this DTO
-		// boundary. Continue through this visit so identity fields use the same budget.
-		let identity: PluginNodeAddress | undefined
-		try {
-			if (readPluginNodeAddressEvidence(input as PluginNodeAddress) !== undefined)
-				identity = parsePluginNodeAddress(input)
-		} catch (error) {
-			if (!(error instanceof DetachedPluginNodeAddressError)) throw error
-			return unsupported(path, 'detached plugin address', error.message)
-		}
-		const data = identity ?? input
+		const data = input
 		if (active.has(data)) return unsupported(path, 'circular reference', 'Circular JSON result')
 		active.add(data)
 		charge(2)

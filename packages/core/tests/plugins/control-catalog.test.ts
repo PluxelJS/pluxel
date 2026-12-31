@@ -12,14 +12,14 @@ import { pluginDefinitionIndexKey } from '../../src/plugins/runtime/identity'
 it('identifies Host-bound control material that must be rebuilt', () => {
 	expect(() =>
 		parsePluginControlManifest({
-			format: 3,
+			format: 4,
 			compiler: 'previous',
 			snapshot: '',
 			definitions: [],
 			services: [],
 			files: [],
 		}),
-	).toThrow(/control manifest format 3.*Expected 4.*rebuild/)
+	).toThrow(/control manifest format 4.*Expected 5.*rebuild/)
 })
 
 it('binds complete dependency declarations to the listed definitions and preserves unavailable facts', () => {
@@ -32,6 +32,7 @@ it('binds complete dependency declarations to the listed definitions and preserv
 			definition,
 			module: 'index.mjs',
 			exportName: definition.exportName,
+			forkable: false,
 			contracts: { config: null, instance: 'digest' },
 			source: 'root.ts',
 		})),
@@ -74,6 +75,7 @@ it('preserves explicit row order and checks full plugin and service coverage aga
 			definition: { entry: { kind: 'package-root', packageName }, exportName: 'Counter' },
 			module: 'index.mjs',
 			exportName: packageName === 'first' ? 'Counter' : 'SecondCounter',
+			forkable: false,
 			source: 'index.ts',
 			contracts: { config: null, instance: `sha256:${'0'.repeat(64)}` },
 		}),

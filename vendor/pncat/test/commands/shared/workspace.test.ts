@@ -3,7 +3,6 @@ import type { WorkspaceManager } from '@/workspace-manager'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import * as p from '@clack/prompts'
 import { join } from 'pathe'
-import { x } from 'tinyexec'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   COMMAND_ERROR_CODES,
@@ -13,10 +12,11 @@ import {
   selectTargetProjectPackages,
 } from '@/commands/shared'
 import * as io from '@/io'
+import { execCommand } from '@/utils/exec'
 import { createFixtureOptions, createFixtureScenarioOptions, getFixtureScenarioPath } from '../../_shared'
 
-vi.mock('tinyexec', () => ({
-  x: vi.fn(),
+vi.mock('@/utils/exec', () => ({
+  execCommand: vi.fn(),
 }))
 
 vi.mock('@clack/prompts', async () => {
@@ -41,7 +41,7 @@ const isCancelMock = vi.mocked(p.isCancel)
 const multiselectMock = vi.mocked(p.multiselect)
 const noteMock = vi.mocked(p.note)
 const logInfoMock = vi.mocked(p.log.info)
-const xMock = vi.mocked(x)
+const execMock = vi.mocked(execCommand)
 
 const SCENARIO = 'command-shared'
 const ROOT = getFixtureScenarioPath(SCENARIO)
@@ -70,7 +70,7 @@ beforeEach(async () => {
   confirmMock.mockResolvedValue(true)
   isCancelMock.mockReturnValue(false)
   multiselectMock.mockResolvedValue([])
-  xMock.mockResolvedValue({} as never)
+  execMock.mockResolvedValue({ exitCode: 0, stdout: '', stderr: '' })
 
   await writeFile(PACKAGE_JSON_PATH, PACKAGE_JSON_BASELINE, 'utf-8')
   await writeFile(WORKSPACE_PATH, WORKSPACE_BASELINE, 'utf-8')
@@ -388,7 +388,7 @@ describe('confirmWorkspaceChanges', () => {
 
     expect(result).toBe('applied')
     expect(logInfoMock).toHaveBeenCalledWith(expect.stringContaining('done'))
-    expect(xMock).toHaveBeenCalled()
+    expect(execMock).toHaveBeenCalled()
   })
 })
 

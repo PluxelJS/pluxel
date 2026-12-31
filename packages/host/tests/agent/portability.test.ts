@@ -1,7 +1,8 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { BasePlugin, Plugin, type PluginNodeAddress } from '@pluxel/core'
+import { BasePlugin, Plugin, type PluginInit, type PluginNodeAddress } from '@pluxel/core'
+import * as v from 'valibot'
 import { compileScript } from '@pluxel/rolldown/scripts'
 import { Miniflare, Response as WorkerResponse } from 'miniflare'
 import { build } from 'vite-plus'
@@ -59,25 +60,16 @@ it('bundles the actual portable SDK and execution entry without platform or comp
 	expect(chunks[0]!.code).not.toContain('__vite-browser-external')
 })
 
-const schema = {
-	'~standard': {
-		version: 1 as const,
-		vendor: 'worker-bridge-test',
-		types: undefined as { input: Record<string, unknown>; output: { count: number } } | undefined,
-		validate(input: unknown) {
-			const count = (input as { count?: unknown })?.count ?? 2
-			return typeof count === 'number'
-				? { value: { count } }
-				: { issues: [{ message: 'Expected count to be numeric', path: ['count'] }] }
-		},
-	},
-}
+const schema = v.object({
+	count: v.optional(v.number(), 2),
+})
 
 @Plugin()
 class WorkerCounter extends BasePlugin {
-	readonly config = this.configs.use(schema)
-	init() {
-		this.configs.onUpdate(this.config, () => {})
+	declare static readonly $spec: typeof schema
+	readonly config = this.$use.config(schema)
+	init(init: PluginInit) {
+		init.onConfigUpdate(this.config, () => {})
 	}
 }
 
@@ -86,7 +78,7 @@ it('loads the compiled factory in real workerd and bridges ordinary SDK calls to
 	const { root: directory } = workspace
 	await using host = await createHost({
 		plugins: [plugin(WorkerCounter)],
-		document: false,
+		document: 'session',
 	})
 	await host.start()
 	await host.startNode(WorkerCounter.nodeAddress())

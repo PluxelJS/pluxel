@@ -1,5 +1,5 @@
 import * as p from '@clack/prompts'
-import c from 'ansis'
+import c from '../../utils/color'
 
 export const COMMAND_ERROR_CODES = {
   ABORT: 'abort',

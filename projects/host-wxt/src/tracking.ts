@@ -1,4 +1,4 @@
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, Plugin, type PluginInit } from '@pluxel/core'
 import * as v from 'valibot'
 import { formMeta } from 'valibot-form'
 import { LinkCleaner } from './cleaner'
@@ -19,15 +19,16 @@ const TrackingConfig = v.object({
 
 @Plugin({ displayName: '移除 UTM 追踪参数' })
 export class TrackingParameters extends BasePlugin {
-	private readonly config = this.configs.use(TrackingConfig)
+	declare static readonly $spec: typeof TrackingConfig
+	private readonly config = this.$use.config(TrackingConfig)
 	private extra = new Set<string>()
 
-	protected override init() {
+	protected override init(setup: PluginInit) {
 		const apply = (value: string) => {
 			this.extra = new Set(value.split(',').map((key) => key.trim().toLowerCase()))
 		}
 		apply(this.config.extraParameters)
-		this.configs.onUpdate(this.config, ({ desired }) => apply(desired.extraParameters))
+		setup.onConfigUpdate(this.config, ({ desired }) => apply(desired.extraParameters))
 		return this.ctx.service(LinkCleaner).register('tracking', (link) => this.clean(link))
 	}
 

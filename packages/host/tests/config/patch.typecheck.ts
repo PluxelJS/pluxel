@@ -1,6 +1,6 @@
 import * as v from 'valibot'
 import { expectTypeOf } from 'vitest'
-import type { ConfigInputPatch } from '../../src/index'
+import type { ConfigInputPatch } from '../../src/internal'
 
 const Input = v.object({
 	nested: v.object({ left: v.string(), right: v.number() }),

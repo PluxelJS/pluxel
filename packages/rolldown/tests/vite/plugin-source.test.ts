@@ -65,7 +65,7 @@ it('checks all logging rules in the Vite graph by default', async () => {
 			'[pluxel/log-canonical-error-prop]',
 		)
 		await expect(client.transformRequest('/logtape.ts')).rejects.toThrow(
-			'[pluxel/no-direct-logtape-get-logger]',
+			'[pluxel/log-no-direct-get-logger]',
 		)
 	} finally {
 		await server.close()
@@ -100,7 +100,7 @@ it.each(['manifest', 'options'] as const)(
 				code: expect.stringContaining('reason: error'),
 			})
 			await expect(client.transformRequest('/plugin.ts')).rejects.toThrow(
-				'[pluxel/plugin-base-class-requires-plugin-registration]',
+				'[pluxel/plugin-declaration]',
 			)
 		} finally {
 			await server.close()
@@ -144,7 +144,7 @@ it('checks only the selected dev graph and maps a diagnostic to author source', 
 	try {
 		// A deliberate violation is kept in the transform by the environment-aware preprocessor.
 		await expect(server.environments.client.transformRequest('/entry.ts')).rejects.toMatchObject({
-			message: expect.stringContaining('[pluxel/plugin-base-class-requires-plugin-registration]'),
+			message: expect.stringContaining('[pluxel/plugin-declaration]'),
 			loc: expect.objectContaining({ line: 3 }),
 		})
 		await expect(server.environments.ssr.transformRequest('/entry.ts')).resolves.toMatchObject({
@@ -308,9 +308,7 @@ it('checks a Dedicated Worker in its own registration and preserves its target d
 		fixture.getPath('worker.ts'),
 		"import { BasePlugin } from '@pluxel/core'; export class Missing extends BasePlugin {}",
 	)
-	await expect(build({ ...inline, worker })).rejects.toThrow(
-		'[pluxel/plugin-base-class-requires-plugin-registration]',
-	)
+	await expect(build({ ...inline, worker })).rejects.toThrow('[pluxel/plugin-declaration]')
 })
 
 it('rechecks a failed external graph and observes manifest updates in dev', async () => {

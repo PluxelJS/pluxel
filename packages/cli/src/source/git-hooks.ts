@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { basename, dirname, isAbsolute, relative, resolve } from 'node:path'
 
 // Use the active index even for path-limited commits. The worktree hook may belong to a
 // different staging selection. Branches predating the committed bootstrap have no check.
@@ -12,6 +12,112 @@ if git cat-file -e :./.ci/pluxel/manifest.json 2>/dev/null || git show ":./$hook
 fi`
 const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'"
 
+function isViteHooksDisabled(options: { cwd: string; encoding: 'utf8' }): boolean {
+	if (
+		process.env.VP_GIT_HOOKS === '0' ||
+		process.env.HUSKY === '0' ||
+		process.env.VITE_GIT_HOOKS === '0'
+	)
+		return true
+	const disabled = spawnSync(
+		'git',
+		['config', '--local', '--bool', '--get', 'vp.hooks.disabled'],
+		options,
+	)
+	return disabled.status === 0 && disabled.stdout.trim() === 'true'
+}
+
+function enableProjectHooks(
+	options: { cwd: string; encoding: 'utf8' },
+	log: (message: string) => void,
+) {
+	if (!existsSync(resolve(options.cwd, '.vite-hooks/pre-commit')) || isViteHooksDisabled(options))
+		return
+	// Vite+ respects a custom core.hooksPath, but installing it over Git's default
+	// directory would bypass every existing hook there, including unrelated events.
+	const configured = execFileSync(
+		'git',
+		['config', '--default', '', '--get', 'core.hooksPath'],
+		options,
+	).trim()
+	if (!configured) {
+		const hooks = execFileSync(
+			'git',
+			['rev-parse', '--path-format=absolute', '--git-path', 'hooks'],
+			options,
+		).trim()
+		if (
+			existsSync(hooks) &&
+			readdirSync(hooks).some((name) => !name.endsWith('.sample') && !name.startsWith('.'))
+		) {
+			log(
+				`Kept existing Git hooks in ${hooks}. Review them before enabling Vite+ with vp run hooks:install.`,
+			)
+			return
+		}
+	}
+	execFileSync(process.platform === 'win32' ? 'vp.cmd' : 'vp', ['hooks', 'enable'], {
+		cwd: options.cwd,
+		stdio: 'inherit',
+	})
+}
+
+export function resolveCommitMsgHookPath(
+	root: string,
+	options: { cwd: string; encoding: 'utf8' },
+): string {
+	const configured = spawnSync('git', ['config', '--get', 'core.hooksPath'], options)
+	if (configured.status === 0) {
+		const raw = configured.stdout.trim()
+		if (raw) {
+			const toplevel = execFileSync('git', ['rev-parse', '--show-toplevel'], options).trim()
+			const hooksPath = isAbsolute(raw) ? raw : resolve(toplevel || root, raw)
+			// Vite+ installs its dispatcher into `<dir>/_` and executes user hooks from `<dir>/<hook>`.
+			const targetDir = basename(hooksPath) === '_' ? dirname(hooksPath) : hooksPath
+			return resolve(targetDir, 'commit-msg')
+		}
+	}
+	return execFileSync(
+		'git',
+		['rev-parse', '--path-format=absolute', '--git-path', 'hooks/commit-msg'],
+		options,
+	).trim()
+}
+
+export function ensureWorktreeHookExcluded(
+	hookPath: string,
+	options: { cwd: string; encoding: 'utf8' },
+): void {
+	const toplevel = execFileSync('git', ['rev-parse', '--show-toplevel'], options).trim()
+	if (!toplevel) return
+	const rel = relative(toplevel, hookPath).replaceAll('\\', '/')
+	if (
+		!rel ||
+		rel === '..' ||
+		rel.startsWith('../') ||
+		isAbsolute(rel) ||
+		rel === '.git' ||
+		rel.startsWith('.git/')
+	)
+		return
+	// Skip if already tracked or ignored.
+	const tracked = spawnSync('git', ['ls-files', '--error-unmatch', '--', rel], options)
+	if (tracked.status === 0) return
+	const ignored = spawnSync('git', ['check-ignore', '-q', '--', rel], options)
+	if (ignored.status === 0) return
+	const excludeFile = execFileSync(
+		'git',
+		['rev-parse', '--path-format=absolute', '--git-path', 'info/exclude'],
+		options,
+	).trim()
+	const entry = `/${rel}`
+	const existing = existsSync(excludeFile) ? readFileSync(excludeFile, 'utf8') : ''
+	if (existing.split(/\r?\n/).includes(entry)) return
+	mkdirSync(dirname(excludeFile), { recursive: true })
+	const separator = existing && !existing.endsWith('\n') ? '\n' : ''
+	writeFileSync(excludeFile, `${existing}${separator}${entry}\n`)
+}
+
 export function installSourceGitHooks(root: string, log: (message: string) => void) {
 	const options = { cwd: root, encoding: 'utf8' as const }
 	const inside = spawnSync('git', ['rev-parse', '--is-inside-work-tree'], options)
@@ -21,8 +127,8 @@ export function installSourceGitHooks(root: string, log: (message: string) => vo
 	const script = prefix
 		? `test -d ${quote(prefix)} || exit 0\ncd ${quote(prefix)} || exit 1\n${checkIndex}`
 		: checkIndex
-	if (existsSync(resolve(root, 'hk.pkl')))
-		execFileSync('hk', ['install'], { cwd: root, stdio: 'inherit' })
+	// core.hooksPath belongs to the whole repository. Only the index check is scoped by prefix.
+	if (!prefix) enableProjectHooks(options, log)
 	const version = execFileSync('git', ['version'], options).match(/(\d+)\.(\d+)/)
 	if (version && (Number(version[1]) > 2 || (version[1] === '2' && Number(version[2]) >= 54))) {
 		const suffix = prefix
@@ -43,14 +149,11 @@ export function installSourceGitHooks(root: string, log: (message: string) => vo
 		for (const [key, value] of missing)
 			execFileSync('git', ['config', '--local', key, value], options)
 	} else {
-		const hook = execFileSync(
-			'git',
-			['rev-parse', '--path-format=absolute', '--git-path', 'hooks/commit-msg'],
-			options,
-		).trim()
+		const hook = resolveCommitMsgHookPath(root, options)
 		if (!existsSync(hook)) {
 			mkdirSync(dirname(hook), { recursive: true })
 			writeFileSync(hook, '#!/bin/sh\n' + script + '\n', { flag: 'wx', mode: 0o755 })
+			ensureWorktreeHookExcluded(hook, options)
 		} else if (!readFileSync(hook, 'utf8').includes(script)) {
 			throw new Error(
 				`Preserved your commit-msg hook at ${hook}. Append this check after staging formatters:\n${script}`,

@@ -25,6 +25,7 @@ import { isArtifactCacheDisabled } from '../cache/artifact-store.ts'
 import { normalizePatterns, parseStandaloneWithLang } from '../compiler/ast.ts'
 import { normalizeViteId } from '../compiler/module-id.ts'
 import { resolveNodeModuleArtifactKey, resolveNodeModuleBuildSignature } from './declaration.ts'
+import { extractNodeArtifactKeys, renderedModuleNodeArtifactKeys } from './rendered-keys.ts'
 import type { NodeModuleNativeResidual } from './node-module.ts'
 
 const NODE_MODULE_BUILD_CACHE_VERSION = 3
@@ -208,14 +209,28 @@ export function artifactBuildPlugin(options: ArtifactBuildPluginOptions = {}): V
 			},
 		},
 		async writeBundle(_outputOptions, bundle) {
+			const liveModuleKeys = new Map<string, Set<string>>()
+			if (nodeDeclarations.size > 0 && bundle) {
+				for (const item of Object.values(bundle)) {
+					if (item.type !== 'chunk') continue
+					const chunkKeys = new Set(extractNodeArtifactKeys(item.code))
+					if (chunkKeys.size === 0) continue
+					for (const [moduleId, rendered] of Object.entries(item.modules)) {
+						const keys = renderedModuleNodeArtifactKeys({
+							chunkKeys,
+							renderedCode: rendered.code ?? '',
+							renderedExports: rendered.renderedExports,
+							originalCode: this.getModuleInfo?.(moduleId)?.code,
+						})
+						if (keys.length === 0) continue
+						let bucket = liveModuleKeys.get(moduleId)
+						if (!bucket) liveModuleKeys.set(moduleId, (bucket = new Set()))
+						for (const key of keys) bucket.add(key)
+					}
+				}
+			}
 			const selectedNodeDeclarations = [...nodeDeclarations.values()].filter((declaration) =>
-				Object.values(bundle).some(
-					(item) =>
-						item.type === 'chunk' &&
-						declaration.moduleIds.some((id) =>
-							item.modules[id]?.code?.includes(declaration.artifactKey),
-						),
-				),
+				declaration.moduleIds.some((id) => liveModuleKeys.get(id)?.has(declaration.artifactKey)),
 			)
 			const producerCompilations =
 				options.workbench === false ? [] : await (options.workbench?.compilations?.() ?? [])
@@ -515,12 +530,58 @@ function extractNodeModuleDeclarations(
 			)
 		}
 		const args = array(node.arguments)
-		if (args.length !== 2 || sourceSlice(code, args[0]) !== 'import.meta.url') {
+		if (args.length !== 1) {
 			throw new Error(
-				`[node-module] declaration must call defineNodeModule()/defineWorkerTask(import.meta.url, "./entry") in ${id}`,
+				`[node-module] declaration must call defineNodeModule()/defineWorkerTask({ moduleUrl: import.meta.url, entry: "./entry" }) in ${id}`,
 			)
 		}
-		const relativeEntry = literalString(args[1])
+		let spec = args[0]
+		while (
+			spec &&
+			(spec.type === 'ParenthesizedExpression' ||
+				spec.type === 'TSAsExpression' ||
+				spec.type === 'TSSatisfiesExpression')
+		) {
+			spec = object(spec.expression) ?? spec
+		}
+		if (!spec || spec.type !== 'ObjectExpression') {
+			throw new Error(
+				`[node-module] declaration must call defineNodeModule()/defineWorkerTask({ moduleUrl: import.meta.url, entry: "./entry" }) in ${id}`,
+			)
+		}
+		let moduleUrlNode: NodeLike | null = null
+		let entryNode: NodeLike | null = null
+		for (const property of array(spec.properties)) {
+			if (property.type !== 'Property' || property.kind !== 'init' || property.computed) {
+				throw new Error(
+					`[node-module] declaration options must be a plain object literal with moduleUrl and entry in ${id}`,
+				)
+			}
+			const keyNode = object(property.key)
+			const keyName =
+				keyNode?.type === 'Identifier' ? String(keyNode.name ?? '') : literalString(keyNode)
+			if (keyName === 'moduleUrl') {
+				if (moduleUrlNode) {
+					throw new Error(`[node-module] duplicate moduleUrl property in ${id}`)
+				}
+				moduleUrlNode = object(property.value)
+			} else if (keyName === 'entry') {
+				if (entryNode) {
+					throw new Error(`[node-module] duplicate entry property in ${id}`)
+				}
+				entryNode = object(property.value)
+			} else {
+				throw new Error(
+					`[node-module] unsupported option "${keyName ?? ''}" in defineNodeModule()/defineWorkerTask() in ${id}`,
+				)
+			}
+		}
+		if (!moduleUrlNode || sourceSlice(code, moduleUrlNode) !== 'import.meta.url') {
+			throw new Error(
+				`[node-module] declaration must call defineNodeModule()/defineWorkerTask({ moduleUrl: import.meta.url, entry: "./entry" }) in ${id}`,
+			)
+		}
+		const relativeEntry = literalString(entryNode)
 		if (!relativeEntry) {
 			throw new Error(`[node-module] entry must be a string literal in ${id}`)
 		}

@@ -7,11 +7,11 @@ import type {
   WorkspaceSchema,
 } from '../../types'
 import { readFile, writeFile } from 'node:fs/promises'
-import { findUp } from 'find-up'
 import { resolve } from 'pathe'
 import { parsePnpmWorkspaceYaml } from 'pnpm-workspace-yaml'
 import { PACKAGE_MANAGER_CONFIG } from '../../constants'
 import { cloneDeep, getCwd, parseDependency } from '../../utils'
+import { findUp } from '../../utils/find-up'
 
 type WorkspaceYamlContext = ReturnType<typeof parsePnpmWorkspaceYaml>
 

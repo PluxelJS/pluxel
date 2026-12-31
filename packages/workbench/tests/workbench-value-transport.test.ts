@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { WebSocketServer } from 'ws'
 
 import { consumeWorkbenchValue } from '../src/workbench/client'
-import { assertWorkbenchPortableValue } from '@pluxel/workbench'
+import { validateWorkbenchPortableValue } from '@pluxel/workbench'
 
 class UnexpectedCapability extends RpcTarget {
 	constructor(private readonly released: () => void) {
@@ -27,14 +27,12 @@ class ValueApi extends RpcTarget {
 	readonly releaseCapability = vi.fn()
 
 	snapshotDto(): { items: { title: string }[]; revision: number } {
-		assertWorkbenchPortableValue(this.source)
-		return this.source
+		return validateWorkbenchPortableValue(this.source)
 	}
 
 	invalidDto(): { item: RpcTarget } {
 		const value = { item: new UnexpectedCapability(this.releaseCapability) }
-		assertWorkbenchPortableValue(value)
-		return value
+		return validateWorkbenchPortableValue(value)
 	}
 
 	capability() {

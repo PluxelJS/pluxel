@@ -87,7 +87,7 @@ try {
 	assert.ok(previousContent)
 	const candidateSource = (
 		cyclic: boolean,
-	) => `${workbenchDefinition('content', 'catalog-candidate').replace("'./guide.md'", "'./candidate.md'")}
+	) => `${workbenchDefinition('content', 'catalog-candidate', false, true).replace("'./guide.md'", "'./candidate.md'")}
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { Workbench } from '@pluxel/workbench'
 import { Dependent } from './dependent'

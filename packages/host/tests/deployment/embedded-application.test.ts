@@ -7,7 +7,11 @@ import {
 	startHost,
 	type HostPluginStatusOverview,
 } from '@pluxel/host'
-import { definePortableApplication, portablePlugin, startEmbeddedHost } from '@pluxel/host/embedded'
+import {
+	defineApplication as definePortableApplication,
+	plugin as portablePlugin,
+	startEmbeddedHost,
+} from '@pluxel/host/embedded'
 import { createWorkerHost, startWorkerHost } from '@pluxel/host/cloudflare'
 import type { ApplicationEnvironment } from '@pluxel/host/application'
 
@@ -142,7 +146,7 @@ it('restores lifecycle timers after module launch and keeps the captured deploym
 		await using worker = await startWorkerHost(
 			definePortableApplication(() => ({
 				plugins: [portablePlugin(Feature, { autoStart: true })],
-				policy: { execution: { startTimeoutMs: 137, drainTimeoutMs: 139 } },
+				policy: { startTimeoutMs: 137, drainTimeoutMs: 139 },
 				prepare({ host }) {
 					host.ctx.effects.defer(close)
 				},
@@ -152,11 +156,9 @@ it('restores lifecycle timers after module launch and keeps the captured deploym
 		expect(delays()).not.toContain(137)
 		env.REGION = 'west'
 		await expect(worker.run({ ctx, env }, () => {})).rejects.toThrow('fixed deployment')
-		await worker.run({ ctx, env: { REGION: 'east' } }, (sdk) =>
-			sdk.plugin(Feature.nodeAddress()).restart(),
-		)
+		await worker.run({ ctx, env: { REGION: 'east' } }, (sdk) => sdk.plugin(Feature).restart())
 		expect(delays()).toEqual(expect.arrayContaining([137, 139]))
-		await worker.run({ ctx }, (sdk) => sdk.plugin(Feature.nodeAddress()).instance())
+		await worker.run({ ctx }, (sdk) => sdk.plugin(Feature).instance())
 		await worker.close()
 		expect(close).toHaveBeenCalledOnce()
 		await expect(worker.run({ ctx }, () => {})).rejects.toThrow('closed')

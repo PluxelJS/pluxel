@@ -94,6 +94,7 @@ export type PluginStatusSnapshot = Readonly<
 >
 
 export type PluginCatalogSectionBasis =
+	| Readonly<{ kind: 'category'; category: string }>
 	| Readonly<{ kind: 'dependency'; definition: PluginDefinitionAddress }>
 	| Readonly<{ kind: 'shared' }>
 	| Readonly<{ kind: 'manual' }>
@@ -434,10 +435,17 @@ export type EnsureForkResult =
 	  }>
 	| Readonly<{
 			ok: false
+			code: 'policy_revision_conflict' | 'config_revision_conflict'
+			state: 'unchanged'
+			managedRevision: string
+			error: string
+	  }>
+	| Readonly<{
+			ok: false
 			code:
+				| 'fork_config_mismatch'
 				| 'policy_shadowed'
 				| 'mutation_rejected'
-				| 'revision_conflict'
 				| 'invalid_input'
 				| 'invalid_fork_address'
 				| 'unlock_required'
@@ -473,6 +481,13 @@ export type RemoveForkResult =
 	| Readonly<
 			| {
 					ok: false
+					code: 'policy_revision_conflict' | 'config_revision_conflict'
+					state: 'unchanged'
+					managedRevision: string
+					error: string
+			  }
+			| {
+					ok: false
 					code:
 						| 'invalid_input'
 						| 'invalid_fork_address'
@@ -480,7 +495,6 @@ export type RemoveForkResult =
 						| 'graph_rejected'
 						| 'mutation_rejected'
 						| 'policy_shadowed'
-						| 'revision_conflict'
 					state: 'unchanged'
 					error: string
 			  }
@@ -490,7 +504,7 @@ export type RemoveForkResult =
 					state: 'unchanged'
 					references: readonly Readonly<{
 						consumer: PluginNodeAddress
-						requirement: PluginDefinitionAddress
+						token: PluginDefinitionAddress
 					}>[]
 					error: string
 			  }

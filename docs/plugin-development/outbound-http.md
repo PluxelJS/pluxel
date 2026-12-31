@@ -61,7 +61,7 @@ it('decodes a profile through managed Fetch', async () => {
 		},
 	})
 
-	const plugin = await host.start(ProfilePlugin.nodeAddress())
+	const plugin = await host.start(ProfilePlugin)
 	await expect(plugin.load(new URL('https://api.example.test/profile'))).resolves.toEqual({
 		id: 'alice',
 		name: 'Alice',

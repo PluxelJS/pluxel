@@ -25,17 +25,17 @@ vp run @pluxel-example/host-wxt#dev
 
 在应用工厂的 `plugins` 中写入随包导入的插件类和初始启动选择，例如 `plugin(TrackingParameters, { autoStart: true })`。规则在 `init()` 中向 `LinkCleaner` 注册清理函数，并返回撤销注册的函数。Host 停止该节点时执行清理，其他规则继续处理链接。见示例的 `src/tracking.ts`。
 
-净链把每条规则的开关保存在 `browser.storage.local`。新页面启动 Host 时以该选择作为 `autoStart`。已打开的页面收到变更后，用 `TrackingParameters.nodeAddress()` 取得节点地址，调用 `host.startNode(node)` 或 `host.stopNode(node)` 同步本页的运行状态。开关显示已保存的选择，旁边的状态来自 `host.status()`。某条规则启动失败时，重开设置仍能查看原因、单独关闭它，继续使用其余规则。关闭页面时释放 Host。
+净链把每条规则的开关保存在 `browser.storage.local`。新页面启动 Host 时以该选择作为 `autoStart`。已打开的页面收到变更后，直接调用 `host.startNode(TrackingParameters)` 或 `host.stopNode(TrackingParameters)` 同步本页的运行状态。开关显示已保存的选择，旁边的状态来自 `host.status()`。某条规则启动失败时，重开设置仍能查看原因、单独关闭它，继续使用其余规则。关闭页面时释放 Host。
 
-在单个 Host 管理启动策略的应用中，可用 `host.setAutoStart(node, enabled)` 记录选择。让 顶层 `document` 使用持久存储，并在代码显式声明默认开关时设置 `policyMode: 'saved-first'`。单次 `stopNode` 只影响本次运行，重开后仍按启动策略和依赖关系运行。被其他插件依赖的节点即使关闭主动启动，也可能被依赖方拉起。[保存配置和运行策略](./configuration.md#保存配置和运行策略)
+在单个 Host 管理启动策略的应用中，可用 `host.policy.setAutoStart({ node: TrackingParameters, autoStart: enabled })` 记录选择。让顶层 `document` 使用持久存储，并在代码显式声明默认开关时设置 `policyMode: 'saved-first'`。单次 `stopNode` 只影响本次运行，重开后仍按启动策略和依赖关系运行。被其他插件依赖的节点即使关闭主动启动，也可能被依赖方拉起。[保存配置和运行策略](./configuration.md#保存配置和运行策略)
 
 ## 保存参数并显示生效结果
 
-设置页打开表单时从 `host.config.get(node)` 读取保存值和 `managedRevision`。提交编辑时使用原版本，避免覆盖其他页面刚保存的参数。示例的 `entrypoints/options/management.ts` 在页面 Host 上处理提交。给 UTM 规则设置两个参数的调用如下。
+设置页打开表单时从 `host.config.get(TrackingParameters)` 读取保存值和 `managedRevision`。提交编辑时使用原版本，避免覆盖其他页面刚保存的参数。示例的 `entrypoints/options/management.ts` 在页面 Host 上处理提交。给 UTM 规则设置两个参数的调用如下。
 
 ```ts
 const result = await host.config.patch(
-	TrackingParameters.nodeAddress(),
+	TrackingParameters,
 	{ set: { extraParameters: 'ref, id' } },
 	{ expectedManagedRevision: revision },
 )
@@ -44,8 +44,8 @@ if (!result.ok) throw new Error(result.message)
 
 表单遇到校验错误或版本冲突时保留草稿。成功后按 `result.application` 显示处理结果。
 
-- `applied` 表示运行中的插件已采用有效配置。净链用 `configs.onUpdate()` 更新清理函数读取的参数。
-- `deferred` 表示节点停用，插件下次启动时通过 `configs.use(schema)` 读取有效配置。
+- `applied` 表示运行中的插件已采用有效配置。净链用 `setup.onConfigUpdate()` 更新清理函数读取的参数。
+- `deferred` 表示节点停用，插件下次启动时通过 `this.$use.config(schema)` 读取有效配置。
 - `saved-not-applied` 表示值已保存，当前实例尚未采用。显示 `applyFailure` 原因。需要重新初始化的插件可重启后采用新值。
 
 净链把 顶层 `document` 交给浏览器持久存储，已打开的页面订阅文档变更，新页面启动时读取保存值。[插件配置与更新](../plugin-development/configuration.md) · [其他宿主的存储选择](./runtime-portability.md#重开后还要保留什么)

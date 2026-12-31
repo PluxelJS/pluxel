@@ -1,4 +1,4 @@
-import { createErr, createOk, type Result } from 'option-t/plain_result'
+import { createErr, createOk, type Result } from '../plain-result'
 import { GraphBuildError, type GraphBuildIssue } from './errors'
 import {
 	MutableTokenIndex,

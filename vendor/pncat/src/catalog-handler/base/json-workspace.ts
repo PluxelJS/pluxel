@@ -1,8 +1,8 @@
 import type { CatalogHandler, CatalogOptions, PackageJson, RawDep, WorkspaceSchema } from '../../types'
-import { findUp } from 'find-up'
 import { PACKAGE_MANAGER_CONFIG } from '../../constants'
 import { detectIndent, readJsonFile, writeJsonFile } from '../../io'
 import { cloneDeep, getCwd } from '../../utils'
+import { findUp } from '../../utils/find-up'
 
 export class JsonCatalog implements CatalogHandler {
   public readonly options: CatalogOptions

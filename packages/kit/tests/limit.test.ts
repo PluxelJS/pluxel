@@ -276,3 +276,68 @@ test('queued cancellation uses the snapshotted signal', async () => {
 	await first
 	await queue.close()
 })
+
+test('Limiter and KeyedLimiter support Symbol.asyncDispose and await using', async () => {
+	const queue = limit({ concurrency: 1 })
+	const gate = deferred<number>()
+	const pending = queue.run(() => gate.promise)
+	const disposing = queue[Symbol.asyncDispose]()
+	assert.equal(queue.close(), disposing)
+	let disposed = false
+	void disposing.then(() => {
+		disposed = true
+		return undefined
+	})
+	await assert.rejects(
+		queue.run(() => 1),
+		LimiterClosedError,
+	)
+	await tick()
+	assert.equal(disposed, false)
+	gate.resolve(42)
+	assert.equal(await pending, 42)
+	await disposing
+	assert.equal(disposed, true)
+
+	const keyed = keyedLimit<string>({ concurrency: 1 })
+	const keyedGate = deferred<string>()
+	const keyedPending = keyed.run('k', () => keyedGate.promise)
+	const keyedDisposing = keyed[Symbol.asyncDispose]()
+	assert.equal(keyed.close(), keyedDisposing)
+	await assert.rejects(
+		keyed.run('k', () => 'nope'),
+		LimiterClosedError,
+	)
+	keyedGate.resolve('done')
+	assert.equal(await keyedPending, 'done')
+	await keyedDisposing
+
+	let leakedQueue!: ReturnType<typeof limit>
+	let leakedKeyed!: ReturnType<typeof keyedLimit<string>>
+	const scopeGate = deferred<void>()
+	let workFinished = false
+	const scope = (async () => {
+		await using scopedQueue = limit({ concurrency: 1 })
+		await using scopedKeyed = keyedLimit<string>({ concurrency: 1 })
+		leakedQueue = scopedQueue
+		leakedKeyed = scopedKeyed
+		void scopedQueue.run(async () => {
+			await scopeGate.promise
+			workFinished = true
+		})
+		await scopedKeyed.run('a', () => 1)
+	})()
+	await tick()
+	assert.equal(workFinished, false)
+	scopeGate.resolve()
+	await scope
+	assert.equal(workFinished, true)
+	await assert.rejects(
+		leakedQueue.run(() => 1),
+		LimiterClosedError,
+	)
+	await assert.rejects(
+		leakedKeyed.run('a', () => 1),
+		LimiterClosedError,
+	)
+})

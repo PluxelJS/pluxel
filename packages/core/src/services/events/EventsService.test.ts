@@ -52,7 +52,7 @@ class ChannelOwner extends BasePlugin {
 	}
 
 	listenAmbient(seen: string[]) {
-		this.ctx.events.on('test:ambient-changed', (value) => seen.push(value))
+		this.ctx.events.bus.on('test:ambient-changed', (value) => seen.push(value))
 	}
 
 	channelFactory() {
@@ -121,9 +121,9 @@ class AmbientListener extends BasePlugin {
 
 	override init() {
 		this.boundEvents = this.ctx.events
-		this.ctx.events.on('test:ambient-changed', (value) => this.seen.push(value))
-		this.ctx.events.once('test:ambient-changed', (value) => this.seenOnce.push(value))
-		this.ctx.events.at('test:ambient-changed', 0).on((value) => this.seenAt.push(value))
+		this.ctx.events.bus.on('test:ambient-changed', (value) => this.seen.push(value))
+		this.ctx.events.bus.once('test:ambient-changed', (value) => this.seenOnce.push(value))
+		this.ctx.events.bus.at('test:ambient-changed', 0).on((value) => this.seenAt.push(value))
 	}
 }
 
@@ -162,7 +162,7 @@ describe('event boundaries', () => {
 				})),
 			).toThrow(/invalid/)
 			expect(getBackend).not.toHaveBeenCalled()
-			expect(() => events.emit('test:ambient-changed', 'host')).toThrow(/ambient bus/)
+			expect(() => events.bus.emit('test:ambient-changed', 'host')).toThrow(/ambient bus/)
 		})
 	})
 
@@ -360,18 +360,18 @@ describe('event boundaries', () => {
 			expect(Reflect.set(owner, 'events', root.events)).toBe(false)
 			expect(Reflect.set(events, 'ctx', other)).toBe(false)
 			expect(logger).not.toHaveBeenCalled()
-			expect(() => events.emit(event, 'first attempt')).toThrow(failure)
+			expect(() => events.bus.emit(event, 'first attempt')).toThrow(failure)
 
 			const seen = vi.fn()
-			events.once(event, () => root.events.emit(event, 'nested'))
-			events.on(event, seen)
-			expect(other.events.emit(event, 'isolated')).toBe(0)
-			expect(root.events.emit(event, 'outer')).toBe(2)
+			events.bus.once(event, () => root.events.bus.emit(event, 'nested'))
+			events.bus.on(event, seen)
+			expect(other.events.bus.emit(event, 'isolated')).toBe(0)
+			expect(root.events.bus.emit(event, 'outer')).toBe(2)
 			expect(seen.mock.calls).toEqual([['nested'], ['outer']])
 			expect(logger).toHaveBeenCalledTimes(2)
 
 			await owner.effects.dispose()
-			expect(root.events.emit(event, 'removed')).toBe(0)
+			expect(root.events.bus.emit(event, 'removed')).toBe(0)
 		} finally {
 			logger.mockRestore()
 			await Promise.all([owner.effects.dispose(), root.effects.dispose(), other.effects.dispose()])
@@ -423,7 +423,7 @@ describe('event boundaries', () => {
 				configurable: false,
 			})
 			owner.changed.emit('a')
-			owner.ctx.events.emit('test:ambient-changed', 'ambient-a')
+			owner.ctx.events.bus.emit('test:ambient-changed', 'ambient-a')
 			expect(consumer.seen).toEqual(['a'])
 			expect(consumer.seenGrouped).toEqual(['a'])
 			expect(consumer.seenStored).toEqual(['a'])
@@ -441,7 +441,7 @@ describe('event boundaries', () => {
 			expect(() => consumer.boundChannel!.waitFor()).toThrow(/disposed/i)
 			expect(owner.changed.count()).toBe(0)
 			owner.changed.emit('b')
-			owner.ctx.events.emit('test:ambient-changed', 'ambient-b')
+			owner.ctx.events.bus.emit('test:ambient-changed', 'ambient-b')
 			expect(consumer.seen).toEqual(['a'])
 			expect(consumer.seenGrouped).toEqual(['a'])
 			expect(consumer.seenStored).toEqual(['a'])
@@ -506,19 +506,19 @@ describe('event boundaries', () => {
 			expect(listener.ctx.events).not.toBe(publisher.ctx.events)
 			expect(listener.ctx.events.ctx).toBe(listener.ctx)
 			expect(Object.isExtensible(listener.ctx.events)).toBe(false)
-			publisher.ctx.events.emit('test:ambient-changed', 'a')
+			publisher.ctx.events.bus.emit('test:ambient-changed', 'a')
 			expect(listener.seen).toEqual(['a'])
 			expect(listener.seenOnce).toEqual(['a'])
 			expect(listener.seenAt).toEqual(['a'])
 			const manuallyRemoved: string[] = []
-			const unsubscribe = listener.ctx.events.on('test:ambient-changed', (value) =>
+			const unsubscribe = listener.ctx.events.bus.on('test:ambient-changed', (value) =>
 				manuallyRemoved.push(value),
 			)
 			unsubscribe()
-			publisher.ctx.events.emit('test:ambient-changed', 'after-unsubscribe')
+			publisher.ctx.events.bus.emit('test:ambient-changed', 'after-unsubscribe')
 			expect(manuallyRemoved).toEqual([])
 
-			const pending = listener.ctx.events.waitFor('test:ambient-changed')
+			const pending = listener.ctx.events.bus.waitFor('test:ambient-changed')
 			const cancelled = pending.then(
 				() => {
 					throw new Error('waitFor should be cancelled when its owner stops')
@@ -532,10 +532,10 @@ describe('event boundaries', () => {
 			host.remove(AmbientListener)
 			await host.commit()
 			await cancelled
-			expect(() => listener.boundEvents!.on('test:ambient-changed', (): void => undefined)).toThrow(
-				/disposed/i,
-			)
-			publisher.ctx.events.emit('test:ambient-changed', 'b')
+			expect(() =>
+				listener.boundEvents!.bus.on('test:ambient-changed', (): void => undefined),
+			).toThrow(/disposed/i)
+			publisher.ctx.events.bus.emit('test:ambient-changed', 'b')
 			expect(listener.seen).toEqual(['a', 'after-unsubscribe'])
 			expect(listener.seenAt).toEqual(['a', 'after-unsubscribe'])
 		})
@@ -552,32 +552,32 @@ describe('event boundaries', () => {
 			const channel = ctx.events.channel<[string]>()
 			const noop = () => {}
 			const clear = () => {
-				ctx.events.on(event, noop)()
-				ctx.events.on(event, noop)
-				expect(ctx.events.off(event, noop)).toBe(true)
+				ctx.events.bus.on(event, noop)()
+				ctx.events.bus.on(event, noop)
+				expect(ctx.events.bus.off(event, noop)).toBe(true)
 				channel.on(noop)
 				channel.clear()
 				const controller = new AbortController()
-				ctx.events.at(event, 0).on(noop, { signal: controller.signal })
+				ctx.events.bus.at(event, 0).on(noop, { signal: controller.signal })
 				channel.at('front').once(noop, { signal: controller.signal })
 				controller.abort()
-				ctx.events.on(event, noop, { signal: controller.signal })
+				ctx.events.bus.on(event, noop, { signal: controller.signal })
 			}
 			for (let i = 0; i < 128; i++) {
 				clear()
-				ctx.events.at(event, 'front').once(noop)
+				ctx.events.bus.at(event, 'front').once(noop)
 				channel.many(2, noop)
-				const broadcast = ctx.events.waitFor(event)
+				const broadcast = ctx.events.bus.waitFor(event)
 				const unicast = channel.waitFor()
-				expect(ctx.events.emit(event, 'match')).toBe(2)
+				expect(ctx.events.bus.emit(event, 'match')).toBe(2)
 				expect(channel.emit('match')).toBe(2)
 				expect(channel.emit('second')).toBe(1)
 				expect(await broadcast).toEqual(['match'])
 				expect(await unicast).toEqual(['match'])
-				expect(ctx.events.emit(event, 'gone')).toBe(0)
+				expect(ctx.events.bus.emit(event, 'gone')).toBe(0)
 				expect(channel.count()).toBe(0)
 			}
-			const cancelled = ctx.events.waitFor(event)
+			const cancelled = ctx.events.bus.waitFor(event)
 			const cancellation = cancelled.catch((error: unknown) => error)
 			cancelled.cancel()
 			await expect(cancellation).resolves.toMatchObject({
@@ -588,7 +588,7 @@ describe('event boundaries', () => {
 			const waiting = channel.waitFor({ signal: controller.signal })
 			controller.abort(null)
 			await expect(waiting).rejects.toBeNull()
-			await expect(ctx.events.waitFor(event, { signal: controller.signal })).rejects.toBeNull()
+			await expect(ctx.events.bus.waitFor(event, { signal: controller.signal })).rejects.toBeNull()
 			const clearedWaiter = channel.waitFor()
 			channel.clear()
 			await expect(clearedWaiter).rejects.toThrow('cancelled')

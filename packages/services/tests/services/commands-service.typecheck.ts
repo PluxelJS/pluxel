@@ -1,4 +1,4 @@
-import { BasePlugin } from '@pluxel/core'
+import { BasePlugin, definePluginRef } from '@pluxel/core'
 import { Result, TaggedError } from '@pluxel/core/better-result'
 import { Type } from '@pluxel/commands/typebox'
 import {
@@ -17,6 +17,7 @@ import { expectTypeOf } from 'vitest'
 import { permContext, type Perm } from '@pluxel/services/permissions'
 
 declare class Reports extends BasePlugin {}
+const reportsRef = definePluginRef<Reports>()
 class MissingProject extends TaggedError('missing_project')<{
 	readonly project: string
 	readonly message: string
@@ -44,6 +45,7 @@ const read = defineCommandSpec({
 	}),
 	output: Type.Array(Type.String()),
 	cli: { positionals: ['project'] },
+	annotations: { effect: 'read' },
 	context: { caller: permContext, client: clientContext },
 	errors: [MissingProject],
 })
@@ -54,9 +56,10 @@ const specs = {
 		description: 'Get the version.',
 		input: Type.Object({}),
 		output: Type.Number(),
+		annotations: { effect: 'read' },
 	}),
 }
-const defs = definePluginCommands(Reports, specs)
+const defs = definePluginCommands(reportsRef, specs)
 
 async function probe(commands: Commands, caller: Perm.Context) {
 	expectTypeOf<NonNullable<HostCommandCallOptions['cli']>['raw']>().toEqualTypeOf<ArgvInput>()
@@ -77,13 +80,9 @@ async function probe(commands: Commands, caller: Perm.Context) {
 		version: async () => Result.ok(1),
 	})
 	expectTypeOf(registration).toEqualTypeOf<Disposable>()
-	const nested = commands.register(
-		project,
-		{
-			read: ({ project }, ctx) => Result.ok([project, ctx.client]),
-		},
-		{ prefix: 'project' },
-	)
+	const nested = commands.register(defs.project, {
+		read: ({ project }, ctx) => Result.ok([project, ctx.client]),
+	})
 	expectTypeOf(nested).toEqualTypeOf<Disposable>()
 
 	const command = defs.project.read
@@ -117,7 +116,9 @@ async function probe(commands: Commands, caller: Perm.Context) {
 	// @ts-expect-error Required contexts require invocation options.
 	void commands.execute(command, input)
 	// @ts-expect-error Invocation options must supply the required context entries.
-	void commands.execute(command, input, { deadlineMs: 1 })
+	void commands.execute(command, input, { signal: AbortSignal.timeout(1) })
+	// @ts-expect-error deadlineMs is removed; pass an AbortSignal instead.
+	void commands.execute(defs.version, {}, { deadlineMs: 1 })
 	// @ts-expect-error The public input uses the schema's wire type.
 	void commands.execute(command, { project: 'A', limit: 4 }, { context })
 	// @ts-expect-error Dynamic lookup requires a definition and a command name.
@@ -140,6 +141,7 @@ async function probe(commands: Commands, caller: Perm.Context) {
 		description: 'Invalid mapping',
 		input: Type.Object({}),
 		output: Type.Null(),
+		annotations: { effect: 'read' },
 		// @ts-expect-error Invocation fields are reserved.
 		context: { get: clientContext },
 	})
@@ -147,13 +149,35 @@ async function probe(commands: Commands, caller: Perm.Context) {
 		description: 'Invalid CLI',
 		input: Type.Object({ name: Type.String() }),
 		output: Type.Null(),
+		annotations: { effect: 'read' },
 		// @ts-expect-error CLI fields must belong to the wire input.
 		cli: { positionals: ['project'] },
 	})
+	defineCommandSpec({
+		description: 'Invalid read idempotent',
+		input: Type.Object({}),
+		output: Type.Null(),
+		// @ts-expect-error Read commands cannot declare idempotent.
+		annotations: { effect: 'read', idempotent: true },
+	})
+	// @ts-expect-error Published commands require annotations.effect.
+	defineCommandSpec({
+		description: 'Missing effect',
+		input: Type.Object({}),
+		output: Type.Null(),
+	})
 	// @ts-expect-error No argument still requires an explicit schema.
-	defineCommandSpec({ description: 'Missing input', output: Type.Null() })
+	defineCommandSpec({
+		description: 'Missing input',
+		output: Type.Null(),
+		annotations: { effect: 'read' },
+	})
 	// @ts-expect-error No return value still requires an explicit schema.
-	defineCommandSpec({ description: 'Missing output', input: Type.Object({}) })
+	defineCommandSpec({
+		description: 'Missing output',
+		input: Type.Object({}),
+		annotations: { effect: 'read' },
+	})
 	registration[Symbol.dispose]()
 	nested[Symbol.dispose]()
 }

@@ -95,13 +95,23 @@ it('rejects package exports switching the checker to another control declaration
 		await mkdir(directory, { recursive: true })
 		const contracts = { config: null as null, instance: `sha256:${name.repeat(64)}` }
 		const definitions = [
-			{ definition, module: 'index.mjs', exportName: 'Counter', contracts, source: 'fixture' },
+			{
+				definition,
+				module: 'index.mjs',
+				exportName: 'Counter',
+				forkable: false,
+				contracts,
+				source: 'fixture',
+			},
 		]
 		const contents = {
 			'index.mjs': renderPluginDescriptors([
-				{ exportName: 'Counter', descriptor: { format: 2, definition, contracts } },
+				{
+					exportName: 'Counter',
+					descriptor: { format: 3, definition, forkable: false, contracts },
+				},
 			]),
-			'index.d.mts': 'export declare const Counter: {readonly format:2}',
+			'index.d.mts': 'export declare const Counter: {readonly format:3}',
 		}
 		const unsigned = {
 			format: PLUGIN_CONTROL_MANIFEST_FORMAT,

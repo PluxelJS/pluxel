@@ -1,7 +1,6 @@
 import { normalizeTodoTitle, type TodoItem } from '@example/domain'
 import type { AuditPlugin } from '@example/audit-plugin'
-import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
-import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
+import { BasePlugin, definePluginRef, Plugin, type PluginInit } from '@pluxel/core'
 import type { Store } from '@pluxel/core/store'
 import * as v from 'valibot'
 
@@ -29,12 +28,12 @@ export type AddTodoResult =
 
 @Plugin({ displayName: 'Example todos' })
 export class TodoPlugin extends BasePlugin {
-	declare static readonly [CONFIG_SCHEMA]: typeof TodoConfig
-	private readonly config = this.configs.use(TodoConfig)
+	declare static readonly $spec: typeof TodoConfig
+	private readonly config = this.$use.config(TodoConfig)
 	private store?: Store<TodoState>
 	private audit: AuditPlugin | undefined
 
-	protected override async init(): Promise<void> {
+	protected override async init(setup: PluginInit): Promise<void> {
 		// These initial values apply only when the Host has no snapshot for this node.
 		const store = await this.ctx.state.open<TodoState>({
 			nextId: 2,
@@ -42,7 +41,7 @@ export class TodoPlugin extends BasePlugin {
 		})
 		validateTodos(store.state)
 		this.store = store
-		const audit = this.plugins.optional(Audit)
+		const audit = setup.optional(Audit)
 		this.audit = audit
 		if (audit)
 			this.ctx.effects.defer(() => {

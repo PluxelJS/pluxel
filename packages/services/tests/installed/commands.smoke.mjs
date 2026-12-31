@@ -1,6 +1,6 @@
 // One portable snapshot script, two real Vite consoles, and an uploaded artifact on a Node Host.
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fork } from 'node:child_process'
@@ -15,8 +15,6 @@ const root = await mkdtemp(join(tmpdir(), 'pluxel-command-script-'))
 resources.defer(() => rm(root, { recursive: true, force: true }))
 const workspace = resolve(import.meta.dirname, '../../../..')
 const profile = 'commands'
-process.env.PLUXEL_DEV_PROJECT = root
-process.env.PLUXEL_DEV_PROFILE = profile
 // Reuse the reference application's installed service peers, including its native HTTP carrier.
 await symlink(
 	join(workspace, 'projects/plugin-host/node_modules'),
@@ -28,7 +26,7 @@ await writeFile(
 	JSON.stringify({
 		name: '@test/command-app',
 		type: 'module',
-		pluxel: { dev: { default: profile, [profile]: { root: '.', command: 'vite' } } },
+		pluxel: { dev: { default: profile, [profile]: '.' } },
 	}),
 )
 const file = join(root, 'snapshot.ts')
@@ -63,11 +61,12 @@ ${exerciseForecast}
 }) satisfies Script
 `,
 )
-const forecastFile = join(root, 'weather.mjs')
+const forecastFile = join(root, 'dist', 'weather.mjs')
+await mkdir(join(root, 'dist'), { recursive: true })
 await writeFile(
 	forecastFile,
 	`import { BasePlugin, Plugin } from '@pluxel/core'
-import { __setPluginDefinition } from '@pluxel/core/toolchain'
+import { __definePluginRef, __setPluginDefinition } from '@pluxel/core/toolchain'
 import { Result } from '@pluxel/core/better-result'
 import { Type } from '@pluxel/commands/typebox'
 import { Commands, defineCommandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
@@ -84,10 +83,11 @@ Plugin()(Weather)
 __setPluginDefinition(Weather, { abiVersion: ${PLUGIN_LOWERING_ABI_VERSION}, kind: 'plugin',
 	definition: { entry: { kind: 'source-entry', sourceSpace: 'weather-test', path: 'weather.mjs' }, exportName: 'Weather' },
 })
-const weatherCommands = definePluginCommands(Weather, {
+const weatherRef = __definePluginRef({ abiVersion: ${PLUGIN_LOWERING_ABI_VERSION}, definition: Weather.definitionAddress() })
+const weatherCommands = definePluginCommands(weatherRef, {
 	forecast: defineCommandSpec({
 		description: 'Forecast a city.', input: Type.Object({ city: Type.String() }), output: Type.Number(),
-		cli: { positionals: ['city'] }, context: { caller: permContext },
+		cli: { positionals: ['city'] }, annotations: { effect: 'read' }, context: { caller: permContext },
 	}),
 })`,
 )
@@ -95,10 +95,10 @@ await writeFile(
 	join(root, 'app.ts'),
 	`import { defineHostApplication, plugin } from '@pluxel/host'
 import { commands } from '@pluxel/commands/pluxel'
-import { Weather } from './weather.mjs'
+import { Weather } from './dist/weather.mjs'
 export default defineHostApplication(({ bindings }) => ({
 	services: [commands()], plugins: bindings.weather ? [plugin(Weather, { autoStart: true })] : [],
-	document: false
+	document: 'session'
 }))`,
 )
 
@@ -162,11 +162,11 @@ import { listenElysia } from '@pluxel/services/elysia/node'
 import { servicesPreset } from '@pluxel/services/preset'
 import { Commands } from '@pluxel/commands/pluxel'
 import { createPermContext, permContext } from '@pluxel/services/permissions'
-import { Weather } from './weather.mjs'
+import { Weather } from './dist/weather.mjs'
 export default defineHostApplication(async startup => ({
 	plugins: [plugin(Weather, { autoStart: true })],
 	services: await servicesPreset(startup, { workbench: false, managementHttp: { scripts: true } }),
-	document: false,
+	document: 'session',
 	async launch({ host }) {
 		const { ctx } = host
 		const signal = new AbortController().signal

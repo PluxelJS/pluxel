@@ -1,14 +1,20 @@
-import { BasePlugin, type PluginDefinitionAddress, type PluginToken } from '@pluxel/core'
+import { type BasePlugin, type PluginDefinitionAddress, type PluginRef } from '@pluxel/core'
+import { isPluginRef } from '@pluxel/core/internal'
+import { Hint, Kind, OptionalKind, ReadonlyKind, TransformKind } from '@sinclair/typebox'
 import type { AnyTaggedError } from 'better-result'
-import { assertDomainErrorClasses, CommandConfigError, type CommandErrorClass } from '../failures'
-import { commandDescription } from '../compile'
+import { captureDomainErrors, CommandConfigError, type CommandErrorClass } from '../failures'
+import { commandKeywords, commandMetadata, validateStaticCommandText } from '../compile'
+import { deepFreeze } from '../internal/freeze'
 import { preparePublishedCommand } from '../define'
+import { assertCommandSegment } from '../internal/path'
 import type {
+	CommandPresentation,
+	PublishedCommandAnnotations,
 	PublishedCommandDescriptor,
-	CommandAnnotations,
 	CommandObjectSchema,
 	CommandSchema,
 	CommandWire,
+	Text,
 } from '../types'
 import type { ArgvBinding } from '../argv/types'
 import {
@@ -28,11 +34,13 @@ interface CommandSpecOptions<
 	C extends ContextSpec,
 	E extends AnyTaggedError,
 > {
-	readonly description: string
+	readonly title?: Text
+	readonly description: Text
+	readonly keywords?: readonly string[]
 	readonly input: I
 	readonly output: O
 	readonly cli?: ArgvBinding<CommandWire<NoInfer<I>>>
-	readonly annotations?: CommandAnnotations
+	readonly annotations: PublishedCommandAnnotations
 	readonly context?: ContextFields<C>
 	readonly errors?: readonly CommandErrorClass<E>[]
 }
@@ -86,14 +94,16 @@ const groups = new WeakSet<object>()
 const definitions = new WeakMap<object, DefinitionMetadata>()
 
 interface DefinitionMetadata {
-	readonly owner: PluginToken
+	readonly definition: PluginDefinitionAddress
 	readonly name: string
 	readonly spec: AnyCommandSpec
 	plan(): ReturnType<typeof prepareCommandSpec>
 }
 
 const allowedSpecFields = new Set([
+	'title',
 	'description',
+	'keywords',
 	'input',
 	'output',
 	'cli',
@@ -119,6 +129,46 @@ export function dataEntries(value: unknown, label: string): [string, unknown][] 
 	})
 }
 
+const schemaSymbols = new Set<symbol>([Kind, OptionalKind, ReadonlyKind, Hint, TransformKind])
+
+/** TypeBox schemas carry symbol metadata and codec functions that JSON cannot represent. */
+function snapshotSchema<T extends CommandSchema>(value: T, field: 'input' | 'output'): T {
+	const copies = new Map<object, object>()
+	function copy(source: unknown, path: string): unknown {
+		if (!source || typeof source !== 'object') return source
+		const previous = copies.get(source)
+		if (previous) {
+			if (Object.isFrozen(previous)) return previous
+			throw new CommandConfigError({ message: 'Circular command spec at ' + path })
+		}
+		const array = Array.isArray(source)
+		const prototype = Object.getPrototypeOf(source)
+		if (!array && prototype !== null && prototype !== Object.prototype)
+			throw new CommandConfigError({ message: 'Expected a plain object at ' + path })
+		const result = array ? [] : Object.create(prototype)
+		copies.set(source, result)
+		for (const key of Reflect.ownKeys(source)) {
+			if (array && key === 'length') continue
+			const property = Object.getOwnPropertyDescriptor(source, key)!
+			const child = path + '.' + String(key)
+			if (
+				!property.enumerable ||
+				!('value' in property) ||
+				(array && key !== String(result.length)) ||
+				(typeof key === 'symbol' && !schemaSymbols.has(key))
+			)
+				throw new CommandConfigError({
+					message: 'Expected an enumerable data property at ' + child,
+				})
+			Object.defineProperty(result, key, { enumerable: true, value: copy(property.value, child) })
+		}
+		if (array && result.length !== source.length)
+			throw new CommandConfigError({ message: 'Sparse command spec array at ' + path })
+		return Object.freeze(result)
+	}
+	return copy(value, field) as T
+}
+
 /** Define a reusable command contract. A Plugin or Part supplies its implementation during init. */
 export function defineCommandSpec<
 	I extends CommandObjectSchema,
@@ -128,15 +178,22 @@ export function defineCommandSpec<
 >(
 	options: Omit<CommandSpecOptions<I, O, C, never>, 'errors'> & { readonly errors?: Errors },
 ): NoInfer<CommandSpec<I, O, C, InstanceType<Errors[number]>>> {
-	for (const [key] of dataEntries(options, 'command spec')) {
+	const entries = dataEntries(options, 'command spec')
+	for (const [key] of entries) {
 		if (!allowedSpecFields.has(key))
 			throw new CommandConfigError({
 				message: 'Unknown command spec field ' + key,
 				details: { field: key },
 			})
 	}
-	const { context, errors, ...contract } = options
-	const description = commandDescription(contract.description)
+	const { context, errors, ...contract } = Object.fromEntries(entries) as typeof options
+	const description = validateStaticCommandText(contract.description, 'description', 4_000)
+	const title =
+		contract.title === undefined
+			? undefined
+			: validateStaticCommandText(contract.title, 'title', 256)
+	const keywords =
+		contract.keywords === undefined ? undefined : deepFreeze(commandKeywords(contract.keywords))
 	for (const key of ['input', 'output'] as const) {
 		if (!Object.hasOwn(contract, key) || !contract[key] || typeof contract[key] !== 'object')
 			throw new CommandConfigError({
@@ -145,13 +202,17 @@ export function defineCommandSpec<
 			})
 	}
 	const fields = compileContextFields(context)
-	assertDomainErrorClasses(errors)
+	const errorClasses = captureDomainErrors(errors)?.classes
 	const spec = Object.freeze({
-		...contract,
+		...(title !== undefined && { title }),
 		description,
+		...(keywords !== undefined && { keywords }),
+		input: snapshotSchema(contract.input, 'input'),
+		output: snapshotSchema(contract.output, 'output'),
+		...deepFreeze(commandMetadata(contract, true)),
 		...(context !== undefined && { context: Object.freeze(Object.fromEntries(fields)) }),
-		...(errors !== undefined && { errors: Object.freeze([...errors]) }),
-	}) as CommandSpec<I, O, C, InstanceType<Errors[number]>>
+		...(errorClasses !== undefined && { errors: errorClasses }),
+	}) as unknown as CommandSpec<I, O, C, InstanceType<Errors[number]>>
 	specFields.set(spec, fields)
 	return spec
 }
@@ -183,17 +244,19 @@ export function prepareCommandSpec(
 	return { ...plan, fields }
 }
 
-function createDefinition(owner: PluginToken, name: string, spec: AnyCommandSpec): AnyCommandDef {
+function createDefinition(
+	ownerDefinition: PluginDefinitionAddress,
+	name: string,
+	spec: AnyCommandSpec,
+): AnyCommandDef {
 	let compiled: ReturnType<typeof prepareCommandSpec> | undefined
 	const definition = Object.freeze({
 		...spec,
 		name,
-		get definition() {
-			return owner.address()
-		},
+		definition: ownerDefinition,
 	}) as unknown as AnyCommandDef
 	definitions.set(definition, {
-		owner,
+		definition: ownerDefinition,
 		name,
 		spec,
 		plan: () => (compiled ??= prepareCommandSpec(name, spec)),
@@ -201,23 +264,16 @@ function createDefinition(owner: PluginToken, name: string, spec: AnyCommandSpec
 	return definition
 }
 
-export function assertCommandSegment(value: string): void {
-	if (value.length === 0 || /[^A-Za-z0-9_-]/.test(value))
-		throw new CommandConfigError({
-			message:
-				'Invalid command tree key ' +
-				JSON.stringify(value) +
-				'. Use letters, digits, underscores or hyphens.',
-		})
-}
-
-/** Attach a reusable tree to a Plugin definition. Each leaf is addressed by its dotted path. */
-export function definePluginCommands<const Tree extends CommandSpecTree>(
-	owner: PluginToken,
+/** Attach a reusable tree to a Plugin reference. Each leaf is addressed by its dotted path. */
+export function definePluginCommands<Owner extends BasePlugin, const Tree extends CommandSpecTree>(
+	owner: PluginRef<Owner>,
 	tree: Tree,
 ): CommandGroup<Definitions<Tree>> {
-	if (typeof owner !== 'function' || !(owner.prototype instanceof BasePlugin))
-		throw new CommandConfigError({ message: 'Expected the Plugin class that owns these commands' })
+	if (!isPluginRef(owner))
+		throw new CommandConfigError({
+			message: 'Expected a PluginRef from definePluginRef<Plugin>() that owns these commands',
+		})
+	const ownerDefinition = owner.definitionAddress()
 	const ancestors = new Set<unknown>()
 	function group(branch: unknown, prefix: readonly string[]): CommandGroup {
 		const label = prefix.join('.') || 'command tree'
@@ -229,7 +285,7 @@ export function definePluginCommands<const Tree extends CommandSpecTree>(
 			assertCommandSegment(key)
 			const path = [...prefix, key]
 			defined[key] = isCommandSpec(value)
-				? createDefinition(owner, path.join('.'), value)
+				? createDefinition(ownerDefinition, path.join('.'), value)
 				: group(value, path)
 		}
 		ancestors.delete(branch)
@@ -244,6 +300,13 @@ export function describeCommand(definition: AnyCommandDef): PublishedCommandDesc
 	const metadata = readCommandDefinition(definition)
 	if (!metadata) throw new CommandConfigError({ message: 'Expected a static command definition' })
 	return metadata.plan().descriptor
+}
+
+/** Resolve localized presentation text for a static command definition without acquiring a provider. */
+export function presentCommand(definition: AnyCommandDef, locale?: string): CommandPresentation {
+	const metadata = readCommandDefinition(definition)
+	if (!metadata) throw new CommandConfigError({ message: 'Expected a static command definition' })
+	return metadata.plan().present(locale)
 }
 
 export function readCommandDefinition(definition: unknown): DefinitionMetadata | undefined {

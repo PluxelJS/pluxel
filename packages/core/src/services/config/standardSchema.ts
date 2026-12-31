@@ -3,6 +3,15 @@ import type { ConfigIssue, StandardSchemaParseResult } from './types'
 
 export type { StandardSchemaV1 }
 
+/** Structural contract for a Valibot 1.x schema without taking a runtime dependency on `valibot`. */
+export type ValibotSchemaV1<Input = unknown, Output = Input> = StandardSchemaV1<Input, Output> & {
+	readonly kind: 'schema'
+	readonly '~standard': StandardSchemaV1.Props<Input, Output> & {
+		readonly version: 1
+		readonly vendor: 'valibot'
+	}
+}
+
 function isThenable(value: unknown): value is PromiseLike<unknown> {
 	if (!value) return false
 	if (typeof value !== 'object' && typeof value !== 'function') return false
@@ -16,6 +25,13 @@ export function isStandardSchemaV1(schema: unknown): schema is StandardSchemaV1 
 	const std = standard as { version?: unknown; validate?: unknown }
 	if (std.version !== 1) return false
 	return typeof std.validate === 'function'
+}
+
+export function isValibotSchema(schema: unknown): schema is ValibotSchemaV1 {
+	if (!isStandardSchemaV1(schema)) return false
+	return (
+		(schema as { kind?: unknown }).kind === 'schema' && schema['~standard'].vendor === 'valibot'
+	)
 }
 
 function standardIssuePath(issue: StandardSchemaV1.Issue): Array<string | number> {

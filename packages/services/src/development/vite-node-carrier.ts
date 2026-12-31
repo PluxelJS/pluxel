@@ -1,4 +1,5 @@
 import { posix } from 'node:path'
+import { inspect } from 'node:util'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
 import type { Server as SrvxServer } from 'srvx'
@@ -60,7 +61,7 @@ export function attachSrvxViteNodeCarrier(
 		gracefulShutdown: false,
 		error(error) {
 			const err = error instanceof Error ? error : new Error(String(error))
-			server.config.logger.error('[services/elysia/vite] srvx request failed', { error: err })
+			logViteCarrierError(server, '[services/elysia/vite] srvx request failed', err)
 			return new Response('Internal Server Error', { status: 500 })
 		},
 		async fetch(request) {
@@ -175,11 +176,19 @@ function isExpectedNodeRequestTermination(
 function reportViteCarrierError(server: ViteDevServer, context: string, cause: unknown): void {
 	const error = viteCarrierError(context, cause)
 	try {
-		server.config.logger.error(`[services/elysia/vite] ${context}`, { error })
+		logViteCarrierError(server, `[services/elysia/vite] ${context}`, error)
 	} catch {
 		// This is the terminal Promise observation boundary. A diagnostic adapter failure must not
 		// recreate the unhandled rejection that this boundary exists to contain.
 	}
+}
+
+/** Vite prints the message; its error option only tracks the original failure. */
+function logViteCarrierError(server: ViteDevServer, message: string, error: Error): void {
+	server.config.logger.error(
+		`${message}\n${inspect(error, { depth: null, colors: false, customInspect: false })}`,
+		{ error },
+	)
 }
 
 function viteCarrierError(context: string, cause: unknown): Error {
@@ -267,9 +276,7 @@ function isViteHmrUpgrade(
 
 function handleUpgradeError(server: ViteDevServer, socket: Duplex, error: unknown): void {
 	const err = error instanceof Error ? error : new Error(String(error))
-	server.config.logger.error('[services/elysia/vite] business WebSocket upgrade failed', {
-		error: err,
-	})
+	logViteCarrierError(server, '[services/elysia/vite] business WebSocket upgrade failed', err)
 	socket.destroy()
 }
 

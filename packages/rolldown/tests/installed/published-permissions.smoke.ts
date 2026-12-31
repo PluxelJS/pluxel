@@ -40,15 +40,30 @@ hooks.deregister()
 assert.equal(ForbiddenError, (await import('@pluxel/core/better-result')).ForbiddenError)
 await assert.rejects(import('@pluxel/services/permissions/define'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' })
 
-const { createHost } = await import('@pluxel/host')
-const channel = defineRootPermissionScope('discord.channel', BigInt)
+const { BasePlugin, Plugin } = await import('@pluxel/core')
+const { __setPluginDefinition } = await import('@pluxel/core/toolchain')
+const { createHost, plugin } = await import('@pluxel/host')
+let observedKeys
+class Probe extends BasePlugin {
+  init() {
+    observedKeys = Object.keys(this.ctx.service(Perm)).sort()
+  }
+}
+Plugin()(Probe)
+__setPluginDefinition(Probe, {
+  abiVersion: 4,
+  kind: 'plugin',
+  definition: { entry: { kind: 'source-entry', sourceSpace: 'app', path: 'native.mjs' }, exportName: 'Probe' },
+})
+const channel = defineRootPermissionScope({ key: 'discord.channel', type: BigInt })
 await using host = await createHost({
-  plugins: [],
+  plugins: [plugin(Probe, { autoStart: true })],
   services: [permissions({ mode: 'allow-all', scopes: [channel] })],
-  document: false,
+  document: 'session',
 })
 await host.start()
-assert.deepEqual(Object.keys(host.ctx.service(Perm)).sort(), ['access', 'can', 'register'])
+assert.throws(() => host.ctx.service(Perm), { code: 'context_service_access_denied' })
+assert.deepEqual(observedKeys, ['access', 'can', 'register'])
 assert.equal(createPermContext('discord:42', { scopes: [channel.of(90071992547409921n)] }).get(channel), 90071992547409921n)
 console.log(JSON.stringify(files))
 `

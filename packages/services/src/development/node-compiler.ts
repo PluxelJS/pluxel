@@ -6,8 +6,8 @@ import type { FSWatcher } from 'chokidar'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { readdir, rm, stat } from 'node:fs/promises'
+import { dirname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { dirname, join, normalize, resolve } from 'pathe'
 import { readNodeModuleDeclaration, type NodeModuleDeclaration } from '../node/declaration'
 import { nodeArtifactRoot, readNodeInventory } from '../node/packaged-artifacts'
 import type { NodeModuleSourceSubscription } from '../node/service'
@@ -54,6 +54,10 @@ type PreparedNodeModule = {
 const NODE_ARTIFACT_BUILD_CONCURRENCY = 2
 const ARTIFACT_CACHE_KEEP = 5
 
+function toPosix(path: string): string {
+	return normalize(path.replaceAll('\\', '/')).replaceAll('\\', '/')
+}
+
 /** Shared Node source compiler used by standalone Host and Runtime development assemblies. */
 export class NodeArtifactCompiler {
 	private readonly nodeEntries = new Map<string, NodeModuleCompileEntry>()
@@ -71,8 +75,10 @@ export class NodeArtifactCompiler {
 		options: NodeArtifactCompilerOptions = {},
 		private readonly observe?: (paths: readonly string[]) => void,
 	) {
-		this.root = resolve(options.root ?? process.cwd())
-		this.cacheDir = resolve(options.cacheDir ?? resolve(this.root, '.pluxel/plugin-artifacts'))
+		this.root = toPosix(resolve(options.root ?? process.cwd()))
+		this.cacheDir = toPosix(
+			resolve(options.cacheDir ?? resolve(this.root, '.pluxel/plugin-artifacts')),
+		)
 		this.watchSources = options.watch ?? true
 	}
 
@@ -90,7 +96,7 @@ export class NodeArtifactCompiler {
 	}
 
 	tracks(file: string): boolean {
-		const path = normalize(file)
+		const path = toPosix(file)
 		return [...this.nodeEntries.values()].some((entry) => this.tracksEntry(entry, path))
 	}
 
@@ -150,7 +156,7 @@ export class NodeArtifactCompiler {
 		}
 		const { resolveNodeModuleArtifactKey } = await import('@pluxel/rolldown/internal/node-artifact')
 		if (this.closeTask) throw new Error('[services/node] Node artifact compiler is disposed')
-		const entryPath = normalize(fileURLToPath(new URL(descriptor.entryPath, descriptor.moduleUrl)))
+		const entryPath = toPosix(fileURLToPath(new URL(descriptor.entryPath, descriptor.moduleUrl)))
 		const key = resolveNodeModuleArtifactKey(this.root, declarationFile, descriptor.entryPath)
 		let entry = this.nodeEntries.get(key)
 		if (entry && entry.entryPath !== entryPath) {
@@ -289,7 +295,7 @@ export class NodeArtifactCompiler {
 		hash.update(tools.resolveNodeModuleBuildSignature({ minify: false }))
 		tools.hashNodeModuleSources(hash, analysis)
 		const sourceHash = hash.digest('hex').slice(0, 16)
-		const outFile = join(this.cacheDir, 'node', entry.key, `${sourceHash}.mjs`)
+		const outFile = toPosix(join(this.cacheDir, 'node', entry.key, `${sourceHash}.mjs`))
 		const url = pathToFileURL(outFile)
 		if (this.isActive(entry) && (entry.activeUrl?.href !== url.href || !existsSync(outFile))) {
 			let reusable = existsSync(outFile)
@@ -342,7 +348,10 @@ export class NodeArtifactCompiler {
 			`Failed to switch Node module consumers for ${entry.key}`,
 		)
 		await this.cleanupNodeCache(url).catch((error) => {
-			this.ctx.logger.warn('failed to prune Node module cache', { artifactKey: entry.key, error })
+			this.ctx.logger.warn('failed to prune Node module cache ({artifactKey})', {
+				artifactKey: entry.key,
+				error,
+			})
 		})
 	}
 
@@ -350,7 +359,7 @@ export class NodeArtifactCompiler {
 		entry: NodeModuleCompileEntry,
 		paths: readonly string[],
 	): Promise<void> {
-		const added = [...new Set(paths.map((path) => normalize(path)))].filter(
+		const added = [...new Set(paths.map((path) => toPosix(path)))].filter(
 			(path) => !entry.observedPaths.has(path),
 		)
 		if (added.length === 0) return
@@ -370,15 +379,11 @@ export class NodeArtifactCompiler {
 		const watcher = watch(added, {
 			ignoreInitial: true,
 			awaitWriteFinish: { stabilityThreshold: 100, pollInterval: 50 },
-			ignored: (file) => /(?:^|\/)(?:\.git|\.pluxel|node_modules)(?:\/|$)/.test(normalize(file)),
+			ignored: (file) => /(?:^|\/)(?:\.git|\.pluxel|node_modules)(?:\/|$)/.test(toPosix(file)),
 		})
 		entry.watcher = watcher
 		watcher.on('all', (event, file) => {
-			if (
-				event.endsWith('Dir') ||
-				!this.isActive(entry) ||
-				!this.tracksEntry(entry, normalize(file))
-			)
+			if (event.endsWith('Dir') || !this.isActive(entry) || !this.tracksEntry(entry, toPosix(file)))
 				return
 			entry.dirty = true
 			void this.reconcile(entry).catch((error) => this.report(entry, error))
@@ -398,7 +403,10 @@ export class NodeArtifactCompiler {
 	}
 
 	private report(entry: NodeModuleCompileEntry, error: unknown): void {
-		this.ctx.logger.error('failed to rebuild Node module', { artifactKey: entry.key, error })
+		this.ctx.logger.error('failed to rebuild Node module ({artifactKey})', {
+			artifactKey: entry.key,
+			error,
+		})
 	}
 
 	private notifyError(
@@ -409,7 +417,7 @@ export class NodeArtifactCompiler {
 		try {
 			listener.onError(error)
 		} catch (reportError) {
-			this.ctx.logger.error('failed to report Node module update error', {
+			this.ctx.logger.error('failed to report Node module update error ({artifactKey})', {
 				artifactKey: entry.key,
 				error: reportError,
 			})

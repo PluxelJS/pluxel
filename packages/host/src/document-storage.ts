@@ -35,10 +35,10 @@ export type ResolvedHostStoreStorageOptions = Readonly<{
 }>
 
 export function snapshotHostDocument(
-	input: false | HostDocumentOptions | undefined,
+	input: 'session' | HostDocumentOptions | undefined,
 	label: string,
-): false | HostDocumentOptions | undefined {
-	if (input === undefined || input === false) return input
+): 'session' | HostDocumentOptions | undefined {
+	if (input === undefined || input === 'session') return input
 	assertHostDocumentOptions(input, label)
 	return Object.freeze({ ...input })
 }
@@ -52,10 +52,10 @@ function assertHostDocumentOptions(options: HostDocumentOptions, label: string):
 }
 
 export function resolveHostStoreStorage(
-	options: false | HostDocumentOptions | undefined,
+	options: 'session' | HostDocumentOptions | undefined,
 	root: RootContext,
 ): ResolvedHostStoreStorageOptions {
-	if (options === false) return Object.freeze({ readOnly: false, retention: 'session' })
+	if (options === 'session') return Object.freeze({ readOnly: false, retention: 'session' })
 	if (options?.storage === undefined)
 		return Object.freeze({
 			storage: requireHostDocuments(root, 'deployment'),

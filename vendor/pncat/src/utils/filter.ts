@@ -1,6 +1,6 @@
 import type { DepFilter, SpecifierOptions, SpecifierRangeType } from '../types'
-import { toArray } from '@antfu/utils'
 import { COMPLEX_SPECIFIER_RANGE_TYPES } from '../constants'
+import { toArray } from './helper'
 
 const RANGE_X_WILDCARD_RE = /^(?:(?:\d+\.)*x|\d+(?:\.\d+)*\.x(?:\.\d+)*|x(?:\.\d+)*)$/
 const RANGE_ASTERISK_WILDCARD_RE = /^\*(?:\.\*)*$/

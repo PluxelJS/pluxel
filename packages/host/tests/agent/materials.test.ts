@@ -33,7 +33,7 @@ async function snapshot(
 	}
 	const files: Record<string, string> = {
 		'index.mjs': renderPluginDescriptors([
-			{ exportName: 'Counter', descriptor: { format: 2, definition, contracts } },
+			{ exportName: 'Counter', descriptor: { format: 3, definition, forkable: false, contracts } },
 		]),
 		'index.d.mts': `export declare const Counter: object;\n${large ? `/* ${'🧩中'.repeat(30_000)} */` : ''}`,
 	}
@@ -51,7 +51,14 @@ async function snapshot(
 		format: PLUGIN_CONTROL_MANIFEST_FORMAT,
 		compiler: 'material-reader-test',
 		definitions: [
-			{ definition, module: 'index.mjs', exportName: 'Counter', contracts, source: 'index.d.mts' },
+			{
+				definition,
+				forkable: false,
+				module: 'index.mjs',
+				exportName: 'Counter',
+				contracts,
+				source: 'index.d.mts',
+			},
 		],
 		services: [] as const,
 		files: entries,
@@ -75,17 +82,20 @@ async function snapshot(
 class MaterialPlugin extends BasePlugin {}
 
 it('reads the committed candidate material and ignores uncommitted route provenance changes', async () => {
-	const source = await snapshot(false, MaterialPlugin.address())
+	const source = await snapshot(false, MaterialPlugin.definitionAddress())
 	const material = source.materials[0]
 	const contracts = material.manifest.definitions[0].contracts
 	await using host = await createHost({
 		plugins: [plugin(MaterialPlugin)],
-		document: false,
+		document: 'session',
 	})
 	setHostCatalogProvenance(
 		host.ctx,
 		new Map([
-			[MaterialPlugin, { control: { state: 'available', format: 2, contracts, material } }],
+			[
+				MaterialPlugin,
+				{ control: { state: 'available', format: 3, forkable: false, contracts, material } },
+			],
 		]),
 	)
 	await host.start()
@@ -103,7 +113,7 @@ it('reads the committed candidate material and ignores uncommitted route provena
 	expect(await readPluginControlMaterials(host.ctx)).toMatchObject({
 		materials: [],
 		definitions: [],
-		unavailable: [MaterialPlugin.address()],
+		unavailable: [MaterialPlugin.definitionAddress()],
 	})
 	setHostCatalogProvenance(
 		host.ctx,
@@ -113,7 +123,8 @@ it('reads the committed candidate material and ignores uncommitted route provena
 				{
 					control: {
 						state: 'available',
-						format: 2,
+						format: 3,
+						forkable: false,
 						contracts: { ...contracts, instance: `sha256:${'c'.repeat(64)}` },
 						material,
 					},

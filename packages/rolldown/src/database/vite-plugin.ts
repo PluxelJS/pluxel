@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import MagicString from 'magic-string'
+import { RolldownMagicString, toSourceMap } from '../magic-string'
 import { relative, resolve } from 'pathe'
 import type { Plugin } from 'vite'
 import { findDatabasePackageRoot } from './artifact.ts'
@@ -59,11 +59,11 @@ export function databaseMigrationsPlugin(options: { root?: string } = {}): Plugi
 				const loaded = await resolveDatabaseArtifact(packageRoot, id, declaration, (file) =>
 					this.addWatchFile(file),
 				)
-				const transformed = new MagicString(code)
+				const transformed = new RolldownMagicString(code)
 				transformed.appendLeft(declaration.insertOffset, `, ${JSON.stringify(loaded.artifact)}`)
 				return {
 					code: transformed.toString(),
-					map: transformed.generateMap({ source: id, includeContent: true, hires: true }),
+					map: toSourceMap(transformed, { source: id, includeContent: true, hires: true }),
 				}
 			},
 		},

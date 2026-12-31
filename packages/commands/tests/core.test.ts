@@ -1,5 +1,5 @@
 import { setTimeout as nativeDelay } from 'node:timers/promises'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { CommandRejectedError, defineCommand, Result, type CommandContext } from '../src/index'
 import { compileSchema } from '../src/schema'
 import { Type } from '../src/typebox'
@@ -181,47 +181,46 @@ describe('command execution', () => {
 		)
 		const cancelled = await broken.execute({}, { signal: AbortSignal.abort() })
 		expect(cancelled.isErr() && cancelled.error._tag).toBe('AbortedError')
-		const timedOut = await broken.execute({}, { deadlineMs: Date.now() - 1 })
+		const timedOut = await broken.execute(
+			{},
+			{ signal: AbortSignal.abort(new DOMException('Timed out', 'TimeoutError')) },
+		)
 		expect(timedOut.isErr() && timedOut.error._tag).toBe('TimeoutError')
+		// @ts-expect-error deadlineMs is removed; pass AbortSignal.timeout(ms) via signal instead.
+		void broken.execute({}, { deadlineMs: Date.now() + 1000 })
 	})
 
-	it('passes timeout through the handler signal and waits for cleanup', async () => {
-		vi.useFakeTimers()
-		try {
-			let cleaned = false
-			let markEntered!: () => void
-			const entered = new Promise<void>((resolve) => {
-				markEntered = resolve
-			})
-			const command = defineCommand({
-				name: 'wait.deadline',
-				description: 'Wait until cancelled.',
-				input: Type.Object({}),
-				async execute(_input, context) {
-					await new Promise<void>((resolve) => {
-						context.signal!.addEventListener('abort', () => resolve(), { once: true })
-						markEntered()
-					})
-					cleaned = true
-					throw context.signal!.reason
-				},
-			})
-			const execution = command.execute({}, { deadlineMs: Date.now() + 5 })
-			await entered
-			expect(cleaned).toBe(false)
-			await vi.advanceTimersByTimeAsync(5)
-			const result = await execution
-			expect(cleaned).toBe(true)
-			expect(result.isErr() && result.error._tag).toBe('TimeoutError')
-		} finally {
-			vi.useRealTimers()
-		}
+	it('passes AbortSignal.timeout through the handler signal and waits for cleanup', async () => {
+		let cleaned = false
+		let markEntered!: () => void
+		const entered = new Promise<void>((resolve) => {
+			markEntered = resolve
+		})
+		const command = defineCommand({
+			name: 'wait.timeout',
+			description: 'Wait until timed out.',
+			input: Type.Object({}),
+			async execute(_input, context) {
+				await new Promise<void>((resolve) => {
+					context.signal!.addEventListener('abort', () => resolve(), { once: true })
+					markEntered()
+				})
+				cleaned = true
+				throw context.signal!.reason
+			},
+		})
+		const execution = command.execute({}, { signal: AbortSignal.timeout(15) })
+		await entered
+		expect(cleaned).toBe(false)
+		const result = await execution
+		expect(cleaned).toBe(true)
+		expect(result.isErr() && result.error._tag).toBe('TimeoutError')
 	})
 
-	it('retains a framework deadline through an intermediate signal composition', async () => {
+	it('retains a timeout through an intermediate AbortSignal.any composition', async () => {
 		const inner = defineCommand({
-			name: 'wait.innerDeadline',
-			description: 'Wait for the inherited deadline.',
+			name: 'wait.innerTimeout',
+			description: 'Wait for the inherited timeout.',
 			input: Type.Object({}),
 			async execute(_input, context) {
 				await new Promise<void>((resolve) =>
@@ -231,7 +230,7 @@ describe('command execution', () => {
 			},
 		})
 		const outer = defineCommand({
-			name: 'wait.outerDeadline',
+			name: 'wait.outerTimeout',
 			description: 'Pass a composed signal to another Command.',
 			input: Type.Object({}),
 			execute(_input, context) {
@@ -239,27 +238,26 @@ describe('command execution', () => {
 				return inner.execute({}, { signal: bridge })
 			},
 		})
-		const result = await outer.execute({}, { deadlineMs: Date.now() + 5 })
+		const result = await outer.execute({}, { signal: AbortSignal.timeout(10) })
 		expect(result.isErr() && result.error._tag).toBe('TimeoutError')
 		const callerAbort = await inner.execute(
 			{},
-			{ signal: AbortSignal.any([AbortSignal.abort(new Error('Command deadline reached'))]) },
+			{ signal: AbortSignal.any([AbortSignal.abort(new Error('Command cancelled by caller'))]) },
 		)
 		expect(callerAbort.isErr() && callerAbort.error._tag).toBe('AbortedError')
 	})
 
-	it('does not fire a distant absolute deadline early', async () => {
+	it('does not abort before a longer AbortSignal.timeout expires', async () => {
 		const command = defineCommand({
-			name: 'wait.distantDeadline',
-			description: 'Observe a distant deadline.',
+			name: 'wait.distantTimeout',
+			description: 'Observe a non-expired timeout signal.',
 			input: Type.Object({}),
 			async execute(_input, context) {
 				await new Promise((resolve) => setTimeout(resolve, 10))
 				return Result.ok(context.signal?.aborted)
 			},
 		})
-		const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000
-		const result = await command.execute({}, { deadlineMs: Date.now() + thirtyDaysMs })
+		const result = await command.execute({}, { signal: AbortSignal.timeout(30_000) })
 		expect(result.isOk() && result.value).toBe(false)
 	})
 

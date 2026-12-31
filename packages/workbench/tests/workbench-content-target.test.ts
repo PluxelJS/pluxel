@@ -322,7 +322,7 @@ describe('WorkbenchContentTarget', () => {
 		expect(handler).toHaveBeenCalledTimes(1)
 		expect(load).toHaveBeenCalledTimes(2)
 		expect(log.error).toHaveBeenCalledWith(
-			'Workbench Content action failed',
+			'Workbench Content action failed ({action})',
 			expect.objectContaining({ action: 'mutate' }),
 		)
 		root[Symbol.dispose]()

@@ -59,7 +59,11 @@ test('standalone deployment root supplies Node artifacts and the default Workben
 		let artifactPath = ''
 		let cleaned = false
 		await resolveContextService(host.ctx, NodeModuleHost).use(
-			createNodeModuleDeclaration(import.meta.url, './example.ts', 'example', 'defineNodeModule'),
+			createNodeModuleDeclaration(
+				{ moduleUrl: import.meta.url, entry: './example.ts' },
+				'example',
+				'defineNodeModule',
+			),
 			(url) => {
 				artifactPath = fileURLToPath(url)
 				return () => {
@@ -78,8 +82,7 @@ test('standalone deployment root supplies Node artifacts and the default Workben
 })
 
 const task: WorkerTaskDeclaration<number, unknown> = Reflect.apply(defineWorkerTask, undefined, [
-	import.meta.url,
-	'./preset-task.ts',
+	{ moduleUrl: import.meta.url, entry: './preset-task.ts' },
 	'preset-task',
 ])
 let taskResponse: unknown

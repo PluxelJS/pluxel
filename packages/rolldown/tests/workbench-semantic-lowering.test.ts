@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process'
 import { readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import {
@@ -6,11 +5,12 @@ import {
 	workbenchFederationBuildOutDir,
 } from '@pluxel/core/federation'
 import { createFixture } from 'fs-fixture'
-import { dirname, resolve } from 'pathe'
+import { resolve } from 'pathe'
 import { rolldown } from 'rolldown'
 import { describe, expect, it } from 'vitest'
 import { createSemanticsPlugin } from '../src/compiler/semantics'
 import { artifactBuildPlugin } from '../src/artifacts/build-plugin'
+import { typecheckProject } from '../src/typescript/typecheck'
 import { buildWorkbenchFederationProducer } from '../src/workbench/ui'
 import { validateWorkbenchFederationArtifact } from '../src/workbench/artifact'
 import { resolveWorkbenchFederationShared } from '../src/workbench/build-contract'
@@ -18,7 +18,6 @@ import { createWorkbenchSemanticLowering } from '../src/workbench/semantic-lower
 import { collectModule, fixtureFiles, owner } from './_helpers/workbench-lowering-fixture'
 
 const testRequire = createRequire(import.meta.url)
-const typescriptBin = resolve(dirname(testRequire.resolve('typescript/package.json')), 'bin/tsc')
 
 describe('Workbench semantic lowering', () => {
 	it('builds relocated type assets for mixed renderer imports without executing server code', async () => {
@@ -86,7 +85,7 @@ export interface PickerConsumerApi extends RpcTarget {
 			'utf-8',
 		)
 		const code = `
-import { defineServiceRef } from '@pluxel/core'
+import { definePluginRef, defineServiceRef } from '@pluxel/core'
 
 import { workbench } from '@pluxel/workbench'
 import type { PickerApi, PickerConsumerApi, SettingsApi, SettingsState } from './protocol-index.ts'
@@ -95,11 +94,12 @@ export type { SettingsApi } from './protocol-index.ts'
 export interface SettingsChange { enabled: boolean }
 if (typeof window !== 'undefined') throw new Error('MIXED_IMPORT_SERVER_CODE_ONLY')
 const WorkbenchRef = defineServiceRef<Workbench>()
+const SemanticRef = definePluginRef<SemanticPlugin>()
 
 const renderer = './settings.tsx'
 function entries(viewRenderer: string) {
 	return {
-		settings: workbench.view<SettingsApi, SettingsState>({
+		settings: workbench.stateView<SettingsState, SettingsApi>({
 			renderer: viewRenderer,
 			placement: { kind: 'tab', label: 'Settings' },
 		}),
@@ -108,7 +108,11 @@ function entries(viewRenderer: string) {
 		}),
 	}
 }
-export const SemanticWorkbench = workbench.define(import.meta.url, entries(renderer))
+export const SemanticWorkbench = workbench.define({
+	owner: SemanticRef,
+	moduleUrl: import.meta.url,
+	entries: entries(renderer),
+})
 
 class SemanticPlugin {
 	declare ctx: { service(ref: ReturnType<typeof defineServiceRef<Workbench>>): Workbench | undefined }
@@ -172,35 +176,22 @@ class SemanticPlugin {
 		expect(rendererTypes).toContain('SettingsChange as Change')
 		expect(rendererTypes).toContain('EditorChange = Change')
 		await rm(resolve(fixture.path, 'src'), { recursive: true, force: true })
-		try {
-			execFileSync(
-				process.execPath,
-				[
-					typescriptBin,
-					'--ignoreConfig',
-					'--noEmit',
-					'--pretty',
-					'false',
-					'--module',
-					'ESNext',
-					'--moduleResolution',
-					'Bundler',
-					'--target',
-					'ES2022',
-					'--lib',
-					'ES2024,DOM,DOM.Iterable,ESNext.Disposable',
-					settingsDeclarationPath,
-					rendererDeclarationPath,
-				],
-				{ cwd: fixture.path, stdio: 'pipe' },
-			)
-		} catch (error) {
-			const output = error as { stdout?: Buffer; stderr?: Buffer }
-			throw new Error(
-				`packaged Workbench declaration did not resolve:\n${output.stdout?.toString() ?? ''}${output.stderr?.toString() ?? ''}`,
-				{ cause: error },
-			)
-		}
+		const checked = typecheckProject({
+			cwd: fixture.path,
+			tsconfig: {
+				compilerOptions: {
+					noEmit: true,
+					module: 'ESNext',
+					moduleResolution: 'Bundler',
+					target: 'ES2022',
+					lib: ['ES2024', 'DOM', 'DOM.Iterable', 'ESNext.Disposable'],
+				},
+				files: [settingsDeclarationPath, rendererDeclarationPath],
+			},
+		})
+		expect(checked.ok, `packaged Workbench declaration did not resolve:\n${checked.format()}`).toBe(
+			true,
+		)
 		const compatibility = resolveWorkbenchFederationShared(fixture.path).compatibility
 		const validation = await validateWorkbenchFederationArtifact(outDir, {
 			plan: plans[0]!,
@@ -276,25 +267,31 @@ export default settingsRenderer.render(SettingsPage)
 `
 		await using fixture = await createFixture(files)
 		const code = `
+import { definePluginRef } from '@pluxel/core'
 import type { RpcTarget } from 'capnweb'
 import { Workbench, workbench } from '@pluxel/workbench'
 import { serverLabel } from './server-label.ts'
 import { StatusSchema, ProbeSchema } from './content-schema.ts'
 import { probe } from './content-handler.ts'
 interface SettingsApi extends RpcTarget { snapshot(): { enabled: boolean } }
-export const ScopedWorkbench = workbench.define(import.meta.url, {
-	guide: workbench.content({
-		document: './guide.md',
-		slots: {
-			status: workbench.data(StatusSchema),
-			probe: workbench.action({ label: 'Probe', input: ProbeSchema }),
-		},
-		placement: { kind: 'tab', label: 'Guide' },
-	}),
-	settings: workbench.view<SettingsApi>({
-		renderer: './settings.tsx',
-		placement: { kind: 'tab', label: serverLabel },
-	}),
+const SemanticRef = definePluginRef<SemanticPlugin>()
+export const ScopedWorkbench = workbench.define({
+	owner: SemanticRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		guide: workbench.content({
+			document: './guide.md',
+			slots: {
+				status: workbench.data(StatusSchema),
+				probe: workbench.action({ label: 'Probe', input: ProbeSchema }),
+			},
+			placement: { kind: 'tab', label: 'Guide' },
+		}),
+		settings: workbench.view<SettingsApi>({
+			renderer: './settings.tsx',
+			placement: { kind: 'tab', label: serverLabel },
+		}),
+	},
 })
 class SemanticPlugin {
 	declare ctx: { service(definition: typeof Workbench): Workbench }
@@ -372,12 +369,18 @@ export default function Settings() { return settingsLabel }
 			'dir',
 		)
 		const code = `
+import { definePluginRef } from '@pluxel/core'
 import { Workbench, workbench } from '@pluxel/workbench'
-export const SemanticWorkbench = workbench.define(import.meta.url, {
-	settings: workbench.view({
-		renderer: './settings.tsx',
-		placement: { kind: 'tab', label: 'Settings' },
-	}),
+const SemanticRef = definePluginRef<SemanticPlugin>()
+export const SemanticWorkbench = workbench.define({
+	owner: SemanticRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		settings: workbench.view({
+			renderer: './settings.tsx',
+			placement: { kind: 'tab', label: 'Settings' },
+		}),
+	},
 })
 class SemanticPlugin {
 	declare ctx: { service(definition: typeof Workbench): Workbench }
@@ -422,15 +425,20 @@ class SemanticPlugin {
 		manifest.exports['.'] = { '@pluxel/source': './index.js', default: './index.js' }
 		files[workbenchPackage] = JSON.stringify(manifest)
 		files['src/plugin.ts'] = `
-import { defineServiceRef, BasePlugin, Plugin } from '@pluxel/core'
+import { definePluginRef, defineServiceRef, BasePlugin, Plugin } from '@pluxel/core'
 import { workbench } from '@pluxel/workbench'
 import type { Workbench } from '@pluxel/workbench'
 const WorkbenchRef = defineServiceRef<Workbench>()
-export const SemanticWorkbench = workbench.define(import.meta.url, {
-	settings: workbench.view({
-		renderer: './settings.tsx',
-		placement: { kind: 'tab' },
-	}),
+const SemanticRef = definePluginRef<SemanticPlugin>()
+export const SemanticWorkbench = workbench.define({
+	owner: SemanticRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		settings: workbench.view({
+			renderer: './settings.tsx',
+			placement: { kind: 'tab' },
+		}),
+	},
 })
 @Plugin()
 export class SemanticPlugin extends BasePlugin {
@@ -509,9 +517,15 @@ export function settingsLabel() { return heading() }
 			fixture.path,
 			'packages/nested/src/plugin.ts',
 			`
+import { definePluginRef } from '@pluxel/core'
 import { Workbench, workbench } from '@pluxel/workbench'
-export const SemanticWorkbench = workbench.define(import.meta.url, {
-	settings: workbench.view({ renderer: './settings.tsx', placement: { kind: 'tab' } }),
+const SemanticRef = definePluginRef<SemanticPlugin>()
+export const SemanticWorkbench = workbench.define({
+	owner: SemanticRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		settings: workbench.view({ renderer: './settings.tsx', placement: { kind: 'tab' } }),
+	},
 })
 class SemanticPlugin {
 	init() { this.ctx.service(Workbench).publish(SemanticWorkbench, { settings: () => ({}) }) }
@@ -612,18 +626,23 @@ export default settings.render(function Settings() {
 })
 `
 		const pluginSource = `
-import { defineServiceRef } from '@pluxel/core'
+import { definePluginRef, defineServiceRef } from '@pluxel/core'
 import { workbench } from '@pluxel/workbench'
 import type { Workbench } from '@pluxel/workbench'
 import type { WidgetPayload } from './backend-types.ts'
 
 const WorkbenchRef = defineServiceRef<Workbench>()
+const SemanticRef = definePluginRef<SemanticPlugin>()
 export type PluginWidgetPayload = WidgetPayload
-export const SemanticWorkbench = workbench.define(import.meta.url, {
-	settings: workbench.view({
-		renderer: './settings.tsx',
-		placement: { kind: 'tab', label: 'Settings' },
-	}),
+export const SemanticWorkbench = workbench.define({
+	owner: SemanticRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		settings: workbench.view({
+			renderer: './settings.tsx',
+			placement: { kind: 'tab', label: 'Settings' },
+		}),
+	},
 })
 class SemanticPlugin {
 	declare ctx: { service(ref: ReturnType<typeof defineServiceRef<Workbench>>): Workbench | undefined }

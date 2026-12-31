@@ -29,6 +29,7 @@ import { parseWorkbenchContentPresentation } from './client-validation.ts'
 import { readWorkbenchShortcuts } from './shortcuts.ts'
 export { readWorkbenchEntryLink, readWorkbenchShortcuts } from './shortcuts.ts'
 import { parseWorkbenchPlacement, type WorkbenchPlacement } from './entry-options.ts'
+import { collectPlacementIcons, parseWorkbenchIconGlyphMap } from './icon-glyph.ts'
 import {
 	createWorkbenchOpenedContentHandle,
 	createWorkbenchOpenedViewHandle,
@@ -175,6 +176,7 @@ function parseWorkbenchLayout(input: unknown): WorkbenchLayout {
 		'revision',
 		'target',
 		'entries',
+		'icons',
 		'initialShortcuts',
 	])
 	if (record.profile !== 1) malformed('layout profile is unsupported')
@@ -182,11 +184,25 @@ function parseWorkbenchLayout(input: unknown): WorkbenchLayout {
 	const entries = record.entries.map((entry, index) =>
 		parseWorkbenchLayoutEntry(entry, `layout.entries[${index}]`),
 	)
+	let icons: WorkbenchLayout['icons']
+	if (record.icons !== undefined) {
+		const referencedIcons = new Set<string>()
+		for (const entry of entries) collectPlacementIcons(entry.placement, referencedIcons)
+		try {
+			icons = parseWorkbenchIconGlyphMap(record.icons, referencedIcons, 'layout.icons')
+		} catch (cause) {
+			throw new TypeError(
+				`[workbench/client] ${cause instanceof Error ? cause.message : String(cause)}`,
+				{ cause },
+			)
+		}
+	}
 	return Object.freeze({
 		profile: 1,
 		revision: readRevision(record.revision, 'layout.revision'),
 		target: record.target === null ? null : parseLayoutTarget(record.target, 'layout.target'),
 		entries: Object.freeze(entries),
+		...(icons === undefined ? {} : { icons }),
 		...(record.initialShortcuts === undefined
 			? {}
 			: { initialShortcuts: readWorkbenchShortcuts(record.initialShortcuts) }),
@@ -703,6 +719,9 @@ export type {
 	WorkbenchFederatedViewUnavailable,
 	WorkbenchFederatedViewRef,
 	WorkbenchFederatedLayoutEntry,
+	WorkbenchIconGlyph,
+	WorkbenchIconGlyphMap,
+	WorkbenchIconPath,
 	WorkbenchReadyFederatedLayoutEntry,
 	WorkbenchUnavailableFederatedLayoutEntry,
 	WorkbenchLayout,

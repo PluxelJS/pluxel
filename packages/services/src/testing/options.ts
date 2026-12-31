@@ -7,14 +7,14 @@ export type ServiceTestHostOptions = Pick<
 	| 'coreConfig'
 	| 'policy'
 	| 'config'
-	| 'pluginNodes'
+	| 'externalPlugins'
 	| 'document'
 	| 'plugins'
 	| 'env'
 	| 'vaultInventory'
 > &
 	Readonly<{
-		/** Complete service list. Omitted installs HTTP, commands, Node artifacts and workers. */
+		/** Complete service list for the test Host. */
 		services?: readonly HostService[]
 		/** Install Management without Workbench. Defaults to false. */
 		management?: boolean

@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite-plus'
 import { repositoryTasks } from '../../scripts/vite-tasks'
 
-const inlineThirdPartyDeps = ['fdir', 'pathe']
+const inlineThirdPartyDeps = ['pathe']
 // The transport admission rules are a pure metadata leaf; compiling them keeps package
 // builds independent of the Workbench runtime and its downstream Services build.
 const inlineRuntimeDeps = [
@@ -14,7 +14,7 @@ export default defineConfig({
 	pack: {
 		exports: {
 			customExports(exports, { isPublish }) {
-				const { './oxlint-plugin': _fixer, ...publicEntries } = exports
+				const { './oxlint-plugin': _plugin, ...publicEntries } = exports
 				return {
 					...publicEntries,
 					'./distribution/schema.json': isPublish
@@ -50,15 +50,17 @@ export default defineConfig({
 			'internal/i18n': 'src/i18n/internal.ts',
 			'internal/node-artifact': 'src/artifacts/node-artifact.ts',
 			'internal/pack-runtime': 'src/tsdown/pack-runtime.ts',
+			'internal/typecheck': 'src/typescript/typecheck.ts',
 			'internal/vite': 'src/vite/internal.ts',
 			'internal/workbench-ui': 'src/workbench/ui.ts',
 			'internal/workspace': 'src/workspace/internal-entry.ts',
 			database: 'src/database/index.ts',
 			distribution: 'src/distribution/index.ts',
+			prebuild: 'src/prebuild/index.ts',
 			'resolver/oxc': 'src/resolver/oxc.ts',
 			'workbench/artifact': 'src/workbench/artifact.ts',
 			vite: 'src/vite/index.ts',
-			'oxlint-plugin': 'src/lint/oxlint-fixer.ts',
+			'oxlint-plugin': 'src/lint/oxlint-plugin.ts',
 		},
 		copy: ['schemas'],
 		dts: {
@@ -144,12 +146,14 @@ export default defineConfig({
 						'packages/host/src/native-import.ts',
 						'packages/workbench/src/workbench/shared-transport.ts',
 						'packages/workbench/src/workbench/entry-options.ts',
+						'packages/workbench/src/workbench/icon-glyph.ts',
+						'packages/workbench/src/workbench/icon-names.ts',
 						'!packages/rolldown/dist/**',
 					].map((pattern) => ({ pattern, base: 'workspace' as const })),
 					output: ['dist/**'],
 				},
 			},
-			'check-types': 'tsc --noEmit --pretty false',
+			'check-types': {},
 		}),
 	},
 })

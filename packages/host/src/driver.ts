@@ -17,8 +17,8 @@ export function corePluginGraphDriver(ctx: Context): CorePluginGraphDriver<Commi
 				restartNode: (address) => update.restartNode(address),
 				replaceDefinition: (address, candidate) => update.replaceDefinition(address, candidate),
 				setProviderDefault: (token, provider) => update.setProviderDefault(token, provider),
-				setDependencyOverride: (consumer, requirement, provider) =>
-					update.setDependencyOverride(consumer, requirement, provider),
+				setDependencyOverride: (consumer, token, provider) =>
+					update.setDependencyOverride(consumer, token, provider),
 				prepare: () => {
 					const prepared = update.prepare()
 					return {

@@ -19,15 +19,16 @@ import { management } from '@pluxel/services/management'
 import { ScriptCliAuthentication, SCRIPT_TEST_PASSWORD } from './fixtures/script-cli-auth'
 import { createManagementTls } from './fixtures/management-tls'
 
+const AttachmentsConfig = v.object({
+	attachment: v.optional(v.instance(Blob)),
+	'a.b': v.optional(v.number()),
+	count: v.optional(v.number()),
+})
+
 @Plugin()
 class Attachments extends BasePlugin {
-	readonly config = this.configs.use(
-		v.object({
-			attachment: v.optional(v.instance(Blob)),
-			'a.b': v.optional(v.number()),
-			count: v.optional(v.number()),
-		}),
-	)
+	declare static readonly $spec: typeof AttachmentsConfig
+	readonly config = this.$use.config(AttachmentsConfig)
 }
 
 it('round-trips a large attachment and adopts the exact previewed revision through Management', async () => {
@@ -112,7 +113,7 @@ it('round-trips a large attachment and adopts the exact previewed revision throu
 			.replace('    config:', '    autoStart: true\n    config:')
 			.replace('count: 1', 'count: 5')
 		files.set(key, changed)
-		const preview = await client.deployment.previewPendingDeployment()
+		const preview = await client.deployment.previewPending()
 		expect(preview).toMatchObject({
 			policy: ['autoStart'],
 			policyChanges: [{ path: ['pluginNodes', reference, 'autoStart'], after: true }],
@@ -126,7 +127,7 @@ it('round-trips a large attachment and adopts the exact previewed revision throu
 			document: { state: 'pending-policy' },
 		})
 		await using script = createScriptScope({ ctx: host.ctx })
-		const latest = await script.sdk.deployment.previewPendingDeployment()
+		const latest = await script.sdk.deployment.previewPending()
 		if (!latest) throw new Error('Expected newer pending deployment')
 		expect(await client.deployment.reload(latest.revision)).toMatchObject({
 			ok: true,

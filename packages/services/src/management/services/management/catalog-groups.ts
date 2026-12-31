@@ -12,6 +12,7 @@ import type { PluginCatalogSection } from '../../web/protocol'
 export type PluginCatalogLayoutEntry = Readonly<{
 	address: PluginNodeAddress
 	displayName?: string
+	category?: string
 	provides?: PluginDefinitionAddress
 	requires?: readonly PluginDefinitionAddress[]
 }>
@@ -20,6 +21,7 @@ export type CatalogFamily = {
 	definition: PluginDefinitionAddress
 	reference: string
 	name: string
+	category?: string
 	provides?: string
 	requires: string[]
 	nodes: PluginNodeAddress[]
@@ -47,9 +49,11 @@ export function catalogFamilies(
 				),
 			),
 		].sort()
+		const category = entry.category
 		const existing = families.get(reference)
 		if (existing) {
 			if (
+				existing.category !== category ||
 				existing.provides !== provides ||
 				JSON.stringify(existing.requires) !== JSON.stringify(requires)
 			) {
@@ -61,6 +65,7 @@ export function catalogFamilies(
 				definition,
 				reference,
 				name: entry.displayName || definition.exportName,
+				...(category === undefined ? {} : { category }),
 				provides,
 				requires,
 				nodes: [address],
@@ -75,9 +80,31 @@ export function catalogFamilies(
 export function automaticCatalogGroups(
 	families: ReadonlyMap<string, CatalogFamily>,
 ): PluginCatalogSection[] {
-	const refs = [...families.keys()].sort()
+	const categorized = new Map<string, string[]>()
+	const uncategorized = new Map<string, CatalogFamily>()
+	for (const [ref, family] of families) {
+		if (family.category !== undefined) {
+			const group = categorized.get(family.category) ?? []
+			group.push(ref)
+			categorized.set(family.category, group)
+		} else {
+			uncategorized.set(ref, family)
+		}
+	}
+
+	const result: PluginCatalogSection[] = []
+	for (const [category, group] of categorized) {
+		result.push({
+			sectionId: `category:${encodeURIComponent(category)}`,
+			name: category,
+			basis: { kind: 'category', category },
+			nodes: group.sort().flatMap((ref) => families.get(ref)!.nodes),
+		})
+	}
+
+	const refs = [...uncategorized.keys()].sort()
 	const providers = new Map<string, string[]>()
-	for (const family of families.values()) {
+	for (const family of uncategorized.values()) {
 		if (!family.provides) continue
 		const members = providers.get(family.provides) ?? []
 		members.push(family.reference)
@@ -87,8 +114,10 @@ export function automaticCatalogGroups(
 	const reverse = new Map(refs.map((ref) => [ref, [] as string[]]))
 	for (const ref of refs) {
 		const dependencies = new Set<string>()
-		for (const required of families.get(ref)!.requires) {
-			for (const target of families.has(required) ? [required] : (providers.get(required) ?? [])) {
+		for (const required of uncategorized.get(ref)!.requires) {
+			for (const target of uncategorized.has(required)
+				? [required]
+				: (providers.get(required) ?? [])) {
 				if (target !== ref) dependencies.add(target)
 			}
 		}
@@ -171,21 +200,25 @@ export function automaticCatalogGroups(
 		group.push(...members[i]!)
 		groups.set(owner, group)
 	}
-	const result: PluginCatalogSection[] = []
 	for (const [owner, group] of groups) {
 		// A fork family counts once. Isolated/singleton families stay in the flat list.
 		if (group.length < 2) continue
-		const root = owner === -1 ? undefined : families.get(members[owner]![0]!)!
+		const root = owner === -1 ? undefined : uncategorized.get(members[owner]![0]!)!
 		result.push({
 			sectionId: root ? `auto:${root.reference}` : 'auto:shared',
 			name: root ? root.name : '共享依赖',
 			basis: root ? { kind: 'dependency', definition: root.definition } : { kind: 'shared' },
-			nodes: group.sort().flatMap((ref) => families.get(ref)!.nodes),
+			nodes: group.sort().flatMap((ref) => uncategorized.get(ref)!.nodes),
 		})
+	}
+	const basisOrder = (basis: PluginCatalogSection['basis']): number => {
+		if (basis.kind === 'category') return 0
+		if (basis.kind === 'dependency') return 1
+		return 2
 	}
 	return result.sort(
 		(a, b) =>
-			Number(a.basis.kind === 'shared') - Number(b.basis.kind === 'shared') ||
+			basisOrder(a.basis) - basisOrder(b.basis) ||
 			a.name.localeCompare(b.name) ||
 			a.sectionId.localeCompare(b.sectionId),
 	)

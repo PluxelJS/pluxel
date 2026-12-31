@@ -20,7 +20,8 @@ const CustomerConfig = v.object({
 
 @Plugin()
 export class OutboundCustomerPlugin extends BasePlugin {
-	private readonly config = this.configs.use(CustomerConfig)
+	declare static readonly $spec: typeof CustomerConfig
+	private readonly config = this.$use.config(CustomerConfig)
 	private api!: Wretch
 
 	protected override init(): void {

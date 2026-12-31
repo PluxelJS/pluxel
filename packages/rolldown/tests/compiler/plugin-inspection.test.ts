@@ -13,8 +13,8 @@ describe('offline semantic package inspection', () => {
 		await using fixture = await createFixture({
 			'package.json': manifest,
 			'src/index.ts': `throw new Error('must never evaluate'); export { Mail as MailPlugin } from './mail.ts'`,
-			'src/mail.ts': `import { BasePlugin, Plugin } from '@pluxel/core'; import { Delivery } from './part.ts'; @Plugin() export class Mail extends BasePlugin { first = this.parts.use(Delivery); second = this.parts.use(Delivery) }`,
-			'src/part.ts': `import { PluginPart, definePluginRef } from '@pluxel/core'; import { Database } from '@example/database'; import type { Logger } from '@example/logger'; const LoggerRef = definePluginRef<Logger>(); export class Delivery extends PluginPart { constructor(database: Database) { super() } init() { this.plugins.optional(LoggerRef) } }`,
+			'src/mail.ts': `import { BasePlugin, Plugin } from '@pluxel/core'; import { Delivery } from './part.ts'; @Plugin() export class Mail extends BasePlugin { first = this.$use.part(Delivery); second = this.$use.part(Delivery) }`,
+			'src/part.ts': `import { PluginPart, definePluginRef, type PluginInit } from '@pluxel/core'; import { Database } from '@example/database'; import type { Logger } from '@example/logger'; const LoggerRef = definePluginRef<Logger>(); export class Delivery extends PluginPart { constructor(database: Database) { super() } init(init: PluginInit) { init.optional(LoggerRef) } }`,
 		})
 		const result = await inspectPluginPackage({ packageJsonPath: `${fixture.path}/package.json` })
 		expect(result.definitions).toHaveLength(1)
@@ -32,7 +32,7 @@ describe('offline semantic package inspection', () => {
 			expect.arrayContaining(['/package.json', '/src/index.ts', '/src/mail.ts', '/src/part.ts']),
 		)
 		const source = result.files.find((file) => file.id.endsWith('/mail.ts'))!.code
-		expect(source.slice(root.parts[0]!.start, root.parts[0]!.end)).toBe('this.parts.use(Delivery)')
+		expect(source.slice(root.parts[0]!.start, root.parts[0]!.end)).toBe('this.$use.part(Delivery)')
 	})
 	it('retains compiler rejection for duplicate root names', async () => {
 		await using fixture = await createFixture({
@@ -57,7 +57,7 @@ describe('offline semantic package inspection', () => {
 		await using fixture = await createFixture({
 			'package.json': manifest,
 			'src/index.ts': `// 中文 😀
-import { BasePlugin, Plugin } from '@pluxel/core'; import { Part } from './linked.ts'; @Plugin() export class Mail extends BasePlugin { delivery = this.parts.use(Part) }`,
+import { BasePlugin, Plugin } from '@pluxel/core'; import { Part } from './linked.ts'; @Plugin() export class Mail extends BasePlugin { delivery = this.$use.part(Part) }`,
 			'src/physical.ts': `import { PluginPart } from '@pluxel/core'; export class Part extends PluginPart {}`,
 		})
 		await symlink(`${fixture.path}/src/physical.ts`, `${fixture.path}/src/linked.ts`)
@@ -67,8 +67,8 @@ import { BasePlugin, Plugin } from '@pluxel/core'; import { Part } from './linke
 		})
 		const owner = result.owners.find((item) => item.className === 'Mail')!
 		const source = result.files.find((item) => item.id === owner.moduleId)!.code
-		expect(source.slice(owner.parts[0]!.start, owner.parts[0]!.end)).toBe('this.parts.use(Part)')
-		expect(owner.parts[0]!.start).toBe(source.indexOf('this.parts.use'))
+		expect(source.slice(owner.parts[0]!.start, owner.parts[0]!.end)).toBe('this.$use.part(Part)')
+		expect(owner.parts[0]!.start).toBe(source.indexOf('this.$use.part'))
 		expect(owner.parts[0]!.target?.moduleId).toBe(`${fixture.path}/src/physical.ts`)
 		expect(result.owners.find((item) => item.className === 'Part')!.moduleId).toBe(
 			`${fixture.path}/src/physical.ts`,

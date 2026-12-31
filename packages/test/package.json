@@ -54,6 +54,7 @@
 	},
 	"devDependencies": {
 		"@platformatic/vfs": "catalog:dev",
+		"@pluxel/commands": "workspace:*",
 		"@pluxel/core": "workspace:*",
 		"capnweb": "catalog:prod",
 		"fs-fixture": "catalog:dev",
@@ -66,6 +67,6 @@
 	},
 	"inlinedDependencies": {
 		"@platformatic/vfs": "0.5.0",
-		"fs-fixture": "2.16.0"
+		"fs-fixture": "2.16.2"
 	}
 }

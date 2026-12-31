@@ -3,7 +3,6 @@ import type { CAC } from 'cac'
 import type { CommandOptions, RangeMode } from './types'
 import process from 'node:process'
 import * as p from '@clack/prompts'
-import c from 'ansis'
 import { cac } from 'cac'
 import { reportCommandError } from './commands/shared'
 import {
@@ -17,6 +16,7 @@ import {
 } from './commands'
 import { resolveConfig } from './config'
 import { MODE_ALIASES, MODE_CHOICES, NAME, VERSION } from './constants'
+import c from './utils/color'
 
 /** Invoke upstream parsing and commands without executing on module import. */
 export async function runCli(argv = process.argv.slice(2), configModule?: string, initContext?: InitContext): Promise<void> {

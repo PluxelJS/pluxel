@@ -1,13 +1,26 @@
 import type { ConfigResultOk } from '@pluxel/services/management/client'
 
+type ConfigSnapshotBaseOverrides = Partial<Omit<ConfigResultOk, 'application' | 'applyFailure'>>
+
+type ConfigSnapshotOverrides = ConfigSnapshotBaseOverrides &
+	(
+		| { application?: 'applied' | 'deferred'; applyFailure?: undefined }
+		| {
+				application: 'saved-not-applied'
+				applyFailure: NonNullable<
+					Extract<ConfigResultOk, { application: 'saved-not-applied' }>['applyFailure']
+				>
+		  }
+	)
+
 export function configSnapshot(
 	input: Readonly<Record<string, unknown>> | null,
-	overrides: Partial<ConfigResultOk> = {},
+	overrides: ConfigSnapshotOverrides = {},
 ): ConfigResultOk {
-	return {
-		ok: true,
+	const base = {
+		ok: true as const,
 		readonly: false,
-		mode: 'declared-first',
+		mode: 'declared-first' as const,
 		managedInput: input,
 		effectiveInput: input ?? {},
 		config: input ?? {},
@@ -17,15 +30,27 @@ export function configSnapshot(
 		managedRevision: 'config:initial',
 		desiredRevision: 1,
 		appliedRevision: 1,
-		application: 'applied',
-		persistence: { status: 'unchanged' },
+		persistence: { status: 'unchanged' as const },
+	}
+	if (overrides.application === 'saved-not-applied') {
+		return {
+			...base,
+			...overrides,
+			application: 'saved-not-applied',
+			applyFailure: overrides.applyFailure,
+		}
+	}
+	return {
+		...base,
 		...overrides,
+		application: overrides.application ?? 'applied',
+		applyFailure: undefined,
 	}
 }
 
 export function savedConfig(
 	input: Readonly<Record<string, unknown>>,
-	overrides: Partial<ConfigResultOk> = {},
+	overrides: ConfigSnapshotOverrides = {},
 ): ConfigResultOk {
 	return configSnapshot(input, {
 		managedRevision: 'config:saved',

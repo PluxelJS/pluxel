@@ -41,7 +41,10 @@ it('reconciles cold worker-only translations through the content-addressed candi
 	})
 	const host = createCoreInternalTestHost()
 	const compiler = new NodeArtifactCompiler(host.ctx, { root: fixture.path, watch: false })
-	const declaration = defineNodeModule(pathToFileURL(fixture.getPath('plugin.ts')), './worker.ts')
+	const declaration = defineNodeModule({
+		moduleUrl: pathToFileURL(fixture.getPath('plugin.ts')),
+		entry: './worker.ts',
+	})
 	const run = async (url: URL) => {
 		const mod = await import(url.href)
 		return mod.default()
@@ -125,7 +128,10 @@ it('watches transitive sources on a standalone host', async () => {
 	})
 	const host = createCoreInternalTestHost()
 	const compiler = new NodeArtifactCompiler(host.ctx, { root: fixture.path })
-	const declaration = defineNodeModule(pathToFileURL(fixture.getPath('plugin.ts')), './worker.ts')
+	const declaration = defineNodeModule({
+		moduleUrl: pathToFileURL(fixture.getPath('plugin.ts')),
+		entry: './worker.ts',
+	})
 	let current: URL | undefined
 	try {
 		const subscription = await compiler.watchNodeModule(
@@ -184,27 +190,26 @@ class MixedWorkerConsumer extends BasePlugin {
 }
 
 it('executes package and source tasks in one test host without a global artifact root', async () => {
-	const owner = MixedWorkerConsumer.address().entry
+	const owner = MixedWorkerConsumer.definitionAddress().entry
 	const name = owner.kind === 'source-entry' ? 'fixture-worker' : owner.packageName
 	await using fixture = await createDiskFixture({
 		...packagedWorker(name),
 		'src/index.ts': 'export const plugin = true',
 		'src/worker.ts': 'export default (value: number) => value * 2',
 	})
-	const local = defineWorkerTask<number, number>(
-		pathToFileURL(fixture.getPath('src/index.ts')),
-		'./worker.ts',
-	)
+	const local = defineWorkerTask<number, number>({
+		moduleUrl: pathToFileURL(fixture.getPath('src/index.ts')),
+		entry: './worker.ts',
+	})
 	// A production declaration carries the compiler's key and no longer ships ./worker.ts.
 	const packaged = Reflect.apply(defineWorkerTask, undefined, [
-		pathToFileURL(fixture.getPath('dist/index.mjs')),
-		'./worker.ts',
+		{ moduleUrl: pathToFileURL(fixture.getPath('dist/index.mjs')), entry: './worker.ts' },
 		artifactKey,
 	]) as typeof local
 	await using host = await createTestHost({
 		services: [nodeModules(), workers({ maxThreads: 1 })],
 	})
-	const consumer = await host.start(MixedWorkerConsumer.nodeAddress())
+	const consumer = await host.start(MixedWorkerConsumer)
 	await expect(Promise.all([consumer.run(local), consumer.run(packaged)])).resolves.toEqual([
 		14, 21,
 	])
@@ -221,8 +226,7 @@ it('keeps packaged tasks out of source HMR and fails closed on stale inventories
 	const compiler = new NodeArtifactCompiler(host.ctx, { root: fixture.path, watch: false })
 	const bind = (key = artifactKey, owner = 'fixture-worker') => {
 		const declaration = Reflect.apply(defineNodeModule, undefined, [
-			pathToFileURL(fixture.getPath('dist/index.mjs')),
-			'./worker.ts',
+			{ moduleUrl: pathToFileURL(fixture.getPath('dist/index.mjs')), entry: './worker.ts' },
 			key,
 		]) as ReturnType<typeof defineNodeModule>
 		return compiler.watchNodeModule(

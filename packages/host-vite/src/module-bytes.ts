@@ -10,8 +10,21 @@ async function digest(file: string): Promise<string> {
 	return hash('sha256', await readFile(file))
 }
 
+export type HostModuleBytes = Readonly<{
+	plugin: Plugin
+	unchanged(file: string, snapshot?: ReadonlyMap<string, string>): Promise<boolean>
+	matchesLoaded(id: string, code: string): boolean
+	forget(server: ViteDevServer, file: string): void
+	snapshot(server: ViteDevServer, files: Iterable<string>): ReadonlyMap<string, string>
+	changed(
+		files: Iterable<string>,
+		snapshot?: ReadonlyMap<string, string>,
+		options?: Readonly<{ onlyLoaded?: boolean }>,
+	): Promise<string[]>
+}>
+
 /** Remember disk bytes without replacing Vite's loader or any user-defined load hook. */
-export function createHostModuleBytes() {
+export function createHostModuleBytes(): HostModuleBytes {
 	const loaded = new Map<string, string>()
 	const loadedByFile = new Map<string, Set<string>>()
 	const evaluated = new WeakMap<object, string>()

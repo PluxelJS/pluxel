@@ -46,6 +46,7 @@ function material(
 		exportName: name === 'first' ? 'Clock' : 'SecondClock',
 		module: 'index.mjs',
 		source: `${name}/src/clock.ts`,
+		forkable: false,
 		contracts: { config: null, instance: `sha256:${controlSha256(name)}` },
 	}))
 	const services = options.services ?? []
@@ -53,9 +54,9 @@ function material(
 		...(catalog === undefined ? {} : { 'catalog.json': catalog }),
 		...(definitions.length > 0 && {
 			'index.mjs': renderPluginDescriptors(
-				definitions.map(({ exportName, definition, contracts }) => ({
+				definitions.map(({ exportName, definition, forkable, contracts }) => ({
 					exportName,
-					descriptor: { format: 2, definition, contracts },
+					descriptor: { format: 3, definition, forkable, contracts },
 				})),
 			),
 			'index.d.mts':
@@ -298,4 +299,34 @@ it('distinguishes member index drift in installed declarations from an unknown m
 	await expect(catalog.inspectService(reference, { member: 'shared' })).resolves.toMatchObject({
 		members: [{ name: 'shared' }],
 	})
+})
+
+it('inspects restricted Service instance intersections without exposing [SERVICE_ACCESS]', async () => {
+	const reference = 'package:first::Clock'
+	const files = material(
+		renderControlCatalog([
+			{
+				kind: 'service',
+				reference,
+				exportName: 'ClockService',
+				access: 'root',
+				members: ['now'],
+			},
+		]),
+		{
+			plugins: [],
+			services: [clockService],
+			serviceDeclaration: [
+				'declare const SERVICE_ACCESS: unique symbol;',
+				'/** Shared root clock. */',
+				'declare class ClockImpl { now(): number; }',
+				"export type ClockServiceInstance = ClockImpl & { readonly [SERVICE_ACCESS]?: 'root' };",
+			].join('\n'),
+		},
+	)
+	await using fixture = await createFixture(files)
+	using catalog = await openControl(fixture.path)
+	const info = await catalog.inspectService(reference)
+	expect(info.documentation).toBe('Shared root clock.')
+	expect(info.members.map(({ name }) => name)).toEqual(['now'])
 })

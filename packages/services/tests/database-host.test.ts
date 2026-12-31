@@ -53,8 +53,8 @@ it('rejects installing both drivers for Pg', async () => {
 })
 
 it('requires a Drizzle release before either service opens a database', async () => {
-	await using host = await createTestHost({ services: [pg(pglite()), sqlite(d1({}))] })
-	const owner = await host.start(DeferredOwner.nodeAddress())
+	await using host = await createTestHost({ services: [pg(pglite()), sqlite(d1([]))] })
+	const owner = await host.start(DeferredOwner)
 	// Plain evaluation is how Drizzle Kit discovers tables before generating the release.
 	await expect(
 		pgService.use(Reflect.apply(definePgDatabase, undefined, [{ schema: {} }])),

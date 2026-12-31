@@ -77,6 +77,8 @@ export async function readPluginControlMaterials(
 		if (
 			material.snapshot !== manifest.snapshot ||
 			!definition ||
+			definition.forkable !== control.forkable ||
+			definition.forkable !== Boolean(entry.candidate.declaration.forkable) ||
 			definition.contracts.config !== control.contracts.config ||
 			definition.contracts.instance !== control.contracts.instance
 		)

@@ -22,7 +22,7 @@ it('generates real Plugin declarations, compiles an author script and uploads it
 	const { root: directory } = workspace
 	await using host = await createHost({
 		plugins: [plugin(DeliveryCounter)],
-		document: false,
+		document: 'session',
 	})
 	const generation = await generatePluginControl({
 		root: hostRoot,
@@ -30,7 +30,7 @@ it('generates real Plugin declarations, compiles an author script and uploads it
 			{
 				moduleId: pluginFile,
 				className: 'DeliveryCounter',
-				definition: DeliveryCounter.address(),
+				definition: DeliveryCounter.definitionAddress(),
 			},
 		],
 	})
@@ -43,7 +43,8 @@ it('generates real Plugin declarations, compiles an author script and uploads it
 				{
 					control: {
 						state: 'available',
-						format: 2,
+						format: 3,
+						forkable: entry.forkable,
 						contracts: entry.contracts,
 						material: {
 							snapshot: generation.snapshot,
@@ -71,8 +72,7 @@ it('generates real Plugin declarations, compiles an author script and uploads it
 import type { Script } from '@pluxel/agent-sdk/host'
 import { DeliveryCounter } from './control/${entry.module}'
 export default (async (sdk, run) => {
-  const address = sdk.plugin(DeliveryCounter.nodeAddress()).address
-  const selected = sdk.plugin(address)
+  const selected = sdk.plugin(DeliveryCounter)
   const { get, patch } = selected.config
   const before = await get()
   const changed = await patch({ set: { count: 12 } }, { expectedManagedRevision: before.managedRevision })
@@ -83,12 +83,12 @@ export default (async (sdk, run) => {
 }) satisfies Script
 export const selectedAddress = (() => DeliveryCounter.nodeAddress()) satisfies Script
 export const encodeFailure = (async (sdk) => {
-  const { instance } = await sdk.plugin(DeliveryCounter.nodeAddress()).instance()
+  const { instance } = await sdk.plugin(DeliveryCounter).instance()
   instance.add(3)
   return instance
 }) satisfies Script
 export const shortCircuit = (async (sdk) => {
-  const selected = sdk.plugin(DeliveryCounter.nodeAddress())
+  const selected = sdk.plugin(DeliveryCounter)
   const changed = await selected.config.patch({ set: { count: 999 } }, { expectedManagedRevision: 'stale revision' })
   const { instance } = await selected.instance()
   return instance.add(1000)

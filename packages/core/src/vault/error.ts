@@ -1,17 +1,19 @@
+export type VaultErrorCode =
+	| 'read_only'
+	| 'revision_conflict'
+	| 'access_denied'
+	| 'decrypt_failed'
+	| 'invalid_config'
+	| 'invalid_format'
+	| 'validation_failed'
+	| 'io'
+	| 'missing_identity'
+
 export class VaultError extends Error {
 	override readonly name = 'VaultError'
-	public readonly code:
-		| 'read_only'
-		| 'revision_conflict'
-		| 'access_denied'
-		| 'decrypt_failed'
-		| 'invalid_config'
-		| 'invalid_format'
-		| 'validation_failed'
-		| 'io'
-		| 'missing_identity'
+	public readonly code: VaultErrorCode
 
-	constructor(code: VaultError['code'], message: string, options?: ErrorOptions) {
+	constructor(code: VaultErrorCode, message: string, options?: ErrorOptions) {
 		super(message, options)
 		this.code = code
 	}

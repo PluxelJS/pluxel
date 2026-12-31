@@ -1,7 +1,7 @@
 import type { CatalogOptions, PackageJsonMeta, PackageMeta, RawDep } from '../types'
 import * as p from '@clack/prompts'
-import c from 'ansis'
 import { PACKAGE_MANAGER_CONFIG } from '../constants'
+import c from '../utils/color'
 import { WorkspaceManager } from '../workspace-manager'
 import { resolveMigrate } from './migrate'
 import { renderChanges } from './shared'

@@ -1,7 +1,9 @@
 import { readFile } from 'node:fs/promises'
 import { dirname, isAbsolute } from 'node:path'
 import { formatPluginDefinitionReference, pluginDefinitionIndexKey } from '@pluxel/core'
-import { version } from 'typescript'
+import tsrs from 'tsrs'
+
+const version = tsrs.typescriptVersion
 import {
 	findServicePackage,
 	readServicePackageMaterial,
@@ -150,7 +152,12 @@ export async function mergeBundledControlMaterials(
 	files['index.mjs'] = contracts.renderPluginDescriptors(
 		definitions.map((entry) => ({
 			exportName: entry.exportName,
-			descriptor: { format: 2, definition: entry.definition, contracts: entry.contracts },
+			descriptor: {
+				format: 3,
+				definition: entry.definition,
+				forkable: entry.forkable,
+				contracts: entry.contracts,
+			},
 		})),
 		services.map((entry) => ({
 			exportName: entry.exportName,

@@ -42,7 +42,7 @@ export {
 	type ConfigRevisionNotice,
 	pluginConfigReset,
 	readHostConfigState,
-	previewPendingDeployment,
+	previewPending,
 	reloadSavedConfig,
 } from './config'
 export { HostConfigStore } from './config-store'
@@ -54,7 +54,8 @@ export {
 } from './state-store'
 export type { HostPolicySnapshot } from './state-store'
 export { createHostPolicy } from './policy-management'
-export { mergeConfigRecords } from './config-records'
+export { mergeConfigRecords, type ConfigInputPatch } from './config-records'
+export { inputRef, inputRefKind } from './input-refs'
 
 export * from './state-helpers'
 export * from './diagnostics'
@@ -108,6 +109,12 @@ export {
 } from './loaded-modules'
 export { hasBoundConfig } from './input-bindings'
 export { startHostApplication } from './application-start'
+export {
+	resolveHostApplication,
+	prepareHostApplication,
+	type HostStartupInput,
+	type ResolvedHostApplication,
+} from './node-application'
 
 export { setServiceControlMaterial, type ServiceControlMaterial } from './service-control'
 

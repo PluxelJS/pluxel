@@ -15,7 +15,9 @@ import {
 import type {
 	PluginControlManifestRequest,
 	PluginControlFileRequest,
+	ScriptControlCallOptions,
 	ScriptControlClient,
+	ScriptControlResultOptions,
 } from '@pluxel/host/script-control'
 import type { ScriptConnectionTarget } from '@pluxel/host/internal/agent/transport'
 
@@ -30,9 +32,6 @@ export interface DevInstance {
 	root: string
 	socketPath: string
 	startedAt: string
-	serviceId?: string
-	profile?: string
-	project?: string
 	urlOutput?: readonly string[]
 	hmr?: Readonly<Record<string, unknown>>
 	application?: Readonly<{ state: 'ready' | 'updating' | 'unavailable'; latestUpdate: unknown }>
@@ -41,7 +40,6 @@ export interface DevInstance {
 export type DevErrorContext = Readonly<{
 	root?: string
 	instanceId?: string
-	serviceId?: string
 	recordFile?: string
 	expectedProtocol?: number
 	/** Null when the record does not contain a finite numeric protocol. */
@@ -242,19 +240,6 @@ export async function discoverDevInstances(
 				value.root !== root ||
 				typeof value.socketPath !== 'string' ||
 				value.socketPath.length > 512 ||
-				(value.serviceId !== undefined &&
-					(typeof value.serviceId !== 'string' ||
-						value.serviceId.trim() !== value.serviceId ||
-						!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value.serviceId))) ||
-				(value.profile !== undefined &&
-					(typeof value.profile !== 'string' ||
-						!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(value.profile))) ||
-				(value.profile === undefined) !== (value.project === undefined) ||
-				(value.project !== undefined &&
-					(typeof value.project !== 'string' ||
-						!isAbsolute(value.project) ||
-						// eslint-disable-next-line no-control-regex -- Reject control characters in discovery paths.
-						/[\u0000-\u001f\u007f]/.test(value.project))) ||
 				typeof value.startedAt !== 'string' ||
 				!Number.isFinite(Date.parse(value.startedAt))
 			) {
@@ -318,13 +303,17 @@ export async function connectDevInstance(
 		])
 		let closed = false
 		return Object.freeze({
-			describe: () => control.describe(),
-			submit: (input: ScriptSubmission) => control.submit(input),
-			result: (id: string, waitMs?: number) => control.result(id, waitMs),
-			cancel: (id: string) => control.cancel(id),
-			control: (input: ScriptControlSubmission) => control.control(input),
-			materials: (input?: PluginControlManifestRequest) => control.materials(input),
-			materialFile: (input: PluginControlFileRequest) => control.materialFile(input),
+			describe: (options?: ScriptControlCallOptions) => control.describe(options),
+			submit: (input: ScriptSubmission, options?: ScriptControlCallOptions) =>
+				control.submit(input, options),
+			result: (id: string, options?: ScriptControlResultOptions) => control.result(id, options),
+			cancel: (id: string, options?: ScriptControlCallOptions) => control.cancel(id, options),
+			control: (input: ScriptControlSubmission, options?: ScriptControlCallOptions) =>
+				control.control(input, options),
+			materials: (input?: PluginControlManifestRequest, options?: ScriptControlCallOptions) =>
+				control.materials(input, options),
+			materialFile: (input: PluginControlFileRequest, options?: ScriptControlCallOptions) =>
+				control.materialFile(input, options),
 			[Symbol.dispose]() {
 				if (closed) return
 				closed = true
@@ -357,9 +346,6 @@ export function publicInstance(instance: DevInstance): Omit<DevInstance, 'nonce'
 		pid: instance.pid,
 		root: instance.root,
 		startedAt: instance.startedAt,
-		...(instance.serviceId ? { serviceId: instance.serviceId } : {}),
-		...(instance.profile ? { profile: instance.profile } : {}),
-		...(instance.project ? { project: instance.project } : {}),
 		...(instance.application ? { application: instance.application } : {}),
 		...(instance.hmr ? { hmr: instance.hmr } : {}),
 		...(instance.urlOutput ? { urlOutput: instance.urlOutput } : {}),
@@ -379,21 +365,14 @@ export async function liveDevInstances(
 			instances.slice(offset, offset + 8).map(async (instance) => {
 				try {
 					using control = await connectDevInstance(instance, 1000, signal)
-					const value = await control.describe()
+					const value: unknown = await control.describe(signal ? { signal } : undefined)
 					checkAbort(signal)
-					if (
-						!record(value) ||
-						value.instanceId !== instance.instanceId ||
-						value.root !== root ||
-						value.serviceId !== instance.serviceId ||
-						value.profile !== instance.profile ||
-						value.project !== instance.project
-					)
+					if (!record(value) || value.instanceId !== instance.instanceId || value.root !== root)
 						fail('protocol_mismatch', 'Console handshake identity does not match discovery')
 					if (
 						value.urlOutput !== undefined &&
 						(!Array.isArray(value.urlOutput) ||
-							!value.urlOutput.every((line) => typeof line === 'string'))
+							!value.urlOutput.every((line: unknown) => typeof line === 'string'))
 					)
 						fail('protocol_mismatch', 'Console URL output is invalid')
 					if (value.hmr !== undefined && !record(value.hmr))
@@ -442,16 +421,11 @@ export async function selectDevInstance(options: {
 	signal?: AbortSignal
 	root: string
 	instance?: string
-	serviceId?: string
-	service?: string
-	profile?: string
-	projectRoot?: string
 }): Promise<DevInstance> {
 	const root = await resolveDevRoot(options.root)
 	const context = {
 		root,
 		...(options.instance ? { instanceId: options.instance } : {}),
-		...(options.serviceId ? { serviceId: options.serviceId } : {}),
 	}
 	let instances: DevInstance[]
 	try {
@@ -469,7 +443,7 @@ export async function selectDevInstance(options: {
 				'The requested instance is not available in this project.',
 				{
 					context,
-					hint: 'The original instance is no longer available for this root and service. Do not replay a write against a replacement instance.',
+					hint: 'The original instance is no longer available for this root. Do not replay a write against a replacement instance.',
 				},
 			)
 		return selected
@@ -480,7 +454,7 @@ export async function selectDevInstance(options: {
 			'No running development console was found in the selected project.',
 			{
 				context,
-				hint: 'Start the project with pluxel dev, or start Vite with scripts enabled and select its root.',
+				hint: 'Start the Vite dev server with scripts enabled (for example via your workspace dev script) and select its root.',
 			},
 		)
 	if (instances.length !== 1)
@@ -496,22 +470,11 @@ export async function selectDevInstance(options: {
 	return instances[0]!
 }
 
-/** Startup provenance narrows a profile; an explicit instance never bypasses that binding. */
 export function matchesDevInstance(
 	instance: DevInstance,
 	selection: {
 		instance?: string
-		serviceId?: string
-		service?: string
-		profile?: string
-		projectRoot?: string
 	},
 ): boolean {
-	return (
-		(selection.instance === undefined || instance.instanceId === selection.instance) &&
-		(selection.serviceId === undefined || instance.serviceId === selection.serviceId) &&
-		(selection.service === undefined || instance.serviceId?.split('/')[1] === selection.service) &&
-		(selection.profile === undefined || instance.profile === selection.profile) &&
-		(selection.projectRoot === undefined || instance.project === selection.projectRoot)
-	)
+	return selection.instance === undefined || instance.instanceId === selection.instance
 }

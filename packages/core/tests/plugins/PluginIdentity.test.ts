@@ -18,7 +18,7 @@ import {
 	type PluginNodeAddress,
 } from '../../src/plugins/runtime/identity'
 import { BasePlugin } from '@pluxel/core'
-import { __setPluginDefinition } from '../../src/toolchain'
+import { __setPluginDefinition, PLUGIN_LOWERING_ABI_VERSION } from '../../src/toolchain'
 
 const packageDefault = parsePluginNodeAddress({
 	definition: {
@@ -235,13 +235,14 @@ describe('Plugin identity', () => {
 	it('keeps constructor and slot address projections referentially stable', () => {
 		class StableProjection extends BasePlugin {}
 		__setPluginDefinition(StableProjection as never, {
-			abiVersion: 3,
+			abiVersion: PLUGIN_LOWERING_ABI_VERSION,
 			kind: 'plugin',
 			definition: sourceFork.definition,
 		})
 
 		const projected = StableProjection.nodeAddress()
 		expect(StableProjection.nodeAddress()).toBe(projected)
+		expect(parsePluginNodeAddress(projected)).toBe(projected)
 		const slots = new PluginSlotRegistry()
 		const node = slots.internNode(projected)
 		expect(slots.definitionAddress(node.definition)).toBe(slots.definitionAddress(node.definition))
@@ -332,7 +333,7 @@ describe('Plugin identity', () => {
 
 		expect(() =>
 			__setPluginDefinition(DuplicateRequirement as never, {
-				abiVersion: 3,
+				abiVersion: PLUGIN_LOWERING_ABI_VERSION,
 				kind: 'plugin',
 				definition: sourceFork.definition,
 				constructorRequires: [packageDefault.definition, packageDefault.definition],

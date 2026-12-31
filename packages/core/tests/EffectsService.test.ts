@@ -34,6 +34,56 @@ describe('EffectsService', () => {
 		})
 	})
 
+	it('disposes TC39 Disposable and AsyncDisposable resources owned via effects.own()', async () => {
+		await withCoreInternalTestContext(async (ctx) => {
+			const events: string[] = []
+			const syncResource: Disposable = {
+				[Symbol.dispose]() {
+					events.push('sync-symbol')
+				},
+			}
+			const asyncResource: AsyncDisposable = {
+				async [Symbol.asyncDispose]() {
+					await Promise.resolve()
+					events.push('async-symbol')
+				},
+			}
+			const earlyGuard = ctx.effects.own({
+				[Symbol.dispose]() {
+					events.push('early-sync')
+				},
+			})
+			ctx.effects.own(syncResource)
+			ctx.effects.own(asyncResource)
+
+			earlyGuard.dispose()
+			expect(events).toEqual(['early-sync'])
+
+			await ctx.effects.dispose()
+			expect(events).toEqual(['early-sync', 'async-symbol', 'sync-symbol'])
+		})
+	})
+
+	it('aggregates errors thrown from TC39 Symbol.dispose and Symbol.asyncDispose', async () => {
+		await withCoreInternalTestContext(async (ctx) => {
+			ctx.effects.own({
+				[Symbol.dispose]() {
+					throw new Error('sync-boom')
+				},
+			})
+			ctx.effects.own({
+				async [Symbol.asyncDispose]() {
+					await Promise.resolve()
+					throw new Error('async-boom')
+				},
+			})
+
+			await expect(ctx.effects.dispose()).rejects.toMatchObject({
+				errors: [new Error('async-boom'), new Error('sync-boom')],
+			})
+		})
+	})
+
 	it('defer: cancel prevents disposal; dispose is idempotent', async () => {
 		await withCoreInternalTestContext(async (ctx) => {
 			let ran = 0

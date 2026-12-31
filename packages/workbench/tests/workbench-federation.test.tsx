@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 
-import { parsePluginDefinitionAddress, parsePluginNodeAddress } from '@pluxel/core'
+import {
+	parsePluginDefinitionAddress,
+	parsePluginNodeAddress,
+	type BasePlugin,
+	type PluginRef,
+} from '@pluxel/core'
 import { parseWorkbenchDeclarationIdentity } from '@pluxel/core/federation'
 import { act, useEffect } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -39,8 +44,12 @@ const identity = parseWorkbenchDeclarationIdentity({
 	key: 'settings',
 })
 const renderer = './fixtures/settings.tsx'
-const SettingsWorkbench = workbench.define(import.meta.url, {
-	settings: workbench.view<SettingsApi>({ renderer, placement: { kind: 'tab' } }),
+const SettingsWorkbench = workbench.define({
+	owner: { definitionAddress: () => definition } as unknown as PluginRef<BasePlugin>,
+	moduleUrl: import.meta.url,
+	entries: {
+		settings: workbench.view<SettingsApi>({ renderer, placement: { kind: 'tab' } }),
+	},
 })
 const ref = Object.freeze({
 	profile: 1 as const,

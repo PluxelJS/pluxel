@@ -14,8 +14,10 @@ import {
 
 const subject = 'admin:alice'
 
-@Plugin({ forkable: true })
-class JsonAddressOwner extends BasePlugin {}
+@Plugin()
+class JsonAddressOwner extends BasePlugin {
+	static readonly forkable = true
+}
 
 function input(runId: string, extra: Partial<ScriptSubmission> = {}): ScriptSubmission {
 	return {
@@ -582,15 +584,19 @@ describe('portable result encoding', () => {
 
 	it('projects original class and generated node addresses as portable identities at any payload depth', () => {
 		const generated = createPluginControlReference({
-			format: 2,
-			definition: JsonAddressOwner.address(),
+			format: 3,
+			definition: JsonAddressOwner.definitionAddress(),
+			forkable: true as const,
 			contracts: { config: null, instance: `sha256:${'a'.repeat(64)}` },
-		})
+		}) as unknown as {
+			nodeAddress(): ReturnType<typeof JsonAddressOwner.nodeAddress>
+			fork(forkId: string): { nodeAddress(): ReturnType<typeof JsonAddressOwner.nodeAddress> }
+		}
 		for (const address of [
 			JsonAddressOwner.nodeAddress(),
-			JsonAddressOwner.nodeAddress('east'),
+			JsonAddressOwner.fork('east').nodeAddress(),
 			generated.nodeAddress(),
-			generated.nodeAddress('east'),
+			generated.fork('east').nodeAddress(),
 		]) {
 			const pure = parsePluginNodeAddress(address)
 			expect(snapshotJson(address)).toEqual(pure)
@@ -606,20 +612,23 @@ describe('portable result encoding', () => {
 	})
 
 	it('rejects detached, foreign and unrelated symbol data without evaluating evidence accessors', () => {
-		const address = JsonAddressOwner.nodeAddress()
-		const pure = parsePluginNodeAddress(address)
-		const marker = Symbol.for('@pluxel/core/plugin-node-address-evidence')
+		const target = JsonAddressOwner.fork('east')
+		const pure = target.nodeAddress()
+		const marker = Symbol.for('@pluxel/core/plugin-target')
 		const getter = vi.fn(() => Object.freeze({}))
 		for (const invalid of [
-			{ ...address },
-			Object.assign({}, address),
+			target,
+			{ ...target },
+			Object.assign({}, target),
 			{ ...pure, [marker]: Object.freeze({}) },
 			Object.defineProperty({ ...pure }, marker, { enumerable: true, get: getter }),
 		]) {
 			expect(() => snapshotJson({ owner: invalid })).toThrow(
 				expect.objectContaining({ code: 'result_not_serializable' }),
 			)
-			expect(() => snapshotScriptResult(Result.ok(invalid))).toThrow('copied or detached')
+			expect(() => snapshotScriptResult(Result.ok(invalid))).toThrow(
+				expect.objectContaining({ code: 'result_not_serializable' }),
+			)
 		}
 		expect(getter).not.toHaveBeenCalled()
 		expect(() => snapshotJson({ ...pure, [Symbol('other')]: true })).toThrow(
@@ -629,11 +638,12 @@ describe('portable result encoding', () => {
 
 	it('charges registered address fields once under the ordinary JSON depth, node and byte budgets', () => {
 		const address = createPluginControlReference({
-			format: 2,
+			format: 3,
 			definition: {
 				entry: { kind: 'package-root', packageName: '@fixture/json-budget' },
 				exportName: 'Counter',
 			},
+			forkable: false,
 			contracts: { config: null, instance: `sha256:${'b'.repeat(64)}` },
 		}).nodeAddress()
 		const pure = parsePluginNodeAddress(address)
@@ -649,7 +659,7 @@ describe('portable result encoding', () => {
 	it('preserves unknown descriptor-trap TypeErrors through JSON and native Result encoding', () => {
 		const defect = new TypeError('Unexpected descriptor trap defect')
 		const payload = new Proxy(
-			{},
+			{ a: 1 },
 			{
 				getOwnPropertyDescriptor: () => {
 					throw defect

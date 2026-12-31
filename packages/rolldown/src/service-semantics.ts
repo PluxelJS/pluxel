@@ -75,6 +75,34 @@ const isNonRuntimeServiceSubpath = (subpath: string): boolean =>
 	subpath.startsWith('./internal/') ||
 	subpath.includes('/internal/') ||
 	subpath.endsWith('/internal')
+function isServiceAccessKey(
+	keyNode: AstNode | undefined,
+	imports: ReadonlyMap<string, Binding>,
+): boolean {
+	if (!keyNode) return false
+	if (keyNode.type === 'Identifier') {
+		const local = readIdentifier(keyNode)
+		const binding = local ? imports.get(local) : undefined
+		return Boolean(
+			binding &&
+			!binding.namespace &&
+			binding.imported === 'SERVICE_ACCESS' &&
+			(binding.source === '@pluxel/core' || binding.source === '@pluxel/context'),
+		)
+	}
+	if (keyNode.type === 'MemberExpression' && keyNode.computed !== true) {
+		const local = readIdentifier(keyNode.object)
+		const binding = local ? imports.get(local) : undefined
+		return Boolean(
+			binding &&
+			binding.namespace &&
+			property(keyNode.property) === 'SERVICE_ACCESS' &&
+			(binding.source === '@pluxel/core' || binding.source === '@pluxel/context'),
+		)
+	}
+	return false
+}
+
 function expression(value: unknown): AstNode | undefined {
 	const node = value as AstNode | undefined
 	return node &&
@@ -354,19 +382,51 @@ export async function lowerServiceModule(options: {
 			}
 		}
 		let access: ServiceSemanticDefinition['access'] = 'all'
+		let hasStaticAccess = false
+		let brandAccess: ServiceSemanticDefinition['access'] | undefined
 		for (const member of array((node.body as AstNode)?.body)) {
-			if (member.static !== true || property(member.key) !== 'access') continue
-			const annotation = (member.typeAnnotation as AstNode | undefined)?.typeAnnotation as
-				| AstNode
-				| undefined
-			const value =
-				readLiteralString(expression(member.value)) ??
-				(published && annotation?.type === 'TSLiteralType'
-					? readLiteralString(annotation.literal)
-					: undefined)
-			if (!['all', 'root', 'owner'].includes(value ?? ''))
-				error(`[pluxel:service] ${name}.access must be a literal access scope`)
-			access = value as typeof access
+			if (member.static === true && property(member.key) === 'access') {
+				const annotation = (member.typeAnnotation as AstNode | undefined)?.typeAnnotation as
+					| AstNode
+					| undefined
+				const value =
+					readLiteralString(expression(member.value)) ??
+					(published && annotation?.type === 'TSLiteralType'
+						? readLiteralString(annotation.literal)
+						: undefined)
+				if (!['all', 'root', 'owner'].includes(value ?? ''))
+					error(`[pluxel:service] ${name}.access must be a literal access scope`)
+				access = value as typeof access
+				hasStaticAccess = true
+				continue
+			}
+			if (
+				member.static !== true &&
+				member.computed === true &&
+				isServiceAccessKey(member.key as AstNode | undefined, source.imports)
+			) {
+				const annotation = (member.typeAnnotation as AstNode | undefined)?.typeAnnotation as
+					| AstNode
+					| undefined
+				const value =
+					readLiteralString(expression(member.value)) ??
+					(annotation?.type === 'TSLiteralType' ? readLiteralString(annotation.literal) : undefined)
+				if (!['all', 'root', 'owner'].includes(value ?? ''))
+					error(`[pluxel:service] ${name}[SERVICE_ACCESS] must be a literal access scope`)
+				brandAccess = value as ServiceSemanticDefinition['access']
+			}
+		}
+		if (brandAccess !== undefined) {
+			if (hasStaticAccess && brandAccess !== access) {
+				error(
+					`[pluxel:service] ${name}.access (${access}) and [SERVICE_ACCESS] (${brandAccess}) disagree`,
+				)
+			}
+			if (!hasStaticAccess && brandAccess !== 'all') {
+				error(
+					`[pluxel:service] ${name} declares [SERVICE_ACCESS] = ${JSON.stringify(brandAccess)} without matching static readonly access = ${JSON.stringify(brandAccess)}`,
+				)
+			}
 		}
 		return { className: name, moduleId, definition, access }
 	}

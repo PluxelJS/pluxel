@@ -7,6 +7,7 @@ import {
 	type WorkerTaskError,
 } from '@pluxel/services/workers'
 import { NodeModuleHost } from '../../src/node/token'
+import { readWorkerTaskServiceForTest } from '../../src/workers/service'
 
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -34,16 +35,14 @@ type TransferTaskOutput = Readonly<{
 }>
 
 const artifactKey = 'worker-task'
-const declaration = (defineWorkerTask as unknown as (...args: unknown[]) => unknown)(
-	import.meta.url,
-	'./fixtures/worker-task.mjs',
+const declaration = Reflect.apply(defineWorkerTask, undefined, [
+	{ moduleUrl: import.meta.url, entry: './fixtures/worker-task.mjs' },
 	artifactKey,
-) as ReturnType<typeof defineWorkerTask<TaskInput, TaskOutput>>
-const transferDeclaration = (defineWorkerTask as unknown as (...args: unknown[]) => unknown)(
-	import.meta.url,
-	'./fixtures/worker-transfer.mjs',
+]) as ReturnType<typeof defineWorkerTask<TaskInput, TaskOutput>>
+const transferDeclaration = Reflect.apply(defineWorkerTask, undefined, [
+	{ moduleUrl: import.meta.url, entry: './fixtures/worker-transfer.mjs' },
 	'worker-transfer',
-) as ReturnType<typeof defineWorkerTask<TransferTaskInput, TransferTaskOutput>>
+]) as ReturnType<typeof defineWorkerTask<TransferTaskInput, TransferTaskOutput>>
 const artifactRoot = fileURLToPath(new URL('./fixtures/', import.meta.url))
 
 @Plugin()
@@ -124,7 +123,9 @@ function holdCurrentWorkerTermination(host: ServiceInternalTestHarness): Readonl
 	terminating: Promise<void>
 	release(): void
 }> {
-	const state = (host.ctx.service(Workers) as unknown as { state: WorkerTaskRootStateProbe }).state
+	const state = (
+		readWorkerTaskServiceForTest(host.ctx) as unknown as { state: WorkerTaskRootStateProbe }
+	).state
 	const worker = [...state.pool.slots][0]!.worker
 	const terminate = worker.terminate.bind(worker)
 	const terminating = Promise.withResolvers<void>()
@@ -156,29 +157,30 @@ describe('WorkerTaskService', () => {
 		host.start(WorkerTaskConsumerB)
 		await host.commit()
 
-		const rootView = host.ctx.service(Workers)
+		// @ts-expect-error Workers is owner-only and unavailable on RootContext.
+		expect(() => host.ctx.service(Workers)).toThrow(
+			expect.objectContaining({ code: 'context_service_access_denied' }),
+		)
+		expect(readWorkerTaskServiceForTest(host.ctx)).toBeUndefined()
 		const a = host.require(WorkerTaskConsumerA)
 		const b = host.require(WorkerTaskConsumerB)
 		const aView = a.workerView()
 		const bView = b.workerView()
+		const rootBackend = readWorkerTaskServiceForTest(host.ctx)
 
-		expect(aView).not.toBe(rootView)
-		expect(bView).not.toBe(rootView)
 		expect(aView).not.toBe(bView)
 		expect(a.workerView()).toBe(aView)
 		expect(b.workerView()).toBe(bView)
-		expect(aView.ctx).toBe(a.ctx)
-		expect(bView.ctx).toBe(b.ctx)
-		expect((rootView as unknown as { state?: { pool?: unknown } }).state?.pool).toBeUndefined()
+		expect('ctx' in aView).toBe(false)
+		expect('ctx' in bView).toBe(false)
+		expect(rootBackend).toBeDefined()
+		expect((rootBackend as unknown as { state?: { pool?: unknown } }).state?.pool).toBeUndefined()
 	})
 
 	it('lazily runs cloneable task data in a worker thread', async () => {
 		await using host = await createWorkerHost({ maxThreads: 1 })
 
-		const rootWorkers = host.ctx.service(Workers) as unknown as {
-			state?: { pool?: unknown }
-		}
-		expect(rootWorkers.state?.pool).toBeUndefined()
+		expect(readWorkerTaskServiceForTest(host.ctx)).toBeUndefined()
 		host.add(WorkerTaskConsumerA)
 		host.cfg(WorkerTaskConsumerA).setAutoStart(true)
 		host.start(WorkerTaskConsumerA)
@@ -187,6 +189,9 @@ describe('WorkerTaskService', () => {
 		const result = await host.require(WorkerTaskConsumerA).run({ label: 'worker', delay: 0 })
 		expect(result.label).toBe('worker')
 		expect(result.threadId).toBeGreaterThan(0)
+		const rootWorkers = readWorkerTaskServiceForTest(host.ctx) as unknown as {
+			state?: { pool?: unknown }
+		}
 		expect(rootWorkers.state?.pool).toBeDefined()
 		await expect(
 			host.require(WorkerTaskConsumerA).run({
@@ -630,7 +635,7 @@ describe('WorkerTaskService', () => {
 			const view = host.require(WorkerTaskConsumerA).workerView()
 			await view.run(declaration, { label: 'warm', delay: 0 })
 			const state = (
-				host.ctx.service(Workers) as unknown as {
+				readWorkerTaskServiceForTest(host.ctx) as unknown as {
 					state: {
 						pool: {
 							run: (...args: unknown[]) => { result: Promise<unknown>; settled: Promise<void> }

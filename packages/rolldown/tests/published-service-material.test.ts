@@ -385,6 +385,7 @@ it('carries only proven native Plugin bindings and preserves their contracts acr
 			definition: { ...definition, exportName },
 			module: 'index.mjs',
 			exportName,
+			forkable: false,
 			contracts: { instance: `sha256:${sha256(exportName)}`, config: null },
 			source: 'dist/native.d.mts',
 		}),
@@ -394,7 +395,12 @@ it('carries only proven native Plugin bindings and preserves their contracts acr
 			'index.mjs': renderPluginDescriptors(
 				plugins.map((entry) => ({
 					exportName: entry.exportName,
-					descriptor: { format: 2, definition: entry.definition, contracts: entry.contracts },
+					descriptor: {
+						format: 3,
+						definition: entry.definition,
+						forkable: entry.forkable,
+						contracts: entry.contracts,
+					},
 				})),
 			),
 			'index.d.mts':

@@ -25,7 +25,7 @@ it('groups stopped plugins by their declared dependencies and restores that layo
 	await using host = await createHost({
 		plugins: [plugin(Documents), plugin(Reports), plugin(ScheduledReports)],
 		services: [managementAccess(), management()],
-		document: false,
+		document: 'session',
 	})
 	await host.start()
 	using remote = new RpcStub(createHostManagementTarget(host.ctx))
@@ -62,8 +62,9 @@ it('keeps the exact plugin address selectable when names collide or a declaratio
 	await using host = await createHost({
 		plugins: [],
 		services: [managementAccess(), management()],
-		document: false,
+		document: 'session',
 	})
+	await host.start()
 	await host.updateCatalog([ScheduledReports])
 	using remote = new RpcStub(createHostManagementTarget(host.ctx))
 	const { plugins } = createRuntimeManagementClient(remote)

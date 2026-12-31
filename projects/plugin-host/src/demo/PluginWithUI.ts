@@ -1,7 +1,7 @@
 import {
 	type Workbench,
-	assertWorkbenchPortableValue,
 	createWorkbenchWatch,
+	validateWorkbenchPortableValue,
 } from '@pluxel/workbench'
 
 // Direct Workbench demo: one definition, fresh Cap'n Web roots, Plugin-owned watch semantics.
@@ -120,9 +120,7 @@ class PluginWithUITarget extends RpcTarget implements PluginWithUIApi {
 	}
 
 	snapshotDto(): PluginWithUISnapshot {
-		const snapshot = this.plugin.snapshot()
-		assertWorkbenchPortableValue(snapshot)
-		return snapshot
+		return validateWorkbenchPortableValue(this.plugin.snapshot())
 	}
 
 	watch(observer: PluginWithUIObserver): RpcTarget {

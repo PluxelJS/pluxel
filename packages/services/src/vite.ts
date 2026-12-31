@@ -6,7 +6,7 @@ import { serviceDevelopment } from './development/service-development'
 
 /** Select official service identities; Core-owned native runtime binding belongs to Host Vite. */
 export function serviceSingletons(): Plugin {
-	return hostViteSingletons({ packages: serviceSharedPackages })
+	return hostViteSingletons({ sharedPackages: serviceSharedPackages })
 }
 
 /** Official Host development composition; attaches resources only for installed services. */

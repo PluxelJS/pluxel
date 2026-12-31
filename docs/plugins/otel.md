@@ -90,7 +90,7 @@ export class CatalogPlugin extends BasePlugin {
 
 ## 装配原生 Provider
 
-若需要配置自定义 Sampler、Metric Views 或复合 Processor，可通过继承 `@Plugin(Otel)` 并重写 `createProviders()` 来直接注入原生 SDK Provider：
+若需要配置自定义 Sampler、Metric Views 或复合 Processor，可通过 `@Plugin({ provides: Otel })` 继承 `Otel` 并重写 `createProviders()` 来直接注入原生 SDK Provider：
 
 ```ts no-twoslash
 import { Plugin } from '@pluxel/core'
@@ -102,7 +102,7 @@ import {
 	TraceIdRatioBasedSampler,
 } from '@opentelemetry/sdk-trace'
 
-@Plugin(Otel)
+@Plugin({ provides: Otel })
 export class ApplicationOtel extends Otel {
 	protected override async createProviders(): Promise<OtelProviders> {
 		const processor = new SimpleSpanProcessor({ exporter: new ConsoleSpanExporter() })

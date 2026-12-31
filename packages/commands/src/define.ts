@@ -2,16 +2,16 @@ import { Result, type AnyTaggedError, type Result as BetterResult } from 'better
 import { compileCommand, compileCommandSchema } from './compile'
 import { deepFreeze } from './internal/freeze'
 import { jsonValueIssue, type CompiledSchema, type JsonValidator } from './schema'
-import { cloneJsonValue } from './internal/json'
+import { cloneJsonValue, markStrictJsonSnapshot } from './internal/json'
 import { normalizeRequiredContexts } from './internal/required-contexts'
 import { isCommandFailureData, isCommandResult } from './internal/result'
-import { abortSignalFailure, isSignalAborted, isSignalError, signalReason } from './internal/signal'
+import { abortSignalFailure, isSignalAborted, isSignalError } from './internal/signal'
 import {
+	captureDomainErrors,
 	CommandConfigError,
 	InputValidationError,
 	InternalCommandError,
 	OutputEncodingError,
-	TimeoutError,
 	type CommandErrorClass,
 	type CommandFailure,
 } from './failures'
@@ -20,7 +20,9 @@ import {
 	type CommandContext,
 	type CommandContextArgs,
 	type CommandDescriptor,
+	type CommandPresentation,
 	type CommandSchema,
+	type PublishedCommandAnnotations,
 	type PublishedCommandConfig,
 	type DefineCommandConfig,
 	type CommandInfer,
@@ -30,8 +32,6 @@ import {
 	type CommandWire,
 	type PublishedCommandDescriptor,
 } from './types'
-
-const maxTimerDelayMs = 2_147_483_647
 
 function inputFailure(
 	issues: readonly CommandValidationIssue[],
@@ -50,54 +50,7 @@ function inputFailure(
 
 function cancellation(context: CommandContext): CommandFailure | undefined {
 	if (context.signal && isSignalAborted(context.signal)) return abortSignalFailure(context.signal)
-	if (context.deadlineMs !== undefined && Date.now() >= context.deadlineMs) {
-		return new TimeoutError({ message: 'Command timed out' })
-	}
 	return undefined
-}
-
-function invocationContext<Ctx extends CommandContext>(
-	context: Ctx,
-): {
-	context: Ctx
-	cleanup: () => void
-	error?: CommandFailure
-} {
-	if (context.deadlineMs !== undefined && !Number.isFinite(context.deadlineMs)) {
-		return {
-			context,
-			cleanup: () => {},
-			error: new InternalCommandError({ message: 'Invalid command context deadline' }),
-		}
-	}
-	const existing = cancellation(context)
-	if (existing) return { context, cleanup: () => {}, error: existing }
-	if (context.deadlineMs === undefined) return { context, cleanup: () => {} }
-	const { signal, deadlineMs, ...rest } = context
-	const controller = new AbortController()
-	let timer: ReturnType<typeof setTimeout> | undefined
-	const abortCaller = () => controller.abort(signalReason(signal!))
-	if (signal)
-		EventTarget.prototype.addEventListener.call(signal, 'abort', abortCaller, { once: true })
-	if (signal && isSignalAborted(signal)) abortCaller()
-	const scheduleDeadline = () => {
-		if (controller.signal.aborted) return
-		const remainingMs = deadlineMs - Date.now()
-		if (remainingMs <= 0) {
-			controller.abort(new DOMException('Command deadline reached', 'TimeoutError'))
-			return
-		}
-		timer = setTimeout(scheduleDeadline, Math.min(remainingMs, maxTimerDelayMs))
-	}
-	scheduleDeadline()
-	const composed = { ...rest, deadlineMs, signal: controller.signal } as Ctx
-	return {
-		context: composed,
-		cleanup: () => {
-			if (signal) EventTarget.prototype.removeEventListener.call(signal, 'abort', abortCaller)
-			if (timer) clearTimeout(timer)
-		},
-	}
 }
 
 /** Detach queued wire data without applying schema defaults or invoking user codecs. */
@@ -140,11 +93,13 @@ export function compileCommandInput<S extends CommandObjectSchema>(
 ): {
 	readonly descriptor: CommandDescriptor
 	readonly decode: (candidate: unknown) => BetterResult<CommandInfer<S>, InputValidationError>
+	readonly present: (locale?: string) => CommandPresentation
 } {
-	const { descriptor, input } = compileCommand(config)
+	const { descriptor, input, present } = compileCommand(config)
 	return Object.freeze({
 		descriptor,
 		decode: (candidate: unknown) => decodeInput(input, candidate),
+		present,
 	})
 }
 
@@ -169,6 +124,7 @@ export function preparePublishedCommand<
 	config: Omit<PublishedCommandConfig<SIn, SOut, Ctx, E>, 'execute'>,
 ): {
 	descriptor: PublishedCommandDescriptor
+	present: (locale?: string) => CommandPresentation
 	invoke: (
 		candidate: CommandWire<SIn>,
 		context: Ctx,
@@ -184,18 +140,24 @@ export function preparePublishedCommand<
 	const compiled = compileCommand(definition, true)
 	const plan = compileCommandSchema(output, config.name, 'output', true)
 	const contexts = normalizeRequiredContexts(requiredContexts, config.name)
-	const descriptor = deepFreeze({
-		...compiled.descriptor,
-		outputSchema: plan.jsonSchema,
-		...(contexts ? { requiredContexts: contexts } : {}),
-	})
+	const domain = captureDomainErrors(errors)
+	const descriptor = markStrictJsonSnapshot(
+		deepFreeze({
+			...compiled.descriptor,
+			annotations: compiled.descriptor.annotations as PublishedCommandAnnotations,
+			outputSchema: plan.jsonSchema,
+			...(contexts ? { requiredContexts: contexts } : {}),
+			...(domain?.reasons && { errorReasons: domain.reasons }),
+		}),
+	)
 	return {
 		descriptor,
+		present: compiled.present,
 		invoke: compileExecution<SIn, CommandWire<SOut>, Ctx, E>(
 			descriptor.name,
 			compiled.input,
 			plan.validateOutput,
-			errors && [...errors],
+			domain?.classes,
 		),
 	}
 }
@@ -249,28 +211,19 @@ function compileExecution<
 		context: Ctx,
 		implementation: Handler<SIn, Ctx>,
 	): Promise<BetterResult<O, CommandFailure | E>> => {
-		let call: ReturnType<typeof invocationContext<Ctx>>
 		try {
-			call = invocationContext(context)
-		} catch (error) {
-			return Result.err(
-				new InternalCommandError({ message: 'Invalid command context', cause: error }),
-			)
-		}
-		if (call.error) return Result.err(call.error)
-		try {
-			const prior = cancellation(call.context)
+			const prior = cancellation(context)
 			if (prior) return Result.err(prior)
 			const decoded = decodeInput(input, candidate)
 			if (decoded.isErr()) return decoded
-			const beforeHandler = cancellation(call.context)
+			const beforeHandler = cancellation(context)
 			if (beforeHandler) return Result.err(beforeHandler)
 			let output: unknown
 			try {
-				output = await implementation(decoded.value, call.context)
+				output = await implementation(decoded.value, context)
 			} catch (error) {
-				if (isSignalError(call.context.signal, error)) {
-					return Result.err(cancellation(call.context)!)
+				if (isSignalError(context.signal, error)) {
+					return Result.err(cancellation(context)!)
 				}
 				return Result.err(new InternalCommandError({ message: 'Command failed', cause: error }))
 			}
@@ -306,8 +259,6 @@ function compileExecution<
 			return output as BetterResult<O, CommandFailure | E>
 		} catch (error) {
 			return Result.err(new InternalCommandError({ message: 'Command failed', cause: error }))
-		} finally {
-			call.cleanup()
 		}
 	}
 }

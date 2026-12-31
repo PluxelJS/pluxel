@@ -3,9 +3,9 @@ title: 插件控制类型与实例调用
 description: 使用构建生成的插件描述符、配置源码声明和实例类型，编写可检查的 Host 脚本。
 ---
 
-插件构建会生成独立的 `control` 入口。入口里的值是冻结的地址提供者，提供 `address()` 和 `nodeAddress(forkId?)`。它们携带构建绑定的类型与校验信息，类型文件保留原 class 的方法、属性、继承、重载与泛型。脚本通过 `sdk.plugin(Descriptor.nodeAddress())` 选择插件，再使用同一个引用读取配置、启停节点或调用业务实例。
+插件构建会生成独立的 `control` 入口。入口里的值是冻结的 `PluginDescriptor` 目标，提供纯数据地址方法 `.definitionAddress()` 和 0 参 `.nodeAddress()`，以及（当 `forkable: true` 时）返回带控制证据 fork 目标的 `.fork(forkId)`。它们携带构建绑定的类型、可分叉标记与校验信息，类型文件保留原 class 的方法、属性、继承、重载与泛型。脚本直接将描述符传给 `sdk.plugin(Descriptor)` 或 `sdk.plugin(Descriptor.fork('east'))`，再使用同一个引用读取配置、启停节点或调用业务实例。
 
-同一 Vite 项目内，优先从源码查看成员和类型。项目脚本直接导入插件 class，用 `sdk.plugin(PluginClass.nodeAddress())` 选择当前实现，服务用 `sdk.ctx.service(ServiceClass)`。源码地址保留实例签名，配置字段按动态输入处理。需要精确的配置输入和输出类型、脚本与 Host 分开安装、或访问没有源码的部署时，再选择控制入口。Vite 对源码材料的按需生成与暂停规则见[开发控制台](./dev-console.md#hmr-批次控制)。
+同一 Vite 项目内，优先从源码查看成员和类型。项目脚本直接导入插件类，用 `sdk.plugin(PluginClass)` 或 `sdk.plugin(PluginClass.fork('east'))` 选择当前实现，既保留实例签名又基于 `declare static readonly $spec` 提供等价的强类型 `config`，服务用 `sdk.ctx.service(ServiceClass)`。脚本与 Host 分开安装、需要独立控制目录或访问没有源码的部署时，使用控制入口。Vite 对源码材料的按需生成与暂停规则见[开发控制台](./dev-console.md#hmr-批次控制)。
 
 ## 核对配置采用
 
@@ -33,7 +33,7 @@ const config = await control.inspectConfig(studio.reference)
 if (config) console.log(config.input, config.output)
 ```
 
-`inspectPlugin(studio.reference)` 返回这个插件的公开业务成员及签名，带 `member` 时展开该成员的参数、返回类型和已有文档。`ReportStudioPlugin.generate` 的结果包含请求必填字段 `title`、`engine`，六种引擎取值和返回的 `ShowcaseArtifact`。返回的 class 或超出展开范围的类型在 `omittedTypes` 给出声明文件与行号。材料内路径相对 `control.root`，外部声明使用绝对路径。把 `importStatement` 复制到 Host 脚本，即可通过 `sdk.plugin(ReportStudioPlugin.nodeAddress()).instance()` 借用实例。
+`inspectPlugin(studio.reference)` 返回这个插件的公开业务成员及签名，带 `member` 时展开该成员的参数、返回类型和已有文档。`ReportStudioPlugin.generate` 的结果包含请求必填字段 `title`、`engine`，六种引擎取值和返回的 `ShowcaseArtifact`。返回的 class 或超出展开范围的类型在 `omittedTypes` 给出声明文件与行号。材料内路径相对 `control.root`，外部声明使用绝对路径。把 `importStatement` 复制到 Host 脚本，即可通过 `sdk.plugin(ReportStudioPlugin).instance()` 借用实例。
 
 `inspectConfig(studio.reference)` 返回验证前的 `input` 类型和验证后的 `output` 类型。要看默认值、校验和转换，可以按 `sources` 的 Part 路径选择 schema，并用其中的 `dependencies` 下标读取结果里对应的原始声明。多个配置引用同一声明时只存一份。无托管配置的插件返回 `null`。有配置的构建将详细的 `ConfigDeclaration` 放在 `config.d.mts`，继续通过原入口导出。
 
@@ -67,9 +67,9 @@ node projects/plugin-host/dev/control.mjs packages/services/dist/control \
 
 ## 取得控制入口
 
-从插件包的 `./control` 导入具名描述符即可读取定义地址和节点地址，运行和类型检查都使用插件的 `@pluxel/core` peer。执行实例调用的应用或脚本另外安装自己的 Host / SDK。[插件声明与依赖](./plugin-package.md#声明插件与依赖)
+从插件包的 `./control` 导入具名描述符即可使用目标与纯地址，运行和类型检查都使用插件的 `@pluxel/core` peer。执行实例调用的应用或脚本另外安装自己的 Host / SDK。[插件声明与依赖](./plugin-package.md#声明插件与依赖)
 
-控制清单格式 4 使用 Core 地址工厂。从格式 3 升级时，将 Core、构建工具和消费材料的 Host / SDK 对齐，在插件包运行 `vp run build` 重新生成材料。旧清单中仅为生成入口添加的 Host peer 和 optional 标记可在重建后移除。已下载的控制快照再运行 `vp exec pluxel agent sync-control` 更新。
+当前控制清单使用格式 5、描述符使用格式 3（记录 `forkable: boolean` 并在运行期由 `assertPluginControlContract` 校验漂移，服务控制描述符通过 `[SERVICE_ACCESS]` 保留访问权）。重新生成控制材料运行 `vp run build`，更新已下载的控制快照运行 `vp exec pluxel agent sync-control`。
 
 独立插件包经 `vp pack`（配合 `pluginPackage()`）构建后，从它的 `./control` 导出导入描述符：
 
@@ -132,34 +132,30 @@ import { Counter } from '../.pluxel/control/current/entries/0123456789abcdef0123
 
 ## 选择插件与复用引用
 
-`sdk.plugin()` 同步创建本次运行的插件引用，固定传入地址所绑定的声明证据。它不查询 Host，也不启动插件。控制方法用闭包保存目标，可以直接提取工厂、配置对象或单个方法：
+`sdk.plugin(target)` 同步创建本次运行的插件引用，直接接收插件源码类、可分叉类的 `.fork(id)`、`/control` 描述符、可分叉描述符的 `.fork(id)`，或纯 `PluginNodeAddress`。它不查询 Host，也不启动插件。控制方法用闭包保存目标，可以直接提取工厂、配置对象或单个方法：
 
 ```ts
 const plugin = sdk.plugin
-const counter = plugin(Counter.nodeAddress())
+const counter = plugin(Counter)
 const { config } = counter
 const { get, patch } = config
 ```
 
-引用提供 `address`、`status()`、`start()`、`stop()` 和 `restart()`。把 definition 交给 `@pluxel/agent-sdk` 的 `inspectPlugin` [定位作者源码](./inspection.md)。选择 fork 使用 `Counter.nodeAddress('east')`，同样交给 `sdk.plugin()`。
+引用提供纯 canonical `address`、`status()`、`start()`、`stop()` 和 `restart()`。把 `counter.address.definition` 交给 `@pluxel/agent-sdk` 的 `inspectPlugin` [定位作者源码](./inspection.md)。选择可分叉插件的 fork 使用 `Counter.fork('east')`，同样直接交给 `sdk.plugin()`。
 
-`sdk.plugin(counter.address)` 保留原有类型与调用证据，可以在另一个 run 中重新选择。新引用的寿命属于新 run，保存地址不会延长旧引用或实例的寿命。
+`counter.address` 是 100% 纯可序列化的 canonical `PluginNodeAddress`（不携带执行证据），可直接返回 JSON 或用于日志过滤；将 `counter.address` 再传回 `sdk.plugin(counter.address)` 会按纯发现地址处理（仅保留动态配置与生命周期管理，不提供 `instance()`）。需要在不同 run 中复用强类型配置与实例调用时，直接保留并传递原 `Counter` / `Counter.fork('east')` 或源码类目标。
 
-源码 class 地址提供原实例类型与动态 `config`，配置字段为未知数据。生成入口提供精确的配置输入／输出类型；已知无配置的插件不开放 `config`。
+| 传入目标                                          | 使用位置                     | 类型与运行时能力                                    |
+| ------------------------------------------------- | ---------------------------- | --------------------------------------------------- |
+| `/control` 描述符 `Counter` / `Counter.fork(id)`  | 上传脚本和 Vite 项目脚本     | 强类型 `instance()`、强类型 `config` 与源码声明描述 |
+| 源码类 `CounterPlugin` / `CounterPlugin.fork(id)` | 同一 Vite 模块图中的项目脚本 | 强类型 `instance()`、基于 `$spec` 的强类型 `config` |
+| 擦除 `PluginConstructor` 或纯 `PluginNodeAddress` | 上传脚本和 Vite 项目脚本     | 动态配置与生命周期（纯地址无 `instance()`）         |
 
-通用工具可从 `@pluxel/agent-sdk/host` 导入 `PluginInstance<TAddress>`，同时提取源码地址和生成地址关联的实例类型。先保存 `const node = Counter.nodeAddress()`，再用 `PluginInstance<typeof node>` 提取具体实例。`PluginConfigInput<TAddress>`、`PluginConfigOutput<TAddress>` 继续用于生成地址，保留 Schema 输入与输出的对应关系。
+直接 import class 时，脚本和 Host 必须使用同一个已加载的 constructor。包管理器的独立安装目录可能与项目 `node_modules` 中的副本不同。HMR 后旧 class 目标抛出 `stale_target`，重新导入当前实现再选择。class 的使用条件由目标 Vite 模块图决定，见[项目脚本](./dev-console.md)。
 
-| 地址来源                           | 使用位置                     | 类型信息                              |
-| ---------------------------------- | ---------------------------- | ------------------------------------- |
-| 生成入口的 `nodeAddress()`         | 上传脚本和 Vite 项目脚本     | 配置输入/输出、声明源码和业务实例类型 |
-| 原 Plugin class 的 `nodeAddress()` | 同一 Vite 模块图中的项目脚本 | 原 class 实例类型、未知字段的动态配置 |
-| 运行时发现的 `node.address`        | 上传脚本和 Vite 项目脚本     | 动态配置与生命周期                    |
+执行证据仅绑定在原始不可变目标对象上（具体类、`.fork(id)` 或 `/control` 描述符）。展开复制（`{ ...target }`）或来自其他 Core 副本的目标会 fail-closed 抛出 `DetachedPluginTargetError`。`*Address()`（`.definitionAddress()`、`.nodeAddress()`、`Ref.nodeAddress(id)`）始终返回纯 canonical 地址，TypeScript 断言无法伪造实例能力。
 
-直接 import class 时，脚本和 Host 必须使用同一个已加载的 constructor。包管理器的独立安装目录可能与项目 `node_modules` 中的副本不同。HMR 后旧 class 地址抛出 `stale_target`，重新导入当前实现再取得地址。class 的使用条件由目标 Vite 模块图决定，见[项目脚本](./dev-console.md)。
-
-类型与运行时证据绑定到原始不可变地址。直接传递、保存变量、引用的 `.address` 和选择 fork 都保留它；spread / `Object.assign` 后的副本会明确报错。JSON 往返和 `parsePluginNodeAddress()` 得到普通身份地址，用于动态管理；实例调用需要重新从原提供者取得地址。TypeScript 断言无法恢复实例能力。
-
-脚本直接返回原地址、把它放入普通对象或 Result 时，执行器也只交付纯身份，接收方不会得到调用证据。地址提供者和原地址对象可以跨 run 持有；SDK 引用与实例视图仍属于各自的 run。
+脚本直接返回 `counter.address` 或将其放入普通对象/Result 时，值本身即纯 JSON 地址。目标对象可以跨 run 持有；SDK 引用与实例视图仍属于各自的 run。
 
 异步控制操作成功直接返回值，失败抛出 `ScriptError`；多步调用使用普通 async/await。配置、日志和策略保留原领域字段，去掉重复的 `ok` 标记。完整用法和需要恢复时的失败处理见[自动化脚本](./scripts.md)。
 
@@ -195,7 +191,7 @@ export default (async (sdk) => {
 
 要查看安装清单，读取 PackageManagerPlugin 原生 `snapshot()` 的 `packages`。Host 列表以插件节点为单位，安装包可以包含零个或多个插件；`execution.kind === 'vite'` 且 `execution.origin === 'source'` 表示 Vite 动态来源，也包含其他目录来源。
 
-首次安装且作者尚无类型时，分两次编写脚本：先安装并确认 Host 接纳，然后执行 `agent sync-control`，按包或 definition 筛选并复制返回的 `importStatement`，再调用 `sdk.plugin(Descriptor.nodeAddress()).instance()`。TypeScript 在执行前检查，首次发现的未知类型通过这次同步提供。作者已有匹配版本的包控制入口时，可以直接使用它的描述符。同步读取当前 catalog，Vite 的后续动态来源同样参与。
+首次安装且作者尚无类型时，分两次编写脚本：先安装并确认 Host 接纳，然后执行 `agent sync-control`，按包或 definition 筛选并复制返回的 `importStatement`，再调用 `sdk.plugin(Descriptor).instance()`。TypeScript 在执行前检查，首次发现的未知类型通过这次同步提供。作者已有匹配版本的包控制入口时，可以直接使用它的描述符。同步读取当前 catalog，Vite 的后续动态来源同样参与。
 
 包缺少合法控制材料时，同步结果会报告 `unavailableCount`；此时仍可按地址进行动态配置与生命周期管理。生成材料中的公开外部类型依赖仍需在作者环境提供匹配版本。
 
@@ -226,7 +222,7 @@ import type { Script } from '@pluxel/agent-sdk/host'
 import { Counter } from '@acme/pluxel-plugin-counter/control'
 
 export default (async ({ plugin }) => {
-	const { get, patch } = plugin(Counter.nodeAddress()).config
+	const { get, patch } = plugin(Counter).config
 	const before = await get()
 	await patch(
 		{ set: { count: before.config.count * 2 } },
@@ -238,7 +234,7 @@ export default (async ({ plugin }) => {
 
 `get` 返回 Schema 输出，`patch` 与 `validate` 接受 Schema 输入的递归 patch，数组整体替换。`managedInput` 和 `effectiveInput` 继续表达观察到的原始数据。`validate` 只预览候选输出；返回的 application 字段仍描述当前运行状态。保存与采用、版本冲突的处理见[自动化脚本](./scripts.md#读取计算条件修改与核对采用)。
 
-已知无配置的描述符使用 `never` 输入和输出，对应引用没有 `config`。配置不同的目标联合只提供 `config.get()`；写入前先缩小地址类型，再创建引用。擦除为 `PluginTypedNodeAddress` 的地址也不提供 typed 配置入口。运行时发现的 `PluginNodeAddress` 保留动态配置方法，配置字段为未知数据，调用方自行验证。
+已知无配置的描述符和未在 `$spec` 声明配置的源码类不开放 `config`。配置不同的目标联合只提供 `config.get()`；写入前先缩小目标类型，再创建引用。擦除态 `PluginConstructor` 或运行时发现的纯 `PluginNodeAddress` 提供动态配置方法，配置字段为未知数据，调用方自行验证。
 
 ## 调用原插件实例
 
@@ -249,13 +245,13 @@ import type { Script } from '@pluxel/agent-sdk/host'
 import { Counter } from '@acme/pluxel-plugin-counter/control'
 
 export default (async ({ plugin }) => {
-	const { instance } = await plugin(Counter.nodeAddress()).instance()
+	const { instance } = await plugin(Counter).instance()
 	const changed = await instance.increment(3)
 	return { changed, calls: instance.calls }
 }) satisfies Script
 ```
 
-`counter.instance()` 要求节点已经运行，获取时不会启动它。异步借用返回 `{ instance }`，防止 Promise 探测插件自己的业务 `then` 成员；解构后直接调用原 API。未运行、目标失效和控制摘要不匹配时抛出 `ScriptError`，通过 `error.details.code` 区分。实例保留原 class 的公共成员类型和可写性，私有与 protected 成员沿用 TypeScript 的可见性。通过原始地址选择的引用只有管理操作，业务实例访问需要生成入口的原始地址；Vite 项目还可以使用当前 class 的原始地址，见[项目脚本](./dev-console.md#编写可交互的开发脚本)。
+`counter.instance()` 要求节点已经运行，获取时不会启动它。异步借用返回 `{ instance }`，防止 Promise 探测插件自己的业务 `then` 成员；解构后直接调用原 API。未运行、目标失效和控制摘要不匹配时抛出 `ScriptError`，通过 `error.details.code` 区分。实例保留原 class 的公共成员类型和可写性，私有与 protected 成员沿用 TypeScript 的可见性。通过纯 `PluginNodeAddress` 选择的引用只有管理操作（运行时不挂载 `instance`）；业务实例访问需要传入生成描述符或（在 Vite 项目中）源码类目标，见[项目脚本](./dev-console.md#编写可交互的开发脚本)。
 
 实例视图限定在本次运行内，对象身份不同于原 provider；同一次运行内重复获取会复用视图。成员访问检查当前 scope 和 provider 的接纳状态，方法在原 provider 上执行，同步返回保持同步；标准 Promise 返回保持原对象并参与运行和 generation 的排空。重启后重新获取实例，缓存的旧成员调用会失败。
 
@@ -265,15 +261,15 @@ export default (async ({ plugin }) => {
 
 ## 默认节点、fork 与更新
 
-`Counter.nodeAddress()` 选择默认节点，`Counter.nodeAddress('tenant-a')` 选择同一定义的 fork。它们只生成不可变地址，fork 需要先由应用声明，再通过引用的 `start()` 启动。以下片段用于应用已经声明的 fork：
+直接传 `Counter` 选择默认节点；对声明了 `static readonly forkable = true` 的插件，传 `Counter.fork('tenant-a')` 选择带证据的 fork 目标（未声明可分叉的类或描述符在编译期即拒绝 `.fork()`）。选择目标不会物化节点，fork 需要先由应用声明，再通过引用的 `start()` 启动。以下片段用于应用已经声明的 fork：
 
 ```ts
-const counter = sdk.plugin(Counter.nodeAddress())
-const tenant = sdk.plugin(Counter.nodeAddress('tenant-a'))
+const counter = sdk.plugin(Counter)
+const tenant = sdk.plugin(Counter.fork('tenant-a'))
 ```
 
-`forkId` 沿用 Core 的非空标识规则。动态发现继续使用列表中的完整地址。日志使用原生过滤字段，例如 `{ filter: { plugin: tenant.address } }`。
+`forkId` 沿用 Core 的非空标识规则。动态发现继续使用列表中的纯 `PluginNodeAddress`。日志使用原生过滤字段，例如 `{ filter: { plugin: tenant.address } }`。
 
-typed 配置调用检查配置摘要，实例获取检查实例摘要。材料过期抛出 `control_contract_mismatch`，在调用前重新同步并检查脚本。缺失材料抛出 `control_material_unavailable`。执行前可从 `describe.capabilities` 确认 `plugin.instance` 能力；当前 Node、Vite 后端提供同进程实例访问。材料读取权限与脚本执行权限分别判断。
+typed 配置调用检查配置摘要，实例获取检查实例摘要，控制契约同时校验 `descriptor.forkable` 与宿主声明一致。材料过期或 `forkable` 漂移抛出 `control_contract_mismatch`，在调用前重新同步并检查脚本。缺失材料抛出 `control_material_unavailable`。执行前可从 `describe.capabilities` 确认 `plugin.instance` 能力；当前 Node、Vite 后端提供同进程实例访问。材料读取权限与脚本执行权限分别判断。
 
 Vite 在原更新批次接纳候选后提供对应材料。修改源码时按[HMR 批次控制](./dev-console.md#hmr-批次控制)执行，成功 apply 后重新同步；未接纳源码不会成为在线描述符。上传与项目脚本都检查真实输入，拒绝声明与执行内容不一致的组合。提交、查询和取消仍使用原 [receipt](./scripts.md#向-node-应用提交)。

@@ -51,10 +51,13 @@ function requireScopeResourceFields(input: unknown): void {
 }
 
 class ResolvedCell implements PermissionEngine.ResolvedScopeValue {
-	constructor(
-		readonly ordinal: number,
-		readonly value: Perm.ScopeValue,
-	) {}
+	readonly ordinal: number
+	readonly value: Perm.ScopeValue
+
+	constructor(ordinal: number, value: Perm.ScopeValue) {
+		this.ordinal = ordinal
+		this.value = value
+	}
 }
 
 class OrdinalScopeValues implements PermissionEngine.ScopeContextValues {
@@ -215,17 +218,27 @@ export class CommittedScopeCatalog implements PermissionEngine.ScopeCatalog {
 		const { definition: rawDefinition, key, value: rawValue } = input as Perm.ScopeResource
 		const definition =
 			rawDefinition === undefined ? undefined : parsePluginDefinitionAddress(rawDefinition)
-		const scopeId = formatPermissionScopeId(definition, key)
+		const scopeId = formatPermissionScopeId(
+			definition === undefined ? { key } : { definition, key },
+		)
 		const value = requireText(rawValue, 'Scope value')
 		this.#scopes.get(scopeId)?.entry.codec.decodeText(value)
 		return Object.freeze(definition === undefined ? { key, value } : { definition, key, value })
 	}
 
-	contextFromDto(
-		subjectKey: string,
-		scopes?: readonly Perm.ScopeResource[],
-		signal?: AbortSignal,
-	): Perm.Context {
+	contextFromDto(subjectKey: string, options?: PermissionEngine.ContextDtoOptions): Perm.Context {
+		if (options === undefined) {
+			return createContextFromScopeValues(subjectKey, emptyScopeValues, undefined)
+		}
+		requireRecord(options, 'permission context option')
+		const keys = Reflect.ownKeys(options)
+		for (let index = 0; index < keys.length; index++) {
+			const key = keys[index]!
+			if (key !== 'scopes' && key !== 'signal') {
+				throw new TypeError(`Unexpected permission context option field: ${String(key)}`)
+			}
+		}
+		const { scopes, signal } = options
 		if (scopes === undefined) {
 			return createContextFromScopeValues(subjectKey, emptyScopeValues, signal)
 		}
@@ -252,7 +265,7 @@ export class CommittedScopeCatalog implements PermissionEngine.ScopeCatalog {
 				const found = this.#lookupScope(input.definition, input.key)
 				if (!found) {
 					throw new TypeError(
-						`Unknown permission scope key: ${formatPermissionScopeId(input.definition, input.key)}`,
+						`Unknown permission scope key: ${formatPermissionScopeId(input.definition === undefined ? { key: input.key } : { definition: input.definition, key: input.key })}`,
 					)
 				}
 				const { scopeId } = found.entry
@@ -334,7 +347,9 @@ export class CommittedScopeCatalog implements PermissionEngine.ScopeCatalog {
 			// A root key cannot contain the separator for a Plugin-owned dimension.
 			if (fast !== undefined && fast.scope.definition === definition) return fast
 		}
-		return this.#scopes.get(formatPermissionScopeId(definition, key))
+		return this.#scopes.get(
+			formatPermissionScopeId(definition === undefined ? { key } : { definition, key }),
+		)
 	}
 
 	#requireScope(
@@ -345,7 +360,7 @@ export class CommittedScopeCatalog implements PermissionEngine.ScopeCatalog {
 		const record = this.#lookupScope(definition, key)
 		if (!record)
 			throw new TypeError(
-				`Unknown permission scope key: ${formatPermissionScopeId(definition, key)}`,
+				`Unknown permission scope key: ${formatPermissionScopeId(definition === undefined ? { key } : { definition, key })}`,
 			)
 		const { scopeId } = record.entry
 		if (seen.has(scopeId)) throw new TypeError(`Duplicate scope key: ${scopeId}`)

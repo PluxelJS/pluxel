@@ -214,3 +214,12 @@ it('emits directory and parent exclusions for auto-tracked outputs and strips { 
 	)
 	assert.ok(explicitInputs.includes('src/**'))
 })
+
+it('supplies the default tsrs command for repository check-types tasks', async () => {
+	const { repositoryTasks, TYPECHECK_COMMAND } = await import('./vite-tasks.ts')
+	const tasks = repositoryTasks({
+		'check-types': {},
+	})
+	assert.equal(tasks['check-types'].command, TYPECHECK_COMMAND)
+	assert.equal(TYPECHECK_COMMAND, 'tsrs --noEmit --pretty false')
+})

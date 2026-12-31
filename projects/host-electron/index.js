@@ -49,7 +49,7 @@ async function run() {
 	await using host = await startHost(application, { env: probeEnvironment })
 	await using scope = createScriptScope({ ctx: host.ctx })
 	const shared = await inspectHost(scope.sdk, { sourceUrl, expectedSource })
-	const { instance } = await scope.sdk.plugin(DesktopInfo.nodeAddress()).instance()
+	const { instance } = await scope.sdk.plugin(DesktopInfo).instance()
 	const desktop = instance.inspect()
 	if (desktop.name !== app.getName() || desktop.version !== app.getVersion())
 		throw new Error('DesktopInfo did not return the native application name and version')

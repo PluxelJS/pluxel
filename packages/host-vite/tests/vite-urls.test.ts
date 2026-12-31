@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ViteDevServer } from 'vite'
+import type { Plugin, UserConfig, ViteDevServer } from 'vite'
 import { WriteStream } from 'node:tty'
+import { hostVite } from '../src'
 import { installPluxelViteUrlPrinter, readViteUrlOutput } from '../src/internal/vite-urls'
 
 const originalTty = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY')
@@ -42,21 +43,21 @@ describe('Pluxel Vite URL presentation', () => {
 			vi.stubEnv('FORCE_COLOR', '1')
 			const { server, info } = fixture()
 			installPluxelViteUrlPrinter(server, {
-				publicOrigin: 'http://app.project.localhost:8088',
+				publicOrigin: 'http://app.pluxel.localhost:1355',
 				workbenchBasePath: () => '/__pluxel/workbench',
 			})
 			server.printUrls()
 			expect(info.mock.calls).toEqual([
 				[
-					'  \u001b[32m➜\u001b[39m  \u001b[1mApplication:\u001b[22m \u001b[36mhttp://app.project.localhost:8088/\u001b[39m',
+					'  \u001b[32m➜\u001b[39m  \u001b[1mApplication:\u001b[22m \u001b[36mhttp://app.pluxel.localhost:1355/\u001b[39m',
 				],
 				[
-					'  \u001b[32m➜\u001b[39m  \u001b[1mWorkbench:\u001b[22m   \u001b[36mhttp://app.project.localhost:8088/__pluxel/workbench\u001b[39m',
+					'  \u001b[32m➜\u001b[39m  \u001b[1mWorkbench:\u001b[22m   \u001b[36mhttp://app.pluxel.localhost:1355/__pluxel/workbench\u001b[39m',
 				],
 			])
 			expect(readViteUrlOutput(server)).toEqual([
-				'  ➜  Application: http://app.project.localhost:8088/',
-				'  ➜  Workbench:   http://app.project.localhost:8088/__pluxel/workbench',
+				'  ➜  Application: http://app.pluxel.localhost:1355/',
+				'  ➜  Workbench:   http://app.pluxel.localhost:1355/__pluxel/workbench',
 			])
 		},
 	)
@@ -71,12 +72,12 @@ describe('Pluxel Vite URL presentation', () => {
 		Object.defineProperty(process.stdout, 'isTTY', { value: tty, configurable: true })
 		const { server, info } = fixture()
 		installPluxelViteUrlPrinter(server, {
-			publicOrigin: 'http://app.project.localhost:8088',
+			publicOrigin: 'http://app.pluxel.localhost:1355',
 			workbenchBasePath: () => '/',
 		})
 		server.printUrls()
 		expect(info).toHaveBeenCalledExactlyOnceWith(
-			'  ➜  Workbench:   http://app.project.localhost:8088/',
+			'  ➜  Workbench:   http://app.pluxel.localhost:1355/',
 		)
 	})
 
@@ -92,7 +93,7 @@ describe('Pluxel Vite URL presentation', () => {
 		expect(info).toHaveBeenCalledWith('  ➜  Workbench:   http://127.0.0.1:43123/__pluxel/workbench')
 	})
 
-	it('uses the stable Pitchfork origin for both application surfaces', () => {
+	it('uses the stable reverse-proxy origin for both application surfaces', () => {
 		const { server, info, printUrls } = fixture()
 		installPluxelViteUrlPrinter(server, {
 			publicOrigin: 'https://rhythm.localhost',
@@ -141,7 +142,7 @@ it('reprints the current mount without writing to the background logger', () => 
 	const { server, info } = fixture()
 	let mount: string | undefined = '/admin'
 	installPluxelViteUrlPrinter(server, {
-		publicOrigin: 'http://app.project.localhost:8088',
+		publicOrigin: 'http://app.pluxel.localhost:1355',
 		workbenchBasePath: () => mount,
 	})
 	const first = readViteUrlOutput(server)
@@ -149,11 +150,48 @@ it('reprints the current mount without writing to the background logger', () => 
 	server.printUrls()
 	expect(first).toEqual(info.mock.calls.map(([line]) => line))
 	mount = '/'
-	expect(readViteUrlOutput(server)).toEqual([
-		'  ➜  Workbench:   http://app.project.localhost:8088/',
-	])
+	expect(readViteUrlOutput(server)).toEqual(['  ➜  Workbench:   http://app.pluxel.localhost:1355/'])
 	mount = undefined
-	expect(readViteUrlOutput(server)).toEqual([
-		'  ➜  Application: http://app.project.localhost:8088/',
-	])
+	expect(readViteUrlOutput(server)).toEqual(['  ➜  Application: http://app.pluxel.localhost:1355/'])
+})
+
+describe('hostVite server.allowedHosts from public origin', () => {
+	function runHostConfig(userConfig: UserConfig = {}): UserConfig | undefined {
+		const plugins = hostVite({ entry: './app.ts' }).flat() as Plugin[]
+		const lifecycle = plugins.find((plugin) => plugin && plugin.name === 'pluxel:host')
+		expect(lifecycle?.config).toBeTypeOf('function')
+		const configHook = lifecycle!.config as (
+			config: UserConfig,
+			env: { command: 'serve'; mode: string },
+		) => UserConfig | null | void
+		return configHook(userConfig, { command: 'serve', mode: 'development' }) || undefined
+	}
+
+	it('leaves allowedHosts unset when neither PLUXEL_PUBLIC_ORIGIN nor PITCHFORK_URL is set', () => {
+		vi.stubEnv('PLUXEL_PUBLIC_ORIGIN', undefined)
+		vi.stubEnv('PITCHFORK_URL', undefined)
+		const result = runHostConfig()
+		expect(result?.server?.allowedHosts).toBeUndefined()
+	})
+
+	it('merges PLUXEL_PUBLIC_ORIGIN (preferred over PITCHFORK_URL) into allowedHosts without duplicating or overwriting true', () => {
+		vi.stubEnv('PITCHFORK_URL', 'http://fallback.localhost:8088')
+		vi.stubEnv('PLUXEL_PUBLIC_ORIGIN', 'https://app.example.localhost:8443')
+
+		expect(runHostConfig()?.server?.allowedHosts).toEqual(['app.example.localhost'])
+		expect(
+			runHostConfig({ server: { allowedHosts: ['custom.local', 'app.example.localhost'] } })?.server
+				?.allowedHosts,
+		).toEqual(['custom.local', 'app.example.localhost'])
+		expect(runHostConfig({ server: { allowedHosts: true } })?.server?.allowedHosts).toBe(true)
+	})
+
+	it('falls back to PITCHFORK_URL and strips brackets from IPv6 literals', () => {
+		vi.stubEnv('PLUXEL_PUBLIC_ORIGIN', undefined)
+		vi.stubEnv('PITCHFORK_URL', 'http://plugin-host.localhost:8088')
+		expect(runHostConfig()?.server?.allowedHosts).toEqual(['plugin-host.localhost'])
+
+		vi.stubEnv('PLUXEL_PUBLIC_ORIGIN', 'http://[::1]:8088')
+		expect(runHostConfig()?.server?.allowedHosts).toEqual(['::1'])
+	})
 })

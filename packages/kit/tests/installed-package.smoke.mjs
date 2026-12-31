@@ -32,7 +32,14 @@ try {
 	writeFileSync(
 		join(directory, 'consumer.mts'),
 		`
-import { readBoundedBytes } from '@pluxel/kit/bytes';
+import {
+  ByteLimitError,
+  readBoundedBytes,
+  readBoundedText,
+  type BodySource,
+  type ReadBoundedOptions,
+  type ResponseBody,
+} from '@pluxel/kit/bytes';
 import { createCache, type LocalCache } from '@pluxel/kit/cache';
 import { SharedRequest, createResourcePool } from '@pluxel/kit/resource';
 import { graph } from '@pluxel/kit/graph';
@@ -41,16 +48,28 @@ import { limit, keyedLimit } from '@pluxel/kit/limit';
 import { retry } from '@pluxel/kit/retry';
 import { singleflight } from '@pluxel/kit/singleflight';
 import { sleep, until, waitFor } from '@pluxel/kit/wait';
-const bytes: Uint8Array = await readBoundedBytes(new Response('OK'), 2);
-if (bytes.length !== 2 || bytes[0] !== 79) throw new Error('Unexpected response bytes');
+const responseBody: ResponseBody = new Response('OK');
+const bodySource: BodySource = responseBody;
+const readOptions: ReadBoundedOptions = { expectedBytes: 2 };
+const bytes: Uint8Array = await readBoundedBytes(responseBody, 2, readOptions);
+if (!bodySource || bytes.length !== 2 || bytes[0] !== 79) throw new Error('Unexpected response bytes');
+const text: string = await readBoundedText(new Response('HI'), 2, {});
+if (text !== 'HI') throw new Error('Unexpected response text');
+const limitError = new ByteLimitError(2, 3);
+const limitErrorCode: 'byte_limit_exceeded' = limitError.code;
+if (limitErrorCode !== 'byte_limit_exceeded') throw new Error('Unexpected error code');
 const cache: LocalCache<string, number> = createCache({ maxEntries: 2 });
 cache.set('sample', 5);
 if (cache.get('sample') !== 5) throw new Error('Unexpected cache value');
 const request = new SharedRequest(async signal => 1);
 const pool = createResourcePool<string, number>();
-if (await request.join() !== 1 || await pool.load('key', async signal => 1) !== 1) {
+const requestValue: number = await request.join();
+const poolValue: number = await pool.load('key', async signal => 1);
+if (requestValue !== 1 || poolValue !== 1) {
   throw new Error('Unexpected shared resource result');
 }
+request[Symbol.dispose]();
+pool[Symbol.dispose]();
 const g = graph<number>();
 const run = g.compile(g.task({ input: g.input }, ({ input }) => input + 1));
 const value: number = await run(2);
@@ -74,8 +93,8 @@ try {
   await until(() => true, { intervalMs: 0 });
   if (await waitFor(Promise.resolve(result)) !== 3 || total !== 8) throw new Error('Unexpected primitive result');
 } finally {
-  await shared.close();
-  await Promise.all([limiter.close(), keyed.close()]);
+  await shared[Symbol.asyncDispose]();
+  await Promise.all([limiter[Symbol.asyncDispose](), keyed[Symbol.asyncDispose]()]);
 }
 
 `,

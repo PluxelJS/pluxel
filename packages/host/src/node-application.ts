@@ -1,5 +1,6 @@
-import type { PluginConstructor } from '@pluxel/core'
+import type { HostRuntime, PluginConstructor } from '@pluxel/core'
 import { snapshotCoreFacilitiesConfig } from '@pluxel/core/host'
+import { __readApplicationPrebuild } from '@pluxel/core/internal'
 import {
 	recordLoadedApplicationPlugins,
 	readLoadedPluginModule,
@@ -23,8 +24,8 @@ import {
 } from './node-declarations'
 import { snapshotPolicyArray } from './policy-input'
 import { startHostApplication } from './application-start'
-import { declareApplication, type ApplicationDefinition } from './application-factory'
-import type { HostStartInputs } from './application'
+import { declareApplication, type ExtraFields } from './application-factory'
+import type { HostEnvironmentVariables } from './environment'
 import { assertDataObject } from './config-records'
 import { captureEnv } from './input-refs'
 export { prepareHostApplication } from './application-start'
@@ -36,7 +37,7 @@ export type HostStartupContext<
 	mode: 'development' | 'production' | 'test'
 	/** Offline preflight evaluates declarations without starting a Host. Factories skip startup IO. */
 	validateOnly?: true
-	env: Readonly<Record<string, string | undefined>>
+	env: HostEnvironmentVariables
 	bindings: TBindings
 	deployment?: Readonly<{
 		root: string
@@ -46,30 +47,82 @@ export type HostStartupContext<
 		application?: Readonly<{ name: string; catalogHash: string }>
 	}>
 }>
+
+export type HostStartupInput<
+	TBindings extends Readonly<Record<string, unknown>> = Readonly<Record<string, unknown>>,
+> = Omit<HostStartupContext<TBindings>, 'env'> &
+	Readonly<{
+		env: Readonly<Record<string, string | undefined>>
+	}>
+
 /** Complete application configuration evaluated once for each fresh Host. */
-export type NodeApplication = (
-	startup: HostStartupContext,
-) => HostApplication | Promise<HostApplication>
+export type HostApplicationFactory<
+	TBindings extends Readonly<Record<string, unknown>> = Readonly<Record<string, unknown>>,
+> = (
+	startup: HostStartupContext<TBindings>,
+) =>
+	| HostApplication<HostStartupContext<TBindings>>
+	| Promise<HostApplication<HostStartupContext<TBindings>>>
 
 /** Node applications receive the full loader startup context. */
-export const defineHostApplication: ApplicationDefinition<NodeApplication> = declareApplication
+export const defineHostApplication: <
+	TBindings extends Readonly<Record<string, unknown>> = Readonly<Record<string, unknown>>,
+	const T extends HostApplicationFactory<TBindings> = HostApplicationFactory<TBindings>,
+>(
+	factory: T &
+		(ExtraFields<
+			Awaited<ReturnType<T>>,
+			HostApplication<HostStartupContext<TBindings>>
+		> extends never
+			? unknown
+			: never),
+) => T = declareApplication
+
+export type StartHostOptions<
+	TBindings extends Readonly<Record<string, unknown>> = Readonly<Record<string, unknown>>,
+> = Readonly<{
+	env?: Readonly<Record<string, string | undefined>>
+	root?: string
+	mode?: HostStartupContext['mode']
+	signal?: AbortSignal
+}> &
+	(Record<string, never> extends TBindings
+		? Readonly<{ bindings?: TBindings }>
+		: Readonly<{ bindings: TBindings }>)
 
 /** Start an in-process Node application whose catalog already belongs to the caller. */
-export async function startHost(
-	application: NodeApplication,
-	input: HostStartInputs = {},
+export async function startHost<
+	TBindings extends Readonly<Record<string, unknown>> = Readonly<Record<string, unknown>>,
+>(
+	application: HostApplicationFactory<TBindings>,
+	...args: Record<string, never> extends TBindings
+		? [input?: StartHostOptions<TBindings>]
+		: [input: StartHostOptions<TBindings>]
 ): Promise<PluginHost> {
 	if (typeof application !== 'function') throw new TypeError('[host] Application must be a factory')
-	assertDataObject(input, 'startHost inputs', ['env'])
+	const input = (args[0] ?? {}) as Readonly<{
+		env?: Readonly<Record<string, string | undefined>>
+		root?: string
+		mode?: HostStartupContext['mode']
+		bindings?: TBindings
+		signal?: AbortSignal
+	}>
+	assertDataObject(input, 'startHost inputs', ['env', 'root', 'mode', 'bindings', 'signal'])
+	input.signal?.throwIfAborted()
 	const startup = snapshotStartup({
-		root: process.cwd(),
-		mode: 'production',
+		root: input.root ?? process.cwd(),
+		mode: input.mode ?? 'production',
 		env: captureEnv(input.env),
-		bindings: {},
+		bindings: (input.bindings ?? {}) as TBindings,
 	})
-	const resolved = await evaluateHostApplication(application, startup, 'direct')
+	const resolved = await evaluateHostApplication(
+		application as HostApplicationFactory,
+		startup,
+		'direct',
+	)
+	input.signal?.throwIfAborted()
 	const host = await createResolvedHost(resolved)
-	await startHostApplication(resolved, host)
+	await startHostApplication(resolved, host, input.signal)
 	return host
 }
 
@@ -92,7 +145,9 @@ function assertFields(input: Record<string, unknown>, allowed: Set<string>, labe
 	for (const key of Object.keys(input))
 		if (!allowed.has(key)) throw new TypeError(`${label} includes unsupported "${key}"`)
 }
-function snapshotStartup(input: HostStartupContext): HostStartupContext {
+function snapshotStartup<
+	TBindings extends Readonly<Record<string, unknown>> = Readonly<Record<string, unknown>>,
+>(input: HostStartupInput<TBindings>): HostStartupContext<TBindings> {
 	const startup = record(input, '[host] startup')
 	assertFields(
 		startup,
@@ -131,7 +186,7 @@ function snapshotStartup(input: HostStartupContext): HostStartupContext {
 	}
 	return Object.freeze({
 		...input,
-		env: Object.freeze({ ...input.env }),
+		env: Object.freeze({ ...input.env }) as HostEnvironmentVariables,
 		bindings: Object.freeze({ ...input.bindings }),
 		...(input.deployment
 			? {
@@ -148,22 +203,24 @@ function snapshotStartup(input: HostStartupContext): HostStartupContext {
 
 /** Evaluate a fresh application against an isolated startup snapshot. */
 export async function resolveHostApplication(
-	factory: NodeApplication,
-	input: HostStartupContext,
+	factory: HostApplicationFactory,
+	input: HostStartupInput,
 ): Promise<ResolvedHostApplication> {
 	if (typeof factory !== 'function') throw new TypeError('[host] Application must be a factory')
 	return evaluateHostApplication(factory, snapshotStartup(input))
 }
 
+const NODE_FIXED_RUNTIME: HostRuntime = Object.freeze({ target: 'node', catalog: 'fixed' })
+const NODE_OPEN_RUNTIME: HostRuntime = Object.freeze({ target: 'node', catalog: 'open' })
+
 async function evaluateHostApplication(
-	factory: NodeApplication,
+	factory: HostApplicationFactory,
 	startup: HostStartupContext,
 	driver: 'direct' | 'managed' = 'managed',
 ): Promise<ResolvedHostApplication> {
 	const application = await factory(startup)
 	assertApplicationShape(application, driver)
 	const { options, bindings } = snapshotHostDeclarations(application)
-	const resolved = { ...options, coreConfig: snapshotCoreFacilitiesConfig(application.coreConfig) }
 	const sources = Object.freeze(
 		application.sources === undefined
 			? []
@@ -173,6 +230,15 @@ async function evaluateHostApplication(
 		throw new TypeError(
 			'[host] Standalone application requires a fixed catalog; omit sources or use []',
 		)
+	const rawPrebuild = __readApplicationPrebuild(factory)
+	const runtime =
+		startup.deployment?.delivery === 'standalone' ? NODE_FIXED_RUNTIME : NODE_OPEN_RUNTIME
+	const resolved = {
+		...options,
+		runtime,
+		...(rawPrebuild ? { rawPrebuild } : {}),
+		coreConfig: snapshotCoreFacilitiesConfig(application.coreConfig),
+	}
 	recordLoadedApplicationPlugins(factory, resolved.plugins)
 	const { prepare, acceptStartup, launch } = application
 	const unverifiedVault: UnverifiedVaultInput[] | undefined = startup.validateOnly ? [] : undefined
@@ -195,35 +261,43 @@ async function evaluateHostApplication(
 		},
 	})
 }
+export type RunHostApplicationOptions<
+	TBindings extends Readonly<Record<string, unknown>> = Readonly<Record<string, unknown>>,
+> = Readonly<{
+	entry: string
+	startup: Omit<HostStartupInput<TBindings>, 'deployment' | 'validateOnly'>
+	/** Packages whose public entries share the application's exact installation. Core/Host are always shared. */
+	sharedPackages?: readonly string[]
+	signal?: AbortSignal
+}>
+
 /**
  * Start from a fresh Node launcher before importing the application or its business dependency graph.
  * Bind shared packages before evaluating the precompiled entry and its fixed imports. Node cannot
  * prove the bindings of transitive modules evaluated outside this loader; that preload is unsupported.
  */
-export async function runHostApplication(
-	entry: string,
-	options: Readonly<{
-		startup: Omit<HostStartupContext, 'deployment' | 'validateOnly'>
-		/** Packages whose public entries share the application's exact installation. Core/Host are always shared. */
-		sharedPackages?: readonly string[]
-	}>,
-): Promise<PluginHost> {
-	if (typeof entry !== 'string' || !entry.trim())
-		throw new TypeError('[host] native application entry must be a module path')
+export async function runHostApplication<
+	TBindings extends Readonly<Record<string, unknown>> = Readonly<Record<string, unknown>>,
+>(options: RunHostApplicationOptions<TBindings>): Promise<PluginHost> {
 	record(options, '[host] native application options')
+	for (const key of Object.keys(options))
+		if (!['entry', 'startup', 'sharedPackages', 'signal'].includes(key))
+			throw new TypeError(`[host] native application unsupported ${key}`)
+	if (typeof options.entry !== 'string' || !options.entry.trim())
+		throw new TypeError('[host] native application entry must be a module path')
 	if (Object.hasOwn(record(options.startup, '[host] startup'), 'deployment'))
 		throw new TypeError('[host] native module startup cannot declare a frozen deployment')
 	if (Object.hasOwn(options.startup, 'validateOnly'))
 		throw new TypeError('[host] native module startup cannot declare validation mode')
-	for (const key of Object.keys(options))
-		if (!['startup', 'sharedPackages'].includes(key))
-			throw new TypeError(`[host] native application unsupported ${key}`)
+	options.signal?.throwIfAborted()
 	const input = snapshotStartup(options.startup)
 	if (options.sharedPackages !== undefined && !Array.isArray(options.sharedPackages))
 		throw new TypeError('[host] sharedPackages must be an array')
 	const sharedPackages = options.sharedPackages ? [...options.sharedPackages] : undefined
-	const applicationEntry = await realpath(resolve(input.root, entry))
+	const applicationEntry = await realpath(resolve(input.root, options.entry))
+	options.signal?.throwIfAborted()
 	const deployment = await readModuleDeployment(applicationEntry)
+	options.signal?.throwIfAborted()
 	const startup = deployment ? Object.freeze({ ...input, deployment }) : input
 	const loader = await createNativeSourceLoader({
 		root: startup.root,
@@ -232,12 +306,16 @@ export async function runHostApplication(
 	let host: PluginHost | undefined
 	let resolved: ResolvedHostApplication
 	try {
+		options.signal?.throwIfAborted()
 		const application = await loader.loadApplication(applicationEntry)
+		options.signal?.throwIfAborted()
 		resolved = await evaluateHostApplication(application, startup)
+		options.signal?.throwIfAborted()
 		const paths = await discoverPluginSources({
 			root: resolved.startup.root,
 			sources: resolved.sources ?? [],
 		})
+		options.signal?.throwIfAborted()
 		const plugins = [...resolved.plugins]
 		const seen = new Set(plugins)
 		await loader.recordFixed(plugins)
@@ -259,6 +337,7 @@ export async function runHostApplication(
 		)
 		const sourceFiles = new Map<PluginConstructor, string[]>()
 		for (const path of paths) {
+			options.signal?.throwIfAborted()
 			const definitions = await loader.load(path)
 			for (const plugin of definitions) {
 				const files = sourceFiles.get(plugin)
@@ -281,6 +360,7 @@ export async function runHostApplication(
 		}
 		for (const [plugin, files] of sourceFiles)
 			facts.set(plugin, { ...facts.get(plugin), sourceFiles: files })
+		options.signal?.throwIfAborted()
 		host = await createResolvedHost({ ...resolved, plugins }, applicationEntry)
 		await loadLoadedApplicationServiceControls(application, host.ctx, resolved.startup.root)
 		setHostCatalogProvenance(host.ctx, facts)
@@ -304,7 +384,7 @@ export async function runHostApplication(
 		}
 		throw error
 	}
-	await startHostApplication(resolved, host)
+	await startHostApplication(resolved, host, options.signal)
 	return host
 }
 

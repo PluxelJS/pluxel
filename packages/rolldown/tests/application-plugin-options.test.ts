@@ -3,7 +3,7 @@ import type { UserConfig } from 'vite-plus/pack'
 import { pluxelApplication } from '@pluxel/rolldown'
 import { parseSource } from '../src/compiler/ast'
 import { lintSource } from '../src/lint/checker'
-import { resolveLintGroups } from '../src/lint/rule-set'
+import { resolveLintGroups } from '../src/lint/manifest'
 
 describe('tsdown application plugin options and lint configuration', () => {
 	it('preserves ordinary plugin order and native output preferences while installing the freezer once', async () => {
@@ -193,10 +193,7 @@ describe('tsdown application plugin options and lint configuration', () => {
 	it.each([
 		['log-no-rendered-error', 'logger.error(error.message)'],
 		['log-canonical-error-prop', "logger.error('failed', { failure: error })"],
-		[
-			'no-direct-logtape-get-logger',
-			"import { getLogger } from '@logtape/logtape'; void getLogger",
-		],
+		['log-no-direct-get-logger', "import { getLogger } from '@logtape/logtape'; void getLogger"],
 	])('reports %s by default and silences it when logging lint is disabled', (rule, violation) => {
 		const code = `const logger = console\nconst error = new Error('logging fixture')\n${violation}\n`
 		const { program, error } = parseSource(code, 'app.ts')

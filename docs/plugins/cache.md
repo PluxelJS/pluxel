@@ -46,14 +46,20 @@ export class ProductPlugin extends BasePlugin {
 }
 ```
 
-## 使用 `@Cached` 装饰器
+## 使用 `@Cached` 与 `@Memoized` 装饰器
 
-对于简单的只读方法，可以直接使用方法装饰器：
+对于只读方法，可以直接使用方法装饰器（异步方法用 `@Cached`，同步方法用 `@Memoized`）。装饰器基于 DI 合规的 `pluginMethodDecorator` 实现，所属插件或 `PluginPart` 须在构造函数中显式声明 `Cache` 依赖，以遵循 `dependencyOverrides` / `providerDefaults` 并在换代时自动释放每代状态：
 
 ```ts
-import { Cached } from '@pluxel/plugin-cache'
+import { BasePlugin, Plugin } from '@pluxel/core'
+import { Cache, Cached } from '@pluxel/plugin-cache'
 
+@Plugin()
 export class UserService extends BasePlugin {
+	constructor(private readonly _cache: Cache) {
+		super()
+	}
+
 	@Cached({ ttlMs: 300_000 })
 	async getUserProfile(userId: string) {
 		return fetchRemoteUserProfile(userId)

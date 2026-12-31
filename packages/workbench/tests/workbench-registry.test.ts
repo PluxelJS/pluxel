@@ -1,5 +1,10 @@
 import { type Workbench, workbench } from '@pluxel/workbench'
-import { parsePluginNodeAddress, defineServiceRef, formatPluginNodeReference } from '@pluxel/core'
+import {
+	definePluginRef,
+	defineServiceRef,
+	formatPluginNodeReference,
+	parsePluginNodeAddress,
+} from '@pluxel/core'
 import { createStore } from '@pluxel/core/store'
 import { requirePluginService } from '@pluxel/core/internal'
 import { workbenchFederationExpose, workbenchFederationProducerName } from '@pluxel/core/federation'
@@ -8,15 +13,30 @@ import { createServiceInternalTestHarness } from '@pluxel/services/internal/test
 import { BasePlugin, Plugin } from '@pluxel/core/internal/test'
 import { describe, expect, it, vi } from 'vitest'
 import * as v from 'valibot'
-import { WorkbenchHost, WorkbenchBackend } from '@pluxel/workbench/server'
+import { WorkbenchHost } from '@pluxel/workbench/server'
+import { __attachWorkbenchIcons } from '../src/workbench/toolchain'
 import {
+	WorkbenchBackend,
 	WorkbenchContentTarget,
+	createWorkbenchService,
+	readWorkbenchBackend,
 	type WorkbenchArtifactLookup,
 	type WorkbenchContentArtifactLookup,
 } from '@pluxel/workbench/internal'
 import type { WorkbenchContentObserver } from '@pluxel/workbench/client'
 
 const WorkbenchRef = defineServiceRef<Workbench>()
+const LocalRef = definePluginRef<LocalPlugin>()
+const ContentRef = definePluginRef<ContentPlugin>()
+const InteractiveContentRef = definePluginRef<InteractiveContentPlugin>()
+const ReusedTargetRef = definePluginRef<ReusedTargetPlugin>()
+const LateFactoryRef = definePluginRef<LateFactoryPlugin>()
+const ProviderRef = definePluginRef<ProviderPlugin>()
+const AttachmentBindingConsumerRef = definePluginRef<AttachmentBindingConsumer>()
+const PanelRef = definePluginRef<PanelPlugin>()
+const FailingRef = definePluginRef<FailingAfterPublishPlugin>()
+const IconAlphaRef = definePluginRef<IconAlphaPlugin>()
+const IconBetaRef = definePluginRef<IconBetaPlugin>()
 interface SettingsApi extends RpcTarget {
 	snapshot(): Readonly<{ enabled: boolean }>
 }
@@ -31,45 +51,98 @@ interface SelectionApi extends RpcTarget {
 
 const renderer = './fixtures/settings.tsx'
 
-const LocalWorkbench = workbench.define(import.meta.url, {
-	settings: workbench.view<SettingsApi>({
-		renderer,
-		placement: { kind: 'tab', label: 'Settings' },
-	}),
+const LocalWorkbench = workbench.define({
+	owner: LocalRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		settings: workbench.view<SettingsApi>({
+			renderer,
+			placement: { kind: 'tab', label: 'Settings' },
+		}),
+	},
 })
 
-const ContentWorkbench = workbench.define(import.meta.url, {
-	guide: workbench.content({
-		document: './fixtures/guide.md',
-		placement: { kind: 'tab', label: 'Guide' },
-	}),
+const ReusedTargetWorkbench = workbench.define({
+	owner: ReusedTargetRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		settings: workbench.view<SettingsApi>({
+			renderer,
+			placement: { kind: 'tab', label: 'Settings' },
+		}),
+	},
 })
 
-const InteractiveContentWorkbench = workbench.define(import.meta.url, {
-	interactive: workbench.content({
-		document: './fixtures/interactive.md',
-		slots: {
-			status: workbench.data(v.object({ count: v.number() })),
-			refresh: workbench.action({ label: 'Refresh' }),
-		},
-		placement: { kind: 'tab', label: 'Interactive' },
-	}),
+const LateFactoryWorkbench = workbench.define({
+	owner: LateFactoryRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		settings: workbench.view<SettingsApi>({
+			renderer,
+			placement: { kind: 'tab', label: 'Settings' },
+		}),
+	},
 })
 
-const ProviderWorkbench = workbench.define(import.meta.url, {
-	picker: workbench.attachment<CatalogApi, SelectionApi>({ renderer }),
+const FailingWorkbench = workbench.define({
+	owner: FailingRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		settings: workbench.view<SettingsApi>({
+			renderer,
+			placement: { kind: 'tab', label: 'Failing' },
+		}),
+	},
 })
 
-const PanelWorkbench = workbench.define(import.meta.url, {
-	inspector: workbench.view<SettingsApi>({
-		renderer,
-		placement: { kind: 'panel', region: 'right', label: 'Inspector' },
-	}),
-	guide: workbench.content({
-		document: './fixtures/guide.md',
-		placement: { kind: 'panel', region: 'left', label: 'Guide' },
-	}),
-	fonts: ProviderWorkbench.picker.place({ kind: 'panel', region: 'bottom', label: 'Fonts' }),
+const ContentWorkbench = workbench.define({
+	owner: ContentRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		guide: workbench.content({
+			document: './fixtures/guide.md',
+			placement: { kind: 'tab', label: 'Guide' },
+		}),
+	},
+})
+
+const InteractiveContentWorkbench = workbench.define({
+	owner: InteractiveContentRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		interactive: workbench.content({
+			document: './fixtures/interactive.md',
+			slots: {
+				status: workbench.data(v.object({ count: v.number() })),
+				refresh: workbench.action({ label: 'Refresh' }),
+			},
+			placement: { kind: 'tab', label: 'Interactive' },
+		}),
+	},
+})
+
+const ProviderWorkbench = workbench.define({
+	owner: ProviderRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		picker: workbench.attachment<CatalogApi, SelectionApi>({ renderer }),
+	},
+})
+
+const PanelWorkbench = workbench.define({
+	owner: PanelRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		inspector: workbench.view<SettingsApi>({
+			renderer,
+			placement: { kind: 'panel', region: 'right', label: 'Inspector' },
+		}),
+		guide: workbench.content({
+			document: './fixtures/guide.md',
+			placement: { kind: 'panel', region: 'left', label: 'Guide' },
+		}),
+		fonts: ProviderWorkbench.picker.place({ kind: 'panel', region: 'bottom', label: 'Fonts' }),
+	},
 })
 
 const disposedTargets: SettingsTarget[] = []
@@ -193,7 +266,7 @@ let reusedFactoryStarted: PromiseWithResolvers<void> | undefined
 @Plugin({ displayName: 'Reused target' })
 class ReusedTargetPlugin extends BasePlugin {
 	protected override init() {
-		this.ctx.service(WorkbenchRef)?.publish(LocalWorkbench, {
+		this.ctx.service(WorkbenchRef)?.publish(ReusedTargetWorkbench, {
 			settings: ({ signal }) => {
 				if (reusedFactory) {
 					reusedFactoryStarted?.resolve()
@@ -213,7 +286,7 @@ let lateFactorySignal: AbortSignal | undefined
 @Plugin({ displayName: 'Late factory' })
 class LateFactoryPlugin extends BasePlugin {
 	protected override init() {
-		this.ctx.service(WorkbenchRef)?.publish(LocalWorkbench, {
+		this.ctx.service(WorkbenchRef)?.publish(LateFactoryWorkbench, {
 			settings: ({ signal }) => {
 				lateFactorySignal = signal
 				lateFactoryStarted?.resolve()
@@ -241,9 +314,11 @@ class SelectionTarget extends RpcTarget implements SelectionApi {
 }
 
 let attachmentConsumerNode: unknown
+let attachmentConsumerInitHook: ((owner: AttachmentBindingConsumer) => void) | undefined
 
-@Plugin({ displayName: 'Provider', forkable: true })
+@Plugin({ displayName: 'Provider' })
 class ProviderPlugin extends BasePlugin {
+	static readonly forkable = true
 	protected override init() {
 		this.ctx.service(WorkbenchRef)?.publish(ProviderWorkbench, {
 			picker: ({ consumer }) => {
@@ -254,10 +329,15 @@ class ProviderPlugin extends BasePlugin {
 	}
 }
 
-@Plugin({ forkable: true })
+@Plugin()
 class AttachmentBindingConsumer extends BasePlugin {
+	static readonly forkable = true
 	constructor(readonly provider: ProviderPlugin) {
 		super()
+	}
+
+	protected override init() {
+		attachmentConsumerInitHook?.(this)
 	}
 }
 
@@ -275,6 +355,16 @@ class PanelPlugin extends BasePlugin {
 	}
 }
 
+@Plugin({ displayName: 'Failing after publish' })
+class FailingAfterPublishPlugin extends BasePlugin {
+	protected override init() {
+		this.ctx.service(WorkbenchRef)?.publish(FailingWorkbench, {
+			settings: ({ signal }) => new SettingsTarget(signal),
+		})
+		throw new Error('boom after publish')
+	}
+}
+
 describe('Workbench publication', () => {
 	it('identifies the consumer binding, expected Attachment and actual provider fork on rejection', async () => {
 		await using host = await createServiceInternalTestHarness({ workbench: true })
@@ -283,36 +373,71 @@ describe('Workbench publication', () => {
 		const consumer = host.fork(AttachmentBindingConsumer, 'reports')
 		host.override(consumer, ProviderPlugin, selected)
 		host.start(ProviderPlugin)
-		host.start(consumer)
 		await host.commit()
 
-		const owner = host.require(consumer)
-		const service = owner.ctx.service(WorkbenchRef)!
-		const other = workbench.define('https://user:secret@example.test/reports.ts?token=private', {
-			picker: workbench.attachment<CatalogApi, SelectionApi>({ renderer }),
-			missing: workbench.attachment<CatalogApi, SelectionApi>({ renderer }),
+		const defaultProvider = host.require(ProviderPlugin)
+		const other = workbench.define({
+			owner: ProviderRef,
+			moduleUrl: 'https://user:secret@example.test/reports.ts?token=private',
+			entries: {
+				picker: workbench.attachment<CatalogApi, SelectionApi>({ renderer }),
+				missing: workbench.attachment<CatalogApi, SelectionApi>({ renderer }),
+			},
 		})
-		const publish = (attachment: typeof ProviderWorkbench.picker, provider: BasePlugin) =>
-			service.publish(
-				workbench.define(import.meta.url, {
-					fonts: attachment.place({ kind: 'tab', label: 'Fonts' }),
-				}),
-				{ fonts: { provider, consumer: () => new SelectionTarget() } },
-			)
-
 		const binding = `${formatPluginNodeReference(consumer)} bindings.fonts.provider`
 		const selectedNode = formatPluginNodeReference(selected)
 		const actual = formatPluginNodeReference(ProviderPlugin.nodeAddress())
-		expect(() => publish(other.picker, host.require(ProviderPlugin))).toThrow(
-			`${binding} must be a direct required dependency (expected Attachment "picker" from https://example.test/reports.ts (renderer ${renderer}), bound ${actual})`,
-		)
-		expect(() => publish(other.missing, owner.provider)).toThrow(
-			`${binding} expected Attachment "missing" from https://example.test/reports.ts (renderer ${renderer}), but ${selectedNode} did not publish that entry`,
-		)
-		expect(() => publish(other.picker, owner.provider)).toThrow(
-			`${binding} expected Attachment "picker" from https://example.test/reports.ts (renderer ${renderer}), but ${selectedNode} published a different declaration: Attachment "picker" from`,
-		)
-		publish(ProviderWorkbench.picker, owner.provider)
+
+		attachmentConsumerInitHook = (owner) => {
+			const service = owner.ctx.service(WorkbenchRef)!
+			const publish = (attachment: typeof ProviderWorkbench.picker, provider: ProviderPlugin) =>
+				service.publish(
+					workbench.define({
+						owner: AttachmentBindingConsumerRef,
+						moduleUrl: import.meta.url,
+						entries: {
+							fonts: attachment.place({ kind: 'tab', label: 'Fonts' }),
+						},
+					}),
+					{ fonts: { provider, consumer: () => new SelectionTarget() } },
+				)
+
+			// Wrong definition owner must be rejected immediately.
+			expect(() =>
+				service.publish(LocalWorkbench, {
+					settings: ({ signal }) => new SettingsTarget(signal),
+				}),
+			).toThrow(/definition owner/)
+
+			expect(() => publish(other.picker, defaultProvider)).toThrow(
+				`${binding} must be a direct required dependency (expected Attachment "picker" from https://example.test/reports.ts (renderer ${renderer}), bound ${actual})`,
+			)
+			expect(() => publish(other.missing, owner.provider)).toThrow(
+				`${binding} expected Attachment "missing" from https://example.test/reports.ts (renderer ${renderer}), but ${selectedNode} did not publish that entry`,
+			)
+			expect(() => publish(other.picker, owner.provider)).toThrow(
+				`${binding} expected Attachment "picker" from https://example.test/reports.ts (renderer ${renderer}), but ${selectedNode} published a different declaration: Attachment "picker" from`,
+			)
+			publish(ProviderWorkbench.picker, owner.provider)
+			// Second publish inside the same init() is also rejected.
+			expect(() => publish(ProviderWorkbench.picker, owner.provider)).toThrow('only once')
+		}
+		try {
+			host.start(consumer)
+			await host.commit()
+		} finally {
+			attachmentConsumerInitHook = undefined
+		}
+	})
+
+	it('does not leak published entries or bump revision when init() throws after publish()', async () => {
+		await using host = await createServiceInternalTestHarness({ workbench: true })
+		const backend = readWorkbenchBackend(host.ctx.service(WorkbenchHost))
+		const revisionBefore = backend.registry.revision
+		host.add(FailingAfterPublishPlugin).start(FailingAfterPublishPlugin)
+		await host.commitAllowFail()
+		expect(backend.registry.revision).toBe(revisionBefore)
+		expect(backend.registry.getLayout(FailingAfterPublishPlugin.nodeAddress()).entries).toEqual([])
 	})
 
 	it('opens owner-scoped panel Views, Content and Attachments without route locations', async () => {
@@ -464,7 +589,7 @@ describe('Workbench publication', () => {
 		expect(updates[0]).toMatchObject({ ok: true, data: { status: { count: 2 } } })
 
 		if (!(opened.value.root instanceof WorkbenchContentTarget))
-			throw new Error('expected local Content root')
+			throw new TypeError('expected local Content root')
 		opened.value.root[Symbol.dispose]()
 		expect(contentUnsubscribed - disposedBefore).toBe(1)
 		expect(contentSignal?.aborted).toBe(true)
@@ -658,24 +783,25 @@ describe('Workbench publication', () => {
 
 	it('opens ready entries after producer-status-only layout revisions', async () => {
 		localFactoryCalls = 0
-		await using host = await createServiceInternalTestHarness({ workbench: true })
+		const artifacts = mutableWorkbenchArtifactLookup()
+		artifacts.setReady()
+		await using host = await createServiceInternalTestHarness({
+			workbench: false,
+			services: [
+				createWorkbenchService(
+					{},
+					(root, options) =>
+						new WorkbenchBackend(root, options, artifacts.lookup, emptyContentLookup),
+				),
+			],
+		})
+		const backend = readWorkbenchBackend(host.ctx.service(WorkbenchHost))
+		backend.producerStatus.enablePendingProducerBuilds()
 		host.add(LocalPlugin)
 		host.start(LocalPlugin)
 		await host.commit()
 
 		const target = LocalPlugin.nodeAddress()
-		const instance = requirePluginService(host.ctx).getInstance(target)
-		if (!instance) throw new Error('LocalPlugin did not start')
-		const artifacts = mutableWorkbenchArtifactLookup()
-		artifacts.setReady()
-		const backend = new WorkbenchBackend(host.ctx, {}, artifacts.lookup, emptyContentLookup)
-		backend.producerStatus.enablePendingProducerBuilds()
-		backend.publish(instance.ctx, LocalWorkbench, {
-			settings: ({ signal }) => {
-				localFactoryCalls += 1
-				return new SettingsTarget(signal)
-			},
-		})
 		const session = backend.createSession(localPrincipal, () => {})
 		const layout = session.target.layoutDto({ target })
 
@@ -696,25 +822,28 @@ describe('Workbench publication', () => {
 	})
 
 	it('keeps federated entries visible while their producer artifact is unavailable', async () => {
-		await using host = await createServiceInternalTestHarness({ workbench: true })
-		host.add(LocalPlugin)
-		host.start(LocalPlugin)
-		await host.commit()
-
-		const target = LocalPlugin.nodeAddress()
-		const instance = requirePluginService(host.ctx).getInstance(target)
-		if (!instance) throw new Error('LocalPlugin did not start')
 		const artifacts = mutableWorkbenchArtifactLookup()
-		const backend = new WorkbenchBackend(host.ctx, {}, artifacts.lookup, emptyContentLookup)
+		await using host = await createServiceInternalTestHarness({
+			workbench: false,
+			services: [
+				createWorkbenchService(
+					{},
+					(root, options) =>
+						new WorkbenchBackend(root, options, artifacts.lookup, emptyContentLookup),
+				),
+			],
+		})
+		const target = LocalPlugin.nodeAddress()
+		const backend = readWorkbenchBackend(host.ctx.service(WorkbenchHost))
 		backend.producerStatus.enablePendingProducerBuilds()
 		backend.producerStatus.setBuilding({
 			definition: target.definition,
 			producer: workbenchFederationProducerName(target.definition),
 			buildRevision: 'pending-build',
 		})
-		backend.publish(instance.ctx, LocalWorkbench, {
-			settings: ({ signal }) => new SettingsTarget(signal),
-		})
+		host.add(LocalPlugin)
+		host.start(LocalPlugin)
+		await host.commit()
 
 		let invalidated: Error | undefined
 		const session = backend.createSession(localPrincipal, (cause) => {
@@ -775,53 +904,62 @@ describe('Workbench publication', () => {
 			},
 		})
 		expect(visible.entries[0]).not.toHaveProperty('federatedViewUnavailable')
+		session.dispose()
 	})
 
 	it('rejects federated publications without artifacts outside development pending mode', async () => {
-		await using host = await createServiceInternalTestHarness({ workbench: true })
-		host.add(LocalPlugin)
-		host.start(LocalPlugin)
-		await host.commit()
-
-		const target = LocalPlugin.nodeAddress()
-		const instance = requirePluginService(host.ctx).getInstance(target)
-		if (!instance) throw new Error('LocalPlugin did not start')
-		const pendingOnlyBackend = new WorkbenchBackend(
-			host.ctx,
-			{},
-			Object.freeze({
-				resolveEntry: (): ReturnType<WorkbenchArtifactLookup['resolveEntry']> => undefined,
-			}),
-			emptyContentLookup,
-		)
-		pendingOnlyBackend.producerStatus.enablePendingProducerBuilds()
-
-		expect(() =>
-			pendingOnlyBackend.publish(instance.ctx, LocalWorkbench, {
-				settings: ({ signal }) => new SettingsTarget(signal),
-			}),
-		).toThrow('no committed federation artifact for view "settings"')
-
-		const strictStatusBackend = new WorkbenchBackend(
-			host.ctx,
-			{},
-			Object.freeze({
-				resolveEntry: (): ReturnType<WorkbenchArtifactLookup['resolveEntry']> => undefined,
-			}),
-			emptyContentLookup,
-		)
-		strictStatusBackend.producerStatus.setFailed({
-			definition: target.definition,
-			producer: workbenchFederationProducerName(target.definition),
-			buildRevision: 'failed-build',
-			error: new Error('renderer syntax error'),
+		const emptyArtifacts: WorkbenchArtifactLookup = Object.freeze({
+			resolveEntry: (): ReturnType<WorkbenchArtifactLookup['resolveEntry']> => undefined,
 		})
+		{
+			await using host = await createServiceInternalTestHarness({
+				workbench: false,
+				services: [
+					createWorkbenchService(
+						{},
+						(root, options) =>
+							new WorkbenchBackend(root, options, emptyArtifacts, emptyContentLookup),
+					),
+				],
+			})
+			const backend = readWorkbenchBackend(host.ctx.service(WorkbenchHost))
+			backend.producerStatus.enablePendingProducerBuilds()
+			host.add(LocalPlugin).start(LocalPlugin)
+			const summary = await host.commitAllowFail()
+			expect(summary.lifecycleReport.issues).toEqual([
+				expect.objectContaining({
+					message: expect.stringContaining('no committed federation artifact for view "settings"'),
+				}),
+			])
+		}
 
-		expect(() =>
-			strictStatusBackend.publish(instance.ctx, LocalWorkbench, {
-				settings: ({ signal }) => new SettingsTarget(signal),
-			}),
-		).toThrow('no committed federation artifact for view "settings"')
+		{
+			await using host = await createServiceInternalTestHarness({
+				workbench: false,
+				services: [
+					createWorkbenchService(
+						{},
+						(root, options) =>
+							new WorkbenchBackend(root, options, emptyArtifacts, emptyContentLookup),
+					),
+				],
+			})
+			const target = LocalPlugin.nodeAddress()
+			const backend = readWorkbenchBackend(host.ctx.service(WorkbenchHost))
+			backend.producerStatus.setFailed({
+				definition: target.definition,
+				producer: workbenchFederationProducerName(target.definition),
+				buildRevision: 'failed-build',
+				error: new Error('renderer syntax error'),
+			})
+			host.add(LocalPlugin).start(LocalPlugin)
+			const summary = await host.commitAllowFail()
+			expect(summary.lifecycleReport.issues).toEqual([
+				expect.objectContaining({
+					message: expect.stringContaining('no committed federation artifact for view "settings"'),
+				}),
+			])
+		}
 	})
 
 	it('identifies a factory result from the wrong RpcTarget runtime', async () => {
@@ -1009,7 +1147,123 @@ describe('Workbench publication', () => {
 		}
 		expect(disposedTargets.filter((candidate) => candidate === resolvedTarget)).toHaveLength(1)
 	})
+
+	it('aggregates and deduplicates lowered icon glyphs across global and target layouts while isolating panels', async () => {
+		await using host = await createServiceInternalTestHarness({ workbench: true })
+		host.add([IconAlphaPlugin, IconBetaPlugin, LocalPlugin])
+		host.start(IconAlphaPlugin)
+		host.start(IconBetaPlugin)
+		host.start(LocalPlugin)
+		await host.commit()
+
+		const backend = host.ctx.service(WorkbenchHost)
+		const session = backend.createSession(localPrincipal, () => {})
+
+		// Global layout includes route/tab/group icons from Alpha & Beta, deduplicates shared "radar",
+		// and omits Alpha's panel-only "terminal-2" icon.
+		const globalLayout = session.target.layoutDto({ target: null })
+		expect(Object.keys(globalLayout.icons ?? {}).sort()).toEqual(['cpu', 'database', 'radar'])
+		expect(globalLayout.icons?.radar).toEqual(RADAR_GLYPH)
+		expect(globalLayout.icons?.cpu).toEqual(CPU_GLYPH)
+		expect(globalLayout.icons?.database).toEqual(DATABASE_GLYPH)
+		expect(globalLayout.icons?.['terminal-2']).toBeUndefined()
+
+		// Target layout for Alpha includes Alpha's route, route group, AND panel icon "terminal-2",
+		// while omitting Beta's "database" icon.
+		const alphaLayout = session.target.layoutDto({ target: IconAlphaPlugin.nodeAddress() })
+		expect(Object.keys(alphaLayout.icons ?? {}).sort()).toEqual(['cpu', 'radar', 'terminal-2'])
+		expect(alphaLayout.icons?.['terminal-2']).toEqual(TERMINAL_GLYPH)
+
+		// Unlowered / iconless LocalPlugin omits layout.icons completely.
+		const localLayout = session.target.layoutDto({ target: LocalPlugin.nodeAddress() })
+		expect(localLayout.icons).toBeUndefined()
+
+		session.dispose()
+	})
 })
+
+const RADAR_GLYPH = Object.freeze({
+	paths: Object.freeze([Object.freeze({ d: 'M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0 -18 0' })]),
+})
+const CPU_GLYPH = Object.freeze({
+	paths: Object.freeze([Object.freeze({ d: 'M5 5h14v14h-14z' })]),
+})
+const DATABASE_GLYPH = Object.freeze({
+	paths: Object.freeze([Object.freeze({ d: 'M4 6a8 3 0 1 0 16 0a8 3 0 1 0 -16 0' })]),
+})
+const TERMINAL_GLYPH = Object.freeze({
+	paths: Object.freeze([Object.freeze({ d: 'M5 7l5 5l-5 5' })]),
+})
+
+const IconAlphaWorkbench = __attachWorkbenchIcons(
+	workbench.define({
+		owner: IconAlphaRef,
+		moduleUrl: import.meta.url,
+		entries: {
+			route: workbench.view<SettingsApi>({
+				renderer,
+				placement: {
+					kind: 'route',
+					path: '/alpha',
+					title: 'Alpha',
+					icon: 'radar',
+					navigation: {
+						label: 'Alpha',
+						group: { id: 'infra', label: 'Infra', icon: 'cpu' },
+					},
+				},
+			}),
+			panel: workbench.view<SettingsApi>({
+				renderer,
+				placement: {
+					kind: 'panel',
+					region: 'bottom',
+					label: 'Console',
+					icon: 'terminal-2',
+				},
+			}),
+		},
+	}),
+	{ radar: RADAR_GLYPH, cpu: CPU_GLYPH, 'terminal-2': TERMINAL_GLYPH },
+)
+
+const IconBetaWorkbench = __attachWorkbenchIcons(
+	workbench.define({
+		owner: IconBetaRef,
+		moduleUrl: import.meta.url,
+		entries: {
+			tab: workbench.view<SettingsApi>({
+				renderer,
+				placement: {
+					kind: 'tab',
+					label: 'Beta',
+					icon: 'radar',
+					group: { id: 'data', label: 'Data', icon: 'database' },
+				},
+			}),
+		},
+	}),
+	{ radar: RADAR_GLYPH, database: DATABASE_GLYPH },
+)
+
+@Plugin({ displayName: 'Icon Alpha' })
+class IconAlphaPlugin extends BasePlugin {
+	protected override init(): void {
+		this.ctx.service(WorkbenchRef)?.publish(IconAlphaWorkbench, {
+			route: ({ signal }) => new SettingsTarget(signal),
+			panel: ({ signal }) => new SettingsTarget(signal),
+		})
+	}
+}
+
+@Plugin({ displayName: 'Icon Beta' })
+class IconBetaPlugin extends BasePlugin {
+	protected override init(): void {
+		this.ctx.service(WorkbenchRef)?.publish(IconBetaWorkbench, {
+			tab: ({ signal }) => new SettingsTarget(signal),
+		})
+	}
+}
 
 const localPrincipal = Object.freeze({ provider: 'local', subject: 'local' })
 

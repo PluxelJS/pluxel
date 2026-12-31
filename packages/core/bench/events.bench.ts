@@ -14,7 +14,7 @@ const host = createCoreContextHost()
 const root = host.createRoot()
 const owners = Array.from({ length: 16 }, (_, i) => host.createScope(root, `owner-${i}`))
 const owner = owners[0]!
-const events = owner.events
+const bus = owner.events.bus
 const batch = 10_000
 const bench = new Bench({ time: 600, iterations: 16, warmupTime: 150, throws: true })
 let total = 0
@@ -88,21 +88,21 @@ try {
 		for (let i = 0; i < batch; i++) views[i % views.length]!.emit(payload)
 	})
 
-	root.events.on('bench:message', (value) => {
+	root.events.bus.on('bench:message', (value) => {
 		total += value
 	})
-	root.events.on('bench:message', (value) => {
+	root.events.bus.on('bench:message', (value) => {
 		total += value
 	})
 
-	measure('ctx.events.emit', batch * 2, () => {
-		for (let i = 0; i < batch; i++) owner.events.emit('bench:message', 1)
+	measure('ctx.events.bus.emit', batch * 2, () => {
+		for (let i = 0; i < batch; i++) owner.events.bus.emit('bench:message', 1)
 	})
-	measure('cached events.emit', batch * 2, () => {
-		for (let i = 0; i < batch; i++) events.emit('bench:message', 1)
+	measure('cached events.bus.emit', batch * 2, () => {
+		for (let i = 0; i < batch; i++) bus.emit('bench:message', 1)
 	})
 	measure('emit from 16 owners', batch * 2, () => {
-		for (let i = 0; i < batch; i++) owners[i % owners.length]!.events.emit('bench:message', 1)
+		for (let i = 0; i < batch; i++) owners[i % owners.length]!.events.bus.emit('bench:message', 1)
 	})
 	measure('create unused scope', batch, () => {
 		for (let i = 0; i < batch; i++) {
@@ -110,7 +110,8 @@ try {
 		}
 	})
 	measure('create scope and emit', batch * 2, () => {
-		for (let i = 0; i < batch; i++) host.createScope(root, 'fresh').events.emit('bench:message', 1)
+		for (let i = 0; i < batch; i++)
+			host.createScope(root, 'fresh').events.bus.emit('bench:message', 1)
 	})
 	await bench.run()
 	console.table(

@@ -54,7 +54,8 @@ draft records/graph -> verify -> prepare stop/start plan -> stop old generations
 - reachable PluginPart 的 required provider 在 owner graph 上统一调度；Part constructor/init/cleanup 失败结束整个 owner generation，
   report 保留 definition-local `partPath`，但不产生 Part lifecycle 状态；
 - Part occurrence attribution 由 Core internal state 与 effects metadata 持有；Context 不公开 attribution 或等价 identity accessor；
-- `init()` abort 或 timeout 后的 late fulfillment 不会发布 running generation；late cleanup 会立即进入同一 drain/report 边界；
+- `init(setup: PluginInit)` 为每个 Plugin 和每个 `PluginPart` 各自打开独立的一次性 `initActive` 窗口（`isPluginInitializing(owner)`），窗口内才允许调用 `setup.optional` / `setup.attachTo` / `setup.onConfigUpdate` / `setup.configControl` 以及 `Commands.register` / `Perm.register` / `PermissionEngine.provide` / `Workbench.publish`；`setup.signal` 联动 `startTimeoutMs` 与整代寿命信号 `ctx.signal`；
+- `init()` abort 或 timeout 后的 late fulfillment 不会发布 running generation；late cleanup（函数或 TC39 `Disposable` / `AsyncDisposable` / `{ dispose() }`）会立即进入同一 drain/report 边界；
 - 内部 `beginUpdate()` 返回的草稿与 `prepare()` 句柄共享一次提交机会。任一入口开始提交或回滚后，另一入口不能再次提交。回滚清除本次显式重启请求，保留已发布图上尚未启动的节点供后续重试。
 - `commit()` 成功时，`result.val` 是本次发布给监听者的同一份不可变 `CommitSummary`，包括没有启停的提交。宿主基于这份回执处理启动、关闭与错误。失败时只消费本次错误。
 - `lastCommit` 供当前状态查询。晚到的生命周期问题通过订阅发布新的摘要，原回执保持不变；若后续提交已经发布，晚到的摘要不会覆盖它。

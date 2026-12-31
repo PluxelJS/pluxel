@@ -141,7 +141,7 @@ async function readWorkspacePatterns(root: string): Promise<string[] | undefined
 		throw new Error(`${path}: expected an object`)
 	}
 	const raw = (value as { packages?: unknown }).packages ?? []
-	if (!Array.isArray(raw)) throw new Error(`${path}: packages must be an array`)
+	if (!Array.isArray(raw)) throw new TypeError(`${path}: packages must be an array`)
 	const patterns = raw.map((pattern, index) => {
 		if (typeof pattern !== 'string' || !pattern.trim()) {
 			throw new Error(`${path}: packages[${index}] must be a non-empty glob`)

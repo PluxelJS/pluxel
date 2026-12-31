@@ -11,9 +11,7 @@ import { parseStandaloneWithLang } from '../../src/compiler/ast'
 
 const schema = `
 	import * as v from 'valibot'
-	import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
-import { BasePlugin, Plugin, PluginPart, secret } from '@pluxel/core'
-	import type { CompositeConfigSchema as Composite } from '@pluxel/core'
+	import { BasePlugin, Plugin, PluginPart, secret } from '@pluxel/core'
 	export const Schema = v.object({
 		limit: v.pipe(v.number(), v.integer(), v.minValue(1), v.description('Concurrent requests.')),
 		bots: v.record(v.string(), v.variant('type', [
@@ -22,32 +20,35 @@ import { BasePlugin, Plugin, PluginPart, secret } from '@pluxel/core'
 		])),
 	})
 	export class Auth extends PluginPart {
-		declare static readonly [CONFIG_SCHEMA]: typeof AuthConfig
-		readonly settings = this.configs.use(AuthConfig)
+		declare static readonly $spec: typeof AuthConfig
+		readonly settings = this.$use.config(AuthConfig)
 	}
 	const AuthConfig = v.object({ token: secret(v.string()) })
-	@Plugin({ forkable: true })
+	@Plugin()
 	export class Alpha extends BasePlugin {
-		declare static readonly [CONFIG_SCHEMA]: Composite<typeof Schema, { auth: typeof Auth }>
-		private readonly settings = this.configs.use(Schema)
-		readonly auth = this.parts.use(Auth)
+		static readonly forkable = true
+		declare static readonly $spec: {
+			readonly config: typeof Schema
+			readonly parts: { readonly auth: typeof Auth }
+		}
+		private readonly settings = this.$use.config(Schema)
+		readonly auth = this.$use.part(Auth)
 	}
 	throw Error('Schema source is never evaluated')
 `
-const entry = (declarations: string) => `
-	import { defineHostApplication, fromEnv as env, fromFile, fromSecret, plugin } from '@pluxel/host'
+const entry = (declarations: string, extraImports = '') => `
+	import { defineHostApplication, fromEnv as env, fromFile, inlineSecret, plugin } from '@pluxel/host'
 	import { Alpha } from './plugin'
+	${extraImports}
 	export default defineHostApplication(() => ({ name: 'fixture', ${declarations} }))
 `
 
 const namespacePartOwner = `
-	import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
-import { BasePlugin, Plugin } from '@pluxel/core'
+	import { BasePlugin, Plugin } from '@pluxel/core'
 	import * as parts from './part'
 	@Plugin()
 	export class Alpha extends BasePlugin {
-		declare static readonly [CONFIG_SCHEMA]: never
-		readonly auth = this.parts.use(parts.Auth)
+		readonly auth = this.$use.part(parts.Auth)
 	}
 `
 
@@ -91,20 +92,30 @@ async function parse(code: string, files: Record<string, string> = {}) {
 }
 
 describe('static application configuration', () => {
-	it('follows the plugin schema, dynamic keys, variants and PluginPart declarations', async () => {
-		const facts = await parse(
-			entry(`
-			plugins: [plugin(Alpha, {
-				config: [fromFile('base.json'), {
-					limit: env('LIMIT'),
-					bots: { support: { type: 'private', token: env('BOT_TOKEN') } },
-					auth: { token: fromFile('/run/secrets/auth') },
-				}],
-				vault: { signing: env('SIGNING_KEY') },
-				forks: { inherited: {}, eu: { config: { auth: { token: env('EU_AUTH') } } } },
-			})],
-		`),
-		)
+	it('follows flat plugins in all 4 forms plus factory-local fork aliases without silent fork inheritance', async () => {
+		const facts = await parse(`
+			import { defineHostApplication, fromEnv as env, fromFile, plugin } from '@pluxel/host'
+			import { Alpha } from './plugin'
+			export default defineHostApplication(() => {
+				const us = Alpha.fork('us')
+				return {
+					name: 'fixture',
+					plugins: [
+						plugin(Alpha, {
+							config: [fromFile('base.json'), {
+								limit: env('LIMIT'),
+								bots: { support: { type: 'private', token: env('BOT_TOKEN') } },
+								auth: { token: fromFile('/run/secrets/auth') },
+							}],
+							vault: { signing: env('SIGNING_KEY') },
+						}),
+						Alpha.fork('empty'),
+						plugin(Alpha.fork('eu'), { config: { auth: { token: env('EU_AUTH') } } }),
+						plugin(us, { config: { limit: env('US_LIMIT') } }),
+					],
+				}
+			})
+		`)
 		expect(facts.plugins).toMatchObject([{ local: 'Alpha' }])
 		expect(
 			facts.targets.map(({ environmentName, path, forkId }) => ({ environmentName, path, forkId })),
@@ -112,23 +123,206 @@ describe('static application configuration', () => {
 			{ environmentName: 'LIMIT', path: ['limit'], forkId: undefined },
 			{ environmentName: 'BOT_TOKEN', path: ['bots', 'support', 'token'], forkId: undefined },
 			{ environmentName: 'SIGNING_KEY', path: ['signing'], forkId: undefined },
-			{ environmentName: 'LIMIT', path: ['limit'], forkId: 'inherited' },
-			{ environmentName: 'BOT_TOKEN', path: ['bots', 'support', 'token'], forkId: 'inherited' },
 			{ environmentName: 'EU_AUTH', path: ['auth', 'token'], forkId: 'eu' },
+			{ environmentName: 'US_LIMIT', path: ['limit'], forkId: 'us' },
 		])
 		expect(facts.environmentExample).toContain(
 			'# Concurrent requests.\n# Input: number (finite integer, >= 1)\n# LIMIT=',
 		)
 	})
 
-	it('rejects unbranded nodes and credentials with literal values in any configuration layer', async () => {
-		await expect(parse(entry('plugins: [{ plugin: Alpha }]'))).rejects.toThrow('must use plugin()')
+	it('supports bare class plugins, const app default exports, and portable defineApplication entrypoints', async () => {
+		const hostConstApp = await parse(`
+			import { defineHostApplication, type HostApplicationFactory } from '@pluxel/host'
+			import { Alpha } from './plugin'
+			const app: HostApplicationFactory = defineHostApplication(() => ({
+				name: 'const-host',
+				plugins: [Alpha, Alpha.fork('east')],
+			}))
+			export default app
+		`)
+		expect(hostConstApp.name).toBe('const-host')
+		expect(hostConstApp.plugins).toMatchObject([{ local: 'Alpha' }])
+
+		for (const subpath of [
+			'@pluxel/host/application',
+			'@pluxel/host/embedded',
+			'@pluxel/host/cloudflare',
+		]) {
+			const portable = await parse(`
+				import { defineApplication, fromEnv, plugin } from '${subpath}'
+				import { Alpha } from './plugin'
+				const app = defineApplication(() => ({
+					plugins: [Alpha, plugin(Alpha.fork('edge'), { config: { limit: fromEnv('EDGE_LIMIT') } })],
+				}))
+				export default app
+			`)
+			expect(portable.plugins).toMatchObject([{ local: 'Alpha' }])
+			expect(portable.targets).toMatchObject([{ environmentName: 'EDGE_LIMIT', forkId: 'edge' }])
+		}
+	})
+
+	it('rejects mismatched blueprint entrypoints and mutable default export bindings', async () => {
+		await expect(
+			parse(`
+				import { defineApplication } from '@pluxel/host'
+				export default defineApplication(() => ({ plugins: [] }))
+			`),
+		).rejects.toThrow('defineHostApplication() or defineApplication()')
+
+		await expect(
+			parse(`
+				import { defineHostApplication } from '@pluxel/host/application'
+				export default defineHostApplication(() => ({ plugins: [] }))
+			`),
+		).rejects.toThrow('defineHostApplication() or defineApplication()')
+
+		await expect(
+			parse(`
+				import { defineHostApplication } from '@pluxel/host'
+				let app = defineHostApplication(() => ({ plugins: [] }))
+				export default app
+			`),
+		).rejects.toThrow('defineHostApplication() or defineApplication()')
+	})
+
+	it('resolves flat externalPlugins[].target via Ref.nodeAddress(forkId?), Descriptor/Class, .fork(), resolvePluginNodeAddress(), and literal PluginNodeAddress', async () => {
+		const facts = await parse(
+			entry(
+				`
+				plugins: [],
+				externalPlugins: [
+					{ target: LocalRef.nodeAddress(), config: { limit: env('REF_LIMIT') } },
+					{ target: LocalRef.nodeAddress('east'), config: { auth: { token: env('REF_FORK_TOKEN') } } },
+					{ target: Alpha.nodeAddress(), config: { limit: env('CLASS_ADDR_LIMIT') } },
+					{ target: Alpha.fork('west'), config: { limit: env('CLASS_FORK_LIMIT') } },
+					{ target: Alpha.fork('north').nodeAddress(), config: { limit: env('FORK_ADDR_LIMIT') } },
+					{ target: resolvePluginNodeAddress(Alpha), config: { limit: env('HELPER_LIMIT') } },
+					{ target: Alpha, config: { limit: env('DIRECT_LIMIT') } },
+					{ target: RemoteRef.nodeAddress('eu'), config: { token: env('REMOTE_TOKEN') } },
+					{
+						target: {
+							definition: { entry: { kind: 'package-root', packageName: '@acme/lit' }, exportName: 'Lit' },
+							variant: 'default',
+						},
+						config: { key: env('LIT_KEY') },
+					},
+					{
+						target: {
+							definition: { entry: { kind: 'package-root', packageName: '@acme/lit' }, exportName: 'Lit' },
+							variant: 'fork',
+							forkId: 'canary',
+						},
+						config: { key: env('LIT_FORK_KEY') },
+					},
+				],
+			`,
+				`
+				import { definePluginRef, resolvePluginNodeAddress } from '@pluxel/core'
+				import type { Alpha as AlphaType } from './plugin'
+				import type { RemotePlugin } from '@acme/remote'
+				const LocalRef = definePluginRef<AlphaType>()
+				const RemoteRef = definePluginRef<RemotePlugin>()
+			`,
+			),
+		)
+		expect(facts.targets.map((t) => ({ env: t.environmentName, forkId: t.forkId }))).toEqual([
+			{ env: 'REF_LIMIT', forkId: undefined },
+			{ env: 'REF_FORK_TOKEN', forkId: 'east' },
+			{ env: 'CLASS_ADDR_LIMIT', forkId: undefined },
+			{ env: 'CLASS_FORK_LIMIT', forkId: 'west' },
+			{ env: 'FORK_ADDR_LIMIT', forkId: 'north' },
+			{ env: 'HELPER_LIMIT', forkId: undefined },
+			{ env: 'DIRECT_LIMIT', forkId: undefined },
+			{ env: 'REMOTE_TOKEN', forkId: 'eu' },
+			{ env: 'LIT_KEY', forkId: undefined },
+			{ env: 'LIT_FORK_KEY', forkId: 'canary' },
+		])
+	})
+
+	it('rejects legacy nested forks, legacy externalPlugins.definition, bare PluginRef target, orphan forks, and duplicate nodes', async () => {
+		await expect(parse(entry(`plugins: [plugin(Alpha, { forks: { east: {} } })]`))).rejects.toThrow(
+			'forks is not supported',
+		)
+
+		await expect(
+			parse(entry(`plugins: [], externalPlugins: [{ definition: Alpha }]`)),
+		).rejects.toThrow('definition is not supported')
+
+		await expect(
+			parse(entry(`plugins: [], externalPlugins: [{ target: Alpha, forks: { east: {} } }]`)),
+		).rejects.toThrow('forks is not supported')
+
+		await expect(
+			parse(
+				entry(
+					`plugins: [], externalPlugins: [{ target: LocalRef, config: { limit: env('LIMIT') } }]`,
+					`import { definePluginRef } from '@pluxel/core'; import type { Alpha as AlphaType } from './plugin'; const LocalRef = definePluginRef<AlphaType>()`,
+				),
+			),
+		).rejects.toThrow('cannot pass PluginRef LocalRef directly')
+
+		await expect(parse(entry(`plugins: [Alpha, Alpha.fork('bad/id')]`))).rejects.toThrow(
+			'Plugin fork id must match',
+		)
+
+		await expect(parse(entry(`plugins: [Alpha.fork('east')]`))).rejects.toThrow(
+			'without registering its default Plugin node',
+		)
+
+		await expect(parse(entry(`plugins: [Alpha, plugin(Alpha)]`))).rejects.toThrow(
+			'repeats the Plugin declaration',
+		)
+
+		await expect(
+			parse(entry(`plugins: [Alpha, Alpha.fork('east'), plugin(Alpha.fork('east'))]`)),
+		).rejects.toThrow('repeats fork "east"')
+	})
+
+	it('validates fromEnv/fromFile options and rejects legacy auto format and trimTrailingNewline in JSON layers', async () => {
+		await expect(
+			parse(
+				entry(`plugins: [plugin(Alpha, { config: { limit: env('LIMIT', { format: 'auto' }) } })]`),
+			),
+		).rejects.toThrow('format must be "text", "json", or "binary"')
+		await expect(
+			parse(
+				entry(
+					`plugins: [plugin(Alpha, { config: fromFile('base.json', { trimTrailingNewline: true }) })]`,
+				),
+			),
+		).rejects.toThrow('trimTrailingNewline is not allowed')
+		await expect(
+			parse(
+				entry(
+					`plugins: [plugin(Alpha, { config: { auth: { token: fromFile('/run/secret', { format: 'json', trimTrailingNewline: true }) } } })]`,
+				),
+			),
+		).rejects.toThrow('trimTrailingNewline is not allowed')
+		await expect(
+			parse(
+				entry(
+					`plugins: [plugin(Alpha, { config: { auth: { token: fromFile('/run/secret', { format: 'text', trimTrailingNewline: true }) } } })]`,
+				),
+			),
+		).resolves.toMatchObject({ targets: [] })
+		await expect(
+			parse(
+				entry(`plugins: [plugin(Alpha, { config: { auth: { token: inlineSecret(undefined) } } })]`),
+			),
+		).rejects.toThrow('inlineSecret() requires one defined value argument')
+	})
+
+	it('rejects unbranded objects and credentials with literal values in any configuration layer', async () => {
+		await expect(parse(entry('plugins: [{ plugin: Alpha }]'))).rejects.toThrow(
+			'must be a Plugin class, Plugin.fork(id), or plugin(target, options)',
+		)
 		await expect(
 			parse(
 				entry(`
 			plugins: [plugin(Alpha, { config: [
 				{ bots: { support: { type: 'private', token: 'SENSITIVE' } } },
-				{ bots: { support: { token: fromSecret('other') } } },
+				{ bots: { support: { token: inlineSecret('other') } } },
 			] })],
 		`),
 			),
@@ -136,7 +330,7 @@ describe('static application configuration', () => {
 		await expect(
 			parse(
 				entry(
-					"plugins: [plugin(Alpha, { config: { auth: { token: fromSecret('only-in-memory') } } })]",
+					"plugins: [plugin(Alpha, { config: { auth: { token: inlineSecret('only-in-memory') } } })]",
 				),
 			),
 		).resolves.toMatchObject({ targets: [] })
@@ -176,62 +370,21 @@ describe('static application configuration', () => {
 		await expect(checkContracts(schema)).resolves.toBeUndefined()
 	})
 
-	it.each([
-		['typeof Schema, { auth:', 'typeof AuthConfig, { auth:', /Alpha.*must reference the schema/],
-		['typeof AuthConfig\n', 'typeof Schema\n', /Auth.*must reference the schema/],
-		['typeof AuthConfig\n', 'never\n', /Auth.*never requires no configs.use/],
-		[
-			'Composite<typeof Schema, { auth: typeof Auth }>',
-			'never',
-			/Alpha.*never requires no configs.use/,
-		],
-		[
-			'Composite<typeof Schema, { auth: typeof Auth }>',
-			'typeof Schema',
-			/must use CompositeConfigSchema.*"auth"/,
-		],
-		[
-			'Composite<typeof Schema, { auth: typeof Auth }>',
-			'Composite<never, { auth: typeof Auth }>',
-			/Alpha.*never requires no configs.use/,
-		],
-		['{ auth: typeof Auth }', '{}', /missing configured PluginPart "auth"/],
-		[
-			'{ auth: typeof Auth }',
-			'{ other: typeof Auth }',
-			/Part field "other" must name a this.parts.use/,
-		],
-		[
-			'{ auth: typeof Auth }',
-			'{ auth: typeof Alpha }',
-			/Part field "auth" must reference the Part class/,
-		],
-	])(
-		'checks the declaration contract when %s is replaced by %s',
-		async (before, after, expected) => {
-			await expect(checkContracts(schema.replace(before, after))).rejects.toThrow(expected)
-		},
-	)
-
-	it('accepts never when neither the owner nor any mounted Part has config', async () => {
+	it('accepts omitted $spec when checking config declaration contracts', async () => {
 		const code = `
 			import * as core from '@pluxel/core'
-import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
-			class Empty extends core.PluginPart {
-				declare static readonly [CONFIG_SCHEMA]: never
-			}
+			class Empty extends core.PluginPart {}
 			@core.Plugin()
 			export default class NoConfig extends core.BasePlugin {
-				declare static readonly [CONFIG_SCHEMA]: never
-				empty = this.parts.use(Empty)
+				empty = this.$use.part(Empty)
 			}
 		`
 		await expect(checkContracts(code)).resolves.toBeUndefined()
 	})
 
-	it('rejects a namespace Part argument when checking a never config declaration', async () => {
+	it('rejects a namespace Part argument when checking config declarations', async () => {
 		await expect(checkContracts(namespacePartOwner)).rejects.toThrow(
-			'Alpha.auth expects parts.use(PluginPartClass) with one value identifier',
+			'Alpha.auth expects this.$use.part(PluginPartClass) with one value identifier',
 		)
 	})
 
@@ -241,45 +394,8 @@ import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 				'plugin.ts': namespacePartOwner,
 				'part.ts': schema,
 			}),
-		).rejects.toThrow('Alpha.auth expects parts.use(PluginPartClass) with one value identifier')
-	})
-
-	it('follows an imported default Part to its configured descendants', async () => {
-		const composite = 'core.CompositeConfigSchema<never, { branch: typeof parts.default }>'
-		const code = `
-			import * as core from '@pluxel/core'
-import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
-			import Branch from './part'
-			import * as parts from './part'
-			@core.Plugin()
-			export default class Owner extends core.BasePlugin {
-				declare static readonly [CONFIG_SCHEMA]: ${composite}
-				branch = this.parts.use(Branch)
-			}
-		`
-		await using fixture = await createFixture({
-			'part.ts': `
-				import * as core from '@pluxel/core'
-import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
-				import * as v from 'valibot'
-				const schema = v.object({ token: core.secret(v.string()) })
-				class Leaf extends core.PluginPart {
-					declare static readonly [CONFIG_SCHEMA]: typeof schema
-					config = this.configs.use(schema)
-				}
-				export default class Branch extends core.PluginPart {
-					declare static readonly [CONFIG_SCHEMA]: core.CompositeConfigSchema<
-						never, { leaf: typeof Leaf }
-					>
-					leaf = this.parts.use(Leaf)
-				}
-			`,
-			'plugin.ts': code,
-		})
-		const id = fixture.getPath('plugin.ts')
-		await expect(checkContracts(code, id)).resolves.toBeUndefined()
-		await expect(checkContracts(code.replace(composite, 'never'), id)).rejects.toThrow(
-			'must use CompositeConfigSchema for configured PluginPart "branch"',
+		).rejects.toThrow(
+			'Alpha.auth expects this.$use.part(PluginPartClass) with one value identifier',
 		)
 	})
 })

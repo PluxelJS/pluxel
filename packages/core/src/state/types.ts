@@ -1,4 +1,5 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec'
+import type { PluginNodeTarget } from '../internal/plugin-target'
 import type { PluginNodeAddress } from '../plugins/runtime/identity'
 import type { Store } from '../store'
 
@@ -12,10 +13,17 @@ export type StateInitial<T> = T extends
 	: T
 
 export type OpenStateOptions<TSchema extends StandardSchemaV1 = StandardSchemaV1> = Readonly<{
-	/** Require a Host backend declared to retain snapshots across reopen. */
-	durable?: true
+	/** Require a Host backend declared to retain snapshots across reopen when `true`. */
+	durable?: boolean
 	/** Synchronous Standard Schema for the initial value, updates and restored snapshots. */
 	schema?: TSchema
+	/** Abort waiting for open/restore before this caller receives the Store handle. */
+	signal?: AbortSignal
+}>
+
+export type FlushStateOptions = Readonly<{
+	/** Abort waiting for persistence of the latest revision. Does not cancel an already-started write. */
+	signal?: AbortSignal
 }>
 
 /** A Plugin generation's single native Store. Parts and dependency views share this handle. */
@@ -34,7 +42,7 @@ export interface StateService {
 		options: OpenStateOptions<TSchema> & { readonly schema: TSchema },
 	): Promise<Store<StandardSchemaV1.InferOutput<TSchema>>>
 	/** Wait for persistence of the latest revision at this call. Reject with StateError('not_open') before open. */
-	flush(): Promise<void>
+	flush(options?: FlushStateOptions): Promise<void>
 }
 
 export type StateIdentity = Readonly<{ kind: 'plugin'; node: PluginNodeAddress }>
@@ -54,7 +62,7 @@ export type StateStatus = Readonly<{
 export interface StateHostService {
 	status(): readonly StateStatus[]
 	/** Stop the Plugin first. Retry the retained snapshot or discard it and inspect the backing. */
-	recover(node: PluginNodeAddress, action: 'retry' | 'discard'): Promise<void>
+	recover(node: PluginNodeTarget, action: 'retry' | 'discard'): Promise<void>
 	/** Drain active dirty writers. Each writer retains its own persistence failure. */
 	flushPending(): Promise<void>
 }

@@ -83,7 +83,7 @@ class PendingIndex extends PluginPart<Index> {
 
 @Plugin({ startTimeoutMs: 15 })
 class Index extends BasePlugin {
-	readonly index = this.parts.use(PendingIndex)
+	readonly index = this.$use.part(PendingIndex)
 }
 
 it('releases a resource returned by a Part after its owner times out', async () => {

@@ -1,19 +1,19 @@
 ---
 title: 事件：提供方通道与全局广播
-description: 通过提供方插件的具名 EventChannel 发布和订阅业务事件，或用 ctx.events 广播宿主范围的通知。
+description: 通过提供方插件的具名 EventChannel 发布和订阅业务事件，或用 ctx.events.bus 广播宿主范围的通知。
 ---
 
-业务事件有明确的提供方时，优先将它声明为该插件的具名 `EventChannel` 属性。像 `billing.invoicePaid` 这样的调用同时给出了发布方和事件名，从属性定义就能看到载荷类型。消费方通过插件依赖取得通道。宿主范围内、无需依赖特定提供方的通知通过 `ctx.events.emit(name, ...)` 广播。
+业务事件有明确的提供方时，优先将它声明为该插件的具名 `EventChannel` 属性。像 `billing.invoicePaid` 这样的调用同时给出了发布方和事件名，从属性定义就能看到载荷类型。消费方通过插件依赖取得通道。宿主范围内、无需依赖特定提供方的通知通过 `ctx.events.bus.emit(name, ...)` 广播。
 
 ## 场景选型
 
-| 场景                                                      | 推荐方案                                                     | 机制说明                                               |
-| --------------------------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------ |
-| 特定插件的业务事件（如支付成功、文件导出完成）            | `EventChannel`                                               | 挂载在提供方插件上，消费方需声明依赖该插件             |
-| 松耦合状态通知（如用户登出、全局配置重载）                | `ctx.events`                                                 | 全局广播，任意插件均可监听或发布，不建立 DI 边         |
-| 多个插件按顺序尝试处理同一请求                            | `EventChannel.chain()`                                       | 第一个认领请求的处理器决定结果                         |
-| 开放式动态能力注册与查询（如多平台适配器、模型 Provider） | [中心注册表 + `declare module`](./model.md#registry-pattern) | 扩展向中心插件注册并增广类型，不触发中心与业务联动重启 |
-| 由指定插件处理并返回结果的操作                            | 直接方法调用                                                 | 通过构造函数依赖直接调用对方的方法                     |
+| 场景                                                      | 推荐方案                                                                              | 机制说明                                               |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| 特定插件的业务事件（如支付成功、文件导出完成）            | `EventChannel`                                                                        | 挂载在提供方插件上，消费方需声明依赖该插件             |
+| 松耦合状态通知（如用户登出、全局配置重载）                | `ctx.events.bus`                                                                      | 全局广播，任意插件均可监听或发布，不建立 DI 边         |
+| 多个插件按顺序尝试处理同一请求                            | `EventChannel.chain()`                                                                | 第一个认领请求的处理器决定结果                         |
+| 开放式动态能力注册与查询（如多平台适配器、模型 Provider） | [中心注册表 + `declare module`](./model.md#中心注册表与-declare-module开放式动态扩展) | 扩展向中心插件注册并增广类型，不触发中心与业务联动重启 |
+| 由指定插件处理并返回结果的操作                            | 直接方法调用                                                                          | 通过构造函数依赖直接调用对方的方法                     |
 
 ## 提供方通道（`EventChannel`）
 
@@ -84,9 +84,9 @@ export class Audit extends BasePlugin {
 
 在一批业务操作中反复使用注入依赖时，可以在循环外取一次 `const channel = billing.invoicePaid` 或 `const events = billing.events`。只用分组中的一个字段时，也可以直接取 `const { invoicePaid } = billing.events`。通过 `attachTo` 接入可替换的提供方时，在每次连接的回调里从当前提供方取得通道。
 
-## 全局广播（`ctx.events`）
+## 全局广播（`ctx.events.bus`）
 
-全局广播适用于没有固定依赖关系的通知。在 `@pluxel/core` 的 `Events` 接口中声明事件名和参数后，订阅和派发都会检查参数类型。
+全局广播适用于没有固定依赖关系的通知，所有总线方法（`on`、`once`、`many`、`at`、`when`、`waitFor`、`emit`、`emitAll`、`emitSettled`、`off`）集中在 `ctx.events.bus`。在 `@pluxel/core` 的 `Events` 接口中声明事件名和参数后，订阅和派发都会检查参数类型。
 
 ```ts twoslash
 import { BasePlugin, Plugin } from '@pluxel/core'
@@ -100,7 +100,7 @@ declare module '@pluxel/core' {
 @Plugin({ displayName: 'Catalog observer' })
 export class CatalogObserverPlugin extends BasePlugin {
 	protected override init() {
-		this.ctx.events.on('catalog:invalidated', (catalogId) => {
+		this.ctx.events.bus.on('catalog:invalidated', (catalogId) => {
 			this.ctx.logger.info('Catalog invalidated', { catalogId })
 		})
 	}
@@ -110,16 +110,16 @@ export class CatalogObserverPlugin extends BasePlugin {
 同一宿主中的插件可以发布这项通知。
 
 ```ts no-twoslash
-this.ctx.events.emit('catalog:invalidated', 'cat_123')
+this.ctx.events.bus.emit('catalog:invalidated', 'cat_123')
 ```
 
-通过 `this.ctx.events.on()` 注册的监听器会自动登记到当前插件的作用域。调用返回的退订函数会立即释放这次订阅。插件停止或热重载时，仍然登记的监听器会自动注销。
+通过 `this.ctx.events.bus.on()` 注册的监听器会自动登记到当前插件（或 `ctx.caller`）的作用域。调用返回的退订函数会立即释放这次订阅。插件停止或热重载时，仍然登记的监听器会自动注销。
 
 ## 异步派发与结果等待
 
-`ctx.events` 和 `EventChannel` 的有限次监听达到次数后都会释放订阅。`waitFor()` 在结算时释放，订阅方停止时取消归它所有的等待。
+`ctx.events.bus` 和 `EventChannel` 的有限次监听达到次数后都会释放订阅。`waitFor()` 在结算时释放，订阅方停止时取消归它所有的等待。
 
-发布方根据需要的结果选择派发方式。`ctx.events` 和 `EventChannel` 使用同一套语义。
+发布方根据需要的结果选择派发方式。`ctx.events.bus` 和 `EventChannel` 使用同一套语义。
 
 - `emit(...)` 同步派发，返回本次快照的监听器数量。发布方可以立即继续自己的工作。
 - `await emitAll(...)` 在全部成功时得到返回值数组。同步抛错会终止后续监听器的调用。已启动的异步监听器可以继续运行，其中一个拒绝就会使本次等待失败。

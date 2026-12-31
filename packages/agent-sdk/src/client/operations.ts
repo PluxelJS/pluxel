@@ -24,7 +24,7 @@ import {
 	readBoundedFile,
 	selectDevInstance,
 } from './dev'
-import { connectDevProject, requireDevScripts, resolveDevSelection } from './project'
+import { connectDevProject, resolveDevSelection } from './project'
 import {
 	decodeScriptReceipt,
 	encodeScriptReceipt,
@@ -163,7 +163,6 @@ export async function listHosts(
 		const cancellation = signal(input.signal)
 		checkAbort(cancellation)
 		const selection = await resolveDevSelection(selected)
-		requireDevScripts(selection.project)
 		const live = await liveDevInstances(selection.root, cancellation, selection.instance)
 		checkAbort(cancellation)
 		return {
@@ -224,7 +223,9 @@ async function execute(
 			if (instance) {
 				const control = await connectDevInstance(instance, 5000, cancellation)
 				try {
-					const description = await control.describe()
+					const description = await control.describe(
+						cancellation ? { signal: cancellation } : undefined,
+					)
 					return { control, description, [Symbol.dispose]: () => control[Symbol.dispose]() }
 				} catch (cause) {
 					control[Symbol.dispose]()
@@ -252,7 +253,6 @@ async function execute(
 					? {
 							kind: 'local',
 							root: instance.root,
-							...(instance.serviceId ? { serviceId: instance.serviceId } : {}),
 						}
 					: { kind: 'remote', endpoint: selected.endpoint! },
 				instanceId: connection.description.instanceId,
@@ -263,18 +263,23 @@ async function execute(
 			await options.onPrepared?.(receipt)
 			checkAbort(options.signal)
 			sent = true
+			const callOptions = options.signal ? { signal: options.signal } : undefined
 			let run = await ('code' in submission
-				? connection.control.submit(submission)
-				: connection.control.control(submission))
+				? callOptions
+					? connection.control.submit(submission, callOptions)
+					: connection.control.submit(submission)
+				: callOptions
+					? connection.control.control(submission, callOptions)
+					: connection.control.control(submission))
 			verifyScriptReceipt(run, request)
 			await options.onAccepted?.({ receipt, run })
 			const deadline = Date.now() + options.timeoutMs + 5000
 			while (!options.detach && !isScriptFinished(run) && Date.now() < deadline) {
 				checkAbort(options.signal)
-				run = await connection.control.result(
-					request.runId,
-					Math.max(0, Math.min(1000, deadline - Date.now())),
-				)
+				run = await connection.control.result(request.runId, {
+					waitMs: Math.max(0, Math.min(1000, deadline - Date.now())),
+					...(options.signal ? { signal: options.signal } : {}),
+				})
 				verifyScriptReceipt(run, request)
 			}
 			return { receipt, run }
@@ -370,7 +375,6 @@ async function query(
 				const instance = await selectDevInstance({
 					root: location.root,
 					instance: request.instanceId,
-					serviceId: location.serviceId,
 					signal: value,
 				})
 				return connectDevInstance(instance, 5000, value)
@@ -385,7 +389,9 @@ async function query(
 			return { ...connection.control, [Symbol.dispose]: () => connection[Symbol.dispose]() }
 		}
 		return await connected(open, cancellation, async (control) => {
-			const run = await control[method](request.runId)
+			const run = cancellation
+				? await control[method](request.runId, { signal: cancellation })
+				: await control[method](request.runId)
 			verifyScriptReceipt(run, request)
 			return { receipt, run }
 		})
@@ -423,8 +429,12 @@ export async function syncControl(input: ControlSyncOptions): Promise<ControlSyn
 				const control = await connectDevInstance(instance, 5000, value)
 				return {
 					source: {
-						manifest: (request) => control.materials(request),
-						file: (request) => control.materialFile(request),
+						manifest: (request) =>
+							value ? control.materials(request, { signal: value }) : control.materials(request),
+						file: (request) =>
+							value
+								? control.materialFile(request, { signal: value })
+								: control.materialFile(request),
 					},
 					[Symbol.dispose]: () => control[Symbol.dispose](),
 				}

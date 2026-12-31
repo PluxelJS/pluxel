@@ -11,7 +11,7 @@ const patterns = [
 		title: '注入依赖',
 	},
 	{
-		code: 'private readonly config = this.configs.use(StatusConfig)',
+		code: 'private readonly config = this.$use.config(StatusConfig)',
 		description: '读取经过默认值和校验的冻结配置，不再维护平行的 TypeScript interface。',
 		href: '/docs/plugin-development/configuration',
 		icon: Settings2,
@@ -28,11 +28,11 @@ const patterns = [
 
 const hosts = [
 	{
-		code: `import { plugin, defineHostApplication } from '@pluxel/host'
+		code: `import { defineHostApplication, plugin } from '@pluxel/host'
 import { OrdersPlugin } from '@app/orders'
 
 export default defineHostApplication(() => ({
-  plugins: [plugin(OrdersPlugin, {  autoStart: true })],
+  plugins: [plugin(OrdersPlugin, { autoStart: true })],
 }))`,
 		description: '在 plugins 中声明随应用发布的插件。用 autoStart 选择主动启动的节点。',
 		href: '/docs/host/fixed-plugins',

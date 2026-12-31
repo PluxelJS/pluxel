@@ -33,11 +33,13 @@ const StateConfig = v.object({
 	fail: v.optional(v.boolean(), false),
 	flushInInit: v.optional(v.boolean(), false),
 })
-@Plugin({ forkable: true })
+@Plugin()
 class StateOwner extends BasePlugin {
-	private readonly config = this.configs.use(StateConfig)
+	static readonly forkable = true
+	declare static readonly $spec: typeof StateConfig
+	private readonly config = this.$use.config(StateConfig)
 	readonly state = this.ctx.state
-	readonly part = this.parts.use(StatePart)
+	readonly part = this.$use.part(StatePart)
 	store!: Store<OwnerState>
 	async handles() {
 		return {
@@ -82,17 +84,17 @@ const storage = (prefix: string) => ({
 describe('Core-managed native Store', () => {
 	it('keeps fixed capabilities on the provider generation through Parts, forks and dependency calls', async () => {
 		await using host = createCoreTestHost()
-		const east = StateOwner.nodeAddress('east-owner')
+		const east = StateOwner.fork('east-owner')
 		await host.commit((change) => {
-			change.add([StateOwner.nodeAddress(), east, StateCaller.nodeAddress()])
+			change.add([StateOwner, east, StateCaller])
 			change.dependencies.setOverride({
-				consumer: StateCaller.nodeAddress(),
-				requirement: StateOwner,
+				consumer: StateCaller,
+				token: StateOwner,
 				provider: east,
 			})
 		})
 		const provider = host.require(east)
-		const caller = host.require(StateCaller.nodeAddress())
+		const caller = host.require(StateCaller)
 		const direct = await provider.handles()
 		const forwarded = await caller.provider.handles()
 		expect(forwarded.state).toBe(direct.state)
@@ -101,16 +103,16 @@ describe('Core-managed native Store', () => {
 		expect(forwarded.caller).toEqual(caller.ctx.pluginInfo.nodeAddress)
 		expect(await provider.part.files()).toBe(direct.directory)
 		expect(await provider.part.open()).toBe(provider.store)
-		expect(direct.state).not.toBe(host.require(StateOwner.nodeAddress()).state)
-		const defaultHandles = await host.require(StateOwner.nodeAddress()).handles()
+		expect(direct.state).not.toBe(host.require(StateOwner).state)
+		const defaultHandles = await host.require(StateOwner).handles()
 		expect(direct.directory).not.toBe(defaultHandles.directory)
 	})
 
 	it('returns a native Store, shares restores with Parts and isolates forks', async () => {
 		await using disk = await createDiskFixture()
-		const east = StateOwner.nodeAddress('east')
+		const east = StateOwner.fork('east')
 		await using host = createCoreTestHost({ zenfs: storage(disk.path) })
-		const owner = await host.add(StateOwner.nodeAddress())
+		const owner = await host.add(StateOwner)
 		expect(owner.store).toBeInstanceOf(Store)
 		expect('flush' in owner.store).toBe(false)
 		expect(await owner.part.open()).toBe(owner.store)
@@ -129,11 +131,11 @@ describe('Core-managed native Store', () => {
 		await owner.state.flush()
 		await host.add(east)
 		expect(host.require(east).store.state.items).toBeUndefined()
-		await host.restart(StateOwner.nodeAddress())
-		expect(host.require(StateOwner.nodeAddress()).store.get().items?.[0]?.value).toBe(4)
+		await host.restart(StateOwner)
+		expect(host.require(StateOwner).store.get().items?.[0]?.value).toBe(4)
 		await expect(owner.state.flush()).rejects.toThrow(Error)
 		owner.store.setState((previous) => ({ ...previous, title: 'must not persist' }))
-		await host.require(StateOwner.nodeAddress()).state.flush()
+		await host.require(StateOwner).state.flush()
 		expect(await readFile(nodeFile(disk.path), 'utf8')).not.toContain('must not persist')
 	})
 
@@ -143,13 +145,13 @@ describe('Core-managed native Store', () => {
 			await using disk = await createDiskFixture()
 			{
 				await using host = createCoreTestHost({ zenfs: storage(disk.path) })
-				const { ctx } = await host.add(UnusedOwner.nodeAddress())
+				const { ctx } = await host.add(UnusedOwner)
 				const store = await ctx.state.open<unknown>({ seed: true })
 				store.setState(() => value)
 			}
 			{
 				await using host = createCoreTestHost({ zenfs: storage(disk.path) })
-				const { ctx } = await host.add(UnusedOwner.nodeAddress())
+				const { ctx } = await host.add(UnusedOwner)
 				const store = await ctx.state.open<unknown>({ other: true })
 				expect(store.state).toEqual(value)
 			}
@@ -162,14 +164,14 @@ describe('Core-managed native Store', () => {
 		{
 			await using host = await createCoreTestHost({ zenfs: storage(prefix) })
 			await host.commitExpectFail((change) =>
-				change.add(StateOwner.nodeAddress(), { initialConfig: { fail: true } }),
+				change.add(StateOwner, { initialConfig: { fail: true } }),
 			)
 			await expect(stat(nodeFile(prefix))).rejects.toMatchObject({ code: 'ENOENT' })
 		}
 		{
 			await using host = await createCoreTestHost({ zenfs: storage(prefix) })
 			await host.commitExpectFail((change) =>
-				change.add(StateOwner.nodeAddress(), { initialConfig: { fail: true, flushInInit: true } }),
+				change.add(StateOwner, { initialConfig: { fail: true, flushInInit: true } }),
 			)
 			expect(JSON.parse(await readFile(nodeFile(prefix), 'utf8')).state).toEqual({ seed: 'first' })
 		}
@@ -197,7 +199,7 @@ describe('Core-managed native Store', () => {
 		]) {
 			await writeFile(nodeFile(prefix), text)
 			await using host = await createCoreTestHost({ zenfs: storage(prefix) })
-			await host.commitExpectFail((change) => change.add(StateOwner.nodeAddress()))
+			await host.commitExpectFail((change) => change.add(StateOwner))
 			expect(await readFile(nodeFile(prefix), 'utf8')).toBe(text)
 		}
 	})
@@ -212,13 +214,13 @@ describe('Core-managed native Store', () => {
 		await writeFile(file, bad)
 		{
 			await using host = createCoreTestHost({ zenfs: storage(disk.path) })
-			await host.commitExpectFail((change) => change.add(node))
+			await host.commitExpectFail((change) => change.add(SchemaOwner))
 			expect(await readFile(file, 'utf8')).toBe(bad)
 		}
 		const stored = codec.prepare({}).text
 		await writeFile(file, stored)
 		await using host = createCoreTestHost({ zenfs: storage(disk.path) })
-		const owner = await host.add(node)
+		const owner = await host.add(SchemaOwner)
 		const restored = await owner.ctx.state.open({}, { schema: Schema })
 		expect(restored.state).toEqual({ title: 'default title' })
 		expect(() => restored.setState(() => ({ title: 1 }) as never)).toThrow(
@@ -235,7 +237,7 @@ describe('Core-managed native Store', () => {
 	it('records batch updates and reentrant subscribers before taking a flush barrier', async () => {
 		await using disk = await createDiskFixture()
 		await using host = createCoreTestHost({ zenfs: storage(disk.path) })
-		const owner = await host.add(StateOwner.nodeAddress())
+		const owner = await host.add(StateOwner)
 		await owner.state.flush()
 		const runtime = requireStateHost(getCoreTestHostContext(host))
 		const initialRevision = runtime.status()[0]!.revision
@@ -304,7 +306,7 @@ describe('Core-managed native Store', () => {
 		await using host = await createCoreTestHost({
 			zenfs: { mounts: { '/': { backend: Passthrough, fs: native, prefix } } },
 		})
-		const owner = await host.add(StateOwner.nodeAddress())
+		const owner = await host.add(StateOwner)
 		await owner.state.flush()
 		try {
 			gate = true
@@ -350,7 +352,7 @@ describe('Core-managed native Store', () => {
 		const host = await createCoreTestHost({
 			zenfs: { mounts: { '/': { backend: Passthrough, fs: native, prefix } } },
 		})
-		const owner = await host.add(StateOwner.nodeAddress())
+		const owner = await host.add(StateOwner)
 		await owner.state.flush()
 		fail = true
 		owner.store.setState((previous) => ({ ...previous, candidate: true }))
@@ -360,7 +362,7 @@ describe('Core-managed native Store', () => {
 			'candidate',
 		)
 		await expect(owner.state.flush()).rejects.toMatchObject({ code: 'save_failed' })
-		await expect(host.dispose()).rejects.toThrow(AggregateError)
+		await expect(host.close()).rejects.toThrow(AggregateError)
 		expect(attempts).toBe(1)
 	})
 
@@ -375,7 +377,7 @@ describe('Core-managed native Store', () => {
 				},
 			},
 		})
-		const owner = await host.add(StateOwner.nodeAddress())
+		const owner = await host.add(StateOwner)
 		owner.store.setState((previous) => ({ ...previous, title: 'saved' }))
 		await owner.state.flush()
 		const documents = requireHostDocuments(getCoreTestHostContext(host), 'config')
@@ -391,7 +393,7 @@ describe('Core-managed native Store', () => {
 			try {
 				await requireHostDocuments(getCoreTestHostContext(host), 'config').put('a', 'confirmed')
 			} finally {
-				await host.dispose()
+				await host.close()
 			}
 		}
 		const host = await createCoreTestHost({
@@ -402,12 +404,12 @@ describe('Core-managed native Store', () => {
 			expect(await documents.getText('a')).toBe('confirmed')
 			await expect(documents.put('a', 'next')).rejects.toMatchObject({ code: 'EROFS' })
 		} finally {
-			await host.dispose()
+			await host.close()
 		}
 		await using readonly = await createCoreTestHost({
 			zenfs: { mounts: { '/': { backend: Passthrough, fs: nativeFs, prefix, readOnly: true } } },
 		})
-		await readonly.commitExpectFail((change) => change.add(StateOwner.nodeAddress()))
+		await readonly.commitExpectFail((change) => change.add(StateOwner))
 	})
 
 	it('serializes complete Host document updates and publishes only confirmed candidates', async () => {
@@ -420,7 +422,7 @@ describe('Core-managed native Store', () => {
 			expect(await documents.getText('a')).toBe('one')
 			expect(await documents.getText('b')).toBe('two')
 		} finally {
-			await host.dispose()
+			await host.close()
 		}
 		const reopened = await createCoreTestHost({ zenfs: storage(prefix) })
 		try {
@@ -428,13 +430,13 @@ describe('Core-managed native Store', () => {
 			expect(await documents.getText('a')).toBe('one')
 			expect(await documents.getText('b')).toBe('two')
 		} finally {
-			await reopened.dispose()
+			await reopened.close()
 		}
 	})
 
 	it('detaches and freezes accepted snapshots and rejects invalid changes atomically', async () => {
 		await using host = createCoreTestHost({ state: { maxSnapshotBytes: 512 } })
-		const { ctx } = await host.add(UnusedOwner.nodeAddress())
+		const { ctx } = await host.add(UnusedOwner)
 		const runtime = requireStateHost(getCoreTestHostContext(host))
 		const input = { items: [{ name: 'first' }], progress: 0 }
 		const store = await ctx.state.open<unknown>(input)
@@ -508,12 +510,12 @@ describe('Core-managed native Store', () => {
 	it('uses the fixed InMemory default and allocates no Store for plugins that never open', async () => {
 		const host = createCoreTestHost()
 		try {
-			const unused = await host.add(UnusedOwner.nodeAddress())
+			const unused = await host.add(UnusedOwner)
 			expect(unused.ctx.fs).toBeTypeOf('function')
 			expect(unused.ctx.state).toBeDefined()
 			expect(requireStateHost(getCoreTestHostContext(host)).status()).toEqual([])
 		} finally {
-			await host.dispose()
+			await host.close()
 		}
 	})
 })

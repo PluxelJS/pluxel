@@ -8,6 +8,7 @@ import {
 import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, resolve } from 'node:path'
 
+import { isPathInside, sha256 } from '../internal/fs-utils'
 import {
 	assertExactFields,
 	assertSortedUniqueEntries,
@@ -17,7 +18,6 @@ import {
 	DISTRIBUTION_ENVELOPE_FILE,
 	DISTRIBUTION_MANIFEST_FILE,
 	DistributionFilesystemError,
-	isPathInside,
 	readExactRecord,
 	validateManifestEntry,
 } from './filesystem'
@@ -721,10 +721,6 @@ async function writeFileAtomic(path: string, source: string): Promise<void> {
 
 function serializeJson(value: unknown): string {
 	return `${JSON.stringify(value)}\n`
-}
-
-function sha256(value: Uint8Array): string {
-	return createHash('sha256').update(value).digest('hex')
 }
 
 function decodeUtf8(value: Uint8Array, label: string): string {

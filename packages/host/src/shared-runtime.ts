@@ -35,13 +35,11 @@ export function assertWorkbenchApplicationRuntime(
 	try {
 		installed = resolveNativeImport(dirname(manifestPath), runtime.name)
 	} catch (cause) {
-		if (
-			!(
-				cause instanceof Error &&
-				'code' in cause &&
-				['MODULE_NOT_FOUND', 'ERR_MODULE_NOT_FOUND'].includes(String(cause.code))
-			)
-		)
+		if (!(
+			cause instanceof Error &&
+			'code' in cause &&
+			['MODULE_NOT_FOUND', 'ERR_MODULE_NOT_FOUND'].includes(String(cause.code))
+		))
 			throw cause
 	}
 	assertSharedRuntimeHost({

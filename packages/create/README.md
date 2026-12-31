@@ -11,9 +11,9 @@ vp create @pluxel my-workspace --no-install
 
 ## 生成的工作区
 
-模板是 `@example/*` monorepo：独立 `host/web` 包、一份宿主 Vite 配置、一份支持可选动态来源的应用声明、同源 Todo API、测试与构建治理。Vite+ 统一安装、执行与任务调度，package scripts 提供操作入口，`hk.pkl` 管理检查与 Git hooks，`pitchfork.toml` 管理开发服务、端口分配与就绪检查。`mise.toml` 提供工具安装与版本固定。应用与 Workbench 共用一个 Vite listener。
+模板是 `@example/*` monorepo：独立 `host/web` 包、一份宿主 Vite 配置、一份支持可选动态来源的应用声明、同源 Todo API、测试与构建治理。Vite+ 统一安装、执行、任务缓存与提交钩子（`.vite-hooks/pre-commit` + `staged`），package scripts 提供操作入口，`pitchfork.toml` 管理后台开发服务、历史日志、端口分配与反代，`mise.toml` 固定工具版本。应用与 Workbench 共用一个 Vite listener。
 
-准备好全局 Vite+、Node.js 26+ 与 Pitchfork 后运行，安装方式见[工作区工具链](../../docs/development/workspace-toolchain.md)：
+准备好全局 Vite+、Node.js 26+ 与 Pitchfork 后运行（不经过 Pitchfork 前台运行用 `vp run dev:local`），安装方式见[工作区工具链](../../docs/development/workspace-toolchain.md)：
 
 ```sh
 cd my-workspace
@@ -23,7 +23,7 @@ vp run check
 vp run dev
 ```
 
-`vp install` 安装依赖，`setup` 接入 Pluxel 开发资源；已有 Git 仓库再运行 `vp run hooks:install`。项目自带固定 `8088` 端口的 HTTP 反代配置，首次启动自动创建 supervisor，无需用户级配置、证书或系统网络设置。Pluxel 自动采用 `PITCHFORK_URL` 展示公开入口。`pluxel.dev.default` 指向托管 profile `app`；前台调试用 `vp run dev:local`，它选择相同 Vite root 的 `local` profile，后续控制台操作也指定 `--profile local`。选择顺序为显式 profile、配置 default、唯一 profile。模板不含文档站，因此不生成 docs 服务。工具职责、代理启用方式和配置参考见[工作区工具链](../../docs/development/workspace-toolchain.md)。
+`vp install` 安装依赖，`setup` 接入 Pluxel 开发资源；已有 Git 仓库再运行 `vp run hooks:install` 启用 Vite+ 提交钩子。项目自带固定 `8088` 端口的 HTTP 反代配置，`pitchfork.toml` 直接运行 `vp run @example/host#dev:server`，无需用户级配置、证书或系统网络设置，CLI 也不包装进程启动。Pluxel 自动采用 `PITCHFORK_URL` 展示公开入口。`vp run dev` 启动后台托管服务（用 `vp run dev:status` / `vp run dev:logs` 查看地址与历史日志）；前台直跑用 `vp run dev:local`。工具职责与配置参考见[工作区工具链](../../docs/development/workspace-toolchain.md)。
 
 生成项目链接上游权威文档，不复制易过期的文档快照。根目录通过 `pncat` 维护 catalog 版本策略；各包仍声明自己的直接 runtime、peer 和 dev dependencies。治理检查拒绝裸第三方版本，本地包之间保留各包拥有的 workspace / peer 契约。
 

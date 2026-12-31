@@ -15,6 +15,12 @@ export type NodeModuleSetup = (
 	url: URL,
 ) => void | NodeModuleCleanup | Promise<void | NodeModuleCleanup>
 
+/** Input options for `defineNodeModule()` and `defineWorkerTask()`. */
+export type NodeModuleInput = Readonly<{
+	moduleUrl: string | URL
+	entry: string
+}>
+
 type NodeModuleDescriptor = Readonly<{
 	moduleUrl: string
 	entryPath: string
@@ -22,22 +28,39 @@ type NodeModuleDescriptor = Readonly<{
 }>
 
 /** Declare a Node ESM source entry for `ctx.service(NodeModules).use()`. */
-export function defineNodeModule(
-	moduleUrl: string | URL,
-	entryPath: string,
-): NodeModuleDeclaration {
-	return createNodeModuleDeclaration(moduleUrl, entryPath, arguments[2], 'defineNodeModule')
+export function defineNodeModule(input: NodeModuleInput): NodeModuleDeclaration {
+	return createNodeModuleDeclaration(input, arguments[1], 'defineNodeModule')
 }
 
 /** @internal Shared declaration representation used by specialized Node artifact capabilities. */
 export function createNodeModuleDeclaration(
-	moduleUrl: string | URL,
-	entryPath: string,
+	input: NodeModuleInput,
 	loweredArtifactKey: unknown,
 	declarationName: 'defineNodeModule' | 'defineWorkerTask',
 ): NodeModuleDeclaration {
+	if (
+		!input ||
+		typeof input !== 'object' ||
+		Array.isArray(input) ||
+		![Object.prototype, null].includes(Object.getPrototypeOf(input))
+	) {
+		throw new TypeError(
+			`[pluxel/runtime] ${declarationName}(): requires an options object { moduleUrl, entry }`,
+		)
+	}
+	for (const key of Reflect.ownKeys(input)) {
+		if (key !== 'moduleUrl' && key !== 'entry') {
+			throw new TypeError(
+				`[pluxel/runtime] ${declarationName}(): unexpected option field "${String(key)}"`,
+			)
+		}
+	}
+	const { moduleUrl, entry } = input
+	if (typeof moduleUrl !== 'string' && !(moduleUrl instanceof URL)) {
+		throw new TypeError(`[pluxel/runtime] ${declarationName}(): module URL is required`)
+	}
 	const normalizedModuleUrl = String(moduleUrl)
-	const normalizedEntryPath = String(entryPath ?? '').trim()
+	const normalizedEntryPath = typeof entry === 'string' ? entry.trim() : ''
 	if (!normalizedModuleUrl) {
 		throw new Error(`[pluxel/runtime] ${declarationName}(): module URL is required`)
 	}

@@ -3,7 +3,13 @@
 // - 你需要用 module-level `definePluginRef<T>()` 表达可选集成
 // - 你需要让可选集成的订阅随任一方退出自动清理，同时保留运行中的 consumer
 
-import { BasePlugin, definePluginRef, formatPluginNodeReference, Plugin } from '@pluxel/core'
+import {
+	BasePlugin,
+	definePluginRef,
+	formatPluginNodeReference,
+	Plugin,
+	type PluginInit,
+} from '@pluxel/core'
 
 export type TickPayload = {
 	from: string
@@ -55,9 +61,9 @@ const OptionalProvider = definePluginRef<PluginOptionalIntegrationProvider>()
 export class PluginOptionalIntegrationConsumer extends BasePlugin {
 	private readonly log = new PluginLogger(this)
 
-	override init(): void {
+	override init(setup: PluginInit): void {
 		this.log.info('consumer init')
-		this.plugins.attachTo(OptionalProvider, (provider) => {
+		setup.attachTo(OptionalProvider, (provider) => {
 			this.log.info('optional provider attached', {
 				provider: formatPluginNodeReference(provider.ctx.pluginInfo.nodeAddress),
 			})

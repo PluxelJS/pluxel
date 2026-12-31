@@ -1,13 +1,17 @@
+import { readFile } from 'node:fs/promises'
 import { resolve } from 'pathe'
-import { readPackageJSON, type PackageJson } from 'pkg-types'
 import { detectCiContext } from '../ci/context'
 import { CLI_DEFAULTS } from '../config'
 import { runCommand } from '../utils/exec'
 import { notifyMarket, parseMarketOrigin, type MarketNotification } from './market-notification'
-import { publicNpmRegistry, resolvePublishTarget } from './registry'
+import { publicNpmRegistry, resolvePublishTarget, type PublishPackageJson } from './registry'
 
 type Logger = (...args: unknown[]) => void
-type ReadPackageJson = (path: string) => Promise<PackageJson>
+type ReadPackageJson = (path: string) => Promise<PublishPackageJson>
+
+async function readPackageJsonFile(pkgPath: string): Promise<PublishPackageJson> {
+	return JSON.parse(await readFile(pkgPath, 'utf8')) as PublishPackageJson
+}
 
 const noop = () => {}
 
@@ -50,11 +54,11 @@ export async function publishPackage(options: PublishOptions): Promise<PublishRe
 	const forceWebhook = options.webhook ?? false
 	const rawPublish = isTruthyEnv(env.PLUXEL_PUBLISH_RAW)
 	const access = rawPublish ? options.access : (options.access ?? CLI_DEFAULTS.publish.access)
-	const readPackageJson = options.readPackageJson ?? readPackageJSON
+	const readPackageJson = options.readPackageJson ?? readPackageJsonFile
 
 	// 读取当前目录的 package.json
 	const pkgPath = resolve(cwd, 'package.json')
-	let pkg: PackageJson
+	let pkg: PublishPackageJson
 	try {
 		pkg = await readPackageJson(pkgPath)
 	} catch (error) {

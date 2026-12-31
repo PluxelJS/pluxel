@@ -60,8 +60,12 @@ export interface KeyedReconcilerOptions<TSpec, THandle, TSummary = unknown> {
 export interface KeyedReconciler<TSpec, THandle, TSummary = unknown> {
 	reconcile(
 		desired: Readonly<Record<string, TSpec>> | ReadonlyMap<string, TSpec>,
+		options?: Readonly<{ signal?: AbortSignal }>,
 	): Promise<ReconcileReport>
-	retry(id: string): Promise<ReconciledItemStatus<TSummary> | undefined>
+	retry(
+		id: string,
+		options?: Readonly<{ signal?: AbortSignal }>,
+	): Promise<ReconciledItemStatus<TSummary> | undefined>
 	ids(): readonly string[]
 	get(id: string): THandle | undefined
 	require(id: string): THandle
@@ -109,8 +113,11 @@ export function createKeyedReconciler<TSpec, THandle, TSummary = unknown>(
 		for (const listener of listeners) {
 			try {
 				listener()
-			} catch {
-				ctx.logger.error('Keyed reconciler listener failed.', { reconciler: options.name })
+			} catch (error) {
+				ctx.logger.error('Keyed reconciler {reconciler} listener failed.', {
+					reconciler: options.name,
+					error,
+				})
 			}
 		}
 	}
@@ -132,8 +139,11 @@ export function createKeyedReconciler<TSpec, THandle, TSummary = unknown>(
 
 	function drain(attempt: Attempt<THandle, TSummary>) {
 		withdraw(attempt)?.abort()
-		return (attempt.draining ??= attempt.effects.dispose().catch(() => {
-			ctx.logger.error('Keyed reconciler item cleanup failed.', { reconciler: options.name })
+		return (attempt.draining ??= attempt.effects.dispose().catch((error) => {
+			ctx.logger.error('Keyed reconciler {reconciler} item cleanup failed.', {
+				reconciler: options.name,
+				error,
+			})
 		}))
 	}
 
@@ -171,7 +181,7 @@ export function createKeyedReconciler<TSpec, THandle, TSummary = unknown>(
 			})
 		} catch (error) {
 			if (!controller.signal.aborted) {
-				itemLogger.error('Keyed reconciler item failed to start.', { error })
+				itemLogger.error('Keyed reconciler {reconciler} item {id} failed to start.', { error })
 			}
 			result = { state: 'error', message: 'Item failed to start.' }
 		}
@@ -239,8 +249,51 @@ export function createKeyedReconciler<TSpec, THandle, TSummary = unknown>(
 		{ tag: options.name, phase: 'shutdown' },
 	)
 
+	function abortReason(signal: AbortSignal): unknown {
+		return signal.reason ?? new DOMException('The operation was aborted', 'AbortError')
+	}
+
+	function awaitWithSignal(
+		task: Promise<unknown>,
+		signal: AbortSignal | undefined,
+		onAbort: () => void,
+	): Promise<void> {
+		if (!signal) return task.then((): undefined => undefined)
+		if (signal.aborted) {
+			onAbort()
+			return Promise.reject(abortReason(signal))
+		}
+		return new Promise<void>((resolve, reject) => {
+			let settled = false
+			const handleAbort = () => {
+				if (settled) return
+				settled = true
+				onAbort()
+				reject(abortReason(signal))
+			}
+			signal.addEventListener('abort', handleAbort, { once: true })
+			void (async () => {
+				try {
+					await task
+					if (settled) return
+					settled = true
+					signal.removeEventListener('abort', handleAbort)
+					if (signal.aborted) reject(abortReason(signal))
+					else resolve()
+				} catch (error) {
+					if (settled) return
+					settled = true
+					signal.removeEventListener('abort', handleAbort)
+					reject(error)
+				}
+			})()
+		})
+	}
+
 	return {
-		async reconcile(desired) {
+		async reconcile(desired, reconcileOptions) {
+			const signal = reconcileOptions?.signal
+			if (signal?.aborted) throw abortReason(signal)
 			const report = {
 				started: [] as string[],
 				restarted: [] as string[],
@@ -283,7 +336,15 @@ export function createKeyedReconciler<TSpec, THandle, TSummary = unknown>(
 			const order = [...next.keys()]
 			if (requests.length > 0 || [...previous.keys()].some((id, index) => order[index] !== id))
 				emit()
-			await Promise.all([...pending, ...requests.map(({ done }) => done)])
+			await awaitWithSignal(
+				Promise.all([...pending, ...requests.map(({ done }) => done)]),
+				signal,
+				() => {
+					for (const { entry, version } of requests) {
+						if (entry.version === version) withdraw(entry.attempt)?.abort()
+					}
+				},
+			)
 			for (const { id, entry, version, action } of requests) {
 				if (entry.version !== version || disposed) continue
 				if (action !== 'removed' && entry.status.state === 'error') {
@@ -294,13 +355,22 @@ export function createKeyedReconciler<TSpec, THandle, TSummary = unknown>(
 			}
 			return report
 		},
-		async retry(id) {
+		async retry(id, retryOptions) {
+			const signal = retryOptions?.signal
+			if (signal?.aborted) throw abortReason(signal)
 			const entry = wanted.get(id)
 			if (!entry?.wanted) return undefined
-			const { done, controller } = request({ id, entry, target: entry.wanted, action: 'restarted' })
+			const { done, controller, version } = request({
+				id,
+				entry,
+				target: entry.wanted,
+				action: 'restarted',
+			})
 			controller?.abort()
 			emit()
-			await done
+			await awaitWithSignal(done, signal, () => {
+				if (entry.version === version) withdraw(entry.attempt)?.abort()
+			})
 			return wanted.get(id)?.status
 		},
 		ids: () => [...wanted.keys()],

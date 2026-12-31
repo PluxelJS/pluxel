@@ -2,8 +2,12 @@ import { expectTypeOf } from 'vitest'
 import {
 	findPluginSources,
 	inspectPlugin,
+	listWorkspacePackages,
+	resolveImports,
 	type InspectionSection,
 	type InspectionSectionData,
+	type ResolvedImportResult,
+	type WorkspacePackageSummary,
 } from '@pluxel/agent-sdk'
 
 const context = { root: '/workspace' }
@@ -50,3 +54,12 @@ const dynamicInputs = await inspectPlugin(reference, {
 expectTypeOf(dynamicInputs.data.sections.inputs).toEqualTypeOf<
 	InspectionSection<InspectionSectionData['inputs']> | undefined
 >()
+
+const resolved = await resolveImports(['@fixture/mail#MailPlugin'], {
+	...context,
+	includeExports: true,
+})
+expectTypeOf(resolved).toEqualTypeOf<readonly ResolvedImportResult[]>()
+
+const workspacePackages = await listWorkspacePackages({ ...context, pluginsOnly: true })
+expectTypeOf(workspacePackages).toEqualTypeOf<readonly WorkspacePackageSummary[]>()

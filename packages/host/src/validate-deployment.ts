@@ -322,7 +322,7 @@ async function validateDeployment(
 							declared: declaration?.config,
 							managed: config ?? null,
 							mode,
-							readonly: application.document !== false && !!application.document?.readOnly,
+							readonly: application.document !== 'session' && !!application.document?.readOnly,
 							savedKind: 'saved',
 							bindings: configProvenance(application.config).sources,
 							effective: input,
@@ -447,22 +447,21 @@ function policyIssuePath(
 			'pluginNodes',
 			formatPluginNodeReference(issue.consumer),
 			'dependencyOverrides',
-			formatPluginDefinitionReference(issue.requirement),
+			formatPluginDefinitionReference(issue.token),
 		]
 	if (issue.code === 'provider_incompatible') {
 		const override = document.policy.dependencyOverrides?.find(
 			(choice) =>
 				choice.provider &&
 				pluginNodeIndexKey(choice.provider) === pluginNodeIndexKey(issue.provider) &&
-				pluginDefinitionIndexKey(choice.requirement) ===
-					pluginDefinitionIndexKey(issue.requirement),
+				pluginDefinitionIndexKey(choice.token) === pluginDefinitionIndexKey(issue.token),
 		)
 		if (override)
 			return [
 				'pluginNodes',
 				formatPluginNodeReference(override.consumer),
 				'dependencyOverrides',
-				formatPluginDefinitionReference(issue.requirement),
+				formatPluginDefinitionReference(issue.token),
 			]
 	}
 	if ('provider' in issue) return ['policy', 'providerDefaults']

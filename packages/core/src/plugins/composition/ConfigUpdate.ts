@@ -1,6 +1,5 @@
 import { hasConfigSecrets } from '../../services/config/secret'
 import { NO_CONFIG_PARTS } from '../runtime/part-definition'
-import { isPluginInitializing } from './init-window'
 import {
 	immutableConfigRecord,
 	configValueEqual,
@@ -10,7 +9,7 @@ import {
 import type { Context } from '../../context/Context'
 import { enterOwnerInvocation, openOwnerInvocationSignal } from '../../internal/owner-invocations'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
-import type { ConfigUpdateListener, PluginOwnConfigResult } from './PluginConfigs'
+import type { ConfigUpdateListener, PluginOwnConfigResult } from '../spec'
 
 type ConfigRecord = Readonly<Record<string, unknown>>
 
@@ -94,35 +93,51 @@ export type PluginConfigNotificationResult =
 
 const fieldByValue = new WeakMap<object, ConfigFieldBinding>()
 
+export function assertPluginConfigOwnership(owner: Context, selection: unknown, api: string): void {
+	if (!selection || typeof selection !== 'object' || Array.isArray(selection)) {
+		throw new TypeError(`[pluxel/core] ${api} requires an injected object config field or schema`)
+	}
+	const registered = configByOwner.get(owner)
+	const binding =
+		registered && Object.is(registered.schema, selection) ? registered : fieldByValue.get(selection)
+	if (!binding) {
+		throw new TypeError(
+			`[pluxel/core] ${api} must receive this generation's injected config field or schema`,
+		)
+	}
+	if (binding.ctx !== owner) {
+		throw new Error(`[pluxel/core] ${api} config field belongs to another Plugin/Part owner`)
+	}
+}
+
 export function registerPluginConfigUpdateListener<T extends object>(
 	owner: Context,
 	current: Readonly<T>,
 	listener: ConfigUpdateListener<T>,
 ): void {
 	if (!current || typeof current !== 'object' || Array.isArray(current)) {
-		throw new TypeError('[pluxel/core] configs.onUpdate() requires an injected object config field')
+		throw new TypeError(
+			'[pluxel/core] init.onConfigUpdate() requires an injected object config field',
+		)
 	}
 	if (typeof listener !== 'function') {
-		throw new TypeError('[pluxel/core] configs.onUpdate() listener must be a function')
+		throw new TypeError('[pluxel/core] init.onConfigUpdate() listener must be a function')
 	}
 	const registered = configByOwner.get(owner)
 	const binding =
 		registered && Object.is(registered.schema, current) ? registered : fieldByValue.get(current)
 	if (!binding) {
 		throw new TypeError(
-			"[pluxel/core] configs.onUpdate() must receive this generation's injected config field",
+			"[pluxel/core] init.onConfigUpdate() must receive this generation's injected config field",
 		)
 	}
 	if (binding.ctx !== owner) {
 		throw new Error(
-			'[pluxel/core] configs.onUpdate() config field belongs to another Plugin/Part owner',
+			'[pluxel/core] init.onConfigUpdate() config field belongs to another Plugin/Part owner',
 		)
 	}
-	if (!isPluginInitializing(owner)) {
-		throw new Error('[pluxel/core] configs.onUpdate() is only available during the owner init()')
-	}
 	if (binding.listener) {
-		throw new Error('[pluxel/core] configs.onUpdate() listener is already registered')
+		throw new Error('[pluxel/core] init.onConfigUpdate() listener is already registered')
 	}
 	binding.listener = listener as ConfigUpdateListener<Record<string, unknown>>
 }

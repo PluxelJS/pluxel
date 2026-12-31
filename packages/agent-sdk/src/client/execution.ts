@@ -29,7 +29,9 @@ export async function connectScriptTarget(
 		control = createScriptControlClient(connection.execution.dup(), {
 			instanceId: options.instanceId,
 		})
-		const description = await control.describe()
+		const description = await control.describe(
+			options.signal ? { signal: options.signal } : undefined,
+		)
 		return {
 			control,
 			description,

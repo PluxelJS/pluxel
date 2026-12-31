@@ -192,7 +192,10 @@ export class WorkbenchContentTarget extends RpcTarget implements WorkbenchConten
 				await (action.schema === undefined ? handler() : handler(input)),
 			)
 		} catch (error) {
-			this.logger.error('Workbench Content action failed', { error, action: actionKey })
+			this.logger.error('Workbench Content action failed ({action})', {
+				error,
+				action: actionKey,
+			})
 			actionOutcome = Object.freeze({ ok: false, code: 'action_failed' })
 		}
 

@@ -4,6 +4,21 @@ Contribution acceptance is a manual merge prerequisite owned by the maintainer.
 The agreement remains in [`CLA.md`](../CLA.md), and the contributor-facing process
 is documented in [`CONTRIBUTING.md`](../CONTRIBUTING.md).
 
+## Branches and checks
+
+Follow the [branch policy](../CONTRIBUTING.md#分支与合并) in both repositories.
+Keep `main` as the default branch, require PRs and protect it from force
+pushes and deletion.
+
+- Check that the PR targets `main`, its title describes the final change and
+  the diff can be reverted as a unit.
+- Review CI on the latest PR commit (`Verify` in Pluxel, `verify / build` in
+  plugins). Use the [release smoke tests](../docs/development/workspace-toolchain.md#github-actions-ci-配置)
+  to verify installed packages and templates when affected.
+- For changes spanning both repositories, test the pair together. After
+  merging the plugin PR, pin the resulting commit from the plugin repository's
+  `main` in the framework and rerun checks before merging the framework PR.
+
 ## Before merging
 
 - Verify that each human contributor personally accepted the agreement for their
@@ -38,6 +53,7 @@ archive and does not establish enforceability in every jurisdiction.
 ## Actions maintenance
 
 Workflows follow supported major tags (`@v7`, `@v6`, `@v9`, `@v4`) so compatible
-updates are picked up without SHA-only update PRs. Dependabot continues to check
-GitHub Actions weekly for new major versions. The runner toolchain remains pinned
-in `mise.toml` for reproducible local and CI installs.
+updates are picked up without SHA-only update PRs. Dependabot uses the default
+branch (`main`) for weekly GitHub Actions updates and security updates.
+The runner toolchain remains pinned in `mise.toml`
+for reproducible local and CI installs.

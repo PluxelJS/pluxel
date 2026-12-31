@@ -2,6 +2,8 @@
 
 当前 SDK、Node/Vite 执行、插件实例借用和材料同步见 [Agent Workflow](../AGENT_WORKFLOW.md)与 [Plugin Control](../PLUGIN_CONTROL.md)，公开调用见[自动化脚本](../../docs/development/scripts.md)。以下能力尚未完整交付，分别由真实调用方和部署验收推进。
 
+模型生成代码调用业务命令的范围、服务端检索与沙盒连接见[Agent 调用 Commands](AGENT_COMMANDS.md)。
+
 ## Cloudflare 执行后端
 
 已有 workerd 实验在 Dynamic Worker 中运行脚本工厂，经 Workers RPC 向原 Host 读取配置和提交条件写入。Host 拥有配置、生命周期与存储。[实验覆盖范围](../AGENT_WORKFLOW.md#workers-的当前证据)

@@ -12,16 +12,24 @@ const dependencyBuilds = [
 	{ task: 'compile', from: ['dependencies', 'devDependencies', 'peerDependencies'] },
 ] satisfies Task['dependsOn']
 
+export const TYPECHECK_COMMAND = 'tsrs --noEmit --pretty false'
+
 const defaults: Record<string, Partial<Task>> = {
 	compile: { dependsOn: dependencyBuilds, cache: { output: ['dist/**', 'public/**'] } },
 	'compile-lib': { dependsOn: dependencyBuilds, cache: { output: ['dist/**'] } },
 	'compile-web': { cache: { output: ['public/**'] } },
 	'compile-plugin': { dependsOn: dependencyBuilds, cache: { output: ['dist/**', 'public/**'] } },
 	'check-tests': { dependsOn: dependencyBuilds, cache: { output: [] } },
-	'check-types': { dependsOn: dependencyBuilds, cache: { output: [] } },
+	'check-types': {
+		command: TYPECHECK_COMMAND,
+		dependsOn: dependencyBuilds,
+		cache: { output: [] },
+	},
 }
 
-export function repositoryTasks(definitions: Record<string, string | Task>): Record<string, Task> {
+export function repositoryTasks(
+	definitions: Record<string, string | Partial<Task>>,
+): Record<string, Task> {
 	const tasks: Record<string, Task> = {}
 	for (const [name, definition] of Object.entries(definitions)) {
 		const task = typeof definition === 'string' ? { command: definition } : definition
@@ -29,6 +37,10 @@ export function repositoryTasks(definitions: Record<string, string | Task>): Rec
 			defaults[name] ??
 			(name.startsWith('check-tests-') ? defaults['check-tests'] : undefined) ??
 			{}
+		const command = task.command ?? base.command
+		if (command === undefined) {
+			throw new TypeError(`Missing command for repository task "${name}"`)
+		}
 		const baseCache = typeof base.cache === 'object' ? base.cache : {}
 		const overrides = typeof task.cache === 'object' ? task.cache : {}
 		const rawOverrideInputs = overrides.input ?? []
@@ -77,7 +89,13 @@ export function repositoryTasks(definitions: Record<string, string | Task>): Rec
 						],
 						untrackedEnv: [...PLUXEL_TASK_UNTRACKED_ENV],
 					}
-		tasks[name] = { ...base, ...task, dependsOn: task.dependsOn ?? base.dependsOn ?? [], cache }
+		tasks[name] = {
+			...base,
+			...task,
+			command,
+			dependsOn: task.dependsOn ?? base.dependsOn ?? [],
+			cache,
+		}
 	}
 	return tasks
 }

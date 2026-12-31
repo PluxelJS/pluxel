@@ -15,7 +15,7 @@ try {
 	try {
 		await Promise.all([assets.load('icon'), assets.load('icon')])
 		const value = await assets.load('icon')
-		if (reads !== 1 || value?.length !== 4) throw new Error('Expected one shared read')
+		if (reads !== 1 || value.length !== 4) throw new Error('Expected one shared read')
 		console.log('bounded-reads:', { reads, bytes: value.length })
 	} finally {
 		assets.clear()

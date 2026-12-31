@@ -34,7 +34,7 @@ Host 返回的 issue 保留类型化路径。最长 occurrence 前缀确定分�
 
 独立 section 需要独立保存基线和撤销，所以保留独立 Form。不能仅为减少实例数量换成共享 parent form 的字段分组；只有真实共享 baseline 的字段块才适合分组。采用新 Form API 前核实它是否保留这些边界，不在本文固定第三方版本号或复制其手册。
 
-`FormToc` 只消费本编辑器生成的 anchors，DOM id 按文档实例隔离。配置目录常驻为滚区上方的粘性横向条，完整层级树与跨分区搜索在浮层中按需展开，不扫描其他文档或 remote renderer，不建立全局目录注册。多 `this.configs.use` 分区按数量与嵌套层级自适应为横向分区标签条或宽容器左侧分区树，同时保持各分区独立的 Form 实例与基线。滚动区域受文档容器约束，字段尽量使用 Mantine 默认尺度；视觉规则见 [Workbench 设计规则](../../../../../../../engineering/WORKBENCH_DESIGN.md)。
+`FormToc` 只消费本编辑器生成的 anchors，DOM id 按文档实例隔离。配置目录常驻为滚区上方的粘性横向条，完整层级树与跨分区搜索在浮层中按需展开，不扫描其他文档或 remote renderer，不建立全局目录注册。多 `this.$use.config` 分区按数量与嵌套层级自适应为横向分区标签条或宽容器左侧分区树，同时保持各分区独立的 Form 实例与基线。滚动区域受文档容器约束，字段尽量使用 Mantine 默认尺度；视觉规则见 [Workbench 设计规则](../../../../../../../engineering/WORKBENCH_DESIGN.md)。
 
 ## 验证
 

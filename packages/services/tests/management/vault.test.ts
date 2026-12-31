@@ -7,10 +7,11 @@ import {
 	formatPluginNodeReference,
 	Plugin,
 	secret,
+	type ConfigControl,
+	type PluginInit,
 } from '@pluxel/core'
 import { requirePluginService, requireVaultHost } from '@pluxel/core/internal'
-import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
-import { createHost, fromEnv, fromSecret, plugin } from '@pluxel/host'
+import { createHost, fromEnv, inlineSecret, plugin } from '@pluxel/host'
 import { elysia } from '@pluxel/services/elysia'
 import { listenElysia } from '@pluxel/services/elysia/node'
 import { management } from '@pluxel/services/management'
@@ -33,8 +34,9 @@ const schema = v.object({ bots: v.record(v.string(), bot) })
 
 @Plugin()
 class Bots extends BasePlugin {
-	declare static readonly [CONFIG_SCHEMA]: typeof schema
-	readonly config = this.configs.use(schema)
+	declare static readonly $spec: typeof schema
+	readonly config = this.$use.config(schema)
+	private configControl!: ConfigControl<typeof schema>
 	readonly connections = createKeyedReconciler<v.InferOutput<typeof bot>, { token: string }>(
 		this.ctx,
 		{
@@ -48,16 +50,16 @@ class Bots extends BasePlugin {
 		},
 	)
 
-	async init() {
+	override async init(setup: PluginInit) {
+		this.configControl = setup.configControl(this.config)
 		await this.connections.reconcile(this.config.bots)
-		this.configs.onUpdate(this.config, async ({ desired }) => {
+		setup.onConfigUpdate(this.config, async ({ desired }) => {
 			await this.connections.reconcile(desired.bots)
 		})
 	}
 
 	rotateSales(expectedManagedRevision: string) {
-		return this.configs.patch(
-			schema,
+		return this.configControl.patch(
 			{
 				set: { bots: { sales: { token: 'rotated-sales-token' } } },
 			},
@@ -77,7 +79,7 @@ it('keeps healthy bot connections across remote credential edits, plugin rotatio
 				config: {
 					bots: {
 						support: { enabled: true, token: fromEnv('SUPPORT') },
-						ops: { enabled: false, token: fromSecret('test-ops-token') },
+						ops: { enabled: false, token: inlineSecret('test-ops-token') },
 					},
 				},
 			}),
@@ -147,7 +149,7 @@ it('keeps healthy bot connections across remote credential edits, plugin rotatio
 	expect(otherDocuments.get('vault-inventory.json')).not.toContain('token')
 
 	yaml = yaml.replace('        sales: { enabled: true }\n', '')
-	await host.config.reload()
+	await host.deployment.reload()
 	expect(instance.connections.status('sales')).toBeUndefined()
 	expect(instance.connections.require('support')).toBe(support)
 	await expect(
@@ -170,11 +172,11 @@ it('provisions a plugin credential and returns selected Vault metadata over head
 		await using host = await createHost({
 			plugins: [
 				plugin(ScriptCliAuthentication, {
-					vault: { 'other-namespace-name': fromSecret(secretValue) },
+					vault: { 'other-namespace-name': inlineSecret(secretValue) },
 				}),
 			],
 			services: [elysia(), managementAccess(), management(), managementHttp()],
-			document: false,
+			document: 'session',
 			coreConfig: { vault: { backend: 'encrypted' } },
 		})
 		await host.start()

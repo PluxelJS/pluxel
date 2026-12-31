@@ -548,6 +548,15 @@ function createStableFacade<T extends BasePlugin>(
 			projectedDescriptor(stable, property, descriptors.find(property)),
 		)
 	}
+	// Hide protected framework authoring hooks even through Reflect.get(depFacade, ...).
+	for (const hidden of ['$use', 'init'] as const) {
+		Object.defineProperty(facade, hidden, {
+			value: undefined,
+			writable: false,
+			enumerable: false,
+			configurable: false,
+		})
+	}
 	FacadeSlot.attach(facade, (attachment ?? stable) as FacadeSlotValue, false)
 	Object.preventExtensions(facade)
 	return stable

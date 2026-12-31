@@ -1,27 +1,31 @@
-import { RpcPromise, RpcStub, RpcTarget } from 'capnweb'
 import { assertCommandWireSchema } from '../wire-schema'
 import { schemaReferences, visitSchema } from '../schema-references'
 
-export function assertRpcMethodName(name: string, path: string): void {
-	if (
-		typeof name !== 'string' ||
-		!name.trim() ||
-		name === 'toJSON' ||
-		name in RpcStub.prototype ||
-		name in RpcPromise.prototype ||
-		name in RpcTarget.prototype
-	)
-		throw new TypeError(`Unusable Cap’n Web method at ${path}`)
-}
+/** Matches Cap’n Web's DEFAULT_MAX_DEPTH (256) without importing the optional capnweb peer at runtime. */
+export const maxWireDepth = 256
+
+/** Prototype keys on Cap’n Web RpcPromise/RpcStub that cannot appear on projected output objects. */
+export const reservedOutputFields: ReadonlySet<string> = new Set([
+	'then',
+	'catch',
+	'finally',
+	'map',
+	'dup',
+	'onRpcBroken',
+])
 
 export function assertDataField(key: string, path: string, output: boolean): void {
-	if (
-		key in Object.prototype ||
-		key === 'toJSON' ||
-		(output && (key in RpcPromise.prototype || key in RpcStub.prototype))
-	)
-		throw new TypeError(`Cap’n Web cannot project ${path}.${key}`)
+	if (key in Object.prototype || key === 'toJSON' || (output && reservedOutputFields.has(key)))
+		throw new TypeError(`Command wire data cannot project ${path}.${key}`)
 }
+
+export const wireJsonChecks: Readonly<{
+	readonly maxDepth: number
+	readonly onKey: (key: string) => void
+}> = Object.freeze({
+	maxDepth: maxWireDepth,
+	onKey: (key: string): void => assertDataField(key, 'output', true),
+})
 
 function checkSchemaFields(
 	schema: Readonly<Record<string, unknown>>,

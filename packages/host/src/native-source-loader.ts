@@ -11,7 +11,7 @@ import {
 	readSharedRuntimePackage,
 	sharedRuntimeForImport,
 } from './shared-runtime'
-import type { NodeApplication } from './node-application'
+import type { HostApplicationFactory } from './node-application'
 import { recordLoadedPluginModule, readLoadedPluginModule } from './loaded-modules'
 import {
 	assertSharedPackageVersion,
@@ -30,7 +30,7 @@ export async function createNativeSourceLoader(options: {
 	root: string
 	sharedPackages?: readonly string[]
 }): Promise<{
-	loadApplication(path: string): Promise<NodeApplication>
+	loadApplication(path: string): Promise<HostApplicationFactory>
 	load(path: string): Promise<readonly PluginConstructor[]>
 	recordFixed(plugins: readonly PluginConstructor[]): Promise<void>
 	close(): void
@@ -93,13 +93,11 @@ export async function createNativeSourceLoader(options: {
 					try {
 						actual = next(specifier, context)
 					} catch (cause) {
-						if (
-							!(
-								cause instanceof Error &&
-								'code' in cause &&
-								['MODULE_NOT_FOUND', 'ERR_MODULE_NOT_FOUND'].includes(String(cause.code))
-							)
-						)
+						if (!(
+							cause instanceof Error &&
+							'code' in cause &&
+							['MODULE_NOT_FOUND', 'ERR_MODULE_NOT_FOUND'].includes(String(cause.code))
+						))
 							throw cause
 					}
 					const admission = {
@@ -172,7 +170,7 @@ export async function createNativeSourceLoader(options: {
 			const owner = installedPackageFacts(file)
 			if (!owner) continue
 			for (const plugin of collectPluginModuleExports(await import(module))) {
-				const entry = plugin.address().entry
+				const entry = plugin.definitionAddress().entry
 				if (
 					(entry.kind === 'source-entry' &&
 						typeof owner.manifest.pluxel?.artifactRoot === 'string') ||
@@ -190,11 +188,11 @@ export async function createNativeSourceLoader(options: {
 		return namespace
 	}
 	return {
-		async loadApplication(path: string): Promise<NodeApplication> {
+		async loadApplication(path: string): Promise<HostApplicationFactory> {
 			const namespace = await importModule(path)
 			if (typeof namespace.default !== 'function')
 				throw new TypeError(`[host] native application must export a default factory: ${path}`)
-			return namespace.default as NodeApplication
+			return namespace.default as HostApplicationFactory
 		},
 		async load(path: string): Promise<readonly PluginConstructor[]> {
 			const plugins = collectPluginModuleExports(await importModule(path))
@@ -205,7 +203,7 @@ export async function createNativeSourceLoader(options: {
 		async recordFixed(plugins: readonly PluginConstructor[]): Promise<void> {
 			for (const plugin of plugins) {
 				if (readLoadedPluginModule(plugin)) continue
-				const definition = plugin.address()
+				const definition = plugin.definitionAddress()
 				if (definition.entry.kind === 'source-entry') continue
 				const specifier =
 					definition.entry.packageName +

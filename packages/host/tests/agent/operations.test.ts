@@ -1,4 +1,4 @@
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, Plugin, type PluginInit } from '@pluxel/core'
 import * as v from 'valibot'
 import { expect, it } from 'vitest'
 import type { Script } from '../../src/agent'
@@ -6,16 +6,20 @@ import { createScriptScope, ScriptError, scriptFailure } from '../../src/agent-r
 import { plugin, createHost } from '../../src/index'
 import { createDocumentStorage } from '../support/document-storage'
 
-@Plugin({ forkable: true })
+const queueSchema = v.object({ workers: v.optional(v.number(), 2) })
+
+@Plugin()
 class Queue extends BasePlugin {
-	readonly settings = this.configs.use(v.object({ workers: v.optional(v.number(), 2) }))
+	static readonly forkable = true
+	declare static readonly $spec: typeof queueSchema
+	readonly settings = this.$use.config(queueSchema)
 	private workers = 0
 
-	init() {
+	init(init: PluginInit) {
 		this.workers = this.settings.workers
 		this.ctx.logger.info('queue ready')
 		if (this.workers === 0) throw new Error('queue requires a worker')
-		this.configs.onUpdate(this.settings, ({ desired }) => {
+		init.onConfigUpdate(this.settings, ({ desired }) => {
 			if (desired.workers === 0) throw new Error('queue requires a worker')
 			this.workers = desired.workers
 		})
@@ -27,11 +31,11 @@ class Queue extends BasePlugin {
 }
 
 it('edits one running fork from a script and leaves the accepted change visible to the next script', async () => {
-	const east = Queue.nodeAddress('east')
-	const west = Queue.nodeAddress('west')
+	const east = Queue.fork('east')
+	const west = Queue.fork('west')
 	await using host = await createHost({
-		plugins: [plugin(Queue, { forks: { east: { autoStart: true }, west: { autoStart: true } } })],
-		document: false,
+		plugins: [Queue, plugin(east, { autoStart: true }), plugin(west, { autoStart: true })],
+		document: 'session',
 	})
 	await host.start()
 	const scope = createScriptScope({ ctx: host.ctx })
@@ -67,7 +71,7 @@ it('keeps management views stable and closes unused controls with the event scop
 	await using host = await createHost({ plugins: [plugin(Queue, { autoStart: true })] })
 	await host.start()
 	const run = createScriptScope({ ctx: host.ctx })
-	const queue = run.sdk.plugin(Queue.nodeAddress())
+	const queue = run.sdk.plugin(Queue)
 	const { instance } = await queue.instance()
 	expect(instance.capacity()).toBe(2)
 	const closing = run.dispose()
@@ -87,7 +91,7 @@ it('lets a script distinguish saved-but-unapplied config from a failed restart',
 	await using host = await createHost({ plugins: [plugin(Queue, { autoStart: true })] })
 	await host.start()
 	await using run = createScriptScope({ ctx: host.ctx })
-	const queue = run.sdk.plugin(Queue.nodeAddress())
+	const queue = run.sdk.plugin(Queue)
 	const { instance } = await queue.instance()
 	expect(await queue.config.patch({ set: { workers: 0 } })).toMatchObject({
 		persistence: { status: 'confirmed' },
@@ -120,7 +124,7 @@ it('preserves unknown persistence in a portable script failure and reads the las
 	})
 	await host.start()
 	await using run = createScriptScope({ ctx: host.ctx })
-	const queue = run.sdk.plugin(Queue.nodeAddress())
+	const queue = run.sdk.plugin(Queue)
 	await queue.config.patch({ set: { workers: 3 } })
 	storage.put = async () => {
 		throw new Error('config write unconfirmed')
@@ -151,7 +155,7 @@ it('follows a queue start from a cursor, then reports a retention gap and releas
 	await using run = createScriptScope({ ctx: host.ctx })
 	const logs = run.sdk.logs
 	const cursor = await logs.mark()
-	const queue = run.sdk.plugin(Queue.nodeAddress())
+	const queue = run.sdk.plugin(Queue)
 	const following = logs.wait(cursor, { timeoutMs: 1000, filter: { plugin: queue.address } })
 	await queue.start()
 	host.ctx.logging!.flushStores()

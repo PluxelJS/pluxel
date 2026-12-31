@@ -111,7 +111,8 @@ export default defineConfig({
 				dependsOn: ['check-tests-unit', 'check-tests-integration'],
 				cache: false,
 			},
-			'check-types': 'tsc --noEmit --pretty false',
+			'check-types':
+				'tsrs --noEmit --pretty false && tsrs --noEmit --pretty false -p tsconfig.isolated-declarations.json',
 		}),
 	},
 })

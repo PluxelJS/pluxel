@@ -37,7 +37,6 @@ export type ScriptTargetError = Readonly<{
 export type ScriptControlError = Readonly<{
 	code:
 		| 'stale_target'
-		| 'control_evidence_missing'
 		| 'control_format_unsupported'
 		| 'control_material_unavailable'
 		| 'control_contract_mismatch'
@@ -139,6 +138,10 @@ export function scriptConfigSnapshot<O extends object>(
 	if (input.ok === false) {
 		const { ok: _ok, ...error } = input
 		throw new ScriptError(error)
+	}
+	if (input.application === 'saved-not-applied') {
+		const { ok: _ok, ...value } = input
+		return Object.freeze(value)
 	}
 	const { ok: _ok, ...value } = input
 	return Object.freeze(value)

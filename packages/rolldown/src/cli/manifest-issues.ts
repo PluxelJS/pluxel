@@ -1,7 +1,7 @@
-import { randomUUID } from 'node:crypto'
-import { chmod, lstat, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { lstat, realpath } from 'node:fs/promises'
 import { sep } from 'node:path'
 import { applyEdits, findNodeAtLocation, getNodeValue, modify, parseTree } from 'jsonc-parser'
+import { writeCheckedFile } from './write-checked-file.ts'
 import type { WorkspacePackageJson } from '../workspace/package-json'
 import type { BuildLogger } from './types'
 
@@ -65,17 +65,7 @@ export async function writeManifestIssues(input: {
 	}
 	const remaining = await collect(JSON.parse(next))
 	assertManifestIssues(file, remaining, false)
-	const temporary = `${canonical}.${randomUUID()}.tmp`
-	try {
-		const { mode } = await lstat(canonical)
-		await writeFile(temporary, next, { flag: 'wx', mode })
-		await chmod(temporary, mode)
-		if ((await readFile(canonical, 'utf8')) !== raw)
-			throw new Error(`${file} changed during lint. Rerun pluxel lint --fix.`)
-		await rename(temporary, canonical)
-	} finally {
-		await rm(temporary, { force: true })
-	}
+	await writeCheckedFile(canonical, raw, next)
 	const previous = parseTree(raw)!
 	for (const { edit } of issues) {
 		const { path, value } = edit!

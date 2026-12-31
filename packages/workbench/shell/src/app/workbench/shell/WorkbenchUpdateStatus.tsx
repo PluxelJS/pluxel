@@ -80,7 +80,7 @@ function usePendingDeploymentCount(enabled: boolean): number {
 	const active = Boolean(enabled && client)
 	const query = useQuery({
 		queryKey: [...managementQueryKeys.configState(), 'pending'],
-		queryFn: () => client!.deployment.previewPendingDeployment(),
+		queryFn: () => client!.deployment.previewPending(),
 		enabled: active,
 		staleTime: 15_000,
 		refetchOnWindowFocus: true,

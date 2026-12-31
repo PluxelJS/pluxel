@@ -104,7 +104,7 @@ Wrangler 的 D1 ID 默认只供本地运行。远程部署方创建独立 D1、�
 
 启动现有市场服务后直接访问市场根地址，例如 `http://127.0.0.1:8787/`。Wrangler Workers Static Assets 与本地 Miniflare 使用同一 `dist/web`；`/v1` 和 `/admin` 保持 Worker 处理，未找到的路径不会回退成首页。`dev` 和 `dev:sandbox` 启动前通过同一个 `compile-web` 任务构建网页，无独立前端服务。
 
-Pitchfork 沙箱在启动时读取 Miniflare 静态资源清单。改动独立网页后，从仓库根执行 `vp exec pitchfork restart pluxel/market`，启动任务会构建并接纳同一版 HTML 和脚本。
+Pitchfork 沙箱在启动时读取 Miniflare 静态资源清单。改动独立网页后，从仓库根执行 `pitchfork restart pluxel/market`，启动任务会构建并接纳同一版 HTML 和脚本。
 
 网页与 Workbench 复用 `@pluxel/plugin-package-manager/marketplace` 的纯 React 浏览组件。网页直接匿名读取公共 HTTP，不创建 Workbench、Cap’n Web 会话或安装/管理权限；私源目录仍不会向匿名网页公开。
 

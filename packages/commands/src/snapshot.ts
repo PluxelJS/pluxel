@@ -1,3 +1,5 @@
+import { assertCommandKeywords } from './compile'
+import { commandAnnotations } from './internal/annotations'
 import { deepFreeze } from './internal/freeze'
 import { cloneJsonValue, isStrictJsonSnapshot, markStrictJsonSnapshot } from './internal/json'
 import { schemaReferences } from './schema-references'
@@ -42,11 +44,25 @@ export function snapshotDescriptor(source: CommandDescriptor): CommandDescriptor
 			)
 		}
 		if (
+			descriptor.title !== undefined &&
+			(typeof descriptor.title !== 'string' ||
+				!descriptor.title.trim() ||
+				descriptor.title.length > 256)
+		) {
+			throw new TypeError('Command title must contain 1-256 characters')
+		}
+		if (
 			typeof descriptor.description !== 'string' ||
 			!descriptor.description.trim() ||
 			descriptor.description.length > 4_000
 		) {
 			throw new TypeError('Command description must contain 1-4000 characters')
+		}
+		if (descriptor.keywords !== undefined) {
+			assertCommandKeywords(descriptor.keywords, name)
+		}
+		if (descriptor.annotations !== undefined) {
+			commandAnnotations(descriptor.annotations)
 		}
 		const input = descriptor.inputSchema
 		const root =

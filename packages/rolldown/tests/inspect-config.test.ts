@@ -11,8 +11,8 @@ describe('offline config locations', () => {
 	it('finds repeated owner config declarations without evaluating schema factories', async () => {
 		const code = `${imported}
 const schema = (() => { throw new Error('must not execute') })();
-@Plugin() export class Example { config = this.configs.use(schema); }
-export class Retry extends PluginPart { settings = this.configs.use(customFactory()); }
+@Plugin() export class Example { declare static readonly $spec: typeof schema; config = this.$use.config(schema); }
+export class Retry extends PluginPart { settings = this.$use.config(customFactory()); }
 `
 		const report = await inspectOwnerConfigs([{ id: '/project/plugin.ts', code }], noResolve)
 		expect(report.diagnostics).toEqual([])
@@ -21,12 +21,14 @@ export class Retry extends PluginPart { settings = this.configs.use(customFactor
 			['Retry', 'settings'],
 		])
 		const config = report.declarations[0]!
-		expect(code.slice(config.start, config.end)).toBe('config = this.configs.use(schema);')
+		expect(code.slice(config.start, config.end)).toBe('config = this.$use.config(schema);')
 		expect(config.schema.expression).toBe('schema')
 		expect(config.schema.inline).toBe(false)
 		expect(config.schema.declaration?.symbol).toBe('schema')
-		expect(report.declarations[1]!.schema.declaration).toBeUndefined()
-		expect(report.declarations[1]!.schema.inline).toBe(true)
+		const retry = report.declarations[1]!
+		expect(retry.schema.expression).toBe('customFactory()')
+		expect(retry.schema.inline).toBe(true)
+		expect(code.slice(retry.schema.start, retry.schema.end)).toBe('customFactory()')
 	})
 
 	it('follows imported reexports and returns all observed source files', async () => {
@@ -35,7 +37,7 @@ export class Retry extends PluginPart { settings = this.configs.use(customFactor
 			const id = join(root, 'plugin.ts')
 			const code = `${imported}
 import { Shared as schema } from './barrel.ts';
-@Plugin() export class Example { config = this.configs.use(schema); }`
+@Plugin() export class Example { declare static readonly $spec: typeof schema; config = this.$use.config(schema); }`
 			await writeFile(join(root, 'barrel.ts'), `export { Shared } from './schema.ts';`)
 			await writeFile(
 				join(root, 'schema.ts'),
@@ -61,7 +63,7 @@ import { Shared as schema } from './barrel.ts';
 
 	it('retains expression location and a diagnostic for unresolved schema references', async () => {
 		const code = `${imported} import { Missing } from 'unknown';
-@Plugin() export class Example { config = this.configs.use(Missing); }`
+@Plugin() export class Example { config = this.$use.config(Missing); }`
 		const report = await inspectOwnerConfigs([{ id: '/project/plugin.ts', code }], noResolve)
 		expect(report.declarations[0]!.schema.expression).toBe('Missing')
 		expect(report.declarations[0]!.schema.declaration).toBeUndefined()
@@ -69,10 +71,10 @@ import { Shared as schema } from './barrel.ts';
 	})
 
 	it.each([
-		`@Plugin() export class Example { first = this.configs.use(schema); second = this.configs.use(schema); }`,
-		`export class Unmarked { config = this.configs.use(schema); }`,
-		`@Plugin() export class Example { #config = this.configs.use(schema); }`,
-		`@Plugin() export class Example { config = this.configs.use(); }`,
+		`@Plugin() export class Example { first = this.$use.config(schema); second = this.$use.config(schema); }`,
+		`export class Unmarked { config = this.$use.config(schema); }`,
+		`@Plugin() export class Example { #config = this.$use.config(schema); }`,
+		`@Plugin() export class Example { config = this.$use.config(); }`,
 	])('uses the shared compiler declaration validation: %s', async (body) => {
 		const report = await inspectOwnerConfigs(
 			[{ id: '/project/plugin.ts', code: imported + body }],
@@ -85,13 +87,13 @@ import { Shared as schema } from './barrel.ts';
 	it('retains exact field and wrapped schema locations for a default export', async () => {
 		const code = `${imported}
 const schema = customFactory();
-@Plugin() export default class Example { private settings = this.configs.use(schema satisfies unknown); }
+@Plugin() export default class Example { private settings = this.$use.config(schema satisfies unknown); }
 `
 		const report = await inspectOwnerConfigs([{ id: '/project/plugin.ts', code }], noResolve)
 		expect(report.diagnostics).toEqual([])
 		const config = report.declarations[0]!
 		expect(code.slice(config.start, config.end)).toBe(
-			'private settings = this.configs.use(schema satisfies unknown);',
+			'private settings = this.$use.config(schema satisfies unknown);',
 		)
 		expect(code.slice(config.schema.start, config.schema.end)).toBe('schema satisfies unknown')
 		expect(config.schema.inline).toBe(false)
@@ -101,7 +103,7 @@ const schema = customFactory();
 	it('uses the caller source snapshot and propagates its failures', async () => {
 		const id = '/project/plugin.ts'
 		const code = `${imported} import { Schema } from './schema.ts';
-@Plugin() export class Example { config = this.configs.use(Schema); }`
+@Plugin() export class Example { config = this.$use.config(Schema); }`
 		const readIds: string[] = []
 		const report = await inspectOwnerConfigs([{ id, code }], async () => '/project/schema.ts', {
 			async readSource(fileId) {
@@ -137,7 +139,7 @@ const schema = customFactory();
 			await writeFile(schema, '')
 			await truncate(schema, 33 * 1024 * 1024)
 			const code = `${imported} import { Schema } from './schema.ts';
-@Plugin() export class Example { config = this.configs.use(Schema); }`
+@Plugin() export class Example { config = this.$use.config(Schema); }`
 			await expect(
 				inspectOwnerConfigs([{ id: join(root, 'plugin.ts'), code }], async () => schema),
 			).rejects.toMatchObject({

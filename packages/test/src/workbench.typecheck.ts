@@ -1,7 +1,6 @@
 import type { BasePlugin } from '@pluxel/core'
 import type { RpcStub, RpcTarget } from 'capnweb'
-import type { TestHost } from './index'
-import type { WorkbenchOpenedLocalEntry } from '@pluxel/workbench/test'
+import type { TestHost, WorkbenchOpenableEntry, WorkbenchOpenedLocalEntry } from './index'
 import type { RuntimeClientBootstrap } from '@pluxel/services/management/session'
 import type { WorkbenchSessionApi } from '@pluxel/workbench/client'
 import type {
@@ -41,19 +40,23 @@ declare const entries: WorkbenchDefinition<{
 	providerAndConsumer: WorkbenchAttachmentPlacement<ProviderApi, ConsumerApi>
 }>
 const { view, providerOnly, providerAndConsumer } = entries
+const openableCheck: WorkbenchOpenableEntry = view
+void openableCheck
 
 declare const unboundView: WorkbenchView<ProviderApi>
 // @ts-expect-error Open requires an entry bound by workbench.define().
-host.workbench.open({ target: FirstPlugin.nodeAddress(), entry: unboundView, principal })
+host.workbench.open({ target: FirstPlugin, entry: unboundView, principal })
+// @ts-expect-error Open requires a PluginTestTarget (constructor or .fork()), not a pure canonical address.
+host.workbench.open({ target: FirstPlugin.nodeAddress(), entry: view, principal })
 
-const viewLease = host.workbench.open({ target: FirstPlugin.nodeAddress(), entry: view, principal })
+const viewLease = host.workbench.open({ target: FirstPlugin, entry: view, principal })
 const providerOnlyLease = host.workbench.open({
-	target: FirstPlugin.nodeAddress(),
+	target: FirstPlugin,
 	entry: providerOnly,
 	principal,
 })
 const providerAndConsumerLease = host.workbench.open({
-	target: FirstPlugin.nodeAddress(),
+	target: FirstPlugin,
 	entry: providerAndConsumer,
 	principal,
 })

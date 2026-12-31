@@ -97,13 +97,15 @@ export function packageTargetsPlugin({
 					const imports = parseTargetImports(chunk.code, chunk.fileName)
 					if (!imports)
 						this.error(`[pluxel:targets] Cannot inspect generated chunk ${chunk.fileName}`)
-					for (const { specifier, dynamic } of imports) {
-						if (dynamic) continue
-						if (companionEntries && specifier.startsWith('.')) {
+					for (const { specifier, dynamic, reachableTargets } of imports) {
+						if (!dynamic && specifier.startsWith('.')) {
 							const child = byName.get(posix.join(posix.dirname(chunk.fileName), specifier))
 							if (child) pending.add(child)
+							continue
 						}
+						if (dynamic) continue
 						for (const target of HOST_TARGETS) {
+							if (reachableTargets && !reachableTargets.has(target)) continue
 							const witness = importTargetWitness(target, specifier, false, [
 								chunk.fileName,
 								specifier,

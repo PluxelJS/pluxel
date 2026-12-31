@@ -32,19 +32,19 @@ const root=${JSON.stringify(root)},artifactRoot=root+'/dist',manifestFile=artifa
 const artifact={name:'@fixture/deployed-application',catalogHash:'a'.repeat(64)};
 let captured,calls=0;
 const startup={root,mode:'production',env:{ARTIFACT_NAME:artifact.name},bindings:{capture:value=>{captured=value;calls++}}};
-let host=await runHostApplication('./dist/app.mjs',{startup});await host.close();assert.equal(captured.deployment,undefined);
+let host=await runHostApplication({entry:'./dist/app.mjs',startup});await host.close();assert.equal(captured.deployment,undefined);
 const manifest={version:1,kind:'pluxel-modules-application',application:artifact,server:{target:'node',entry:'app.mjs'},capabilities:{workbench:{included:false}}};
 await writeFile(manifestFile,JSON.stringify(manifest));
-host=await runHostApplication('./dist/app.mjs',{startup});
+host=await runHostApplication({entry:'./dist/app.mjs',startup});
 assert.equal(captured.root,root);assert.deepEqual(captured.deployment,{root:artifactRoot,target:'node',variant:'headless',delivery:'modules',application:artifact});
 assert(Object.isFrozen(captured.deployment.application));await host.close();
 const before=calls;
 await writeFile(manifestFile,JSON.stringify({...manifest,server:{target:'node',entry:'other.mjs'}}));
-await assert.rejects(runHostApplication('./dist/app.mjs',{startup}),/entry does not match/);assert.equal(calls,before);
+await assert.rejects(runHostApplication({entry:'./dist/app.mjs',startup}),/entry does not match/);assert.equal(calls,before);
 await rm(manifestFile);
-host=await runHostApplication('./dist/app.mjs',{startup});await host.close();assert.equal(captured.deployment,undefined);
+host=await runHostApplication({entry:'./dist/app.mjs',startup});await host.close();assert.equal(captured.deployment,undefined);
 await writeFile(manifestFile,JSON.stringify({...manifest,kind:'pluxel-static-application'}));
-await assert.rejects(runHostApplication('./dist/app.mjs',{startup}),/requires a modules application deployment manifest/);
+await assert.rejects(runHostApplication({entry:'./dist/app.mjs',startup}),/requires a modules application deployment manifest/);
 console.log('MODULE_DEPLOYMENT_FACTS_OK');
 `
 	const result = await runNodeModule(script, 15_000, [

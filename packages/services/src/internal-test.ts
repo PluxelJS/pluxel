@@ -14,6 +14,7 @@ export type { ServiceInternalTestRootOptions } from './testing/service-root'
 export type {
 	ServiceCommandsTestDriver,
 	ServiceConfigTestDriver,
+	ServiceConfigTestPatch,
 	ServiceHttpTestDriver,
 } from './testing/contracts'
 

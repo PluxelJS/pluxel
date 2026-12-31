@@ -1,47 +1,37 @@
-import type { HostStartInputs, PortableApplication } from './application'
+import type { HostRuntime } from '@pluxel/core'
+import type { HostStartInputs, PortableApplicationFactory } from './application'
 import { startEmbeddedApplication } from './embedded-application'
 import { snapshotZenFsCoreFacilitiesConfig } from '@pluxel/core/internal/zenfs'
 import { createHostFromOptions, type HostOptions, type PluginHost } from './host'
 
 export type EmbeddedHostOptions = HostOptions<false>
 
+const EMBEDDED_RUNTIME: HostRuntime = Object.freeze({ target: 'embedded', catalog: 'fixed' })
+
 /** Prepare an application-owned Host with ZenFS and the host environment’s Fetch transport. */
 export function createEmbeddedHost(options: EmbeddedHostOptions): Promise<PluginHost> {
-	return createHostFromOptions(options, snapshotZenFsCoreFacilitiesConfig)
+	return createHostFromOptions(
+		options,
+		snapshotZenFsCoreFacilitiesConfig,
+		undefined,
+		EMBEDDED_RUNTIME,
+	)
 }
 
 /** Start and accept an isolated root from reusable declarations. The caller owns its lifetime. */
 export function startEmbeddedHost(
-	application: PortableApplication<EmbeddedHostOptions['coreConfig']>,
+	application: PortableApplicationFactory<EmbeddedHostOptions['coreConfig']>,
 	input?: HostStartInputs,
 ): Promise<PluginHost> {
 	return startEmbeddedApplication(application, snapshotZenFsCoreFacilitiesConfig, input)
 }
 
-export type { PluginHost } from './host'
-export { defineHostService, type HostService, type HostServiceDependencies } from './services'
-export type { PluginApplyReport } from './coordinator'
-export type { HostPluginStatusOverview, HostPluginStatusSnapshot } from './status'
-export type {
-	HostConfigState,
-	HostConfigReloadOptions,
-	HostConfigReloadResult,
-	HostPendingDeployment,
-	HostPluginConfigResult,
-} from './config'
-export type { HostConfigInputSnapshot, HostPluginConfig } from './config'
-export type { HostConfigOptions, ConfigInputPatch } from './config-records'
-export type { HostPolicyOptions, HostPolicyInput, HostPolicyValues } from './policy'
-export type { HostPolicy, HostPolicyResult } from './policy-management'
-export type { HostInputMode } from './input-mode'
-export type { HostPersistenceResult, HostPersistenceRetention } from './persistence'
-export type { HostDocumentStorage } from '@pluxel/core/host'
-export type { HostDocumentOptions } from './document-storage'
+export * from './shared-exports'
 
 export {
-	definePortableApplication,
-	portablePlugin,
+	defineApplication,
+	plugin,
+	type ApplicationEnvironment,
 	type PortableApplication,
-	type HostStartInputs,
+	type PortableApplicationFactory,
 } from './application'
-export { fromEnv, fromSecret, InputBindingError } from './bindings'

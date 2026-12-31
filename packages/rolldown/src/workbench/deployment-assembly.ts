@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { copyFile, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import {
 	WORKBENCH_FEDERATION_MANIFEST_FILE,
@@ -22,6 +22,7 @@ import {
 	type WorkbenchContentDeploymentInventory,
 } from '@pluxel/core/internal'
 import { dirname, relative, resolve } from 'pathe'
+import { sha256 } from '../internal/fs-utils.ts'
 
 export type WorkbenchDeploymentArtifact = Readonly<{
 	producer: string
@@ -589,10 +590,6 @@ async function writeContentInventory(
 		await rm(candidate, { force: true })
 		throw error
 	}
-}
-
-function sha256(input: Uint8Array): string {
-	return createHash('sha256').update(input).digest('hex')
 }
 
 function isNotFound(error: unknown): boolean {

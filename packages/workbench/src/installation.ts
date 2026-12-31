@@ -4,33 +4,40 @@ import { assertWorkbenchApplicationRuntime } from '@pluxel/host/internal/shared-
 import { installOwnerViewService, installRootService } from '@pluxel/core/host'
 import type { Context } from '@pluxel/core'
 import { isPluginGenerationContext, resolveContextService } from '@pluxel/core/internal'
-import type { WorkbenchServiceOptions, WorkbenchBackend } from './services/workbench'
+import {
+	createWorkbenchHostFacade,
+	readWorkbenchBackend,
+	type WorkbenchServiceOptions,
+	type WorkbenchBackend,
+} from './services/workbench'
 import type {
 	AnyWorkbenchDefinition,
 	PluginWorkbench,
 	WorkbenchPublishBindings,
 } from './workbench/definition'
 import { Workbench, WorkbenchHost } from './token'
-import { readWorkbenchShortcuts } from './workbench/shortcuts'
+import { readWorkbenchShortcutInputs } from './workbench/shortcuts'
 
 /** @internal Runtime tests and trusted assemblies may supply the backend implementation. */
 export function createWorkbenchService(
 	options: WorkbenchServiceOptions,
 	createBackend: (root: Context, options: WorkbenchServiceOptions) => WorkbenchBackend,
 ): HostService {
-	const snapshot = Object.freeze({
+	const snapshot: WorkbenchServiceOptions = Object.freeze({
 		...options,
 		...(options.artifacts ? { artifacts: Object.freeze({ ...options.artifacts }) } : {}),
-		initialShortcuts: readWorkbenchShortcuts(
+		initialShortcuts: readWorkbenchShortcutInputs(
 			options.initialShortcuts === undefined ? [] : options.initialShortcuts,
 		),
 	})
 	return defineHostService({
 		name: 'Workbench',
 		provides: [
-			installRootService(WorkbenchHost, { create: (root) => createBackend(root, snapshot) }),
+			installRootService(WorkbenchHost, {
+				create: (root) => createWorkbenchHostFacade(createBackend(root, snapshot)),
+			}),
 			installOwnerViewService(Workbench, {
-				createRoot: (root) => resolveContextService(root, WorkbenchHost),
+				createRoot: (root) => readWorkbenchBackend(resolveContextService(root, WorkbenchHost)),
 				createView: (backend, owner): PluginWorkbench =>
 					Object.freeze({
 						publish<const Definition extends AnyWorkbenchDefinition>(
@@ -47,9 +54,11 @@ export function createWorkbenchService(
 					}),
 			}),
 		],
+		lifecycle: (root) =>
+			readWorkbenchBackend(resolveContextService(root, WorkbenchHost)).registry.lifecycleHooks,
 		async prepare({ ctx, plugins, applicationEntry }) {
 			if (applicationEntry !== undefined) assertWorkbenchApplicationRuntime(applicationEntry)
-			const backend = resolveContextService(ctx, WorkbenchHost)
+			const backend = readWorkbenchBackend(resolveContextService(ctx, WorkbenchHost))
 			await backend.prepare()
 			for (const candidate of await readNativeWorkbenchArtifacts(plugins)) {
 				const prepared = await backend.artifactCoordinator.prepareCandidate(candidate)

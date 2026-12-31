@@ -14,15 +14,12 @@ type CommandCliSource = { readonly raw: ArgvInput; readonly route: string }
 /** Server-side invocation options. Pass trusted entries from the authenticated ingress. */
 export interface HostCommandCallOptions {
 	readonly signal?: AbortSignal
-	/** Absolute Unix timestamp. */
-	readonly deadlineMs?: number
 	readonly cli?: CommandCliSource
 	readonly context?: readonly CallContextEntry[]
 }
 
 export interface HostCommandContext {
 	readonly signal: AbortSignal
-	readonly deadlineMs?: number
 	readonly cli?: CommandCliSource
 	get<T>(key: CallContextKey<T>): T | undefined
 }
@@ -77,15 +74,19 @@ export type CommandHandlerContext<C extends ContextSpec> = HostCommandContext & 
 	readonly [K in keyof C]: ContextValue<C[K]>
 }
 
-const callFields = new Set<PropertyKey>(['signal', 'deadlineMs', 'cli', 'context'])
-const reservedFields = new Set<PropertyKey>(['signal', 'deadlineMs', 'cli', 'get'])
+const callFields = new Set<PropertyKey>(['signal', 'cli', 'context'])
+const reservedFields = new Set<PropertyKey>(['signal', 'cli', 'get'])
 const emptyValues: readonly CallContextValue[] = Object.freeze([])
 
 export function compileContextFields(
 	context: ContextSpec | undefined,
 ): (readonly [string, CallContextKey<any>])[] {
 	if (context === undefined) return []
-	if (!context || typeof context !== 'object' || Array.isArray(context))
+	if (
+		!context ||
+		typeof context !== 'object' ||
+		![Object.prototype, null].includes(Object.getPrototypeOf(context))
+	)
 		throw new CommandConfigError({
 			message: 'Expected a command context mapping',
 			details: { field: 'context' },
@@ -112,7 +113,6 @@ export type CompiledContextFields = ReturnType<typeof compileContextFields>
 
 export function readCommandCall(call: HostCommandCallOptions): {
 	signal: AbortSignal | undefined
-	deadlineMs: number | undefined
 	cli: Readonly<{ route: string; raw: ArgvInput }> | undefined
 	values: readonly CallContextValue[]
 } {
@@ -122,11 +122,11 @@ export function readCommandCall(call: HostCommandCallOptions): {
 		Array.isArray(call) ||
 		Reflect.ownKeys(call).some((key) => !callFields.has(key))
 	)
-		throw new TypeError('Expected command invocation options (signal, deadlineMs, cli or context)')
-	const { signal, deadlineMs, cli, context } = call
+		throw new TypeError('Expected command invocation options (signal, cli or context)')
+	const { signal, cli, context } = call
 	if (signal !== undefined && !(signal instanceof AbortSignal))
 		throw new TypeError('Invalid command signal')
-	return { signal, deadlineMs, cli: readCli(cli), values: readEntries(context) }
+	return { signal, cli: readCli(cli), values: readEntries(context) }
 }
 
 function readCli(cli: CommandCliSource | undefined) {

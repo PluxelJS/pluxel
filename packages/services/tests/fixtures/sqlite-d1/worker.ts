@@ -1,18 +1,25 @@
 import type { D1Database } from '@cloudflare/workers-types'
 import { formatPluginNodeReference } from '@pluxel/core'
-import { definePortableApplication } from '@pluxel/host/application'
-import { portablePlugin, createWorkerHost } from '@pluxel/host/cloudflare'
+import { defineApplication, plugin } from '@pluxel/host/application'
+import { createWorkerHost } from '@pluxel/host/cloudflare'
 import { sqlite } from '@pluxel/services/sqlite'
 import { d1 } from '@pluxel/services/sqlite/d1'
 import { Notes } from './notes'
 
 const owner = formatPluginNodeReference(Notes.nodeAddress())
-const fork = Notes.nodeAddress('other')
+const fork = Notes.fork('other')
 function start(binding: D1Database) {
 	return createWorkerHost(
-		definePortableApplication(() => ({
-			plugins: [portablePlugin(Notes, { autoStart: true, forks: { other: { autoStart: true } } })],
-			services: [sqlite(d1({ [owner]: binding, [formatPluginNodeReference(fork)]: binding }))],
+		defineApplication(() => ({
+			plugins: [plugin(Notes, { autoStart: true }), plugin(fork, { autoStart: true })],
+			services: [
+				sqlite(
+					d1([
+						{ owner: Notes, database: binding },
+						{ owner: fork, database: binding },
+					]),
+				),
+			],
 		})),
 	)
 }
@@ -29,9 +36,7 @@ export default {
 		host ??= start(env.DB)
 		try {
 			return await host.run({ ctx }, async (sdk) => {
-				const { instance } = await sdk
-					.plugin(pathname === '/fork' ? fork : Notes.nodeAddress())
-					.instance()
+				const { instance } = await sdk.plugin(pathname === '/fork' ? fork : Notes).instance()
 				if (pathname === '/transactions')
 					return Response.json(await instance.supportsInteractiveTransactions())
 				return Response.json(await instance.visit(pathname))

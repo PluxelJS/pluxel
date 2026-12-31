@@ -5,12 +5,11 @@ import { {{className}}Plugin } from '{{packageName}}'
 describe('{{className}}Plugin', () => {
 	it('starts inside a host with validated config metadata', async () => {
 		await using host = await createTestHost()
-		const node = {{className}}Plugin.nodeAddress()
-		await host.start(node, {
+		await host.start({{className}}Plugin, {
 			initialConfig: { message: 'configured' },
 		})
 
-		expect(host.isRunning(node)).toBe(true)
-		expect(host.require(node).message()).toBe('configured')
+		expect(host.isRunning({{className}}Plugin)).toBe(true)
+		expect(host.require({{className}}Plugin).message()).toBe('configured')
 	})
 })

@@ -4,7 +4,8 @@ try {
 	} else {
 		const { runHostApplication } = await import('@pluxel/host')
 		const { elysiaSharedPackages } = await import('@pluxel/services/sources')
-		await runHostApplication('./app.mjs', {
+		await runHostApplication({
+			entry: './app.mjs',
 			startup: { root: import.meta.dirname, mode: 'production', env: process.env, bindings: {} },
 			sharedPackages: elysiaSharedPackages,
 		})

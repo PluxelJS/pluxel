@@ -9,14 +9,13 @@
 		"directory": "packages/rolldown"
 	},
 	"files": [
-		"plugin-lint.config.mjs",
 		"dist",
 		"!**/*.map"
 	],
 	"type": "module",
 	"imports": {
 		"#oxlint-plugin": {
-			"@pluxel/source": "./src/lint/oxlint-fixer.ts",
+			"@pluxel/source": "./src/lint/oxlint-plugin.ts",
 			"default": "./dist/oxlint-plugin.mjs"
 		}
 	},
@@ -69,6 +68,10 @@
 			"@pluxel/source": "./src/tsdown/pack-runtime.ts",
 			"default": "./dist/internal/pack-runtime.mjs"
 		},
+		"./internal/typecheck": {
+			"@pluxel/source": "./src/typescript/typecheck.ts",
+			"default": "./dist/internal/typecheck.mjs"
+		},
 		"./internal/vite": {
 			"@pluxel/source": "./src/vite/internal.ts",
 			"default": "./dist/internal/vite.mjs"
@@ -80,6 +83,10 @@
 		"./internal/workspace": {
 			"@pluxel/source": "./src/workspace/internal-entry.ts",
 			"default": "./dist/internal/workspace.mjs"
+		},
+		"./prebuild": {
+			"@pluxel/source": "./src/prebuild/index.ts",
+			"default": "./dist/prebuild.mjs"
 		},
 		"./resolver/oxc": {
 			"@pluxel/source": "./src/resolver/oxc.ts",
@@ -114,9 +121,11 @@
 			"./internal/i18n": "./dist/internal/i18n.mjs",
 			"./internal/node-artifact": "./dist/internal/node-artifact.mjs",
 			"./internal/pack-runtime": "./dist/internal/pack-runtime.mjs",
+			"./internal/typecheck": "./dist/internal/typecheck.mjs",
 			"./internal/vite": "./dist/internal/vite.mjs",
 			"./internal/workbench-ui": "./dist/internal/workbench-ui.mjs",
 			"./internal/workspace": "./dist/internal/workspace.mjs",
+			"./prebuild": "./dist/prebuild.mjs",
 			"./resolver/oxc": "./dist/resolver/oxc.mjs",
 			"./scripts": "./dist/scripts.mjs",
 			"./vite": "./dist/vite.mjs",
@@ -135,6 +144,7 @@
 		"typecheck": "vp run check-types"
 	},
 	"dependencies": {
+		"@iconify-json/tabler": "catalog:icons",
 		"@inlang/paraglide-js": "catalog:prod",
 		"@inlang/sdk": "catalog:prod",
 		"@module-federation/bridge-react": "catalog:frontend",
@@ -146,7 +156,6 @@
 		"ignore": "catalog:prod",
 		"jsonc-parser": "catalog:prod",
 		"libpg-query": "catalog:backend",
-		"magic-string": "catalog:prod",
 		"mdast-util-directive": "catalog:prod",
 		"mdast-util-from-markdown": "catalog:prod",
 		"mdast-util-gfm": "catalog:prod",
@@ -157,12 +166,12 @@
 		"oxc-resolver": "catalog:prod",
 		"picomatch": "catalog:prod",
 		"rolldown": "catalog:build",
-		"semver": "catalog:prod",
-		"typescript": "catalog:dev",
+		"tsrs": "catalog:dev",
 		"unplugin-macros": "catalog:build",
 		"unplugin-preprocessor-directives": "catalog:build",
 		"valibot": "catalog:validation",
 		"valibot-form": "workspace:^",
+		"verkit": "catalog:prod",
 		"vite-plus": "catalog:build",
 		"yaml": "catalog:prod"
 	},
@@ -177,11 +186,10 @@
 		"@pluxel/workbench": "workspace:*",
 		"@types/mdast": "catalog:types",
 		"@types/picomatch": "catalog:types",
-		"@types/semver": "catalog:types",
-		"fdir": "catalog:dev",
 		"fs-fixture": "catalog:dev",
 		"pathe": "catalog:node",
 		"tsx": "catalog:dev",
+		"typescript": "catalog:dev",
 		"vite": "catalog:build"
 	},
 	"peerDependencies": {
@@ -199,7 +207,6 @@
 		}
 	},
 	"inlinedDependencies": {
-		"fdir": "6.5.0",
 		"pathe": "2.0.3"
 	}
 }

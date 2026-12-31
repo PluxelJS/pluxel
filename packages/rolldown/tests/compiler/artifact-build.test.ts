@@ -406,8 +406,8 @@ export const items = pgTable('items', { id: text('id').primaryKey() })`,
 			'messages/en.json': '{"value":"Double: {result}"}',
 			'src/index.ts': `import { defineNodeModule } from '@pluxel/services/node'
 import { defineWorkerTask } from '@pluxel/services/workers'
-export const task = defineNodeModule(import.meta.url, './task.ts')
-export const worker = defineWorkerTask<number, string>(import.meta.url, './worker.ts')
+export const task = defineNodeModule({ moduleUrl: import.meta.url, entry: './task.ts' })
+export const worker = defineWorkerTask<number, string>({ moduleUrl: import.meta.url, entry: './worker.ts' })
 `,
 			'src/task.ts': 'export const answer = 42\n',
 			'src/worker.ts':
@@ -436,10 +436,10 @@ export const worker = defineWorkerTask<number, string>(import.meta.url, './worke
 
 		const server = await readFile(join(fixture.path, 'dist/index.js'), 'utf8')
 		const taskKey = server.match(
-			/defineNodeModule\(import\.meta\.url,\s*['"]\.\/task\.ts['"],\s*['"](node-[a-f\d]{16})/,
+			/defineNodeModule\(\{\s*moduleUrl:\s*import\.meta\.url,\s*entry:\s*['"]\.\/task\.ts['"]\s*\},\s*['"](node-[a-f\d]{16})/,
 		)?.[1]
 		const workerKey = server.match(
-			/defineWorkerTask\(import\.meta\.url,\s*['"]\.\/worker\.ts['"],\s*['"](node-[a-f\d]{16})/,
+			/defineWorkerTask\(\{\s*moduleUrl:\s*import\.meta\.url,\s*entry:\s*['"]\.\/worker\.ts['"]\s*\},\s*['"](node-[a-f\d]{16})/,
 		)?.[1]
 		expect(taskKey).toBeDefined()
 		expect(workerKey).toBeDefined()
@@ -470,7 +470,7 @@ export const worker = defineWorkerTask<number, string>(import.meta.url, './worke
 		await using fixture = await createFixture({
 			'package.json': JSON.stringify({ name: 'source-plugin', dependencies: { wrapper: '1.0.0' } }),
 			'src/index.ts':
-				"import { defineWorkerTask } from '@pluxel/services/workers'\nexport const task = defineWorkerTask(import.meta.url, './worker.ts')\n",
+				"import { defineWorkerTask } from '@pluxel/services/workers'\nexport const task = defineWorkerTask({ moduleUrl: import.meta.url, entry: './worker.ts' })\n",
 			'src/worker.ts': "import value from 'wrapper'\nexport default () => value\n",
 			'node_modules/wrapper/package.json': JSON.stringify({
 				name: 'wrapper',
@@ -524,7 +524,7 @@ export const worker = defineWorkerTask<number, string>(import.meta.url, './worke
 		await using fixture = await createFixture({
 			'package.json': JSON.stringify({ dependencies: { 'fake-native': '1.0.0' } }),
 			'src/index.ts':
-				"import { defineWorkerTask } from '@pluxel/services/workers'\nexport const task = defineWorkerTask(import.meta.url, './worker.ts')\n",
+				"import { defineWorkerTask } from '@pluxel/services/workers'\nexport const task = defineWorkerTask({ moduleUrl: import.meta.url, entry: './worker.ts' })\n",
 			'src/worker.ts': "import native from 'fake-native'\nexport default () => native\n",
 			'node_modules/fake-native/package.json': JSON.stringify({
 				name: 'fake-native',

@@ -84,8 +84,8 @@ function producerFixtureFiles(): Record<string, string> {
 				packageManager: { name: 'pnpm', version: '>=11 <12', onFail: 'error' },
 			},
 			devDependencies: {
-				'@mantine/core': '9.7.4',
-				'@mantine/hooks': '9.7.4',
+				'@mantine/core': '9.9.2',
+				'@mantine/hooks': '9.9.2',
 				'@pluxel/workbench': '0.1.0',
 				react: '19.3.0',
 				'react-dom': '19.3.0',
@@ -139,8 +139,8 @@ export default () => ({ marker, async render() {}, destroy() {} })
 		].join('\n'),
 		'node_modules/transitive-react-consumer/index.d.ts':
 			'export declare const iconMarker: string\n',
-		...packageFiles('@mantine/core', '9.7.4', ['.']),
-		...packageFiles('@mantine/hooks', '9.7.4', ['.']),
+		...packageFiles('@mantine/core', '9.9.2', ['.']),
+		...packageFiles('@mantine/hooks', '9.9.2', ['.']),
 		'node_modules/@mantine/core/index.js': "export const marker = 'must-not-bundle-mantine-core'\n",
 		'node_modules/@mantine/core/index.d.ts': 'export declare const marker: string\n',
 		'node_modules/@mantine/hooks/index.js':
@@ -243,20 +243,20 @@ describe('Workbench Profile 1 federation producer', () => {
 					}),
 					expect.objectContaining({
 						name: '@mantine/core',
-						version: '9.7.4',
-						requiredVersion: '9.7.4',
+						version: '9.9.2',
+						requiredVersion: '9.9.2',
 						singleton: true,
 					}),
 					expect.objectContaining({
 						name: '@mantine/hooks',
-						version: '9.7.4',
-						requiredVersion: '9.7.4',
+						version: '9.9.2',
+						requiredVersion: '9.9.2',
 						singleton: true,
 					}),
 					expect.objectContaining({
 						name: '@module-federation/bridge-react',
-						version: '2.9.3',
-						requiredVersion: '2.9.3',
+						version: '2.9.7',
+						requiredVersion: '2.9.7',
 						singleton: true,
 					}),
 					expect.objectContaining({
@@ -718,5 +718,26 @@ export default () => ({ async render() {}, destroy() {} })
 				(entry) => entry.includes('.candidate-') || entry.includes('.stale-'),
 			),
 		).toEqual([])
+	}, 60_000)
+
+	it('ignores root/.env files when building a portable Workbench producer bundle', async () => {
+		const files = producerFixtureFiles()
+		files['.env'] = 'VITE_WORKBENCH_LEAK=should-not-inline\n'
+		files['src/ui/manager.ts'] = `
+export const leaked = import.meta.env?.VITE_WORKBENCH_LEAK ?? 'isolated'
+export default () => ({ leaked, async render() {}, destroy() {} })
+`
+		await using fixture = await createFixture(files)
+		const outDir = join(fixture.path, 'artifact-env-isolated')
+
+		await buildWorkbenchFederationProducer({
+			root: fixture.path,
+			plan: createPlan('env-isolated'),
+			outDir,
+			minify: false,
+		})
+
+		const javascript = await readJavaScriptOutput(outDir)
+		expect(javascript).not.toContain('should-not-inline')
 	}, 60_000)
 })

@@ -24,15 +24,23 @@ import {
 
 const directory = dirname(fileURLToPath(import.meta.url))
 
-export type HostViteSingletonsOptions = Readonly<{ packages?: readonly string[] }>
+export type HostViteSingletonsOptions = Readonly<{ sharedPackages?: readonly string[] }>
 
 /**
  * Pin Core/Host to this driver and explicitly selected packages to the application installation.
  * Use with hostVite() or the Services Vite preset. Package names include exported subpaths.
- * Omitted packages selects only Core/Host.
+ * Omitted sharedPackages selects only Core/Host.
  */
 export function hostViteSingletons(options: HostViteSingletonsOptions = {}): Plugin {
-	let shared = hostSharedPackages({ root: directory, packages: options.packages })
+	if (
+		!options ||
+		typeof options !== 'object' ||
+		(Object.getPrototypeOf(options) !== Object.prototype && Object.getPrototypeOf(options) !== null)
+	)
+		throw new TypeError('[host-vite] singletons options must be a plain object')
+	for (const key of Object.keys(options))
+		if (key !== 'sharedPackages') throw new TypeError(`[host-vite] unsupported ${key}`)
+	let shared = hostSharedPackages({ root: directory, packages: options.sharedPackages })
 	const packages = Object.freeze([...shared.keys()])
 	let root = directory
 	const canonicalPaths = new Map<string, string>()

@@ -7,7 +7,7 @@ it('serves waiting attempts FIFO when slots release out of order and a middle wa
 	const first = admission.acquire(signal)
 	const second = admission.acquire(signal)
 	if (typeof first !== 'function' || typeof second !== 'function')
-		throw new Error('Free slots must be synchronous')
+		throw new TypeError('Free slots must be synchronous')
 	const cancelled = new AbortController()
 	const order: string[] = []
 	const wait = async (id: string, lifetime = signal) => {

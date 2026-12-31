@@ -1,11 +1,11 @@
 import type { Agent } from 'package-manager-detector'
 import type { CatalogOptions, HookFunction } from '../../types'
 import process from 'node:process'
-import { toArray } from '@antfu/utils'
 import * as p from '@clack/prompts'
 import { resolveCommand } from 'package-manager-detector'
-import { x } from 'tinyexec'
 import { CMD_BOOL_FLAGS, CMD_BOOL_SHORT_FLAGS } from '../../constants'
+import { toArray } from '../../utils'
+import { execCommand } from '../../utils/exec'
 
 export interface AgentCommandOptions extends Pick<CatalogOptions, 'agent' | 'cwd' | 'recursive'> {
   stdio?: 'inherit' | 'pipe' | 'ignore'
@@ -33,10 +33,9 @@ export async function runAgentInstall(options: AgentCommandOptions = {}): Promis
     p.outro(`running ${agent} install`)
 
   const execOptions = {
-    nodeOptions: {
-      cwd,
-      stdio,
-    },
+    cwd,
+    stdio,
+    throwOnError: true,
   }
   let resolved: ReturnType<typeof resolveCommand>
   try {
@@ -46,10 +45,7 @@ export async function runAgentInstall(options: AgentCommandOptions = {}): Promis
     resolved = null
   }
   // Resolution fallback must not retry or swallow a failed installation.
-  await x(resolved?.command ?? agent, resolved?.args ?? ['install'], {
-    ...execOptions,
-    throwOnError: true,
-  })
+  await execCommand(resolved?.command ?? agent, resolved?.args ?? ['install'], execOptions)
 }
 
 export async function runAgentRemove(dependencies: string[], options: AgentCommandOptions = {}): Promise<void> {
@@ -68,10 +64,9 @@ export async function runAgentRemove(dependencies: string[], options: AgentComma
     args.push('--recursive')
 
   const execOptions = {
-    nodeOptions: {
-      cwd,
-      stdio,
-    },
+    cwd,
+    stdio,
+    throwOnError: true,
   }
   let resolved: ReturnType<typeof resolveCommand>
   try {
@@ -80,10 +75,7 @@ export async function runAgentRemove(dependencies: string[], options: AgentComma
   catch {
     resolved = null
   }
-  await x(resolved?.command ?? agent, resolved?.args ?? ['remove', ...args], {
-    ...execOptions,
-    throwOnError: true,
-  })
+  await execCommand(resolved?.command ?? agent, resolved?.args ?? ['remove', ...args], execOptions)
 }
 
 export async function runHooks(
@@ -96,13 +88,11 @@ export async function runHooks(
     try {
       if (typeof hook === 'string') {
         p.log.info(`running hook: ${hook}`)
-        await x(hook, [], {
+        await execCommand(hook, [], {
+          cwd,
+          stdio: 'inherit',
+          shell: true,
           throwOnError: true,
-          nodeOptions: {
-            cwd,
-            stdio: 'inherit',
-            shell: true,
-          },
         })
       }
       else {

@@ -145,7 +145,7 @@ async function verifyPluginLintPreflightAndFix(plugin: string): Promise<void> {
 	const previousOutput = join(plugin, 'dist/previous.txt')
 	await writeFile(previousOutput, 'previous build')
 
-	const missingMarker = /pluxel\/plugin-base-class-requires-plugin-registration/
+	const missingMarker = /pluxel\/plugin-declaration/
 	await assert.rejects(runVpCapture(['pack'], plugin), missingMarker)
 	assert.equal(await readFile(previousOutput, 'utf8'), 'previous build')
 	await runVp(['exec', 'pluxel', 'lint', '--fix'], plugin)
@@ -202,24 +202,25 @@ async function verifyCoreOnlyConsumer(overrides: Record<string, string>): Promis
 		`import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { OrdersPlugin } from ${entry}
-import { readPluginNodeAddressEvidence } from '@pluxel/core/internal/plugin-address-evidence'
+import { resolveNodeTarget } from '@pluxel/core/internal/plugin-target'
 const require = createRequire(import.meta.resolve(${entry}))
 assert.throws(() => require.resolve('@pluxel/host/package.json'), { code: 'MODULE_NOT_FOUND' })
-assert.equal(OrdersPlugin.address().exportName, 'OrdersPlugin')
+assert.equal(OrdersPlugin.definitionAddress().exportName, 'OrdersPlugin')
 assert.equal(OrdersPlugin.nodeAddress().variant, 'default')
-const fork = OrdersPlugin.nodeAddress('sample')
-assert.equal(fork.forkId, 'sample')
-assert.equal(readPluginNodeAddressEvidence(fork).kind, 'control')
+assert.equal(resolveNodeTarget(OrdersPlugin).kind, 'control')
 `,
 	)
 	await runProcess(process.execPath, ['consumer.mjs'], root)
 	await writeFile(
 		join(root, 'consumer.mts'),
 		`import { OrdersPlugin, type OrdersPluginInstance } from ${entry}
-export const fork: 'fork' = OrdersPlugin.nodeAddress('sample').variant
+export const definitionExport: string = OrdersPlugin.definitionAddress().exportName
+export const nodeVariant: 'default' = OrdersPlugin.nodeAddress().variant
 export const message = (plugin: OrdersPluginInstance): string => plugin.message()
-// @ts-expect-error Only string fork IDs are accepted by the generated descriptor.
-OrdersPlugin.nodeAddress(1)
+// @ts-expect-error Non-forkable descriptors do not expose fork().
+OrdersPlugin.fork('sample')
+// @ts-expect-error nodeAddress() takes no arguments.
+OrdersPlugin.nodeAddress('sample')
 `,
 	)
 	await writeFile(

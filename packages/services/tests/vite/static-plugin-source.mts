@@ -12,9 +12,11 @@ import { BuiltStatic } from '@fixture/vite-built'
 
 export const ViteStaticConfig = v.object({ label: v.optional(v.string(), 'default') })
 
-@Plugin({ displayName: 'Vite static', forkable: true })
+@Plugin({ displayName: 'Vite static' })
 export class ViteStatic extends BasePlugin {
-  private readonly settings = this.configs.use(ViteStaticConfig)
+  static readonly forkable = true
+  declare static readonly $spec: typeof ViteStaticConfig
+  private readonly settings = this.$use.config(ViteStaticConfig)
   readonly version = ${revision}
   configuredLabel = ''
   storedFsValue = ''
@@ -45,7 +47,8 @@ export const ConfiguredPluginConfig = v.object({ label: v.optional(v.string(), '
 
 @Plugin()
 export class ConfiguredPlugin extends BasePlugin {
-  private readonly settings = this.configs.use(ConfiguredPluginConfig)
+  declare static readonly $spec: typeof ConfiguredPluginConfig
+  private readonly settings = this.$use.config(ConfiguredPluginConfig)
   configuredLabel = ''
 
   protected override init() {
@@ -70,7 +73,7 @@ class RequiredPart extends PluginPart<PartOwner> {
 
 @Plugin()
 export class PartOwner extends BasePlugin {
-  private readonly required = this.parts.use(RequiredPart)
+  private readonly required = this.$use.part(RequiredPart)
   injected = ''
   protected override init() { this.injected = this.required.marker() }
 }

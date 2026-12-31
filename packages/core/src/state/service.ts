@@ -1,4 +1,5 @@
-import { pluginNodeIndexKey, type PluginNodeAddress } from '../plugins/runtime/identity'
+import { pluginNodeIndexKey } from '../plugins/runtime/identity'
+import { resolvePluginNodeAddress, type PluginNodeTarget } from '../internal/plugin-target'
 import type { Context, PluginContext, RootContext } from '../context/Context'
 import type {
 	CoreStorage,
@@ -8,7 +9,7 @@ import type {
 import { pluginNodePhysicalKey } from '../internal/plugin-address'
 import { StateError } from './error'
 import { StoreWriter, runOperation } from './writer'
-import type { StateHostService, StateService, StateStatus } from './types'
+import type { StateHostService, StateIdentity, StateService, StateStatus } from './types'
 
 export class StateRuntime implements StateHostService {
 	private readonly owners = new WeakMap<Context, StoreWriter>()
@@ -50,7 +51,7 @@ export class StateRuntime implements StateHostService {
 				`${pluginNodePhysicalKey(node)}.json`,
 				this.maxBytes,
 				() => {
-					this.assertOpen()
+					this.assertOpen({ kind: 'plugin', node })
 					const current = this.writers.get(key)
 					if (current && current !== writer)
 						throw new StateError(
@@ -81,17 +82,16 @@ export class StateRuntime implements StateHostService {
 		})
 	}
 
-	recover(node: PluginNodeAddress, action: 'retry' | 'discard'): Promise<void> {
+	recover(target: PluginNodeTarget, action: 'retry' | 'discard'): Promise<void> {
 		if (action !== 'retry' && action !== 'discard')
 			return Promise.reject(new TypeError('[core.state] recovery action must be retry or discard'))
+		const node = resolvePluginNodeAddress(target)
+		const identity: StateIdentity = Object.freeze({ kind: 'plugin', node })
 		return runOperation(this.root, async () => {
-			this.assertOpen()
+			this.assertOpen(identity)
 			const writer = this.writers.get(pluginNodeIndexKey(node))
 			if (!writer)
-				throw new StateError('not_open', 'No retained writer exists for this node.', {
-					kind: 'plugin',
-					node,
-				})
+				throw new StateError('not_open', 'No retained writer exists for this node.', identity)
 			await writer.recover(action)
 		})
 	}
@@ -100,7 +100,7 @@ export class StateRuntime implements StateHostService {
 		this.closed = true
 	}
 
-	private assertOpen(): void {
-		if (this.closed) throw new Error('[core.state] Host state service is closed.')
+	private assertOpen(identity?: StateIdentity): void {
+		if (this.closed) throw new StateError('closed', 'Host state service is closed.', identity)
 	}
 }

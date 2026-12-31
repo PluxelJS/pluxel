@@ -83,8 +83,8 @@ export class Probe extends BasePlugin {
     metrics.started.push('${generation}')
     ${
 			name === 'fixed'
-				? `this.ctx.events.on('hmr:tick', () => metrics.deliveries.push(${version}))
-    metrics.tick = () => this.ctx.events.emit('hmr:tick')`
+				? `this.ctx.events.bus.on('hmr:tick', () => metrics.deliveries.push(${version}))
+    metrics.tick = () => this.ctx.events.bus.emit('hmr:tick')`
 				: ''
 		}
     ${name === 'probe' ? "metrics.translations.push(m['groups.count']({ count: this.value }, { locale: resolveLocale('zh_cn') }))" : ''}
@@ -106,9 +106,9 @@ export default defineHostApplication(() => ({
     name: 'clock', provides: [installRootService(Clock, { create: () => new Clock() })],
   })],
   sources: [{ directory: './entries', include: ['*.entry.ts'] }],
-  pluginNodes: ${JSON.stringify(
+  externalPlugins: ${JSON.stringify(
 		entries.map((label) => ({
-			definition: { entry: entry(label), exportName: 'Probe' },
+			target: { definition: { entry: entry(label), exportName: 'Probe' }, variant: 'default' },
 			autoStart: true,
 		})),
 	)},
@@ -268,7 +268,7 @@ export const metrics = (globalThis as unknown as { __pluxelHmrTest: {
 import type { Script } from '@pluxel/agent-sdk/host'
 import { Probe } from './entries/probe.entry.ts'
 export default (async (sdk) => {
-  const { instance } = await sdk.plugin(Probe.nodeAddress()).instance()
+  const { instance } = await sdk.plugin(Probe).instance()
   return instance.value
 }) satisfies Script
 `,
@@ -498,7 +498,7 @@ export default defineHostApplication((startup) => ({
   name,
   plugins: [plugin(Fixed, { autoStart: true })],
   sources: [{ directory: './entries', include: ['*.entry.ts'] }],
-  pluginNodes: ${JSON.stringify([{ definition: { entry: entry('neighbor'), exportName: 'Probe' }, autoStart: true }])},
+  externalPlugins: ${JSON.stringify([{ target: { definition: { entry: entry('neighbor'), exportName: 'Probe' }, variant: 'default' }, autoStart: true }])},
   prepare(){ metrics.setting = name; metrics.startup = startup }
 }))
 `
@@ -594,7 +594,8 @@ export default defineHostApplication((startup) => ({
 		`import * as v from 'valibot'\nconst Config = v.object({ limit: v.optional(v.${type}()) })\n` +
 		fixedSource(6).replace(
 			'async init() {',
-			`private readonly config = this.configs.use(Config)
+			`declare static readonly $spec: typeof Config
+		private readonly config = this.$use.config(Config)
 		async init() { metrics.limit = this.config.limit`,
 		)
 	const bound = assembled

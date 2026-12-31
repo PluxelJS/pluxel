@@ -10,7 +10,7 @@ import { requirePluginService, type ConcretePluginDefinitionCandidate } from '@p
 import { expect, it, vi } from 'vitest'
 import { emptyAppliedPluginGraphSnapshot } from '../../src/reconcile'
 import { createPluginCatalogSnapshot } from '../../src/catalog'
-import { plugin, createHost } from '../../src/index'
+import { createHost } from '../../src/index'
 import { createScriptScope } from '../../src/agent-runtime'
 import { captureScriptPluginListOptions, scriptPluginList } from '../../src/agent/discovery'
 import {
@@ -305,23 +305,19 @@ it.each(['policy', 'declared', 'session', 'desired', 'applied'] as const)(
 	},
 )
 
-@Plugin({ forkable: true })
-class Discoverable extends BasePlugin {}
+@Plugin()
+class Discoverable extends BasePlugin {
+	static readonly forkable = true
+}
 
 it('captures caller-owned filters before admission and rejects the original invalid query asynchronously', async () => {
 	await using host = await createHost({
-		plugins: [
-			plugin(Discoverable, {
-				forks: {
-					east: {},
-				},
-			}),
-		],
-		document: false,
+		plugins: [Discoverable, Discoverable.fork('east')],
+		document: 'session',
 	})
 	await host.start()
 	await using scope = createScriptScope({ ctx: host.ctx })
-	const original = Discoverable.address()
+	const original = Discoverable.definitionAddress()
 	const definition = { entry: { ...original.entry }, exportName: original.exportName }
 	const query = {
 		definition,
@@ -350,14 +346,8 @@ it('captures caller-owned filters before admission and rejects the original inva
 
 it('paginates across script scopes on one real Host and feeds discovered addresses directly to selection', async () => {
 	await using host = await createHost({
-		plugins: [
-			plugin(Discoverable, {
-				forks: {
-					east: {},
-				},
-			}),
-		],
-		document: false,
+		plugins: [Discoverable, Discoverable.fork('east')],
+		document: 'session',
 	})
 	await host.start()
 	const registry = requirePluginService(host.ctx)
@@ -365,7 +355,7 @@ it('paginates across script scopes on one real Host and feeds discovered address
 	using running = vi.spyOn(registry, 'isRunning')
 	const scope = createScriptScope({ ctx: host.ctx })
 	const first = await scope.sdk.plugins.list({
-		definition: Discoverable.address(),
+		definition: Discoverable.definitionAddress(),
 		limit: 1,
 	})
 	expect(first.nodes).toHaveLength(1)
@@ -373,7 +363,7 @@ it('paginates across script scopes on one real Host and feeds discovered address
 	await scope.dispose()
 	await using next = createScriptScope({ ctx: host.ctx })
 	const second = await next.sdk.plugins.list({
-		definition: Discoverable.address(),
+		definition: Discoverable.definitionAddress(),
 		limit: 1,
 		cursor: first.nextCursor!,
 	})

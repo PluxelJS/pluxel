@@ -10,7 +10,7 @@ import {
 	createCoreInternalTestHost,
 	withCoreInternalTestContext,
 } from '@pluxel/core/internal/test'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 
 @Plugin()
 class Connections extends BasePlugin {
@@ -277,5 +277,112 @@ it('drains an explicitly failed attempt while its run is still settling', async 
 			unsubscribe()
 			drained.resolve()
 		}
+	})
+})
+
+it('aborts reconcile() and retry() on pre-aborted and in-flight AbortSignal', async () => {
+	await withCoreInternalTestContext(async (ctx) => {
+		const started = Promise.withResolvers<AbortSignal>()
+		const retryStarted = Promise.withResolvers<AbortSignal>()
+		let runCount = 0
+		const items = createKeyedReconciler<number, number>(ctx, {
+			name: 'cancellable',
+			async run(_id, spec, item) {
+				runCount++
+				if (spec === 1) {
+					started.resolve(item.signal)
+					await new Promise<void>((resolve) =>
+						item.signal.addEventListener('abort', () => resolve(), { once: true }),
+					)
+					return { state: 'error', message: 'aborted' }
+				}
+				if (spec === 2 && runCount === 3) {
+					retryStarted.resolve(item.signal)
+					await new Promise<void>((resolve) =>
+						item.signal.addEventListener('abort', () => resolve(), { once: true }),
+					)
+					return { state: 'error', message: 'retry-aborted' }
+				}
+				return { state: 'ready', handle: spec }
+			},
+		})
+
+		// Pre-aborted reconcile rejects immediately without starting items.
+		const preReason = new Error('pre-aborted')
+		await expect(items.reconcile({ a: 1 }, { signal: AbortSignal.abort(preReason) })).rejects.toBe(
+			preReason,
+		)
+		expect(runCount).toBe(0)
+
+		// Mid-flight reconcile abort rejects with signal reason and aborts the active item attempt.
+		const reconcileController = new AbortController()
+		const reconcileReason = new Error('reconcile-cancelled')
+		const reconciling = items.reconcile({ a: 1 }, { signal: reconcileController.signal })
+		const itemSignal = await started.promise
+		expect(itemSignal.aborted).toBe(false)
+		reconcileController.abort(reconcileReason)
+		await expect(reconciling).rejects.toBe(reconcileReason)
+		expect(itemSignal.aborted).toBe(true)
+
+		// Establish a ready item, then test pre-aborted and mid-flight retry abort.
+		await items.reconcile({ a: 2 })
+		expect(items.require('a')).toBe(2)
+
+		const preRetryReason = new Error('pre-retry-aborted')
+		await expect(items.retry('a', { signal: AbortSignal.abort(preRetryReason) })).rejects.toBe(
+			preRetryReason,
+		)
+
+		const retryController = new AbortController()
+		const retryReason = new Error('retry-cancelled')
+		const retrying = items.retry('a', { signal: retryController.signal })
+		const retryItemSignal = await retryStarted.promise
+		retryController.abort(retryReason)
+		await expect(retrying).rejects.toBe(retryReason)
+		expect(retryItemSignal.aborted).toBe(true)
+	})
+})
+
+it('logs reconciler identity and error objects for listener, start and cleanup failures', async () => {
+	await withCoreInternalTestContext(async (ctx) => {
+		const errorSpy = vi.spyOn(ctx.logger, 'error').mockImplementation(() => {})
+		const listenerError = new Error('listener boom')
+		const startError = new Error('start boom')
+		const cleanupError = new Error('cleanup boom')
+		const items = createKeyedReconciler<number, number>(ctx, {
+			name: 'workers',
+			async run(id, spec, { effects, logger }) {
+				vi.spyOn(logger, 'error').mockImplementation((...args: unknown[]) => {
+					errorSpy(...(args as Parameters<typeof ctx.logger.error>))
+				})
+				if (spec === 0) throw startError
+				effects.defer(() => {
+					throw cleanupError
+				})
+				return { state: 'ready', handle: spec }
+			},
+		})
+		const unsubscribe = items.subscribe(() => {
+			throw listenerError
+		})
+		try {
+			await items.reconcile({ bad: 0, good: 1 })
+			await items.reconcile({ bad: 0 })
+		} finally {
+			unsubscribe()
+		}
+
+		expect(errorSpy).toHaveBeenCalledWith('Keyed reconciler {reconciler} listener failed.', {
+			reconciler: 'workers',
+			error: listenerError,
+		})
+		expect(errorSpy).toHaveBeenCalledWith(
+			'Keyed reconciler {reconciler} item {id} failed to start.',
+			{ error: startError },
+		)
+		expect(errorSpy).toHaveBeenCalledWith('Keyed reconciler {reconciler} item cleanup failed.', {
+			reconciler: 'workers',
+			error: expect.objectContaining({ errors: [cleanupError] }),
+		})
 	})
 })

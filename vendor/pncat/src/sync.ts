@@ -8,6 +8,12 @@ import { findPackageJsonPaths } from './io/workspace'
 import { isCatalogSpecifier, parseCatalogSpecifier } from './utils/catalog'
 import { PnpmCatalog } from './catalog-handler/pnpm-workspace'
 
+export interface CatalogSyncMatch {
+  catalog: string
+  name: string
+  current: string
+  target: string
+}
 export interface CatalogSyncOptions {
   root: string
   versions: Record<string, string>
@@ -17,6 +23,8 @@ export interface CatalogSyncOptions {
   command?: string
   /** Preserve published peer compatibility; explicit core upgrades may disable. */
   preservePeerRanges?: boolean
+  /** Return true when an existing catalog specifier already satisfies the target policy. */
+  isSatisfied?: (entry: CatalogSyncMatch) => boolean
 }
 export interface CatalogSyncChange {
   file: string
@@ -116,6 +124,7 @@ export async function planCatalogSync(input: CatalogSyncOptions): Promise<Catalo
       const id = key(entry.catalogName, name)
       // A peer-only catalog owns compatibility, not the installed version.
       if (input.preservePeerRanges !== false && peerReferences.has(id) && !regularReferences.has(id)) continue
+      if (input.isSatisfied?.({ catalog: entry.catalogName, name, current: entry.specifier, target: version })) continue
       if (input.preservePeerRanges !== false && peerReferences.has(id) && entry.specifier !== version) {
         plan.conflicts.push(`Shared peer catalog ${entry.catalogName}.${name} cannot change from ${entry.specifier} to ${version}; separate peer compatibility into a peer-only catalog before synchronizing`)
         continue
@@ -140,8 +149,8 @@ export async function applyCatalogSync(plan: CatalogSyncPlan): Promise<void> {
   for (const [file, before] of state.snapshots) {
     if ((existsSync(file) ? await readFile(file, 'utf8') : undefined) !== before) throw new Error(`Catalog input changed; plan again: ${file}`)
   }
-  // unconfig disables module caching, so re-evaluating also observes imported
-  // rule helpers that are not exposed in its dependency list.
+  // Config loading cache-busts the entry and local relative imports, so
+  // re-evaluating also observes edits to imported rule helpers.
   const config = await resolveConfig({ cwd: getCwd(state.catalog.options), recursive: true }, true, state.configModule)
   if (fingerprintConfig(config) !== state.configFingerprint) throw new Error('Catalog config input changed; plan again')
   if (state.catalogChanged) await state.catalog.writeWorkspace()

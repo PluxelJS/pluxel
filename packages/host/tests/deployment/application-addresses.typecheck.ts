@@ -1,45 +1,66 @@
 import { expectTypeOf } from 'vitest'
-import { BasePlugin, type PluginDefinitionAddress } from '@pluxel/core'
+import {
+	BasePlugin,
+	definePluginRef,
+	type PluginDefaultNodeAddress,
+	type PluginForkNodeAddress,
+} from '@pluxel/core'
 import {
 	plugin,
 	defineHostApplication,
+	startHost,
 	type HostPluginDeclaration,
-	type HostPluginNodesDeclaration,
+	type HostExternalPluginEntry,
 } from '@pluxel/host'
 import type { PluginDescriptor } from '@pluxel/agent-sdk/host'
+import * as v from 'valibot'
 
-declare class Worker extends BasePlugin {}
-declare const generated: PluginDescriptor<{ workers?: number }, { workers: number }, Worker>
-declare const discovered: PluginDefinitionAddress
-
-defineHostApplication(() => ({
-	plugins: [plugin(Worker, { autoStart: true, config: { workers: 2 } })],
-}))
-defineHostApplication(() => ({
-	sources: [{ directory: './plugins', include: ['*.mjs'] }],
-	pluginNodes: [
-		{
-			definition: generated.address(),
-			autoStart: true,
-			forks: { east: { config: { workers: 3 } } },
-		},
-		{ definition: discovered, autoStart: true },
-	],
-}))
-
-// @ts-expect-error Only constructors belong in the plugins declaration.
-const invalidPlugin: HostPluginDeclaration = { plugin: generated }
-// @ts-expect-error Address declarations take definition addresses.
-const invalidTarget: HostPluginNodesDeclaration = { definition: generated.nodeAddress() }
-const invalidFork: HostPluginDeclaration = {
-	plugin: Worker,
-	// @ts-expect-error A configuration-only fork cannot request startup.
-	forks: { east: { deploy: false, autoStart: true } },
+const WorkerSchema = v.object({ workers: v.optional(v.number(), 1) })
+declare class Worker extends BasePlugin {
+	static readonly forkable = true
+	declare static readonly $spec: typeof WorkerSchema
 }
-void [invalidPlugin, invalidTarget, invalidFork]
+declare const generated: PluginDescriptor<{ workers?: number }, { workers: number }, Worker, true>
+declare const discovered: PluginDefaultNodeAddress
+declare const discoveredFork: PluginForkNodeAddress
+const WorkerRef = definePluginRef<Worker>()
+
+defineHostApplication(() => ({
+	plugins: [Worker, plugin(Worker.fork('east'), { autoStart: true, config: { workers: 2 } })],
+}))
+defineHostApplication<{ region: string }>(({ bindings, env }) => {
+	expectTypeOf(bindings.region).toEqualTypeOf<string>()
+	expectTypeOf(env.PLUXEL_WORKBENCH).toEqualTypeOf<'true' | 'false' | undefined>()
+	return {
+		sources: [{ directory: './plugins', include: ['*.mjs'] }],
+		externalPlugins: [
+			{ target: generated.nodeAddress(), autoStart: true },
+			{ target: generated.fork('east'), config: { workers: 3 } },
+			{ target: WorkerRef.nodeAddress(), autoStart: true },
+			{ target: WorkerRef.nodeAddress('west'), deploy: false, config: { workers: 4 } },
+			{ target: discovered, autoStart: true },
+			{ target: discoveredFork, deploy: true },
+		],
+	}
+})
+
+// @ts-expect-error Only constructors or PluginForks belong in the plugins declaration.
+const invalidPlugin: HostPluginDeclaration = { plugin: generated }
+// @ts-expect-error External plugin entries take node targets, not strings.
+const invalidTarget: HostExternalPluginEntry = { target: 'Worker' }
+// @ts-expect-error Bare PluginRef cannot be passed as an externalPlugins target.
+const invalidRefTarget: HostExternalPluginEntry = { target: WorkerRef }
+// @ts-expect-error A configuration-only fork cannot request startup.
+const invalidFork: HostExternalPluginEntry = {
+	target: WorkerRef.nodeAddress('east'),
+	deploy: false,
+	autoStart: true,
+}
+void [invalidPlugin, invalidTarget, invalidRefTarget, invalidFork]
 
 import {
-	definePortableApplication,
+	defineApplication as definePortableApplication,
+	plugin as portablePlugin,
 	installOwnerViewService,
 	installRootService,
 	installScopeService,
@@ -48,8 +69,9 @@ import { startEmbeddedHost } from '@pluxel/host/embedded'
 import { createWorkerHost, startWorkerHost } from '@pluxel/host/cloudflare'
 
 const shared = definePortableApplication(({ env }) => ({
-	plugins: env.WORKERS === '1' ? [plugin(Worker)] : [],
+	plugins: env.WORKERS === '1' ? [portablePlugin(Worker)] : [],
 }))
+void startHost(shared, { env: { WORKERS: '1' } })
 void startEmbeddedHost(shared, { env: { WORKERS: '1' } })
 const worker = createWorkerHost(shared)
 void startWorkerHost(shared, { env: { WORKERS: '1' } })

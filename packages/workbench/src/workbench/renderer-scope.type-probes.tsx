@@ -1,7 +1,13 @@
+import type { BasePlugin, PluginRef } from '@pluxel/core'
 import type { RpcTarget } from 'capnweb'
 import { consumeWorkbenchValue, type WorkbenchSnapshot } from './client.ts'
-import { workbench } from './definition.ts'
-import { createWorkbenchRenderer, type WorkbenchResourceKey } from './react.tsx'
+import { workbench, type WorkbenchRenderableDescriptor } from './definition.ts'
+import { type WorkbenchViewClientContext } from './opened-entry.ts'
+import {
+	createWorkbenchRenderer,
+	type WorkbenchHookValue,
+	type WorkbenchResourceKey,
+} from './react.tsx'
 
 type SettingsSnapshot = Readonly<{
 	mode: 'automatic' | 'manual'
@@ -38,16 +44,21 @@ interface OtherApi extends RpcTarget {
 	inspect(): Promise<Readonly<{ value: string }>>
 }
 
+declare const ProbeRef: PluginRef<BasePlugin>
 const renderer = './renderer-scope.type-probes.tsx'
-const ProbeWorkbench = workbench.define(import.meta.url, {
-	settings: workbench.view<SettingsApi>({
-		renderer,
-		placement: { kind: 'tab' },
-	}),
-	other: workbench.view<OtherApi>({
-		renderer,
-		placement: { kind: 'tab' },
-	}),
+const ProbeWorkbench = workbench.define({
+	owner: ProbeRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		settings: workbench.view<SettingsApi>({
+			renderer,
+			placement: { kind: 'tab' },
+		}),
+		other: workbench.view<OtherApi>({
+			renderer,
+			placement: { kind: 'tab' },
+		}),
+	},
 })
 
 const settingsRenderer = createWorkbenchRenderer(ProbeWorkbench.settings)
@@ -378,4 +389,23 @@ function SettingsPage() {
 
 const SettingsRenderer = settingsRenderer.render(SettingsPage)
 
+// Guard against deferred conditional type explosion (TS2589 under TypeScript 7.1 + DOM.Iterable)
+// when generic wrappers compare WorkbenchViewClientContext<D> or WorkbenchHookValue<D> across aliases.
+type GenericViewContextBox<Descriptor extends WorkbenchRenderableDescriptor> = Readonly<{
+	accept(context: WorkbenchViewClientContext<Descriptor>): void
+}>
+type GenericHookValueBox<Descriptor extends WorkbenchRenderableDescriptor> = Readonly<{
+	accept(context: WorkbenchHookValue<Descriptor>): void
+}>
+function forwardGenericDescriptorContexts<Descriptor extends WorkbenchRenderableDescriptor>(
+	viewBox: GenericViewContextBox<Descriptor>,
+	viewContext: WorkbenchViewClientContext<Descriptor>,
+	hookBox: GenericHookValueBox<Descriptor>,
+	hookContext: WorkbenchHookValue<Descriptor>,
+): void {
+	viewBox.accept(viewContext)
+	hookBox.accept(hookContext)
+}
+
 void SettingsRenderer
+void forwardGenericDescriptorContexts

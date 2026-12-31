@@ -2,7 +2,7 @@ import type { PluginDefinitionAddress } from '@pluxel/core'
 import type { OwnerInvocationLifetime } from '@pluxel/core/internal'
 import { PermissionCatalog } from './catalog'
 import { isSignalAborted, signalReason } from './context'
-import { isActionName, readActionDefMeta } from './definition'
+import { actionOwners, parsePermissionActionName } from './definition'
 import { PermissionEngineError } from './errors'
 import type { Perm, PermissionEngine } from './token'
 
@@ -25,9 +25,9 @@ export function resolveActionDefinition(
 		throw new TypeError('Expected a permission action declaration')
 	const cached = PermissionCatalog.lookupTarget(catalog, target)
 	if (cached !== undefined) return cached ?? undefined
-	const meta = readActionDefMeta(target)
-	if (!meta) throw new TypeError('Expected a permission action declaration')
-	return PermissionCatalog.cacheTarget(catalog, target, meta.owner().definitionKey, meta.action)
+	const definitionKey = actionOwners.get(target)
+	if (definitionKey === undefined) throw new TypeError('Expected a permission action declaration')
+	return PermissionCatalog.cacheTarget(catalog, target, definitionKey, target.action)
 }
 
 export function observeAsyncRead(value: unknown): boolean {
@@ -83,7 +83,7 @@ function resolveCachedAddress(
 	if (address && typeof address === 'object' && address.definition === lastDef && lastActions) {
 		const action = lastActions.get(address.action)
 		if (action !== undefined) return action
-		if (!isActionName(address.action)) throw new TypeError('Invalid permission action')
+		parsePermissionActionName(address.action)
 		return undefined
 	}
 	return PermissionCatalog.resolve(catalog, address)
@@ -99,6 +99,9 @@ export class PermissionAccess<A> implements Perm.Access<A> {
 	readonly #inMemory: InMemoryDecision | undefined
 	readonly #signal: AbortSignal | undefined
 	readonly catalogRevision: number
+	readonly subjectKey: string
+	readonly policyRevision: number
+	readonly expiresAt: number | null
 
 	private constructor(
 		state: DirectoryState,
@@ -108,9 +111,9 @@ export class PermissionAccess<A> implements Perm.Access<A> {
 		provider: DirectoryProviderState | undefined,
 		view: PermissionEngine.View | undefined,
 		inMemory: InMemoryDecision | undefined,
-		readonly subjectKey: string,
-		readonly policyRevision: number,
-		readonly expiresAt: number | null,
+		subjectKey: string,
+		policyRevision: number,
+		expiresAt: number | null,
 		signal: AbortSignal | undefined,
 	) {
 		this.#state = state
@@ -122,6 +125,9 @@ export class PermissionAccess<A> implements Perm.Access<A> {
 		this.#inMemory = inMemory
 		this.#signal = signal
 		this.catalogRevision = catalog.catalogRevision
+		this.subjectKey = subjectKey
+		this.policyRevision = policyRevision
+		this.expiresAt = expiresAt
 		Object.freeze(this)
 	}
 

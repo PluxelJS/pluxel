@@ -59,8 +59,8 @@ export async function json(
 		)
 	let etag = knownEtag
 	if (etag === undefined) {
-		const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', body))
-		etag = `"${btoa(String.fromCharCode(...digest))}"`
+		const digest = await crypto.subtle.digest('SHA-256', body)
+		etag = `"${new Uint8Array(digest).toBase64()}"`
 	}
 	return (
 		notModified(request, etag, authenticated) ??

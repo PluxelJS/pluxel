@@ -3,6 +3,7 @@ import { mkdir, symlink } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { describe, expect, it } from 'vitest'
 import { staticPluginSource } from './static-plugin-source.mts'
@@ -72,9 +73,9 @@ describe('static Vite runtime', () => {
 				"  name: 'static-vite-smoke',",
 				'  plugins: [',
 				"    plugin(ConfiguredPlugin, { autoStart: true, config: { label: fromEnv('VITE_STATIC_LABEL', { optional: true }) } }),",
-				'    ...runtimePlugins.filter((target) => target !== ConfiguredPlugin).map((target) =>',
-				'      target === ViteStatic ? plugin(target, { autoStart: true, forks: { east: { autoStart: true }, west: { autoStart: true } } })',
-				'        : plugin(target, { autoStart: target === PartProvider || target === PartOwner ? true : undefined })),',
+				'    ...runtimePlugins.filter((target) => target !== ConfiguredPlugin).flatMap((target) =>',
+				"      target === ViteStatic ? [plugin(ViteStatic, { autoStart: true }), plugin(ViteStatic.fork('east'), { autoStart: true }), plugin(ViteStatic.fork('west'), { autoStart: true })]",
+				'        : [plugin(target, { autoStart: target === PartProvider || target === PartOwner ? true : undefined })]),',
 				'  ],',
 
 				'      services: [elysia(), commands(), nodeModules(), workers()],',
@@ -90,7 +91,7 @@ describe('static Vite runtime', () => {
 		)
 
 		await expect(
-			execFileAsync(process.execPath, ['--import', 'tsx', runner], {
+			execFileAsync(process.execPath, [runner], {
 				cwd: resolve(workspaceRoot, 'packages/services'),
 				env: {
 					...process.env,
@@ -116,7 +117,7 @@ function builtPluginSource(): string {
 		'class BuiltStatic extends BasePlugin {}',
 		"Plugin({ displayName: 'Built static' })(BuiltStatic)",
 		'__setPluginDefinition(BuiltStatic, {',
-		'  abiVersion: 3,',
+		`  abiVersion: ${PLUGIN_LOWERING_ABI_VERSION},`,
 		"  kind: 'plugin',",
 		"  definition: { entry: { kind: 'package-root', packageName: '@fixture/vite-built' }, exportName: 'BuiltStatic' },",
 		'})',

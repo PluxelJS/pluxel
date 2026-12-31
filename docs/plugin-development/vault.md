@@ -3,7 +3,7 @@ title: Vault：私密凭据与密钥管理
 description: 在插件中安全存储 API Key、Token 与私密凭证，支持带版本控制的乐观写入与加密文件持久化。
 ---
 
-每个运行中的插件都可以从 `this.ctx.vault` 读取自己节点的凭据。部署方通过绑定注入的记录是只读的，三个 Host 入口都支持。需要由插件轮换或保存令牌时，Node 和浏览器可选用加密文件后端。后端的存储介质决定数据能保留多久。 [宿主配置](../host/configuration.md#部署凭据与-vault-绑定)
+每个运行中的插件都可以从 `this.ctx.vault` 读取自己节点的凭据。部署方通过绑定注入的记录是只读的，三个 Host 入口都支持。需要由插件轮换或保存令牌时，Node 和浏览器可选用加密文件后端。后端的存储介质决定数据能保留多久。 [宿主配置](../host/configuration.md#配置凭据与-vault)
 
 `kv().get(key)` 返回包含 `exists`、`value`、`writable` 和 `revision` 的快照。只读取部署凭据的插件检查 `exists` 后使用 `value`。向绑定记录写入会得到 `read_only`。
 
@@ -56,7 +56,7 @@ await kv.batch((tx) => {
 
 ### 校验与取消
 
-`kv.read(key, schema)` 在记录存在时通过 Standard Schema 校验并返回推导后的输出。凭据不符合 schema 时收到 `validation_failed`，由插件决定如何提示轮换。使用 `kv({ namespace: 'accounts' })` 或 `blobs({ namespace: 'accounts' })` 选择节点内的命名空间。
+`kv.read(key, schema)`（以及批次内的 `tx.read(key, schema)`）在记录存在时通过 Standard Schema 校验并返回推导后的输出，推荐优先使用而非未校验的 `get<T>(key)`。凭据不符合 schema 时收到 `validation_failed`，由插件决定如何提示轮换。使用 `kv({ namespace: 'accounts' })` 或 `blobs({ namespace: 'accounts' })` 选择节点内的命名空间。
 
 异步操作接受 `signal`。提交开始前取消会拒绝操作。已经开始的持久化提交返回实际结果。取消订阅的信号可结束对应监听。插件换代后，已缓存的句柄随旧代失效。
 
@@ -72,7 +72,7 @@ await kv.watch('primary-token', (snapshot) => {
 })
 ```
 
-`watchPrefix(prefix, listener)` 的 `snapshots` 提供最多 1000 条原子的初始记录。慢监听器处理中，同一个键的待发变化会合并成最新快照。删除存在的记录会发出一次变化。订阅随插件作用域释放，需要提前结束时调用订阅返回值的 `dispose()`。
+`watchPrefix(prefix, listener)` 的 `snapshots` 提供最多 1000 条原子的初始记录。慢监听器处理中，同一个键的待发变化会合并成最新快照。删除存在的记录会发出一次变化。订阅随插件作用域释放，同时实现 `Disposable`（支持 `using sub = await kv.watch(...)` 与具名 `sub.dispose()`）。
 
 ## 小型加密二进制存储（Blobs）
 
@@ -85,7 +85,7 @@ await blob.writeBytes(certBytes)
 const savedBytes = await blob.readBytes()
 ```
 
-`exists()` 查询是否存储，`readText()` 校验 UTF-8，`writeText()` 写入 UTF-8，`delete()` 删除。`blobs().list({ prefix, after, limit })` 使用与 KV 相同的分页规则。默认 KV 单值、每个命名空间的 KV 快照和单个 Blob 分别上限 16 MiB。可用 `coreConfig.vault.limits` 为加密后端设置更低的预算。
+`exists()` 查询是否存储，`readText()` 校验 UTF-8，`writeText()` 写入 UTF-8，`delete()` 删除。`blobs().list({ prefix, after, limit })` 返回冻结的 `readonly string[]`，使用与 KV 相同的分页规则。默认 KV 单值、每个命名空间的 KV 快照和单个 Blob 分别上限 16 MiB。可用 `coreConfig.vault.limits` 为加密后端设置更低的预算。
 
 ## Host 后端与部署输入
 
@@ -93,18 +93,17 @@ const savedBytes = await blob.readBytes()
 
 ### 发布一个加密文件
 
-在受信打包环境用插件地址、凭据和部署公钥调用 `sealVault`。`generateVaultDeployKey()` 可生成原生 age 密钥对。制品可内联到服务端入口，`inspectVaultRelease(ciphertext, identity)` 仅投影节点、作用域、键名、类别和修订。每条 `kv` 携带值和正整数修订，使用 `kind: 'kv-delete'` 记录删除修订。相同 owner、命名空间和类别内键名唯一。
+在受信打包环境用插件目标（或纯节点地址）、凭据和部署公钥调用 `sealVault(records, recipients, options?)`（支持 `{ signal }`）。独立函数 `generateVaultDeployKey()`（以及管理接口 `VaultAdmin.generateDeployKey()`）可生成原生 age 密钥对。制品可内联到服务端入口，`inspectVaultRelease(ciphertext, identity, options?)` 仅投影节点、作用域、键名、类别和修订。每条 `kv` 携带值和正整数修订，使用 `kind: 'kv-delete'` 记录删除修订。相同 owner、命名空间和类别内键名唯一。
 
 ```ts
 import { sealVault } from '@pluxel/core/vault'
 import { AuthServicePlugin } from './auth'
 
 export async function sealCredentials(token: string, certificate: Uint8Array, publicKey: string) {
-	const owner = AuthServicePlugin.nodeAddress()
 	return sealVault(
 		[
-			{ owner, kind: 'kv', key: 'primary-token', revision: 1, value: { token } },
-			{ owner, kind: 'blob', key: 'client-certificate', bytes: certificate },
+			{ owner: AuthServicePlugin, kind: 'kv', key: 'primary-token', revision: 1, value: { token } },
+			{ owner: AuthServicePlugin, kind: 'blob', key: 'client-certificate', bytes: certificate },
 		],
 		[publicKey],
 	)
@@ -114,10 +113,10 @@ export async function sealCredentials(token: string, certificate: Uint8Array, pu
 下面的 `ciphertext` 是构建时提供的密文字节。Node 或 Worker 的部署环境提供匹配的私钥。浏览器端使用用户自己的凭据及身份，服务端密钥与 token 留在服务端。
 
 ```ts
-import { definePortableApplication } from '@pluxel/host/application'
+import { defineApplication } from '@pluxel/host/application'
 import { ciphertext } from './sealed-credentials'
 
-export default definePortableApplication((startup) => ({
+export default defineApplication((startup) => ({
 	coreConfig: {
 		vault: {
 			backend: 'sealed',
@@ -138,4 +137,4 @@ Node 和浏览器可选择 `{ backend: 'encrypted', durable: true }`，在 `zenf
 
 `rekey` 重新封装现有数据密钥。`rotateDataKey` 在独占挂载内验证并重加密全部密文。数据密钥轮换和压缩要求整棵 Vault 位于同一文件系统挂载。丢失本地私钥时，用已配置的外部身份解锁，再执行 `rotateHostKey` 生成并绑定新的本地身份。离线维护时先停止当前写者，复制完整 Vault 目录后再进行操作。Fork 移除会保留其凭据，管理员可显式按原 canonical node address 清理。 [离线 Vault 运维](../host/configuration.md#离线-vault-运维)
 
-调用方需要恢复时捕获 `VaultError` 并检查 `code`。密文包缺身份为 `missing_identity`，现有挂载锁定为 `access_denied`，认证失败为 `decrypt_failed`，内容非法为 `invalid_format`，条件写入冲突为 `revision_conflict`。
+调用方需要恢复时捕获 `VaultError` 并检查 `code`（`@pluxel/core/vault` 同时导出 `VaultErrorCode` 类型）。密文包缺身份为 `missing_identity`，现有挂载锁定为 `access_denied`，认证失败为 `decrypt_failed`，内容非法为 `invalid_format`，条件写入冲突为 `revision_conflict`。

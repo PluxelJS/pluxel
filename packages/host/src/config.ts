@@ -13,6 +13,7 @@ import {
 	type CommitSummary,
 	type Context,
 	type PluginNodeAddress,
+	type PluginNodeTarget,
 	type PluginConstructor,
 	type ConfigSnapshot,
 	type ConfigApplyFailure,
@@ -26,11 +27,14 @@ import {
 	immutableConfigRecord,
 	configValueEqual,
 	prepareConfigValue,
+	resolveNodeTarget,
 	type PluginConfigAccess,
 	type PluginConfigOperation,
-	type HostConfigSecret,
+	type PluginTargetConfigInput,
+	type PluginTargetConfigOutput,
 	hasConfigSecrets,
 } from '@pluxel/core/internal'
+import type { PluginControlDescriptorData } from '@pluxel/core/internal/control-manifest'
 import {
 	ConfigValidationError,
 	groupConfigIssues,
@@ -74,6 +78,13 @@ type ReadonlyConfigValue<T> = T extends object
 	: T
 type ConfigValidationErrors = ReadonlyConfigValue<CoreConfigValidationErrors>
 
+export type HostConfigSecret = Readonly<{
+	path: readonly string[]
+	source: 'env' | 'file' | 'sealed' | 'code' | 'saved'
+	name?: string
+	readonly: boolean
+}>
+
 export type HostConfigInputSnapshot = Readonly<{
 	readonly: boolean
 	mode: HostInputMode
@@ -86,20 +97,32 @@ export type HostConfigInputSnapshot = Readonly<{
 }>
 type ConfigValueResult<O extends object = Readonly<Record<string, unknown>>> =
 	HostConfigInputSnapshot & Readonly<{ config: ConfigSnapshot<O> }>
-export type HostPluginConfigResultOk<
+type HostPluginConfigResultOkBase<
 	TReport = PluginApplyReport,
 	O extends object = Readonly<Record<string, unknown>>,
 > = ConfigValueResult<O> &
 	Readonly<{
 		ok: true
 		persistence: Exclude<HostPersistenceResult, Readonly<{ status: 'unknown' }>>
-		application: 'applied' | 'deferred' | 'saved-not-applied'
 		adoptionSource?: ConfigAdoptionSource
 		desiredRevision: number
 		appliedRevision: number | null
 		report?: TReport
-		applyFailure?: ConfigApplyFailure
 	}>
+export type HostPluginConfigResultOk<
+	TReport = PluginApplyReport,
+	O extends object = Readonly<Record<string, unknown>>,
+> =
+	| (HostPluginConfigResultOkBase<TReport, O> &
+			Readonly<{
+				application: 'applied' | 'deferred'
+				applyFailure?: undefined
+			}>)
+	| (HostPluginConfigResultOkBase<TReport, O> &
+			Readonly<{
+				application: 'saved-not-applied'
+				applyFailure: ConfigApplyFailure
+			}>)
 export type HostPluginConfigResultErr =
 	| (HostConfigInputSnapshot &
 			Readonly<{
@@ -140,49 +163,58 @@ export type HostPluginConfigResult<
 	O extends object = Readonly<Record<string, unknown>>,
 > = HostPluginConfigResultOk<TReport, O> | HostPluginConfigResultErr
 
-/** Raw input edits, validation and reads share the catalog/lifecycle queue. */
-export interface HostPluginConfig {
-	reload(options?: HostConfigReloadOptions): Promise<HostConfigReloadResult>
+type HostPluginTargetOutput<TTarget extends PluginNodeTarget> =
+	PluginTargetConfigOutput<TTarget> extends object
+		? PluginTargetConfigOutput<TTarget>
+		: Readonly<Record<string, unknown>>
+
+/** Whole-document deployment inspection and adoption (`pluxel.yaml`). */
+export interface HostDeployment {
 	/** An owner selects that node's editing revision, including before a fork is deployed. */
-	status(owner?: PluginNodeAddress): HostConfigState
-	previewPendingDeployment(
+	status(owner?: PluginNodeTarget): HostDeploymentState
+	previewPending(
 		options?: Pick<HostOperationOptions, 'signal'>,
 	): Promise<HostPendingDeployment | null>
-	get(
-		owner: PluginNodeAddress,
-		options?: Pick<HostOperationOptions, 'signal'>,
-	): Promise<HostPluginConfigResult>
-	validate(
-		owner: PluginNodeAddress,
-		change: PluginConfigChange,
-		options?: HostOperationOptions,
-	): Promise<HostPluginConfigResult>
-	patch(
-		owner: PluginNodeAddress,
-		change: PluginConfigChange,
-		options?: HostOperationOptions,
-	): Promise<HostPluginConfigResult>
-	apply(
-		owner: PluginNodeAddress,
-		expectedDesiredRevision: number,
-		options?: HostOperationOptions,
-	): Promise<HostPluginConfigResult>
-	reset(
-		owner: PluginNodeAddress,
-		paths?: readonly (readonly string[])[],
-		options?: HostOperationOptions,
-	): Promise<HostPluginConfigResult>
+	reload(options?: HostDeploymentReloadOptions): Promise<HostDeploymentReloadResult>
 }
 
-export type HostConfigState = Readonly<{
+/** Raw input edits, validation and reads share the catalog/lifecycle queue. */
+export interface HostPluginConfig {
+	get<TTarget extends PluginNodeTarget = PluginNodeTarget>(
+		owner: TTarget,
+		options?: Pick<HostOperationOptions, 'signal'>,
+	): Promise<HostPluginConfigResult<PluginApplyReport, HostPluginTargetOutput<TTarget>>>
+	validate<TTarget extends PluginNodeTarget = PluginNodeTarget>(
+		owner: TTarget,
+		change: NoInfer<PluginConfigChange<PluginTargetConfigInput<TTarget>>>,
+		options?: HostOperationOptions,
+	): Promise<HostPluginConfigResult<PluginApplyReport, HostPluginTargetOutput<TTarget>>>
+	patch<TTarget extends PluginNodeTarget = PluginNodeTarget>(
+		owner: TTarget,
+		change: NoInfer<PluginConfigChange<PluginTargetConfigInput<TTarget>>>,
+		options?: HostOperationOptions,
+	): Promise<HostPluginConfigResult<PluginApplyReport, HostPluginTargetOutput<TTarget>>>
+	apply<TTarget extends PluginNodeTarget = PluginNodeTarget>(
+		owner: TTarget,
+		expectedDesiredRevision: number,
+		options?: Pick<HostOperationOptions, 'signal'>,
+	): Promise<HostPluginConfigResult<PluginApplyReport, HostPluginTargetOutput<TTarget>>>
+	reset<TTarget extends PluginNodeTarget = PluginNodeTarget>(
+		owner: TTarget,
+		paths?: readonly (readonly string[])[],
+		options?: HostOperationOptions,
+	): Promise<HostPluginConfigResult<PluginApplyReport, HostPluginTargetOutput<TTarget>>>
+}
+
+export type HostDeploymentState = Readonly<{
 	readonly: boolean
 	managedRevision: string
 	document: DeploymentObservation
 }>
 
-export type HostConfigReloadOptions = Readonly<{
+export type HostDeploymentReloadOptions = Readonly<{
 	signal?: AbortSignal
-	/** If set, adopt only the document observed by previewPendingDeployment(). */
+	/** If set, adopt only the document observed by previewPending(). */
 	expectedRevision?: string
 }>
 export type HostPendingDeployment = Readonly<{
@@ -199,18 +231,26 @@ export type HostPendingDeployment = Readonly<{
 		paths: readonly (readonly string[])[]
 	}>[]
 }>
-export type HostConfigReloadResult = HostConfigState &
+export type HostDeploymentReloadApplication =
+	| Readonly<{
+			owner: PluginNodeAddress
+			application: 'applied' | 'deferred'
+			applyFailure?: undefined
+	  }>
+	| Readonly<{
+			owner: PluginNodeAddress
+			application: 'saved-not-applied'
+			applyFailure: ConfigApplyFailure
+	  }>
+
+export type HostDeploymentReloadResult = HostDeploymentState &
 	Readonly<{
 		changedNodes: readonly PluginNodeAddress[]
 		policyChanged: boolean
-		applications: readonly Readonly<{
-			owner: PluginNodeAddress
-			application: HostPluginConfigResultOk['application']
-			applyFailure?: HostPluginConfigResultOk['applyFailure']
-		}>[]
+		applications: readonly HostDeploymentReloadApplication[]
 		report: PluginApplyReport
 	}>
-export async function previewPendingDeployment(
+export async function previewPending(
 	ctx: Context,
 	options?: Pick<HostOperationOptions, 'signal'>,
 ): Promise<HostPendingDeployment | null> {
@@ -267,13 +307,13 @@ function savedPolicyChoices(input: HostPolicyInput) {
 		add(['pluginNodes', formatPluginNodeReference(node), 'autoStart'], autoStart)
 	for (const { node, deploy } of input.forks ?? [])
 		add(['pluginNodes', formatPluginNodeReference(node), 'deploy'], deploy)
-	for (const { consumer, requirement, provider } of input.dependencyOverrides ?? [])
+	for (const { consumer, token, provider } of input.dependencyOverrides ?? [])
 		add(
 			[
 				'pluginNodes',
 				formatPluginNodeReference(consumer),
 				'dependencyOverrides',
-				formatPluginDefinitionReference(requirement),
+				formatPluginDefinitionReference(token),
 			],
 			provider === null ? null : formatPluginNodeReference(provider),
 		)
@@ -324,14 +364,14 @@ function changedConfigPaths(
 	return paths
 }
 
-export function readHostConfigState(ctx: Context, owner?: PluginNodeAddress): HostConfigState {
+export function readHostConfigState(ctx: Context, owner?: PluginNodeTarget): HostDeploymentState {
 	const service = requireConfigService(ctx) as HostConfigStore
 	return Object.freeze({
 		readonly: service.isReadonly,
 		managedRevision:
 			owner === undefined
 				? service.managedRevision
-				: service.managedRevisionFor(parsePluginNodeAddress(owner)),
+				: service.managedRevisionFor(resolveNodeTarget(owner).address),
 		document: service.observation,
 	})
 }
@@ -354,7 +394,7 @@ function configLookup(
 	catalog: PluginCatalogSnapshot,
 	state: HostGraphPolicySnapshot,
 	owner: PluginNodeAddress,
-	expectedControl?: string | null | PluginConstructor,
+	expectedControl?: PluginControlDescriptorData | PluginConstructor,
 ): ConfigLookup {
 	const entry = availablePluginCatalogEntry(catalog, state, owner)
 	if (!entry) {
@@ -405,31 +445,50 @@ export function observePluginConfig(
 	return (requireConfigService(ctx) as HostConfigStore).observeConfig(owner, listener)
 }
 export type ConfigAdoptionSource = 'file' | 'management' | 'plugin' | 'retry'
-type ApplyFailure = NonNullable<HostPluginConfigResultOk['applyFailure']>
 const recentAttempts = new WeakMap<
 	Context,
-	Map<string, { revision: number; source: ConfigAdoptionSource; failure?: ApplyFailure }>
+	Map<string, { revision: number; source: ConfigAdoptionSource; failure?: ConfigApplyFailure }>
 >()
-function configApplicationState(ctx: Context, owner: PluginNodeAddress) {
+type ConfigApplicationState =
+	| Readonly<{
+			adoptionSource?: ConfigAdoptionSource
+			desiredRevision: number
+			appliedRevision: number | null
+			application: 'applied' | 'deferred'
+	  }>
+	| Readonly<{
+			adoptionSource?: ConfigAdoptionSource
+			desiredRevision: number
+			appliedRevision: number | null
+			application: 'saved-not-applied'
+			applyFailure: ConfigApplyFailure
+	  }>
+function configApplicationState(ctx: Context, owner: PluginNodeAddress): ConfigApplicationState {
 	const configService = requireConfigService(ctx) as HostConfigStore
 	const desiredRevision = configService.getConfigRevision(owner)
 	const appliedRevision = configService.getAppliedConfigRevision(owner)
 	const last = recentAttempts.get(ctx.root)?.get(pluginNodeIndexKey(owner))
-	return {
+	const base = {
 		...(last?.revision === desiredRevision ? { adoptionSource: last.source } : {}),
-		...(last?.failure &&
-		last.revision === desiredRevision &&
-		appliedRevision !== desiredRevision &&
-		requirePluginService(ctx).isRunning(owner)
-			? { applyFailure: last.failure }
-			: {}),
 		desiredRevision,
 		appliedRevision,
-		application: !requirePluginService(ctx).isRunning(owner)
-			? ('deferred' as const)
-			: appliedRevision === desiredRevision
-				? ('applied' as const)
-				: ('saved-not-applied' as const),
+	}
+	if (!requirePluginService(ctx).isRunning(owner)) {
+		return { ...base, application: 'deferred' }
+	}
+	if (appliedRevision === desiredRevision) {
+		return { ...base, application: 'applied' }
+	}
+	return {
+		...base,
+		application: 'saved-not-applied',
+		applyFailure:
+			last?.revision === desiredRevision && last.failure
+				? last.failure
+				: Object.freeze({
+						code: 'restart_required' as const,
+						message: 'Restart the Plugin to adopt this configuration.',
+					}),
 	}
 }
 
@@ -488,17 +547,20 @@ function failure(error: unknown): HostPluginConfigResultErr {
 export async function pluginConfigGet(
 	ctx: Context,
 	owner: PluginNodeAddress,
-	options?: HostOperationOptions,
-	expectedControl?: string | null | PluginConstructor,
+	options?: Pick<HostOperationOptions, 'signal'>,
+	expectedControl?: PluginControlDescriptorData | PluginConstructor,
 	ownerLocal = false,
+	catalogFallback?: () => PluginCatalogSnapshot,
 ): Promise<HostPluginConfigResult> {
 	const coordinator = requirePluginHostCoordinator(ctx)
 	return coordinator.runExclusive(
 		'plugin-config-read',
 		async (session) => {
 			const store = requireConfigService(ctx) as HostConfigStore
-			const { catalog, graphPolicy } = session.state()
-			const lookup = configLookup(catalog, graphPolicy.snapshot, owner, expectedControl)
+			const state = session.state()
+			const catalog =
+				state.catalog.revision === 0 && catalogFallback ? catalogFallback() : state.catalog
+			const lookup = configLookup(catalog, state.graphPolicy.snapshot, owner, expectedControl)
 			if (lookup.ok === false) return lookup
 			let output: Readonly<Record<string, unknown>>
 			try {
@@ -557,7 +619,8 @@ export async function pluginConfigValidate(
 	owner: PluginNodeAddress,
 	change: PluginConfigChange,
 	options?: HostOperationOptions,
-	expectedControl?: string | null | PluginConstructor,
+	expectedControl?: PluginControlDescriptorData | PluginConstructor,
+	catalogFallback?: () => PluginCatalogSnapshot,
 ): Promise<HostPluginConfigResult> {
 	const coordinator = requirePluginHostCoordinator(ctx)
 	return coordinator.runExclusive(
@@ -569,8 +632,10 @@ export async function pluginConfigValidate(
 				options?.expectedManagedRevision,
 			)
 			if (conflict) return conflict
-			const { catalog, graphPolicy } = session.state()
-			const lookup = configLookup(catalog, graphPolicy.snapshot, owner, expectedControl)
+			const state = session.state()
+			const catalog =
+				state.catalog.revision === 0 && catalogFallback ? catalogFallback() : state.catalog
+			const lookup = configLookup(catalog, state.graphPolicy.snapshot, owner, expectedControl)
 			if (lookup.ok === false) return lookup
 			let candidate: ConfigInputCandidate
 			try {
@@ -633,14 +698,7 @@ async function applyDesiredConfig(
 	| {
 			application: 'saved-not-applied'
 			report: PluginApplyReport
-			applyFailure: {
-				code:
-					| 'listener_not_registered'
-					| 'listener_failed'
-					| 'generation_changed'
-					| 'restart_required'
-				message: string
-			}
+			applyFailure: ConfigApplyFailure
 	  }
 > {
 	const key = pluginNodeIndexKey(owner)
@@ -681,7 +739,7 @@ async function mutatePluginConfig(
 	reason: string,
 	build: (current: Readonly<Record<string, unknown>> | null) => ConfigInputEdit,
 	options?: HostOperationOptions,
-	expectedControl?: string | null | PluginConstructor,
+	expectedControl?: PluginControlDescriptorData | PluginConstructor,
 	source: ConfigAdoptionSource = 'management',
 ): Promise<HostPluginConfigResult> {
 	const coordinator = requirePluginHostCoordinator(ctx)
@@ -784,17 +842,32 @@ async function mutatePluginConfig(
 						store.getConfigRevision(owner),
 						source,
 					)
-				: configApplicationState(ctx, owner)
+				: undefined
 			if (staged.changed || staged.desiredChanged) store.notifyConfig(owner)
-			return {
-				ok: true,
+			const state = configApplicationState(ctx, owner)
+			const common = {
+				ok: true as const,
 				persistence: staged.changed
-					? { status: 'confirmed', retention: store.retention }
-					: { status: 'unchanged' },
+					? ({ status: 'confirmed', retention: store.retention } as const)
+					: ({ status: 'unchanged' } as const),
 				...snapshot(store, owner, output, undefined, undefined, source === 'plugin'),
-				...configApplicationState(ctx, owner),
-				...applied,
+				...(state.adoptionSource === undefined ? {} : { adoptionSource: state.adoptionSource }),
+				desiredRevision: state.desiredRevision,
+				appliedRevision: state.appliedRevision,
 			}
+			if (applied) {
+				return applied.application === 'saved-not-applied'
+					? {
+							...common,
+							application: 'saved-not-applied',
+							applyFailure: applied.applyFailure,
+							report: applied.report,
+						}
+					: { ...common, application: applied.application, report: applied.report }
+			}
+			return state.application === 'saved-not-applied'
+				? { ...common, application: 'saved-not-applied', applyFailure: state.applyFailure }
+				: { ...common, application: state.application }
 		},
 		options,
 	)
@@ -805,8 +878,8 @@ export function reloadSavedConfig(
 	ctx: Context,
 	catalogSnapshot: () => PluginCatalogSnapshot,
 	mode: 'adopt',
-	options?: HostConfigReloadOptions,
-): Promise<HostConfigReloadResult>
+	options?: HostDeploymentReloadOptions,
+): Promise<HostDeploymentReloadResult>
 export function reloadSavedConfig(
 	ctx: Context,
 	catalogSnapshot: () => PluginCatalogSnapshot,
@@ -816,8 +889,8 @@ export function reloadSavedConfig(
 	ctx: Context,
 	catalogSnapshot: () => PluginCatalogSnapshot,
 	mode: 'observe' | 'adopt' | 'initial' = 'observe',
-	options?: HostConfigReloadOptions,
-): Promise<HostConfigReloadResult | void> {
+	options?: HostDeploymentReloadOptions,
+): Promise<HostDeploymentReloadResult | void> {
 	const coordinator = requirePluginHostCoordinator(ctx)
 	return coordinator.runExclusive(
 		'config-file-reload',
@@ -831,15 +904,15 @@ async function reloadSavedConfigExclusive(
 	session: HostPluginGraphExclusiveSession<CommitSummary>,
 	catalog: PluginCatalogSnapshot,
 	mode: 'observe' | 'adopt' | 'initial',
-	options?: HostConfigReloadOptions,
-): Promise<HostConfigReloadResult | void> {
+	options?: HostDeploymentReloadOptions,
+): Promise<HostDeploymentReloadResult | void> {
 	const store = requireConfigService(ctx) as HostConfigStore
 	const summary = (
 		changes?: Pick<
-			HostConfigReloadResult,
+			HostDeploymentReloadResult,
 			'changedNodes' | 'policyChanged' | 'applications' | 'report'
 		>,
-	): HostConfigReloadResult | void => {
+	): HostDeploymentReloadResult | void => {
 		// Startup and file observers have no control-plane reader for a revision token.
 		if (mode !== 'adopt') return
 		return {
@@ -985,7 +1058,7 @@ async function reloadSavedConfigExclusive(
 		}
 		for (const cleanup of collect) await cleanup()
 
-		const applications: HostConfigReloadResult['applications'][number][] = []
+		const applications: HostDeploymentReloadResult['applications'][number][] = []
 		for (const update of updates) {
 			const applied = await applyDesiredConfig(
 				ctx,
@@ -995,11 +1068,18 @@ async function reloadSavedConfigExclusive(
 				update.revision,
 				'file',
 			)
-			applications.push({
-				owner: update.owner,
-				application: applied.application,
-				...('applyFailure' in applied ? { applyFailure: applied.applyFailure } : {}),
-			})
+			applications.push(
+				applied.application === 'saved-not-applied'
+					? {
+							owner: update.owner,
+							application: 'saved-not-applied',
+							applyFailure: applied.applyFailure,
+						}
+					: {
+							owner: update.owner,
+							application: applied.application,
+						},
+			)
 		}
 		const changedNodes = [
 			...new Map(
@@ -1023,7 +1103,7 @@ export async function pluginConfigPatch(
 	owner: PluginNodeAddress,
 	change: PluginConfigChange,
 	options?: HostOperationOptions,
-	expectedControl?: string | null | PluginConstructor,
+	expectedControl?: PluginControlDescriptorData | PluginConstructor,
 ): Promise<HostPluginConfigResult> {
 	return mutatePluginConfig(
 		ctx,
@@ -1038,8 +1118,8 @@ export async function pluginConfigApply(
 	ctx: Context,
 	owner: PluginNodeAddress,
 	expectedDesiredRevision: number,
-	options?: HostOperationOptions,
-	expectedControl?: string | null | PluginConstructor,
+	options?: Pick<HostOperationOptions, 'signal'>,
+	expectedControl?: PluginControlDescriptorData | PluginConstructor,
 ): Promise<HostPluginConfigResult> {
 	const coordinator = requirePluginHostCoordinator(ctx)
 	return coordinator.runExclusive(
@@ -1080,19 +1160,33 @@ export async function pluginConfigApply(
 					throw error
 				}
 			}
-			const application =
+			const applied =
 				store.getAppliedConfigRevision(owner) === revision
-					? configApplicationState(ctx, owner)
+					? undefined
 					: await applyDesiredConfig(ctx, owner, session, output, revision, 'retry')
-			if ('report' in application)
-				store.notifyConfig(owner, application.application === 'saved-not-applied')
-			return {
-				ok: true,
+			if (applied) store.notifyConfig(owner, applied.application === 'saved-not-applied')
+			const state = configApplicationState(ctx, owner)
+			const common = {
+				ok: true as const,
+				persistence: { status: 'unchanged' } as const,
 				...snapshot(store, owner, output),
-				...configApplicationState(ctx, owner),
-				...application,
-				persistence: { status: 'unchanged' },
+				...(state.adoptionSource === undefined ? {} : { adoptionSource: state.adoptionSource }),
+				desiredRevision: state.desiredRevision,
+				appliedRevision: state.appliedRevision,
 			}
+			if (applied) {
+				return applied.application === 'saved-not-applied'
+					? {
+							...common,
+							application: 'saved-not-applied',
+							applyFailure: applied.applyFailure,
+							report: applied.report,
+						}
+					: { ...common, application: applied.application, report: applied.report }
+			}
+			return state.application === 'saved-not-applied'
+				? { ...common, application: 'saved-not-applied', applyFailure: state.applyFailure }
+				: { ...common, application: state.application }
 		},
 		options,
 	)
@@ -1210,7 +1304,7 @@ export async function accessOwnPluginConfig(
 			}
 		return { ok: false, code: result.code, message: result.message }
 	}
-	const applyFailure = result.applyFailure
+	const applyFailure = result.application === 'saved-not-applied' ? result.applyFailure : undefined
 	return {
 		ok: true,
 		config: ownConfigSlice(scope, result.config) ?? Object.freeze({}),
@@ -1267,7 +1361,7 @@ export async function pluginConfigReset(
 	owner: PluginNodeAddress,
 	paths?: readonly (readonly string[])[],
 	options?: HostOperationOptions,
-	expectedControl?: string | null | PluginConstructor,
+	expectedControl?: PluginControlDescriptorData | PluginConstructor,
 ): Promise<HostPluginConfigResult> {
 	return mutatePluginConfig(
 		ctx,

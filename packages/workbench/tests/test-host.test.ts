@@ -1,16 +1,21 @@
 import { type Workbench, workbench } from '@pluxel/workbench'
-import { BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'
+import { BasePlugin, Plugin, definePluginRef, defineServiceRef } from '@pluxel/core'
 import { createTestHost } from '@pluxel/test'
-import { elysia } from '@pluxel/services/elysia'
+import { WorkbenchOpenError } from '@pluxel/workbench/test'
 import { WorkbenchOpenedContentHandle } from '@pluxel/workbench/internal'
 import { expect, it, vi } from 'vitest'
 
 const WorkbenchRef = defineServiceRef<Workbench>()
-const WorkbenchLeaseDefinition = workbench.define(import.meta.url, {
-	lease: workbench.content({
-		document: './fixtures/test-host-lease.md',
-		placement: { kind: 'tab', label: 'Lease' },
-	}),
+const WorkbenchLeaseRef = definePluginRef<WorkbenchLeaseFixture>()
+const WorkbenchLeaseDefinition = workbench.define({
+	owner: WorkbenchLeaseRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		lease: workbench.content({
+			document: './fixtures/test-host-lease.md',
+			placement: { kind: 'tab', label: 'Lease' },
+		}),
+	},
 })
 
 @Plugin({ displayName: 'Workbench lease fixture' })
@@ -20,23 +25,33 @@ class WorkbenchLeaseFixture extends BasePlugin {
 	}
 }
 
-it('tracks Workbench leases with only HTTP installed and reports precisely the leaked lease', async () => {
+it('tracks Workbench leases without requiring elysia() and reports precisely the leaked lease', async () => {
 	const host = await createTestHost({
 		workbench: true,
-		services: [elysia()],
 	})
 	let disposalAttempted = false
 	try {
-		await host.start(WorkbenchLeaseFixture.nodeAddress())
 		const entry = {
-			target: WorkbenchLeaseFixture.nodeAddress(),
+			target: WorkbenchLeaseFixture,
 			entry: WorkbenchLeaseDefinition.lease,
 			principal: { provider: 'test', subject: 'runtime-test-host' },
 		}
-		expect(() => host.commands.snapshot()).toThrow(/commands/i)
+		await expect(host.workbench.open(entry)).rejects.toSatisfy(
+			(error: unknown) =>
+				error instanceof WorkbenchOpenError && error.code === 'target_unavailable',
+		)
+		await expect(host.http.fetch(new URL('/', host.http.origin))).rejects.toThrow(
+			/\[pluxel\/test\].*elysia\(\)/i,
+		)
+		await host.start(WorkbenchLeaseFixture)
+		expect(() => host.commands.snapshot()).toThrow(/\[pluxel\/test\].*commands\(\)/i)
 		{
 			using opened = await host.workbench.open(entry)
 			expect(opened).toBeDefined()
+		}
+		{
+			const opened = await host.workbench.open(entry)
+			expect(() => opened.dispose()).not.toThrow()
 		}
 		const abortedOpen = new AbortController()
 		const pending = host.workbench.open({ ...entry, signal: abortedOpen.signal })

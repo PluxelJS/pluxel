@@ -11,7 +11,7 @@ export abstract class DemoClock extends BasePlugin {
 	}
 }
 
-@Plugin(DemoClock, { displayName: 'DemoClock.System' })
+@Plugin({ provides: DemoClock, displayName: 'DemoClock.System' })
 export class DemoClockSystem extends DemoClock {
 	override init(): void {
 		this.logReady()
@@ -28,7 +28,7 @@ export class DemoClockSystem extends DemoClock {
 	}
 }
 
-@Plugin(DemoClock, { displayName: 'DemoClock.Fixed' })
+@Plugin({ provides: DemoClock, displayName: 'DemoClock.Fixed' })
 export class DemoClockFixed extends DemoClock {
 	private fixed = Date.now()
 

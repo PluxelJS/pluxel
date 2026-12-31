@@ -62,11 +62,8 @@ export class WorkbenchPortableValueError extends TypeError {
 	}
 }
 
-/** Validate a producer-owned DTO without copying, freezing, disposing, or changing its identity. */
-export function assertWorkbenchPortableValue(
-	value: unknown,
-	label = 'Workbench DTO',
-): asserts value is WorkbenchPortableValue {
+/** Validate a producer-owned DTO in place without copying, freezing, disposing, or changing its identity. */
+export function validateWorkbenchPortableValue<T>(value: T, label = 'Workbench DTO'): T {
 	try {
 		validatePortable(value, new Set(), 0, { nodes: 0, text: 0 })
 	} catch (error) {
@@ -75,6 +72,7 @@ export function assertWorkbenchPortableValue(
 			readBoundedLabel(label),
 		)
 	}
+	return value
 }
 
 /**

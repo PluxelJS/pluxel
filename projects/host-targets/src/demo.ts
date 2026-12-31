@@ -1,15 +1,14 @@
 import { createScriptScope, type ScriptSdk } from '@pluxel/agent-sdk/host'
-import type { Consumer } from '@pluxel-example/host-targets-plugins'
-import { formatPluginNodeReference, type PluginInstanceNodeAddress } from '@pluxel/core'
+import { formatPluginNodeReference, resolvePluginNodeAddress } from '@pluxel/core'
 import type { PluginHost, PluginApplyReport } from '@pluxel/host'
 import type { DemoHost, DemoResult } from './protocol'
 
 export { demoApplication } from './demo-plugins'
 
-type ConsumerAddress =
-	| PluginInstanceNodeAddress<Consumer>
-	| ReturnType<typeof import('@pluxel-example/host-targets-plugins/control').Consumer.nodeAddress>
-type DemoInvocation = { address: ConsumerAddress; target: DemoHost; signal?: AbortSignal }
+type ConsumerTarget =
+	| typeof import('@pluxel-example/host-targets-plugins').Consumer
+	| typeof import('@pluxel-example/host-targets-plugins/control').Consumer
+type DemoInvocation = { consumer: ConsumerTarget; target: DemoHost; signal?: AbortSignal }
 
 export async function runDemo(host: PluginHost, input: DemoInvocation): Promise<DemoResult> {
 	await using scope = createScriptScope({ ctx: host.ctx, signal: input.signal })
@@ -18,11 +17,15 @@ export async function runDemo(host: PluginHost, input: DemoInvocation): Promise<
 
 export async function readDemo(
 	sdk: ScriptSdk,
-	{ address, target, signal }: DemoInvocation,
+	{ consumer, target, signal }: DemoInvocation,
 ): Promise<DemoResult> {
-	const { instance } = await sdk.plugin(address).instance()
+	const { instance } = await sdk.plugin(consumer).instance()
 	const greeting = await instance.greet(signal)
-	return { host: target, plugin: formatPluginNodeReference(address), ...greeting }
+	return {
+		host: target,
+		plugin: formatPluginNodeReference(resolvePluginNodeAddress(consumer)),
+		...greeting,
+	}
 }
 
 export function assertDemoUpdate(report: PluginApplyReport | undefined) {

@@ -10,7 +10,7 @@
 
 监听实际移除时同步撤销 effects 登记，包括手工退订、按 listener 移除、信号触发、channel 清空和有限次监听完成。`waitFor` 的结果结算时撤销登记，owner 停止仍会取消未结算的等待。
 
-`ctx.events.on(name, ...)` 与 `ctx.events.emit(name, ...)` 使用同一 root 内的宿主广播，事件表通过 `@pluxel/core` 的 module augmentation 扩展。每个 Context 的只读视图在首次操作广播时取得该 root 的 Eventure 后端，订阅绑定到发起注册的 owner effects。需要提供方启动顺序或替换传播时，通过真实插件依赖取得具名通道。事件名由业务数据动态决定时，由所属插件维护局部 registry。
+`ctx.events.bus.on(name, ...)` 与 `ctx.events.bus.emit(name, ...)` 使用同一 root 内的宿主广播，事件表通过 `@pluxel/core` 的 module augmentation 扩展。每个 Context 的只读视图在首次操作广播时取得该 root 的 Eventure 后端，订阅绑定到发起注册的 owner effects。需要提供方启动顺序或替换传播时，通过真实插件依赖取得具名通道。事件名由业务数据动态决定时，由所属插件维护局部 registry。
 
 Core commit、lifecycle diagnostics 和 route resolver invalidation 使用各自明确的 internal subscription；这些协议不进入
 作者 event channel，也不通过开放字符串事件共享。

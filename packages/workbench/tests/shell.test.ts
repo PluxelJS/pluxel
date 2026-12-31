@@ -64,7 +64,7 @@ describe('Workbench UI HTML rendering', () => {
 				},
 			],
 		})
-		const warmup = vi.spyOn(server, 'warmupRequest')
+		const warmup = vi.spyOn(server.environments.client, 'warmupRequest')
 		const errors = vi.spyOn(server.config.logger, 'error')
 		try {
 			const built = {
@@ -127,7 +127,8 @@ describe('Workbench UI HTML rendering', () => {
 				semantics: {} as never,
 				catalog: { modules: [], definitions: [], plugins: [] },
 			})
-			if (typeof detach !== 'function') throw new Error('source Shell did not return its cleanup')
+			if (typeof detach !== 'function')
+				throw new TypeError('source Shell did not return its cleanup')
 			const handle = createElysiaHandler(host)
 			const page = await handle(
 				new Request('http://local.dev/admin', { headers: { accept: 'text/html' } }),

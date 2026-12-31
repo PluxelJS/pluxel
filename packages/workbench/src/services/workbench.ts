@@ -12,6 +12,8 @@ import type {
 	WorkbenchPrincipal,
 } from '../workbench/definition.ts'
 import type { WorkbenchSessionApi } from '../workbench/client-protocol.ts'
+import { readWorkbenchShortcutInputs, type WorkbenchShortcutInput } from '../workbench/shortcuts.ts'
+export type { WorkbenchShortcutInput }
 import {
 	WorkbenchArtifactService,
 	type WorkbenchArtifactLookup,
@@ -34,15 +36,47 @@ export type WorkbenchServerSession = Readonly<{
 	target: WorkbenchSessionApi
 	signal: AbortSignal
 	dispose(): void
+	[Symbol.dispose](): void
 }>
 
-export class WorkbenchBackend {
+/** Narrow root-level public contract for `WorkbenchHost`; backend internals stay private. */
+export interface WorkbenchHostFacade {
+	readonly application: HostApplicationMeta
+	createSession(
+		principal: WorkbenchPrincipal,
+		invalidate: (cause: Error) => void,
+	): WorkbenchServerSession
+}
+
+const hostBackends = new WeakMap<WorkbenchHostFacade, WorkbenchBackend>()
+
+/** @internal Wraps a WorkbenchBackend in its minimal frozen public WorkbenchHost facade. */
+export function createWorkbenchHostFacade(backend: WorkbenchBackend): WorkbenchHostFacade {
+	const facade: WorkbenchHostFacade = Object.freeze({
+		application: backend.application,
+		createSession: (principal: WorkbenchPrincipal, invalidate: (cause: Error) => void) =>
+			backend.createSession(principal, invalidate),
+	})
+	hostBackends.set(facade, backend)
+	return facade
+}
+
+/** @internal Unwraps the internal WorkbenchBackend from a WorkbenchHost facade or accepts a backend directly. */
+export function readWorkbenchBackend(host: WorkbenchHostFacade): WorkbenchBackend {
+	const backend = hostBackends.get(host)
+	if (backend) return backend
+	if (host instanceof WorkbenchBackend) return host
+	throw new TypeError('[workbench] invalid WorkbenchHost instance')
+}
+
+export class WorkbenchBackend implements WorkbenchHostFacade {
 	readonly application: HostApplicationMeta
 	readonly artifacts: WorkbenchArtifactService
 	readonly content: WorkbenchContentArtifactService
 	readonly artifactCoordinator: WorkbenchArtifactCoordinator
 	readonly producerStatus: WorkbenchProducerStatusService
 	readonly registry: WorkbenchRegistry
+	private readonly initialShortcuts: readonly WorkbenchEntryLink[]
 	private preparation?: Promise<void>
 
 	constructor(
@@ -57,6 +91,9 @@ export class WorkbenchBackend {
 					? null
 					: readProductDescriptor(options.product, '[workbench] product'),
 		})
+		this.initialShortcuts = readWorkbenchShortcutInputs(
+			options.initialShortcuts === undefined ? [] : options.initialShortcuts,
+		)
 		this.artifacts = new WorkbenchArtifactService(root)
 		this.content = new WorkbenchContentArtifactService(root)
 		this.artifactCoordinator = new WorkbenchArtifactCoordinator(root, this.artifacts, this.content)
@@ -110,7 +147,7 @@ export class WorkbenchBackend {
 				unsubscribeRegistry()
 				unsubscribeArtifacts()
 			},
-			this.options.initialShortcuts ?? [],
+			this.initialShortcuts,
 		)
 		const expire = (cause: Error) => {
 			if (!active) return
@@ -129,10 +166,12 @@ export class WorkbenchBackend {
 			expire(new Error('Workbench artifact revision changed')),
 		)
 
+		const dispose = (): void => target[Symbol.dispose]()
 		return Object.freeze({
 			target,
 			signal: workbenchSessionSignal(target),
-			dispose: () => target[Symbol.dispose](),
+			dispose,
+			[Symbol.dispose]: dispose,
 		})
 	}
 }
@@ -141,7 +180,7 @@ export type WorkbenchServiceOptions = Readonly<{
 	product?: ProductDescriptor | null
 	artifacts?: Readonly<{ root?: string }>
 	/** Used once when the browser workspace has no sidebar preference. Users may remove every shortcut. */
-	initialShortcuts?: readonly WorkbenchEntryLink[]
+	initialShortcuts?: readonly WorkbenchShortcutInput[]
 }>
 
 function parsePrincipal(input: WorkbenchPrincipal): WorkbenchPrincipal {

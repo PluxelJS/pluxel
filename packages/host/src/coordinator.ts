@@ -64,7 +64,7 @@ export interface CorePluginUpdateDraft<TSummary = unknown> {
 	setProviderDefault(token: PluginDefinitionAddress, provider: PluginNodeAddress | null): void
 	setDependencyOverride(
 		consumer: PluginNodeAddress,
-		requirement: PluginDefinitionAddress,
+		token: PluginDefinitionAddress,
 		provider: PluginNodeAddress | null,
 	): void
 	prepare(): Promise<CorePluginPreparedUpdate<TSummary>> | CorePluginPreparedUpdate<TSummary>
@@ -91,6 +91,7 @@ export type CorePluginDependencyAdjacency = Readonly<{
 export interface HostPolicyCoordinatorStore {
 	readonly ready: Promise<void>
 	readonly declaredNodes?: ReadonlyMap<string, PluginNodeAddress>
+	readonly definitionCategories?: ReadonlyMap<string, string>
 	versionedSnapshot(): HostGraphPolicyVersion
 	managedSnapshot(): HostPolicyInput
 	effectiveSnapshot(saved: HostPolicyInput): HostGraphPolicySnapshot
@@ -202,6 +203,7 @@ export type HostPluginGraphCommittedState = Readonly<{
 	catalog: PluginCatalogSnapshot
 	definitionRoles: PluginDefinitionRoleHistory
 	declaredNodes?: ReadonlyMap<string, PluginNodeAddress>
+	definitionCategories?: ReadonlyMap<string, string>
 	graphPolicy: HostGraphPolicyVersion
 	reconciliation: readonly PluginReconciliationIssue[]
 	sessionIntents: ReadonlyMap<string, HostPluginSessionEntry>
@@ -410,6 +412,7 @@ export class PluginHostCoordinator<TSummary = unknown> {
 			catalog: this.catalog,
 			definitionRoles: this.definitionRoles,
 			declaredNodes: this.policyStore.declaredNodes,
+			definitionCategories: this.policyStore.definitionCategories,
 			graphPolicy: this.policyStore.versionedSnapshot(),
 			reconciliation: this.reconciliation,
 			sessionIntents: this.sessionIntents,
@@ -1015,6 +1018,6 @@ function applyCoreOperation<TSummary>(
 			draft.setProviderDefault(operation.token, operation.provider)
 			return
 		case 'set-dependency-override':
-			draft.setDependencyOverride(operation.consumer, operation.requirement, operation.provider)
+			draft.setDependencyOverride(operation.consumer, operation.token, operation.provider)
 	}
 }

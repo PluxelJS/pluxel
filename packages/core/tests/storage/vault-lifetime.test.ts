@@ -45,6 +45,7 @@ it.each(['root', 'owner'] as const)(
 			coreConfig: { vault: { backend: 'bindings' } },
 		})
 		try {
+			await host.start()
 			if (scope === 'owner') await host.startNode(VaultOwner.nodeAddress())
 			const retained =
 				scope === 'owner' ? ownerVault : requireVaultHost(host.ctx).forOwner(host.ctx)
@@ -64,6 +65,7 @@ it('releases the owner cleanup when a Vault watch is disposed', async () => {
 		plugins: [plugin(VaultOwner)],
 		coreConfig: { vault: { backend: 'bindings' } },
 	})
+	await host.start()
 	await host.startNode(VaultOwner.nodeAddress())
 	using defer = vi.spyOn(ownerContext.effects, 'defer')
 	const watched = await ownerVault.kv().watch('record', () => {})
@@ -83,6 +85,7 @@ it('drains an accepted transaction before generation stop and rejects retained K
 	const entered = Promise.withResolvers<void>()
 	const release = Promise.withResolvers<void>()
 	try {
+		await host.start()
 		const owner = VaultOwner.nodeAddress()
 		await host.startNode(owner)
 		const kv = ownerVault.kv()

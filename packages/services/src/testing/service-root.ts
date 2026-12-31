@@ -1,4 +1,5 @@
 import { type RootServiceInstallation } from '@pluxel/core/host'
+import { getServiceInstallationDefinition } from '@pluxel/core/internal'
 import { createHost, defineHostService, type PluginHost, type HostService } from '@pluxel/host'
 import { type ServiceInternalTestHostOptions } from './options'
 
@@ -20,7 +21,7 @@ export async function createServiceTestApplication(
 				'coreConfig',
 				'policy',
 				'config',
-				'pluginNodes',
+				'externalPlugins',
 				'document',
 				'vaultInventory',
 				'plugins',
@@ -31,6 +32,26 @@ export async function createServiceTestApplication(
 			].includes(key)
 		)
 			throw new TypeError(`[pluxel/test] unsupported option ${key}`)
+	if (options.policy?.defaultAutoStart === true) {
+		throw new TypeError(
+			'[pluxel/test] options.policy supplies test policy only; start plugins explicitly with host.start() instead of defaultAutoStart: true',
+		)
+	}
+	if (options.plugins !== undefined) {
+		if (!Array.isArray(options.plugins)) {
+			throw new TypeError(
+				'[pluxel/test] options.plugins must be an array of Plugin constructors, forks, or plugin() declarations',
+			)
+		}
+		for (const entry of options.plugins) {
+			if (!entry || typeof entry !== 'object') continue
+			if ('autoStart' in entry && entry.autoStart === true) {
+				throw new TypeError(
+					'[pluxel/test] options.plugins supplies input bindings and policy only; start plugins explicitly with host.start() instead of autoStart: true',
+				)
+			}
+		}
+	}
 	const withWorkbench = options.workbench ?? false
 	const withManagement = options.management ?? withWorkbench
 	if (typeof withWorkbench !== 'boolean' || typeof withManagement !== 'boolean') {
@@ -64,14 +85,21 @@ export async function createServiceTestApplication(
 	const { ElysiaRuntime } = withManagement
 		? await import('../elysia/runtime')
 		: { ElysiaRuntime: undefined }
+	const hasElysia =
+		ElysiaRuntime !== undefined &&
+		services.some((service) =>
+			service.provides.some(
+				(installation) => getServiceInstallationDefinition(installation) === ElysiaRuntime,
+			),
+		)
 
 	services.push(
 		defineHostService({
 			name: 'Service test transport',
-			requires: ElysiaRuntime ? { http: ElysiaRuntime } : {},
+			requires: hasElysia && ElysiaRuntime ? { http: ElysiaRuntime } : {},
 			provides: internal.provides ?? [],
 			async prepare({ ctx, effects }) {
-				if (!withManagement) return
+				if (!withManagement || !hasElysia) return
 				const { attachManagementHttp } = await import('../management/http-internal')
 				const workbench = withWorkbench ? await import('@pluxel/workbench/server') : undefined
 				await attachManagementHttp(
@@ -115,6 +143,6 @@ export async function createServiceTestApplication(
 		config: options.config,
 		document: options.document,
 		vaultInventory: options.vaultInventory,
-		pluginNodes: options.pluginNodes,
+		externalPlugins: options.externalPlugins,
 	})
 }

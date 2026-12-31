@@ -4,7 +4,7 @@ import { repositoryTasks } from '../../scripts/vite-tasks'
 export default defineConfig({
 	run: {
 		tasks: repositoryTasks({
-			'check-types': 'tsc --noEmit',
+			'check-types': 'tsrs --noEmit --pretty false',
 			'check-tests': 'vp test run',
 		}),
 	},

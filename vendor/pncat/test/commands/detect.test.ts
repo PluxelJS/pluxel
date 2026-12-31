@@ -1,9 +1,9 @@
 import { writeFile } from 'node:fs/promises'
 import * as p from '@clack/prompts'
-import c from 'ansis'
 import { join } from 'pathe'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { detectCommand } from '@/commands/detect'
+import c from '@/utils/color'
 import { createFixtureOptions, createFixtureScenarioOptions, getFixturePath, getFixtureScenarioPath } from '../_shared'
 
 const ROOT = getFixtureScenarioPath('command-detect')

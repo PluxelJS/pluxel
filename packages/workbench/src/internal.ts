@@ -1,4 +1,5 @@
 export * from './workbench/definition'
+export * from './workbench/icon-glyph'
 export * from './workbench/client-protocol'
 export * from './services/workbench'
 export * from './services/workbench/WorkbenchContentArtifactService'

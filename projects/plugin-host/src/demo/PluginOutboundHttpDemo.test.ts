@@ -23,7 +23,7 @@ describe('built-in outbound HTTP', () => {
 		await using host = await createTestHost({
 			coreConfig: { http: { fetch, allowedOrigins: ['https://example.test'] } },
 		})
-		const customers = await host.start(OutboundCustomerPlugin.nodeAddress(), {
+		const customers = await host.start(OutboundCustomerPlugin, {
 			initialConfig: { baseUrl: 'https://example.test/api', retryAttempts: 1 },
 		})
 
@@ -60,17 +60,17 @@ describe('built-in outbound HTTP', () => {
 				},
 			},
 		})
-		const customers = await host.start(OutboundCustomerPlugin.nodeAddress(), {
+		const customers = await host.start(OutboundCustomerPlugin, {
 			initialConfig: { baseUrl: 'https://example.test/api' },
 		})
-		await host.start(CustomerHttpConsumer.nodeAddress())
+		await host.start(CustomerHttpConsumer)
 
 		const found = await customers.findCustomer('alice')
 		if (Result.isError(found)) throw found.error
 		expect(found.value).toEqual({ id: 'alice', name: 'Alice' })
 
 		const missing = await customers.findCustomer('missing')
-		if (!Result.isError(missing)) throw new Error('Expected a missing customer')
+		if (!Result.isError(missing)) throw new TypeError('Expected a missing customer')
 		expect(missing.error).toBeInstanceOf(CustomerNotFound)
 		expect(missing.error.id).toBe('missing')
 

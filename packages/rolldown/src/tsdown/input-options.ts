@@ -1,4 +1,6 @@
+import type { HostRuntime } from '@pluxel/core/plugin-targets'
 import type { UserConfig } from 'vite-plus/pack'
+import { createPluxelMetaDefine } from '../targets/runtime-meta'
 import type { TsconfigDecoratorOptions } from '../typescript/tsconfig'
 
 type InputOptions = Exclude<NonNullable<UserConfig['inputOptions']>, (...args: never[]) => unknown>
@@ -8,9 +10,10 @@ export type CompilerInputOptions = Pick<InputOptions, 'resolve'> & {
 }
 
 export function createPluginTransformOptions(
-	options: { emitDecoratorMetadata?: boolean } = {},
+	options: { emitDecoratorMetadata?: boolean; runtime?: HostRuntime } = {},
 ): CompilerInputOptions['transform'] {
 	return {
+		...(options.runtime ? { define: createPluxelMetaDefine(options.runtime) } : {}),
 		assumptions: {
 			setPublicClassFields: true,
 		},
@@ -87,6 +90,9 @@ function mergeCompilerInputOptions(
 		transform: {
 			...compiler.transform,
 			...transform,
+			...(compiler.transform.define || transform?.define
+				? { define: { ...transform?.define, ...compiler.transform.define } }
+				: {}),
 			assumptions: { ...compiler.transform.assumptions, ...transform?.assumptions },
 			decorator: {
 				...compilerDecorator,

@@ -107,6 +107,10 @@ export function i18nViteBuildPlugins(root: string, config: ResolvedConfig): Plug
 		const entry = await resolveNative(context, session, resolve(output, 'messages.js'), undefined, {
 			isEntry: false,
 			kind: 'import-statement',
+			attributes: {},
+			importerRawId: undefined,
+			importerAttributes: {},
+			importerPhase: 'evaluation',
 		})
 		if (!entry) throw new Error(`[pluxel:i18n] No Vite message output for ${project.settingsPath}`)
 		if (previous) await closeSession(context, previous)
@@ -193,7 +197,7 @@ export function i18nViteBuildPlugins(root: string, config: ResolvedConfig): Plug
 			const session = await requireSession(this, packageRoot)
 			return resolveNative(this, session, resolve(session.output, 'messages.js'), importer, options)
 		},
-		async load(id) {
+		async load(id, options) {
 			const owner = modules.get(id)
 			if (!owner) return null
 			// A watch rebuild can reload a previously resolved ID without resolving the import again.
@@ -202,7 +206,7 @@ export function i18nViteBuildPlugins(root: string, config: ResolvedConfig): Plug
 			const shared = session.files.get(id.slice(1))
 			if (shared !== undefined) return shared
 			for (const plugin of session.plugins) {
-				const result = await handler(plugin.load)?.call(this, id)
+				const result = await handler(plugin.load)?.call(this, id, options)
 				if (result != null) return result
 			}
 			return null

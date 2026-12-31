@@ -24,9 +24,9 @@ async function start() {
 	try {
 		await host.commit((change) => {
 			change.catalog.add(plugins)
-			change.start(TelegramBotPlugin.nodeAddress())
-			change.start(DiscordBotPlugin.nodeAddress())
-			change.start(WeComBotPlugin.nodeAddress())
+			change.start(TelegramBotPlugin)
+			change.start(DiscordBotPlugin)
+			change.start(WeComBotPlugin)
 		})
 		return host
 	} catch (error) {
@@ -38,8 +38,8 @@ async function start() {
 describe('Bot workspace real plugin contributions', () => {
 	it('accepts a new source with its own store, and registers Discord without a Workbench', async () => {
 		await using host = await createTestHost()
-		await host.start([BotWorkspacePlugin.nodeAddress(), DiscordBotPlugin.nodeAddress()])
-		const center = host.require(BotWorkspacePlugin.nodeAddress())
+		await host.start([BotWorkspacePlugin, DiscordBotPlugin])
+		const center = host.require(BotWorkspacePlugin)
 		expect(center.detail({ source: 'discord', id: 'support' })).not.toHaveProperty('editor')
 
 		let bot = { ...simulatedBots('matrix')[0]!, roomSettings: 'source-owned' }
@@ -87,7 +87,7 @@ describe('Bot workspace real plugin contributions', () => {
 	it('opens the source-owned editor for this bot, restores its saved channel and withdraws its link on stop', async () => {
 		await using host = await start()
 		using detail = await host.workbench.open({
-			target: BotWorkspacePlugin.nodeAddress(),
+			target: BotWorkspacePlugin,
 			entry: BotWorkspaceWorkbench.bot,
 			location: '/bot-lab/discord/support',
 			principal,
@@ -100,7 +100,7 @@ describe('Bot workspace real plugin contributions', () => {
 			location: '/discord/bots/support',
 		})
 		const editorOptions = {
-			target: DiscordBotPlugin.nodeAddress(),
+			target: DiscordBotPlugin,
 			entry: DiscordBotWorkbench.editor,
 			location: link.location,
 			principal,
@@ -114,7 +114,7 @@ describe('Bot workspace real plugin contributions', () => {
 				editor.api.saveDto({ channelId: '#general', expectedChannelId: null }),
 			).resolves.toMatchObject({ ok: false, code: 'invalid_input' })
 			using flush = vi
-				.spyOn(host.require(DiscordBotPlugin.nodeAddress()).ctx.state, 'flush')
+				.spyOn(host.require(DiscordBotPlugin).ctx.state, 'flush')
 				.mockRejectedValueOnce(new Error('Snapshot write failed'))
 			await expect(editor.api.saveDto({ channelId, expectedChannelId: null })).rejects.toThrow(
 				'Snapshot write failed',
@@ -128,19 +128,19 @@ describe('Bot workspace real plugin contributions', () => {
 				editor.api.saveDto({ channelId: null, expectedChannelId: null }),
 			).resolves.toMatchObject({ ok: false, code: 'conflict' })
 		}
-		const center = host.require(BotWorkspacePlugin.nodeAddress())
+		const center = host.require(BotWorkspacePlugin)
 		const other = center.detail({ source: 'discord', id: 'ops' }).editor!
 		using ops = await host.workbench.open({ ...editorOptions, location: other.location })
 		expect(ops.store.state).toMatchObject({ channelId: null })
 		await expect(detail.api.snapshotDto()).resolves.toEqual(before)
-		await host.stop(DiscordBotPlugin.nodeAddress())
+		await host.stop(DiscordBotPlugin)
 		const stopped = await detail.api.snapshotDto()
 		expect(stopped).toMatchObject({ available: false, instructions: before.instructions })
 		expect(stopped).not.toHaveProperty('editor')
 		await expect(ops.api.saveDto({ channelId, expectedChannelId: null })).rejects.toThrow(
 			/closed|stopped|revoked/i,
 		)
-		await host.start(DiscordBotPlugin.nodeAddress())
+		await host.start(DiscordBotPlugin)
 		await expect(detail.api.snapshotDto()).resolves.toMatchObject({ available: true, editor: link })
 		using reopened = await host.workbench.open(editorOptions)
 		expect(reopened.store.state).toMatchObject({ channelId })
@@ -149,18 +149,18 @@ describe('Bot workspace real plugin contributions', () => {
 	it('aggregates three providers and isolates same-id bots through their bound Workbench RPC roots', async () => {
 		await using host = await start()
 		using list = await host.workbench.open({
-			target: BotWorkspacePlugin.nodeAddress(),
+			target: BotWorkspacePlugin,
 			entry: BotWorkspaceWorkbench.list,
 			principal,
 		})
 		using telegram = await host.workbench.open({
-			target: BotWorkspacePlugin.nodeAddress(),
+			target: BotWorkspacePlugin,
 			entry: BotWorkspaceWorkbench.bot,
 			location: '/bot-lab/telegram/support',
 			principal,
 		})
 		using discord = await host.workbench.open({
-			target: BotWorkspacePlugin.nodeAddress(),
+			target: BotWorkspacePlugin,
 			entry: BotWorkspaceWorkbench.bot,
 			location: '/bot-lab/discord/support',
 			principal,
@@ -197,31 +197,31 @@ describe('Bot workspace real plugin contributions', () => {
 	it('withdraws only the stopped provider, retains unavailable last-known bots, and rejects pre-restart revisions', async () => {
 		await using host = await start()
 		using list = await host.workbench.open({
-			target: BotWorkspacePlugin.nodeAddress(),
+			target: BotWorkspacePlugin,
 			entry: BotWorkspaceWorkbench.list,
 			principal,
 		})
 		using telegram = await host.workbench.open({
-			target: BotWorkspacePlugin.nodeAddress(),
+			target: BotWorkspacePlugin,
 			entry: BotWorkspaceWorkbench.bot,
 			location: '/bot-lab/telegram/support',
 			principal,
 		})
 		using discord = await host.workbench.open({
-			target: BotWorkspacePlugin.nodeAddress(),
+			target: BotWorkspacePlugin,
 			entry: BotWorkspaceWorkbench.bot,
 			location: '/bot-lab/discord/support',
 			principal,
 		})
-		const aggregator = host.require(BotWorkspacePlugin.nodeAddress())
+		const aggregator = host.require(BotWorkspacePlugin)
 		const old = await telegram.api.snapshotDto()
 		const changed = vi.fn()
 		using _subscription = await list.api.watch(changed)
-		await host.stop(TelegramBotPlugin.nodeAddress())
+		await host.stop(TelegramBotPlugin)
 		await vi.waitFor(() => expect(changed).toHaveBeenCalled())
-		expect(host.isRunning(BotWorkspacePlugin.nodeAddress())).toBe(true)
-		expect(host.require(BotWorkspacePlugin.nodeAddress())).toBe(aggregator)
-		expect(host.isRunning(DiscordBotPlugin.nodeAddress())).toBe(true)
+		expect(host.isRunning(BotWorkspacePlugin)).toBe(true)
+		expect(host.require(BotWorkspacePlugin)).toBe(aggregator)
+		expect(host.isRunning(DiscordBotPlugin)).toBe(true)
 		await expect(telegram.api.snapshotDto()).resolves.toMatchObject({
 			available: false,
 			name: old.name,
@@ -237,7 +237,7 @@ describe('Bot workspace real plugin contributions', () => {
 				expectedRevision: available.revision,
 			}),
 		).resolves.toEqual({ ok: true })
-		await host.start(TelegramBotPlugin.nodeAddress())
+		await host.start(TelegramBotPlugin)
 		await expect(telegram.api.snapshotDto()).resolves.toMatchObject({ available: true })
 		await expect(
 			telegram.api.saveDto({
@@ -251,7 +251,7 @@ describe('Bot workspace real plugin contributions', () => {
 
 	it('restores editable source preferences while keeping simulated observations out of the Store', async () => {
 		await using host = await start()
-		const workspace = host.require(BotWorkspacePlugin.nodeAddress())
+		const workspace = host.require(BotWorkspacePlugin)
 		const identity = workspace.identity('telegram', 'support')
 		const before = workspace.detail(identity)
 		expect(
@@ -265,13 +265,13 @@ describe('Bot workspace real plugin contributions', () => {
 		expect(
 			workspace.update(identity, { running: false, expectedRevision: edited.revision }, 'running'),
 		).toEqual({ ok: true })
-		const store = await host.require(TelegramBotPlugin.nodeAddress()).ctx.state.open({ bots: {} })
+		const store = await host.require(TelegramBotPlugin).ctx.state.open({ bots: {} })
 		expect(store.state.bots).toEqual({
 			support: { instructions: 'Remember Telegram', running: false },
 		})
-		const discord = await host.require(DiscordBotPlugin.nodeAddress()).ctx.state.open({ bots: {} })
+		const discord = await host.require(DiscordBotPlugin).ctx.state.open({ bots: {} })
 		expect(discord.state).toEqual({ bots: {} })
-		await host.restart(TelegramBotPlugin.nodeAddress())
+		await host.restart(TelegramBotPlugin)
 		expect(workspace.detail(identity)).toMatchObject({
 			instructions: 'Remember Telegram',
 			running: false,
@@ -285,29 +285,26 @@ describe('Bot workspace real plugin contributions', () => {
 
 	it('fails a source with malformed saved preferences before publishing a replacement contribution', async () => {
 		await using host = await start()
-		const state = host.require(TelegramBotPlugin.nodeAddress()).ctx.state
+		const state = host.require(TelegramBotPlugin).ctx.state
 		const store = await state.open({ bots: {} })
 		store.setState(() => ({
 			bots: { support: { instructions: 'valid instructions', running: 'invalid' } },
 		}))
 		await state.flush()
-		await host.stop(TelegramBotPlugin.nodeAddress())
-		const failure = await host.commitExpectFail((change) =>
-			change.start(TelegramBotPlugin.nodeAddress()),
-		)
+		await host.stop(TelegramBotPlugin)
+		const failure = await host.commitExpectFail((change) => change.start(TelegramBotPlugin))
 		expect(failure.lifecycleReport.issues).toContainEqual(
 			expect.objectContaining({ kind: 'start_failed' }),
 		)
 		expect(
-			host.require(BotWorkspacePlugin.nodeAddress()).detail({ source: 'telegram', id: 'support' })
-				.available,
+			host.require(BotWorkspacePlugin).detail({ source: 'telegram', id: 'support' }).available,
 		).toBe(false)
-		expect(host.isRunning(DiscordBotPlugin.nodeAddress())).toBe(true)
+		expect(host.isRunning(DiscordBotPlugin)).toBe(true)
 	})
 
 	it('releases per-open view watches and Content subscriptions without closing sibling roots', async () => {
 		await using host = await start()
-		const workspace = host.require(BotWorkspacePlugin.nodeAddress())
+		const workspace = host.require(BotWorkspacePlugin)
 		const subscribe = workspace.subscribe.bind(workspace)
 		const released = vi.fn()
 		const spy = vi.spyOn(workspace, 'subscribe').mockImplementation((listener) => {
@@ -323,22 +320,22 @@ describe('Bot workspace real plugin contributions', () => {
 			}
 		})
 		using list = await host.workbench.open({
-			target: BotWorkspacePlugin.nodeAddress(),
+			target: BotWorkspacePlugin,
 			entry: BotWorkspaceWorkbench.list,
 			principal,
 		})
 		using sibling = await host.workbench.open({
-			target: BotWorkspacePlugin.nodeAddress(),
+			target: BotWorkspacePlugin,
 			entry: BotWorkspaceWorkbench.list,
 			principal,
 		})
 		using sources = await host.workbench.open({
-			target: BotWorkspacePlugin.nodeAddress(),
+			target: BotWorkspacePlugin,
 			entry: BotWorkspaceWorkbench.sources,
 			principal,
 		})
 		using events = await host.workbench.open({
-			target: BotWorkspacePlugin.nodeAddress(),
+			target: BotWorkspacePlugin,
 			entry: BotWorkspaceWorkbench.events,
 			principal,
 		})
@@ -359,7 +356,7 @@ describe('Bot workspace real plugin contributions', () => {
 		sources[Symbol.dispose]()
 		events[Symbol.dispose]()
 		expect(released).toHaveBeenCalledTimes(3)
-		await host.stop(WeComBotPlugin.nodeAddress())
+		await host.stop(WeComBotPlugin)
 		await vi.waitFor(() => expect(siblingChanged).toHaveBeenCalledTimes(1))
 		expect(firstChanged).not.toHaveBeenCalled()
 		second[Symbol.dispose]()

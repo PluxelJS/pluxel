@@ -1,4 +1,5 @@
 import { normalize, resolve } from 'pathe'
+import picomatch from 'picomatch'
 import YAML from 'yaml'
 import { nodeWorkspaceFs, readTextFile, type WorkspaceFs } from './fs'
 import { safeReadManifest } from './manifest'
@@ -60,10 +61,8 @@ export async function isWorkspaceMember(
 	candidateDir: string,
 	fs: WorkspaceFs = nodeWorkspaceFs,
 ): Promise<boolean> {
-	const resolvedRoot = normalize(resolve(root)).replaceAll('\\', '/').replace(/\/+$/, '')
-	const resolvedCandidate = normalize(resolve(candidateDir))
-		.replaceAll('\\', '/')
-		.replace(/\/+$/, '')
+	const resolvedRoot = normalize(resolve(root)).replace(/\/+$/, '')
+	const resolvedCandidate = normalize(resolve(candidateDir)).replace(/\/+$/, '')
 	const rootManifest = await safeReadManifest(resolvedRoot, fs)
 	if (!rootManifest)
 		throw new Error(
@@ -101,7 +100,7 @@ export async function isWorkspaceMember(
 		.map((p) => (p === '.' ? '' : p))
 	if (!matchesAnyWorkspacePattern(rel, includePatterns)) return false
 	if (matchesAnyWorkspacePattern(rel, excludePatterns)) return false
-	return (await safeReadManifest(resolvedCandidate, fs)) !== null
+	return (await safeReadManifest(resolvedCandidate, fs)) !== undefined
 }
 
 async function collectPackageDirs(
@@ -164,7 +163,7 @@ async function expandWorkspacePattern(
 			return
 		}
 		if (segment.includes('*')) {
-			const matcher = segmentMatcher(segment)
+			const matcher = picomatch(segment, WORKSPACE_GLOB_OPTIONS)
 			for (const entry of await safeReadDirs(fs, dir)) {
 				if (!matcher(entry.name)) continue
 				await walk(resolve(dir, entry.name), index + 1)
@@ -231,31 +230,28 @@ function normalizeWorkspacePattern(pattern: string): string {
 		.replace(/\/+$/, '')
 }
 
+const WORKSPACE_GLOB_OPTIONS = {
+	dot: true,
+	nobrace: true,
+	nobracket: true,
+	noextglob: true,
+	nonegate: true,
+} as const
+
 function relativeWorkspacePath(root: string, dir: string): string {
-	const normalizedRoot = normalize(root).replaceAll('\\', '/').replace(/\/+$/, '')
-	const normalizedDir = normalize(dir).replaceAll('\\', '/')
+	const normalizedRoot = normalize(root).replace(/\/+$/, '')
+	const normalizedDir = normalize(dir)
 	return normalizedDir.startsWith(`${normalizedRoot}/`)
 		? normalizedDir.slice(normalizedRoot.length + 1)
 		: normalizedDir
 }
 
 function matchesAnyWorkspacePattern(path: string, patterns: readonly string[]): boolean {
-	return patterns.some((pattern) => globMatcher(pattern)(path))
-}
-
-function segmentMatcher(pattern: string): (segment: string) => boolean {
-	const re = new RegExp(`^${escapeRegExp(pattern).replaceAll('\\*', '[^/]*')}$`)
-	return (segment) => re.test(segment)
-}
-
-function globMatcher(pattern: string): (path: string) => boolean {
-	const escaped = escapeRegExp(pattern).replaceAll('\\*\\*', '.*').replaceAll('\\*', '[^/]*')
-	const re = new RegExp(`^${escaped}$`)
-	return (path) => re.test(path)
-}
-
-function escapeRegExp(value: string): string {
-	return value.replaceAll(/[|\\{}()[\]^$+?.*]/g, '\\$&')
+	if (patterns.length === 0) return false
+	if (path === '') return patterns.includes('')
+	const globPatterns = patterns.filter((pattern) => pattern.length > 0)
+	if (globPatterns.length === 0) return false
+	return picomatch(globPatterns, WORKSPACE_GLOB_OPTIONS)(path)
 }
 
 function shouldSkipGlobDir(name: string): boolean {

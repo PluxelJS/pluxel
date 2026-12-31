@@ -4,33 +4,55 @@ import type { PluginNodeAddress } from '@pluxel/core'
 import type { WorkbenchDeclarationIdentity } from '@pluxel/core/federation'
 import type { RpcStub, RpcTarget } from 'capnweb'
 import type { WorkbenchOpenedClientValue, WorkbenchOpenedViewHandle } from './client.ts'
+import type { ReadonlyStore } from '@pluxel/core/store'
 import {
 	readWorkbenchDescriptor,
 	type WorkbenchDescriptorApi,
 	type WorkbenchDescriptorConsumerApi,
+	type WorkbenchDescriptorState,
 	type WorkbenchEntryLink,
 	type WorkbenchRenderableDescriptor,
 } from './definition.ts'
-import type { WorkbenchViewClientContext } from './opened-entry.ts'
+import type { WorkbenchSnapshot } from './portable-value.ts'
 
 type ApiOf<Descriptor> = WorkbenchDescriptorApi<Descriptor>
 
 type ConsumerApiOf<Descriptor> = WorkbenchDescriptorConsumerApi<Descriptor>
 
+type StateOf<Descriptor> = WorkbenchDescriptorState<Descriptor>
+
 // Keep an explicitly `any` descriptor permissive while preserving exact RpcStub inference for
 // generated projections and every author-defined descriptor.
 type StubOf<Api> = 0 extends 1 & Api ? any : Api extends RpcTarget ? RpcStub<Api> : never
 
-export type WorkbenchHookValue<Descriptor extends WorkbenchRenderableDescriptor> =
-	Descriptor extends Readonly<{ kind: 'view' }>
-		? WorkbenchViewClientContext<Descriptor> & Readonly<{ host: WorkbenchShellFacade }>
-		: [ConsumerApiOf<Descriptor>] extends [never]
-			? Readonly<{ provider: StubOf<ApiOf<Descriptor>>; host: WorkbenchShellFacade }>
+// Factor descriptor projections into unconstrained type parameters and keep the view/attachment
+// branches flat without intersecting a cross-module conditional alias, so deferred checks on generic
+// descriptors do not eagerly expand capnweb's recursive RpcStub<T> against WorkbenchRenderableDescriptor.
+type WorkbenchHookValueFor<Kind, State, Api, ConsumerApi> = Kind extends 'view'
+	? [State] extends [never]
+		? Readonly<{ api: StubOf<Api>; host: WorkbenchShellFacade }>
+		: [Api] extends [never]
+			? Readonly<{ store: ReadonlyStore<WorkbenchSnapshot<State>>; host: WorkbenchShellFacade }>
 			: Readonly<{
-					provider: StubOf<ApiOf<Descriptor>>
-					consumer: StubOf<ConsumerApiOf<Descriptor> & RpcTarget>
+					store: ReadonlyStore<WorkbenchSnapshot<State>>
+					api: StubOf<Api>
 					host: WorkbenchShellFacade
 				}>
+	: [ConsumerApi] extends [never]
+		? Readonly<{ provider: StubOf<Api>; host: WorkbenchShellFacade }>
+		: Readonly<{
+				provider: StubOf<Api>
+				consumer: StubOf<ConsumerApi & RpcTarget>
+				host: WorkbenchShellFacade
+			}>
+
+export type WorkbenchHookValue<Descriptor extends WorkbenchRenderableDescriptor> =
+	WorkbenchHookValueFor<
+		Descriptor['kind'],
+		StateOf<Descriptor>,
+		ApiOf<Descriptor>,
+		ConsumerApiOf<Descriptor>
+	>
 
 export type WorkbenchNotificationInput = Readonly<{
 	title?: string
@@ -72,8 +94,8 @@ export type WorkbenchDocument = Readonly<{
 
 /** Fixed browser behavior available to every hosted Plugin renderer. */
 export type WorkbenchShellFacade = Readonly<{
-	/** Optional borrowed management operations, revoked with this View. No session or subscription ownership. */
-	management?: WorkbenchManagementOperations | null
+	/** Borrowed management operations, or null when unavailable; revoked with this View. */
+	management: WorkbenchManagementOperations | null
 	locale: string
 	colorScheme: 'light' | 'dark'
 	notify(input: WorkbenchNotificationInput): void

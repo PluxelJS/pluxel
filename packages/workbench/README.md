@@ -2,7 +2,7 @@
 
 可组合的 Workbench 发布服务、制品库存与浏览器 SDK。独立 Host 和官方服务组合使用同一 registry、session、renderer scope 和制品提交实现。官方 Shell 源码在本包 `shell/`，构建资源随包交付，不需要另一个应用包。
 
-- `@pluxel/workbench` 提供 `workbench.define(import.meta.url, entries)` 和归属插件的 `Workbench` 服务。每个入口声明 Markdown 文档、React renderer 或其他插件提供的 Attachment。用 `createWorkbenchWatch()` 和 `assertWorkbenchPortableValue()` 支持插件自己的 RPC。
+- `@pluxel/workbench` 提供 `workbench.define({ owner, moduleUrl, entries })` 和归属插件的 `Workbench` 服务。每个入口声明 Markdown 文档、React renderer 或其他插件提供的 Attachment。用 `createWorkbenchWatch()` 和 `validateWorkbenchPortableValue()` 支持插件自己的 RPC。
 - `@pluxel/workbench/react` 提供 `createWorkbenchRenderer(Definition.entry)`，由同一个 scope 访问本次打开的 RPC、宿主能力和查询资源。
 - `@pluxel/workbench/service`：`workbenchService()`，在 Host 准备阶段装载配置的 production artifact inventory。
 - `@pluxel/workbench/server`：受信任宿主的 backend/session 与 `createWorkbenchArtifactHandler()`。

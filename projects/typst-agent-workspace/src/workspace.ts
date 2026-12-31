@@ -196,7 +196,7 @@ export async function check(directory: string) {
 	]
 	try {
 		const text = current.files[dataPath]
-		if (typeof text !== 'string') throw new Error('Missing JSON data file')
+		if (typeof text !== 'string') throw new TypeError('Missing JSON data file')
 		const data = v.safeParse(dataSchema, JSON.parse(text))
 		if (!data.success)
 			for (const issue of data.issues)
@@ -256,7 +256,7 @@ export async function renderSnapshots(
 	const host = await createHost({
 		plugins: [
 			plugin(FontsPlugin, { config: { files: fonts, maxFontBytes: 64 * 1024 * 1024 } }),
-			plugin(TypstPlugin),
+			TypstPlugin,
 			plugin(ReportRenderPlugin, { autoStart: true, config: { job, entry } }),
 		],
 		services: [

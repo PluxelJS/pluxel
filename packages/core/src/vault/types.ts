@@ -1,4 +1,5 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec'
+import type { PluginNodeTarget } from '../internal/plugin-target'
 import type { PluginNodeAddress } from '../plugins/runtime/identity'
 
 type VaultDeployIdentityOptions = {
@@ -35,8 +36,19 @@ export type VaultScope = Readonly<{
 	namespace?: string
 }>
 
+export type VaultScopeInput = Readonly<{
+	owner: PluginNodeTarget
+	namespace?: string
+}>
+
 /** Exactly the namespace and categories the administrator elects to disclose. */
 export type VaultMetadataScope = VaultScope &
+	Readonly<{
+		kv?: boolean
+		blobs?: boolean
+	}>
+
+export type VaultMetadataScopeInput = VaultScopeInput &
 	Readonly<{
 		kv?: boolean
 		blobs?: boolean
@@ -60,7 +72,8 @@ export type VaultScopeUsage = VaultScope &
 	}>
 
 type VaultReleaseEntry = VaultScope & Readonly<{ key: string }>
-export type VaultReleaseRecord = VaultReleaseEntry &
+type VaultReleaseInputEntry = VaultScopeInput & Readonly<{ key: string }>
+export type VaultReleaseRecord = VaultReleaseInputEntry &
 	Readonly<
 		| { kind: 'kv'; revision: number; value: unknown }
 		| { kind: 'kv-delete'; revision: number }
@@ -69,7 +82,7 @@ export type VaultReleaseRecord = VaultReleaseEntry &
 export type VaultReleaseMetadata = VaultReleaseEntry &
 	Readonly<{ kind: 'kv' | 'kv-delete'; revision: number } | { kind: 'blob' }>
 
-export type VaultProvisionChange = VaultReleaseEntry &
+export type VaultProvisionChange = VaultReleaseInputEntry &
 	Readonly<
 		| { kind: 'kv'; action: 'set'; value: unknown }
 		| { kind: 'blob'; action: 'set'; bytes: Uint8Array }
@@ -131,19 +144,31 @@ export type VaultUnlockOptions = VaultOperationOptions & Readonly<{ identity?: s
 export type VaultSubscription<T = unknown> = Readonly<{
 	snapshot: VaultRecordSnapshot<T>
 	dispose(): void
+	[Symbol.dispose](): void
 }>
 export type VaultPrefixSubscription<T = unknown> = Readonly<{
 	/** Atomic initial prefix snapshot. Prefixes larger than 1000 records are rejected. */
 	snapshots: readonly VaultRecordSnapshot<T>[]
 	dispose(): void
+	[Symbol.dispose](): void
 }>
 export type VaultKvTransaction = {
+	/** Unvalidated caller-asserted read; prefer `read(key, schema)` when validating stored credentials. */
 	get<T = unknown>(key: string): VaultRecordSnapshot<T>
+	/** Read and validate a stored record inside the transaction with a Standard Schema. */
+	read<Schema extends StandardSchemaV1>(
+		key: string,
+		schema: Schema,
+	): Promise<VaultRecordSnapshot<StandardSchemaV1.InferOutput<Schema>>>
 	set(key: string, value: unknown, options?: VaultWriteOptions): VaultRecordSnapshot
 	delete(key: string, options?: VaultWriteOptions): VaultRecordSnapshot
 	keys(options?: VaultListOptions): readonly string[]
 }
 export type VaultKvHandle = {
+	/**
+	 * Read a stored credential as caller-asserted type `T` without runtime schema validation.
+	 * Trust boundary: `<T>` is a TypeScript assertion only; prefer `read(key, schema)` for validated reads.
+	 */
 	get<T = unknown>(key: string, options?: VaultReadOptions): Promise<VaultRecordSnapshot<T>>
 	read<Schema extends StandardSchemaV1>(
 		key: string,
@@ -180,7 +205,7 @@ export type VaultBlobHandle = {
 
 export type VaultBlobsHandle = {
 	open(name: string): VaultBlobHandle
-	list(options?: VaultListOptions): Promise<string[]>
+	list(options?: VaultListOptions): Promise<readonly string[]>
 }
 
 export type VaultStorage = {
@@ -189,7 +214,7 @@ export type VaultStorage = {
 }
 
 export type VaultAdmin = {
-	metadata(scope: VaultMetadataScope, options?: VaultListOptions): Promise<VaultMetadata>
+	metadata(scope: VaultMetadataScopeInput, options?: VaultListOptions): Promise<VaultMetadata>
 	onUnlock(listener: () => void): () => void
 	preflight(options?: VaultOperationOptions): Promise<VaultAdminState>
 	describe(options?: VaultOperationOptions): Promise<VaultAdminState>
@@ -200,12 +225,12 @@ export type VaultAdmin = {
 		recipients: readonly string[],
 		options?: VaultOperationOptions,
 	): Promise<VaultAdminState>
-	generateVaultDeployKey(options?: VaultOperationOptions): Promise<VaultKeyPair>
+	generateDeployKey(options?: VaultOperationOptions): Promise<VaultKeyPair>
 	rotateDataKey(options?: VaultOperationOptions): Promise<VaultAdminState>
 	rotateHostKey(options?: VaultOperationOptions): Promise<VaultAdminState>
 	provision(change: VaultProvisionChange, options?: VaultOperationOptions): Promise<void>
 	exportSealed(
-		scopes: readonly VaultScope[],
+		scopes: readonly VaultScopeInput[],
 		recipients: readonly string[],
 		options?: VaultOperationOptions,
 	): Promise<Uint8Array>

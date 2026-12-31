@@ -286,7 +286,10 @@ function printObjectExpression(
 	return `{${props.join(',')}}`
 }
 
-function printPropertyKey(prop: ObjectProperty, ctx: PrintContext): string {
+function printPropertyKey(
+	prop: Pick<ObjectProperty, 'computed' | 'key'>,
+	ctx: PrintContext,
+): string {
 	if (prop.computed) {
 		if (isExpressionNode(prop.key)) return `[${printNormalized(prop.key, ctx)}]`
 		return `[${sliceOriginal(prop.key as { start: number; end: number }, ctx)}]`

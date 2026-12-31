@@ -197,7 +197,7 @@ it('borrows the current owner through an untyped node and rejects retained conte
 	const plugin = scope.sdk.plugin(parsePluginNodeAddress(ServiceOwner.nodeAddress()))
 	await expect(plugin.context()).rejects.toMatchObject({ details: { code: 'plugin_not_running' } })
 	await plugin.start()
-	expect(() => scope.sdk.ctx.service(createServiceRef(OwnerService))).toThrow(
+	expect(() => scope.sdk.ctx.service(createServiceRef(OwnerService) as never)).toThrow(
 		expect.objectContaining({ code: 'context_service_access_denied' }),
 	)
 	const first = await plugin.context()
@@ -321,7 +321,7 @@ it('borrows Core built-ins directly and projects instance and owner Contexts ont
 	await host.start()
 	const scope = createScriptScope({ ctx: host.ctx })
 	const root = scope.sdk.ctx
-	const plugin = scope.sdk.plugin(ServiceOwner.nodeAddress())
+	const plugin = scope.sdk.plugin(ServiceOwner)
 	await plugin.start()
 	const context = await plugin.context()
 	const { instance } = await plugin.instance()
@@ -367,6 +367,7 @@ it('withdraws retained Vault KV, namespace, blob and subscription capabilities w
 		coreConfig: { vault: { backend: 'encrypted' } },
 		plugins: [declarePlugin(ServiceOwner)],
 	})
+	await host.start()
 	await host.startNode(ServiceOwner.nodeAddress())
 	const scope = createScriptScope({ ctx: host.ctx })
 	const context = await scope.sdk.plugin(ServiceOwner.nodeAddress()).context()
@@ -424,6 +425,7 @@ it('guards Vault transaction callbacks and retained transaction methods with the
 		coreConfig: { vault: { backend: 'encrypted' } },
 		plugins: [declarePlugin(ServiceOwner)],
 	})
+	await host.start()
 	await host.startNode(ServiceOwner.nodeAddress())
 	const scope = createScriptScope({ ctx: host.ctx })
 	const context = await scope.sdk.plugin(ServiceOwner.nodeAddress()).context()
@@ -462,6 +464,7 @@ it('rejects a queued Vault batch callback after its borrowing run closes', async
 		coreConfig: { vault: { backend: 'encrypted' } },
 		plugins: [declarePlugin(ServiceOwner)],
 	})
+	await host.start()
 	await host.startNode(ServiceOwner.nodeAddress())
 	const scope = createScriptScope({ ctx: host.ctx })
 	const context = await scope.sdk.plugin(ServiceOwner.nodeAddress()).context()
@@ -492,6 +495,7 @@ it('drains a Vault watch callback before releasing its script subscription', asy
 		coreConfig: { vault: { backend: 'encrypted' } },
 		plugins: [declarePlugin(ServiceOwner)],
 	})
+	await host.start()
 	await host.startNode(ServiceOwner.nodeAddress())
 	const scope = createScriptScope({ ctx: host.ctx })
 	const context = await scope.sdk.plugin(ServiceOwner.nodeAddress()).context()

@@ -135,7 +135,7 @@ async function collectInputs(root: string, materializeLocalInput?: (relativePath
 	}
 	for (const patch of Object.values(workspaceConfig?.patchedDependencies ?? {})) {
 		if (typeof patch !== 'string')
-			throw new Error('Unsupported patchedDependencies entry: ' + JSON.stringify(patch))
+			throw new TypeError('Unsupported patchedDependencies entry: ' + JSON.stringify(patch))
 		addPath(resolve(root, patch))
 	}
 	for (const configs of [

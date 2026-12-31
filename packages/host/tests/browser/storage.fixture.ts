@@ -3,7 +3,7 @@ import { requireStateHost } from '@pluxel/core/internal'
 import { writeFileAtomic } from '@pluxel/core/fs'
 import { IndexedDB } from '@pluxel/core/fs/browser'
 import {
-	portablePlugin,
+	plugin,
 	createEmbeddedHost,
 	type EmbeddedHostOptions,
 	type PluginHost,
@@ -11,12 +11,12 @@ import {
 import * as v from 'valibot'
 
 let running: Awaited<ReturnType<Owner['openStorage']>>
+const ownerSchema = v.object({ label: v.optional(v.pipe(v.string(), v.trim()), 'initial') })
 
 @Plugin()
 class Owner extends BasePlugin {
-	readonly config = this.configs.use(
-		v.object({ label: v.optional(v.pipe(v.string(), v.trim()), 'initial') }),
-	)
+	declare static readonly $spec: typeof ownerSchema
+	readonly config = this.$use.config(ownerSchema)
 	protected override async init() {
 		running = await this.openStorage()
 	}
@@ -31,7 +31,7 @@ export async function run() {
 	const storeName = 'pluxel-built-in-' + crypto.randomUUID()
 	const owner = Owner.nodeAddress()
 	const options = {
-		plugins: [portablePlugin(Owner)],
+		plugins: [plugin(Owner)],
 		coreConfig: {
 			zenfs: { mounts: { '/': { backend: IndexedDB, storeName } }, durableMounts: ['/'] },
 		},
@@ -39,6 +39,7 @@ export async function run() {
 	let host: PluginHost | undefined
 	try {
 		host = await createEmbeddedHost(options)
+		await host.start()
 		const patched = await host.config.patch(owner, { set: { label: ' 已保存😀 ' } })
 		if (patched.ok === false) throw new Error(patched.message)
 		await host.startNode(owner)
@@ -65,6 +66,7 @@ export async function run() {
 			label: config.config.label,
 			application: config.application,
 		}
+		await host.start()
 		await host.startNode(owner)
 		const reopened = {
 			label: running.owner.config.label,

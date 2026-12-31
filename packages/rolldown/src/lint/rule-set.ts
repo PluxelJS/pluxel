@@ -1,108 +1,69 @@
-import { assertManifestIssues, type ManifestIssue } from '../cli/manifest-issues.ts'
-import { readRawManifest } from '../workspace/manifest.ts'
-import type { WorkspacePackageJson } from '../workspace/package-json.ts'
 import {
-	CONFIGURABLE_LINT_GROUPS,
-	parseLintGroupIssues,
-	type ConfigurableLintGroup,
+	isLintRuleEnabled,
+	pluxelRuleNames,
+	ruleCategories,
 	type PluxelLintGroups,
+	type PluxelRuleName,
 } from './lint-groups.ts'
-import { configsRules } from './rules/configs.ts'
-import { importsRules } from './rules/imports.ts'
+import { applicationRules } from './rules/application.ts'
 import { loggingRules } from './rules/logging.ts'
-import { pluginPartsRules } from './rules/plugin-parts.ts'
-import { pluginsRules } from './rules/plugins.ts'
-import type { SourceLintRule } from './shared/rule.ts'
+import { pluginDeclarationRules } from './rules/plugin-declarations.ts'
+import { pluginRuntimeRules } from './rules/plugin-runtime.ts'
+import { pluginSpecSyncRules } from './rules/plugin-spec-sync.ts'
+import type { SourceHint, SourceHintAtom, SourceLintRule } from './shared/rule.ts'
 
-export type { ConfigurableLintGroup, PluxelLintGroups }
-
-const ruleGroups: {
-	correctness: typeof configsRules & typeof pluginsRules & typeof pluginPartsRules
-	logging: typeof loggingRules & typeof importsRules
-} = {
-	correctness: { ...configsRules, ...pluginsRules, ...pluginPartsRules },
-	logging: { ...loggingRules, ...importsRules },
+export const lintRules: Record<PluxelRuleName, SourceLintRule> = {
+	...pluginDeclarationRules,
+	...pluginSpecSyncRules,
+	...pluginRuntimeRules,
+	...applicationRules,
+	...loggingRules,
 }
 
-export type PluxelRuleCategory = keyof typeof ruleGroups
-export type PluxelRuleName = {
-	[Group in PluxelRuleCategory]: keyof (typeof ruleGroups)[Group]
-}[PluxelRuleCategory]
-
 type RulePolicy = Readonly<{
-	category: PluxelRuleCategory
+	category: (typeof ruleCategories)[PluxelRuleName]
 	mandatory: boolean
 	remediation: 'fix' | 'suggestion' | 'diagnostic'
 }>
 
-const categories = Object.keys(ruleGroups) as PluxelRuleCategory[]
-export const configurableLintGroups: ConfigurableLintGroup[] = [...CONFIGURABLE_LINT_GROUPS]
-const ruleEntries = categories.flatMap((category) =>
-	Object.entries(ruleGroups[category]).map(([name, rule]) => {
-		const { meta } = rule
-		const policy: RulePolicy = {
-			category,
-			mandatory: category === 'correctness',
-			remediation: meta.fixable ? 'fix' : meta.hasSuggestions ? 'suggestion' : 'diagnostic',
-		}
-		return { name: name as PluxelRuleName, rule, policy }
-	}),
-)
-
-export const lintRules = Object.fromEntries(
-	ruleEntries.map(({ name, rule }) => [name, rule]),
-) as Record<PluxelRuleName, SourceLintRule>
-export const pluxelRuleNames: PluxelRuleName[] = ruleEntries.map(({ name }) => name)
 export const pluxelRulePolicy = Object.fromEntries(
-	ruleEntries.map(({ name, policy }) => [name, policy]),
+	pluxelRuleNames.map((name) => {
+		const category = ruleCategories[name]
+		const { meta } = lintRules[name]
+		return [
+			name,
+			{
+				category,
+				mandatory: category === 'correctness',
+				remediation: meta.fixable ? 'fix' : meta.hasSuggestions ? 'suggestion' : 'diagnostic',
+			} satisfies RulePolicy,
+		]
+	}),
 ) as Record<PluxelRuleName, RulePolicy>
 
-export function isLintRuleEnabled(rule: PluxelRuleName, lint: PluxelLintGroups): boolean {
-	const { category } = pluxelRulePolicy[rule]
-	return category === 'correctness' || lint[category] !== false
+function matchesHintAtom(code: string, atom: SourceHintAtom): boolean {
+	return typeof atom === 'string' ? code.includes(atom) : atom.test(code)
 }
 
-/** Validate both inputs before applying explicit options over package declarations. */
-export function resolveLintGroups({
-	lint,
-	packageJsonPath,
-	manifest = packageJsonPath === undefined ? undefined : readLintManifest(packageJsonPath),
-}: {
-	lint?: unknown
-	packageJsonPath?: string
-	manifest?: WorkspacePackageJson
-} = {}): PluxelLintGroups {
-	const declared = parseLintGroups(
-		(manifest?.pluxel as { lint?: unknown } | undefined)?.lint,
-		'pluxel.lint',
+export function matchesAnyHint(code: string, hints: readonly SourceHint[]): boolean {
+	for (const hint of hints) {
+		if (Array.isArray(hint)) {
+			if (hint.every((atom) => matchesHintAtom(code, atom))) return true
+		} else if (matchesHintAtom(code, hint as SourceHintAtom)) {
+			return true
+		}
+	}
+	return false
+}
+
+/**
+ * Sound zero-false-negative prefilter derived directly from registered rule hints.
+ * Any backslash forces a full parse because escapes can spell identifiers or strings.
+ */
+export function mayTriggerSourceLint(code: string, lint?: PluxelLintGroups): boolean {
+	if (code.includes('\\')) return true
+	return pluxelRuleNames.some(
+		(name) =>
+			(!lint || isLintRuleEnabled(name, lint)) && matchesAnyHint(code, lintRules[name].hints),
 	)
-	assertManifestIssues(packageJsonPath ?? 'package.json', declared.issues, false)
-
-	const explicit = parseLintGroups(lint, 'lint')
-	if (explicit.issues.length > 0)
-		throw new TypeError(explicit.issues.map(({ message }) => message).join('\n'))
-	return { ...declared.groups, ...explicit.groups }
-}
-
-function parseLintGroups(
-	value: unknown,
-	field: string,
-): { groups: PluxelLintGroups; issues: ManifestIssue[] } {
-	const parsed = parseLintGroupIssues(value, field)
-	return {
-		groups: parsed.groups,
-		issues: parsed.messages.map((message) => ({ message })),
-	}
-}
-
-function readLintManifest(path: string): WorkspacePackageJson | undefined {
-	try {
-		const { data } = readRawManifest(path)
-		if (!data || typeof data !== 'object' || Array.isArray(data))
-			throw new TypeError('Expected a package manifest object')
-		return data
-	} catch (cause) {
-		if (cause instanceof Error && 'code' in cause && cause.code === 'ENOENT') return undefined
-		throw new Error(`Cannot read package manifest ${path}`, { cause })
-	}
 }

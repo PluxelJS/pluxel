@@ -112,7 +112,7 @@ function ConfigFormInstance({
 	const sectionItems = useMemo<SectionItem[]>(
 		() =>
 			sections
-				.filter(({ fields }) => fields.some(hasVisibleField))
+				.filter(({ fields }) => fields.some(hasVisibleConfigField))
 				.map((section) => {
 					const savedValue = recordAtPath(snapshot.managedInput ?? EMPTY_INPUT, section.path)
 					const pathLabel = section.path.length === 0 ? undefined : section.path.join(' / ')
@@ -859,8 +859,8 @@ function pathStartsWith(path: readonly string[], prefix: readonly string[]): boo
 	return prefix.length <= path.length && prefix.every((key, index) => key === path[index])
 }
 
-function hasVisibleField(field: FieldNode): boolean {
+export function hasVisibleConfigField(field: FieldNode): boolean {
 	if (field.meta.hidden) return false
-	if (field.kind === 'object') return field.fields.some(hasVisibleField)
+	if (field.kind === 'object') return field.fields.some(hasVisibleConfigField)
 	return true
 }

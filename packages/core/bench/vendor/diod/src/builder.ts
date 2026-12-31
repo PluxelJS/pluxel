@@ -6,7 +6,7 @@
 // - Incremental verify/dependents fast-path for small deltas (aliasPolicy='error')
 // - Idempotent unregister()
 
-import { createErr, createOk, isOk, type Result } from 'option-t/plain_result'
+import { createErr, createOk, isOk, type Result } from '../../../../src/internal/plain-result'
 import { computeAliasIndex, computeAliasIndexErrorIncremental } from './builder/alias-index'
 import { applyDependentsDelta, computeAffectedDependents } from './builder/dependents-delta'
 import { DiodContainer } from './container'

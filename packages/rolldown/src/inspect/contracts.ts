@@ -275,3 +275,103 @@ export interface InspectionFileReport extends InspectionPage<InspectionFileOwner
 		| 'package-plugin-declarations'
 		| 'application-source-graph'
 }
+
+export interface ResolveImportRequest {
+	/** Module specifier such as '@scope/pkg/subpath', './engine', or '#i18n'. */
+	readonly specifier: string
+	/** Optional exported symbol name to trace (e.g. 'createEngine' or 'default'). */
+	readonly symbol?: string
+}
+
+export interface ResolveImportsOptions {
+	/** Observation root used when `from` is omitted or relative. Defaults to cwd. */
+	readonly root?: string
+	/** Importing file path (absolute or relative to `root`) for strict relative, #import, and node_modules resolution. */
+	readonly from?: string
+	/** Include the static export table of each resolved module. @defaultValue false */
+	readonly includeExports?: boolean
+	/** Custom export condition names. Defaults to Pluxel author-source conditions. */
+	readonly conditions?: readonly string[]
+	readonly signal?: AbortSignal
+}
+
+export type ResolvedSymbolKind =
+	| 'function'
+	| 'class'
+	| 'variable'
+	| 'type'
+	| 'interface'
+	| 'enum'
+	| 'namespace'
+	| 'default'
+	| 're-export'
+
+export interface ResolvedExportEntry {
+	readonly name: string
+	readonly isType: boolean
+	readonly kind: ResolvedSymbolKind
+	readonly location: InspectionSourceLocation
+	/** Module specifier when re-exported from another module that was not followed further. */
+	readonly source?: string
+}
+
+export type ResolvedSymbolResult =
+	| Readonly<{
+			status: 'found'
+			name: string
+			kind: ResolvedSymbolKind
+			isType: boolean
+			declaration: InspectionSourceLocation
+			/** Intermediate files traversed across static re-export chains (empty for direct declarations). */
+			via: readonly string[]
+	  }>
+	| Readonly<{
+			status: 'not-found'
+			name: string
+			reason: string
+			gaps: readonly InspectionDiagnostic[]
+	  }>
+
+export type ResolvedImportResult =
+	| Readonly<{
+			status: 'resolved'
+			request: ResolveImportRequest
+			from: string
+			file: string
+			packageName: string | null
+			packageRoot: string | null
+			symbol?: ResolvedSymbolResult
+			exports?: Readonly<{
+				status: 'complete' | 'partial'
+				entries: readonly ResolvedExportEntry[]
+				gaps: readonly InspectionDiagnostic[]
+			}>
+	  }>
+	| Readonly<{
+			status: 'not-found'
+			request: ResolveImportRequest
+			from: string
+			reason: string
+	  }>
+
+export interface ListWorkspacePackagesOptions {
+	/** Workspace root. Defaults to cwd. */
+	readonly root?: string
+	/** Case-insensitive substring filter matching package name or relative directory. */
+	readonly filter?: string
+	/** Limit results to packages declaring at least one Pluxel plugin source entry. @defaultValue false */
+	readonly pluginsOnly?: boolean
+	readonly signal?: AbortSignal
+}
+
+export interface WorkspacePackageSummary {
+	readonly name: string | null
+	readonly root: string
+	readonly relativeRoot: string
+	readonly manifest: string
+	readonly version: string | null
+	readonly private: boolean
+	readonly isPlugin: boolean
+	/** Export subpath keys declared in package.json (e.g. ['.', './cards']). */
+	readonly exports: readonly string[]
+}

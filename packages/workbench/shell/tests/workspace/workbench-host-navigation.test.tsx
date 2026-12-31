@@ -140,7 +140,7 @@ beforeEach(() => {
 		policy: { get: vi.fn(), validate: vi.fn(), patch: vi.fn(), reset: vi.fn() },
 		deployment: {
 			status: vi.fn(async () => ({ readonly: false })),
-			previewPendingDeployment: vi.fn(),
+			previewPending: vi.fn(),
 			reload: vi.fn(),
 		},
 		config: {

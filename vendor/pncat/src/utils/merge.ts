@@ -1,8 +1,7 @@
 import type { CatalogRule } from '../types'
-import { toArray } from '@antfu/utils'
-import deepmerge from 'deepmerge'
 import { DEFAULT_CATALOG_RULES } from '../rules'
-import { cloneDeep, isObject } from './helper'
+import { cloneDeep, isObject, toArray } from './helper'
+import { mergeDeep, mergeDeepAll } from './merge-deep'
 
 export interface MergeOptions {
   mergeDefaults?: boolean
@@ -26,7 +25,7 @@ export function mergeCatalogRules(...args: (MergeOptions | CatalogRule[])[]): Ca
 
   return sources.length === 0
     ? []
-    : sortCatalogRules(deepmerge.all<CatalogRule[]>(sources, { arrayMerge }))
+    : sortCatalogRules(mergeDeepAll<CatalogRule[]>(sources, { arrayMerge }))
 }
 
 function mergeByName(target: CatalogRule[], source: CatalogRule[]): CatalogRule[] {
@@ -40,7 +39,7 @@ function mergeByName(target: CatalogRule[], source: CatalogRule[]): CatalogRule[
       continue
     }
 
-    const merged = deepmerge<CatalogRule>(
+    const merged = mergeDeep<CatalogRule>(
       {
         ...existing,
         match: toArray(existing.match),

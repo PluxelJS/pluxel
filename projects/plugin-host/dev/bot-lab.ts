@@ -11,15 +11,11 @@ const principal = { provider: 'development-console', subject: 'bot-lab-validatio
 /** Read the real aggregator, provider lifecycles, and target-scoped publications. */
 export default (async (sdk) => {
 	const providers = []
-	for (const address of [
-		TelegramBotPlugin.nodeAddress(),
-		DiscordBotPlugin.nodeAddress(),
-		WeComBotPlugin.nodeAddress(),
-	]) {
-		const provider = await sdk.plugin(address).status()
+	for (const plugin of [TelegramBotPlugin, DiscordBotPlugin, WeComBotPlugin]) {
+		const provider = await sdk.plugin(plugin).status()
 		if (provider) providers.push(provider)
 	}
-	const workspace = sdk.plugin(BotWorkspacePlugin.nodeAddress())
+	const workspace = sdk.plugin(BotWorkspacePlugin)
 	const owner = await workspace.status()
 	if (!owner) throw new Error('BotWorkspacePlugin is not registered')
 	const { instance } = await workspace.instance()
@@ -48,7 +44,7 @@ export const saveInstructions = (async (sdk, run) => {
 		throw new TypeError('Expected source, id and instructions')
 	const record = input as Record<string, unknown>
 	if (typeof record.instructions !== 'string') throw new TypeError('Expected instructions string')
-	const workspace = sdk.plugin(BotWorkspacePlugin.nodeAddress())
+	const workspace = sdk.plugin(BotWorkspacePlugin)
 	const { instance } = await workspace.instance()
 	const identity = instance.identity(record.source, record.id)
 	const owner = await workspace.status()
@@ -70,16 +66,16 @@ export const saveInstructions = (async (sdk, run) => {
 }) satisfies Script
 
 export const stopDiscord = (async (sdk) => {
-	const { stop, status } = sdk.plugin(DiscordBotPlugin.nodeAddress())
+	const { stop, status } = sdk.plugin(DiscordBotPlugin)
 	const report = await stop()
 	const current = await status()
-	const { instance } = await sdk.plugin(BotWorkspacePlugin.nodeAddress()).instance()
+	const { instance } = await sdk.plugin(BotWorkspacePlugin).instance()
 	return { report, current, snapshot: instance.snapshot() }
 }) satisfies Script
 export const startDiscord = (async (sdk) => {
-	const { start, status } = sdk.plugin(DiscordBotPlugin.nodeAddress())
+	const { start, status } = sdk.plugin(DiscordBotPlugin)
 	const report = await start()
 	const current = await status()
-	const { instance } = await sdk.plugin(BotWorkspacePlugin.nodeAddress()).instance()
+	const { instance } = await sdk.plugin(BotWorkspacePlugin).instance()
 	return { report, current, snapshot: instance.snapshot() }
 }) satisfies Script

@@ -1,3 +1,14 @@
+import {
+	resolveSourceTestTarget,
+	type PluginFork,
+	type ResolvedSourceTestTarget,
+} from '../internal/plugin-target'
+import {
+	formatPluginNodeReference,
+	isPluginNodeSlot,
+	pluginDefinitionAddressEqual,
+	type PluginNodeAddress,
+} from '../plugins/runtime/identity'
 import type { CommitSummary } from '../plugins/runtime/plugin-service/CommitPlan'
 import type {
 	PluginLifecycleErrorInfo,
@@ -5,30 +16,34 @@ import type {
 	PluginLifecycleIssuePhase,
 } from '../plugins/runtime/plugin-service/LifecycleReport'
 import type { PluginService } from '../plugins/runtime/PluginService'
+import type { ConfigInputPatch, PluginSpecConfigInput } from '../plugins/spec'
 import type { PluginConstructor } from '../plugins/types'
-import { readPluginNodeAddressEvidence } from '../internal/plugin-address-evidence'
-import {
-	formatPluginNodeReference,
-	isPluginNodeSlot,
-	parsePluginNodeAddress,
-	pluginDefinitionAddressEqual,
-	type PluginNodeAddress,
-	type PluginInstanceNodeAddress,
-} from '../plugins/runtime/identity'
 
 export type PluginTestRawConfig = Readonly<Record<string, unknown>>
 
-/** Original source-class address; the exact value supplies its implementation to the test host. */
-export type PluginTestTarget = PluginInstanceNodeAddress<any>
+/** Concrete Plugin source constructor or its `.fork(id)` target; carries exact implementation evidence. */
+export type PluginTestTarget = PluginConstructor | PluginFork
 
-export type PluginInstanceFor<TTarget extends PluginTestTarget> =
-	TTarget extends PluginInstanceNodeAddress<infer S> ? S : never
+/** Extract the concrete Plugin constructor type `P` from either `P` or `PluginFork<P>`. */
+export type PluginConstructorOf<TTarget extends PluginTestTarget> =
+	TTarget extends PluginConstructor ? TTarget : TTarget extends PluginFork<infer P> ? P : never
+
+export type PluginInstanceFor<TTarget extends PluginTestTarget> = InstanceType<
+	PluginConstructorOf<TTarget>
+>
 
 export type PluginInstances<TTargets extends readonly PluginTestTarget[]> = {
 	readonly [Index in keyof TTargets]: TTargets[Index] extends PluginTestTarget
 		? PluginInstanceFor<TTargets[Index]>
 		: never
 }
+
+/** Strongly-typed raw config input derived from `$spec`, or `never` when unconfigured. */
+export type PluginTestConfigInput<TTarget extends PluginTestTarget> = [
+	PluginSpecConfigInput<PluginConstructorOf<TTarget>>,
+] extends [never]
+	? never
+	: ConfigInputPatch<PluginSpecConfigInput<PluginConstructorOf<TTarget>>> & object
 
 export type PluginTestLifecycleIssue = Readonly<{
 	plugin: PluginNodeAddress
@@ -92,37 +107,11 @@ export class PluginLifecycleAssertionError extends Error {
 	}
 }
 
-export type ResolvedPluginTestTarget = Readonly<{
-	implementation: PluginConstructor
-	address: PluginNodeAddress
-}>
+export type ResolvedPluginTestTarget = ResolvedSourceTestTarget
 
 /** @internal Shared target normalization for Core- and Runtime-owned test hosts. */
 export function resolvePluginTestTarget(target: PluginTestTarget): ResolvedPluginTestTarget {
-	const evidence = readPluginNodeAddressEvidence(target)
-	if (
-		!evidence ||
-		typeof evidence !== 'object' ||
-		!('kind' in evidence) ||
-		evidence.kind !== 'constructor' ||
-		!('implementation' in evidence) ||
-		typeof evidence.implementation !== 'function'
-	) {
-		throw new TypeError(
-			'[pluxel/test] Plugin target requires an original concrete Plugin class nodeAddress() value',
-		)
-	}
-	const implementation = evidence.implementation as PluginConstructor
-	const address = parsePluginNodeAddress(target)
-	if (!pluginDefinitionAddressEqual(address.definition, implementation.address())) {
-		throw new TypeError(
-			'[pluxel/test] Plugin address and implementation evidence must identify the same definition',
-		)
-	}
-	return Object.freeze({
-		implementation,
-		address,
-	})
+	return resolveSourceTestTarget(target)
 }
 
 export type AssertPluginTestTargetCurrentOptions = Readonly<{
@@ -130,7 +119,7 @@ export type AssertPluginTestTargetCurrentOptions = Readonly<{
 	allowAbsent?: boolean
 }>
 
-/** @internal Reject source addresses bound to an implementation replaced in this host. */
+/** @internal Reject source targets bound to an implementation replaced in this host. */
 export function assertPluginTestTargetCurrent(
 	registry: PluginService,
 	target: PluginTestTarget,
@@ -146,7 +135,7 @@ export function assertPluginTestTargetCurrent(
 	}
 	if (implementation !== resolved.implementation) {
 		throw new Error(
-			`[pluxel/test] Stale Plugin target ${formatPluginTestTarget(target)}; obtain nodeAddress() from the current replacement implementation`,
+			`[pluxel/test] Stale Plugin target ${formatPluginTestTarget(target)}; obtain target from the current replacement implementation`,
 		)
 	}
 	return resolved.address

@@ -11,11 +11,10 @@ import { lowerTestPlugin } from '../tests/helpers/lowered-plugin'
 type TransferInput = Readonly<{ bytes: Uint8Array }>
 type TransferOutput = Readonly<{ byteLength: number }>
 
-const declaration = (defineWorkerTask as unknown as (...args: unknown[]) => unknown)(
-	import.meta.url,
-	'../tests/services/fixtures/worker-transfer.mjs',
-	'worker-transfer',
-) as ReturnType<typeof defineWorkerTask<TransferInput, TransferOutput>>
+const declaration = defineWorkerTask<TransferInput, TransferOutput>({
+	moduleUrl: import.meta.url,
+	entry: '../tests/services/fixtures/worker-transfer.mjs',
+})
 const artifactRoot = dirname(
 	fileURLToPath(new URL('../tests/services/fixtures/worker-transfer.mjs', import.meta.url)),
 )
@@ -45,13 +44,12 @@ let worker!: WorkerTaskBenchmark
 
 beforeAll(async () => {
 	lowerTestPlugin(WorkerTaskBenchmark)
-	worker = await host.start(WorkerTaskBenchmark.nodeAddress())
+	worker = await host.start(WorkerTaskBenchmark)
 	await worker.run(new Uint8Array(1))
 })
 
 afterAll(async () => host.close())
 
-// oxlint-disable-next-line vitest/expect-expect -- A Vitest 5 benchmark test measures the registered work rather than asserting a result.
 test('shared worker binary transport', async ({ bench }) => {
 	const copied = new Uint8Array(byteLength)
 

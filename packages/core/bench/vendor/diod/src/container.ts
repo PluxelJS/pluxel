@@ -1,7 +1,12 @@
 // container.ts
 
-import type { Maybe } from 'option-t/maybe'
-import { createErr, createOk, isOk, type Result } from 'option-t/plain_result'
+import {
+	createErr,
+	createOk,
+	isOk,
+	type Maybe,
+	type Result,
+} from '../../../../src/internal/plain-result'
 import type { ServiceData } from './internal-types'
 import {
 	type AliasKey,

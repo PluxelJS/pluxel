@@ -16,7 +16,7 @@ import {
 import {
 	IconArrowUpRight,
 	IconChevronRight,
-	IconCommand,
+	IconPrompt,
 	IconExternalLink,
 	IconPlayerPlay,
 	IconPlugConnected,
@@ -59,6 +59,7 @@ import { useOptionalWorkspaceSession } from './workspaceContext'
 import type { WorkspaceSession } from './session'
 import { SidebarPinButton } from './SidebarPinButton'
 import { PluginConfigurationButton } from './PluginConfigurationButton'
+import { WorkbenchEntryIcon } from './WorkbenchEntryIcon'
 import {
 	groupApplicationEntries,
 	groupPublicationEntries,
@@ -550,6 +551,11 @@ function NavigationResults({
 				key={key}
 				hideHeading={compact && !group.explicit && group.entries.length === 1}
 				label={group.label}
+				icon={
+					group.icon ? (
+						<WorkbenchEntryIcon icon={group.icon} icons={snapshot.layout?.icons} size={13} />
+					) : undefined
+				}
 				count={group.entries.length}
 				compact={compact}
 				expanded={Boolean(needle) || !collapsed.has(key)}
@@ -598,6 +604,13 @@ function NavigationResults({
 							label={label}
 							compact={compact}
 							compactSubtitle={subtitle || undefined}
+							icon={
+								<WorkbenchEntryIcon
+									icon={placement.icon}
+									icons={snapshot.layout?.icons}
+									size={15}
+								/>
+							}
 							detail={[
 								label,
 								group.label,
@@ -681,6 +694,15 @@ function NavigationResults({
 										variant="subtle"
 										justify="start"
 										className="plx-workspace-navigation__link"
+										leftSection={
+											entry.placement.icon ? (
+												<WorkbenchEntryIcon
+													icon={entry.placement.icon}
+													icons={panels.snapshot.layout?.icons}
+													size={14}
+												/>
+											) : undefined
+										}
 										disabled={!!unavailable}
 										onClick={() => openPanel(entry)}
 									>
@@ -722,7 +744,7 @@ function NavigationResults({
 									key={command.id}
 									label={command.label}
 									description={command.description}
-									icon={<IconCommand size={15} stroke={1.7} aria-hidden />}
+									icon={<IconPrompt size={15} stroke={1.7} aria-hidden />}
 									shortcut={command.shortcut}
 									disabled={command.disabled}
 									onOpen={() => runCommand(command)}
@@ -999,9 +1021,24 @@ function NavigationItem({
 			title={compact ? undefined : title}
 			aria-label={compact ? [label, statusLabel].filter(Boolean).join(' · ') : undefined}
 			leftSection={
-				compact && statusTone ? (
-					<span className="plx-workspace-navigation__status" data-tone={statusTone} aria-hidden />
-				) : !compact && icon ? (
+				compact ? (
+					statusTone || icon ? (
+						<Group gap={6} wrap="nowrap">
+							{statusTone ? (
+								<span
+									className="plx-workspace-navigation__status"
+									data-tone={statusTone}
+									aria-hidden
+								/>
+							) : null}
+							{icon ? (
+								<span className="plx-workspace-navigation__paletteIcon" aria-hidden>
+									{icon}
+								</span>
+							) : null}
+						</Group>
+					) : undefined
+				) : icon ? (
 					<span className="plx-workspace-navigation__paletteIcon" aria-hidden>
 						{icon}
 					</span>
@@ -1111,6 +1148,7 @@ function NavigationGroup({
 	hideHeading = false,
 	catalogSection,
 	label,
+	icon,
 	count,
 	compact,
 	expanded,
@@ -1118,6 +1156,7 @@ function NavigationGroup({
 	children,
 }: {
 	label: string
+	icon?: ReactNode
 	hideHeading?: boolean
 	catalogSection?: boolean
 	count: number
@@ -1142,13 +1181,17 @@ function NavigationGroup({
 					title={label}
 				>
 					<IconChevronRight size={12} className="plx-workspace-navigation__chevron" aria-hidden />
+					{icon}
 					<span className="plx-workspace-navigation__group-label">{label}</span>
 					<span className="plx-workspace-navigation__count">{count}</span>
 				</button>
 			) : (
-				<Text size="xs" c="dimmed" fw={600}>
-					{label} · {count}
-				</Text>
+				<Group gap={5} wrap="nowrap">
+					{icon}
+					<Text size="xs" c="dimmed" fw={600}>
+						{label} · {count}
+					</Text>
+				</Group>
 			)}
 			<div hidden={!hideHeading && compact && !expanded} className="plx-workspace-navigation__rows">
 				{children}

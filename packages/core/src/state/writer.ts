@@ -12,6 +12,7 @@ import { StateCodec, sameState } from './codec'
 import { StateError } from './error'
 import { ManagedStore } from './managed-store'
 import type {
+	FlushStateOptions,
 	OpenStateOptions,
 	StateIdentity,
 	StateInitial,
@@ -20,7 +21,41 @@ import type {
 } from './types'
 
 type Snapshot = { revision: number; text: string }
-const openFields = new Set(['durable', 'schema'])
+const openFields = new Set(['durable', 'schema', 'signal'])
+const flushFields = new Set(['signal'])
+
+function abortReason(signal: AbortSignal): unknown {
+	return signal.reason ?? new DOMException('The operation was aborted', 'AbortError')
+}
+
+function awaitWithSignal<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+	if (!signal) return promise
+	if (signal.aborted) return Promise.reject(abortReason(signal))
+	return new Promise<T>((resolve, reject) => {
+		let settled = false
+		const onAbort = () => {
+			if (settled) return
+			settled = true
+			reject(abortReason(signal))
+		}
+		signal.addEventListener('abort', onAbort, { once: true })
+		void (async () => {
+			try {
+				const value = await promise
+				if (settled) return
+				settled = true
+				signal.removeEventListener('abort', onAbort)
+				if (signal.aborted) reject(abortReason(signal))
+				else resolve(value)
+			} catch (error) {
+				if (settled) return
+				settled = true
+				signal.removeEventListener('abort', onAbort)
+				reject(error)
+			}
+		})()
+	})
+}
 
 export class StoreWriter implements StateService {
 	readonly identity: StateIdentity
@@ -67,34 +102,41 @@ export class StoreWriter implements StateService {
 	): Promise<Store<StandardSchemaV1.InferOutput<TSchema>>>
 	open(initial: unknown, options: OpenStateOptions = {}): Promise<unknown> {
 		assertCoreConfigObject(options, '[core.state] open options', openFields)
-		const { durable, schema } = options
-		if (durable !== undefined && durable !== true)
-			throw new TypeError('[core.state] durable must be true when specified.')
+		const { durable, schema, signal } = options
+		if (durable !== undefined && typeof durable !== 'boolean')
+			throw new TypeError('[core.state] durable must be a boolean when specified.')
 		if (schema !== undefined && typeof schema?.['~standard']?.validate !== 'function')
 			throw new TypeError('[core.state] schema must implement Standard Schema.')
+		if (signal !== undefined && !(signal instanceof AbortSignal))
+			throw new TypeError('[core.state] signal must be an AbortSignal when specified.')
+		if (signal?.aborted) return Promise.reject(abortReason(signal))
 		if (this.opening && this.opening.codec.schema !== schema)
 			throw new TypeError(
 				'[core.state] This Plugin generation already opened with a different schema.',
 			)
-		if (durable && this.retention !== 'declared-durable')
+		if (durable === true && this.retention !== 'declared-durable')
 			return Promise.reject(
 				this.error(
 					'durability_unavailable',
 					`Opening this Store requires durable backing. Snapshot directory retention is ${this.retention}.`,
 				),
 			)
-		if (this.opening) return this.openStore()
+		if (this.opening) return this.openStore(undefined, signal)
 		// Validate the first call synchronously before acquiring a writer or touching the backing.
 		const codec = new StateCodec(this.identity, this.maxBytes, schema)
 		const prepared = codec.prepare(initial)
-		return this.openStore({ codec, prepared })
+		return this.openStore({ codec, prepared }, signal)
 	}
 
-	private openStore(first?: {
-		codec: StateCodec
-		prepared: ReturnType<StateCodec['prepare']>
-	}): Promise<Store<unknown>> {
+	private openStore(
+		first?: {
+			codec: StateCodec
+			prepared: ReturnType<StateCodec['prepare']>
+		},
+		callSignal?: AbortSignal,
+	): Promise<Store<unknown>> {
 		return runOperation(this.ctx, async (root, owner) => {
+			if (callSignal?.aborted) throw abortReason(callSignal)
 			this.assertUsable()
 			// The first open can reenter from application validation, so confirm the schema at acquisition.
 			if (first && this.opening && this.opening.codec.schema !== first.codec.schema)
@@ -109,26 +151,33 @@ export class StoreWriter implements StateService {
 				this.opening = { result, signal, codec }
 			}
 			const { result, signal } = this.opening
-			const store = await result
+			const store = await awaitWithSignal(result, callSignal)
 			signal.throwIfAborted()
+			if (callSignal?.aborted) throw abortReason(callSignal)
 			this.assertUsable()
 			return store
 		})
 	}
 
-	flush(): Promise<void> {
+	flush(options: FlushStateOptions = {}): Promise<void> {
+		assertCoreConfigObject(options, '[core.state] flush options', flushFields)
+		const { signal } = options
+		if (signal !== undefined && !(signal instanceof AbortSignal))
+			throw new TypeError('[core.state] signal must be an AbortSignal when specified.')
+		if (signal?.aborted) return Promise.reject(abortReason(signal))
 		return runOperation(this.ctx, async () => {
+			if (signal?.aborted) throw abortReason(signal)
 			this.assertUsable()
 			if (!this.opening) throw this.error('not_open', 'Call open() before flush().')
 			// A ready Store must capture synchronously: an already-resolved Promise still yields.
 			let snapshot = this.last
 			if (!snapshot) {
-				await this.opening.result
+				await awaitWithSignal(this.opening.result, signal)
 				this.assertUsable()
 				snapshot = this.last!
 			}
 			this.enqueue(snapshot)
-			await this.waitFor(snapshot.revision)
+			await awaitWithSignal(this.waitFor(snapshot.revision), signal)
 		})
 	}
 

@@ -1,5 +1,5 @@
 import { execFile, type PromiseWithChild } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -11,27 +11,58 @@ type NativeCompilerCommand = Readonly<{ file: string; prefixArgs: readonly strin
 
 let cachedCommand: NativeCompilerCommand | undefined
 
+function isMuslLinux(): boolean {
+	if (process.platform !== 'linux') return false
+	try {
+		const report = process.report?.getReport?.() as
+			| { header?: { glibcVersionRuntime?: unknown } }
+			| undefined
+		if (report?.header && 'glibcVersionRuntime' in report.header) {
+			return !report.header.glibcVersionRuntime
+		}
+	} catch {
+		// Fall through to glibc default when report is unavailable.
+	}
+	return false
+}
+
+function resolveTsrsPlatformPackage(): string | undefined {
+	if (process.platform === 'linux') {
+		const suffix = isMuslLinux() ? 'musl' : 'gnu'
+		if (process.arch === 'x64' || process.arch === 'arm64') {
+			return `@tsrs/linux-${process.arch}-${suffix}`
+		}
+		return undefined
+	}
+	if (process.platform === 'darwin' && (process.arch === 'arm64' || process.arch === 'x64')) {
+		return `@tsrs/darwin-${process.arch}`
+	}
+	if (process.platform === 'win32' && (process.arch === 'x64' || process.arch === 'arm64')) {
+		return `@tsrs/win32-${process.arch}`
+	}
+	return undefined
+}
+
 function resolveNativeCompilerCommand(): NativeCompilerCommand {
 	if (cachedCommand) return cachedCommand
-	const tsPackageJson = require.resolve('typescript/package.json')
-	const tsDir = dirname(tsPackageJson)
+	const override = process.env.TSRS_BINARY
+	if (override && existsSync(override)) {
+		cachedCommand = { file: override, prefixArgs: [] }
+		return cachedCommand
+	}
+	const tsrsPackageJson = require.resolve('tsrs/package.json')
+	const tsrsDir = dirname(tsrsPackageJson)
 	try {
-		const pkg = JSON.parse(readFileSync(tsPackageJson, 'utf8')) as {
-			name?: string
-			bin?: Record<string, string>
-		}
-		const pkgName = pkg.name ?? 'typescript'
-		const baseName = pkgName.startsWith('@') ? pkgName.split('/')[1]! : pkgName
-		const expectedBinName = baseName === 'typescript' ? 'tsc' : 'tsgo'
-		const binNames = pkg.bin && typeof pkg.bin === 'object' ? Object.keys(pkg.bin) : []
-		if (binNames.length === 1 && binNames[0] === expectedBinName) {
-			const tsRequire = createRequire(tsPackageJson)
-			const platformPackage = `@typescript/${baseName}-${process.platform}-${process.arch}`
-			const platformPackageJson = tsRequire.resolve(`${platformPackage}/package.json`)
-			let exe = join(dirname(platformPackageJson), 'lib', expectedBinName)
-			if (process.platform === 'win32') {
-				exe += '.exe'
-				if (exe.length >= 248) exe = `\\\\?\\${exe}`
+		const platformPackage = resolveTsrsPlatformPackage()
+		if (platformPackage) {
+			const tsrsRequire = createRequire(tsrsPackageJson)
+			const platformPackageJson = tsrsRequire.resolve(`${platformPackage}/package.json`)
+			let exe = join(
+				dirname(platformPackageJson),
+				process.platform === 'win32' ? 'tsrs.exe' : 'tsrs',
+			)
+			if (process.platform === 'win32' && exe.length >= 248) {
+				exe = `\\\\?\\${exe}`
 			}
 			if (existsSync(exe)) {
 				cachedCommand = { file: exe, prefixArgs: [] }
@@ -39,16 +70,16 @@ function resolveNativeCompilerCommand(): NativeCompilerCommand {
 			}
 		}
 	} catch {
-		// Fall back to invoking TypeScript's JS bin wrapper through Node.
+		// Fall back to invoking tsrs's JS bin wrapper through Node.
 	}
 	cachedCommand = {
 		file: process.execPath,
-		prefixArgs: [resolve(tsDir, 'bin/tsc')],
+		prefixArgs: [resolve(tsrsDir, 'bin/tsrs')],
 	}
 	return cachedCommand
 }
 
-/** Run the installed native TypeScript emitter against an explicit project. */
+/** Run the installed native tsrs emitter against an explicit project. */
 export function emitNativeDeclarations(
 	project: string,
 	options: { cwd: string; signal?: AbortSignal },

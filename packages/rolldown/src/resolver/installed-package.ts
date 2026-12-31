@@ -26,13 +26,11 @@ export function findInstalledPackageRoot(importer: string, request: string): str
 			lstatSync(candidate)
 			return candidate
 		} catch (cause) {
-			if (
-				!(
-					cause instanceof Error &&
-					'code' in cause &&
-					(cause.code === 'ENOENT' || cause.code === 'ENOTDIR')
-				)
-			) {
+			if (!(
+				cause instanceof Error &&
+				'code' in cause &&
+				(cause.code === 'ENOENT' || cause.code === 'ENOTDIR')
+			)) {
 				throw new Error(
 					`Cannot inspect installed package ${candidate} while resolving ${JSON.stringify(request)} from ${importer}`,
 					{ cause },

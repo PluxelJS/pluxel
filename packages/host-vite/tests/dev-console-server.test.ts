@@ -82,18 +82,14 @@ it('grants the shared control target only after native Cap’n Web instance auth
 	}
 	expect(execute).not.toHaveBeenCalled()
 })
-it('captures startup provenance, protects discovery, and keeps credentials out of status', async () => {
-	vi.stubEnv('PITCHFORK_DAEMON_ID', 'fixture/server')
+it('records canonical root, protects discovery, and keeps credentials out of status', async () => {
 	const { root } = await project()
-	vi.stubEnv('PLUXEL_DEV_PROFILE', 'app')
-	vi.stubEnv('PLUXEL_DEV_PROJECT', root)
 	const server = await startProjectScriptServer({
 		root,
 		execute: async () => null,
-		inspect: () => ({ root: 'wrong', instanceId: 'wrong', serviceId: 'wrong/app' }),
+		inspect: () => ({ root: 'wrong', instanceId: 'wrong' }),
 	})
 	cleanup.push(() => server.close())
-	vi.stubEnv('PITCHFORK_DAEMON_ID', 'other/server')
 	const descriptor = JSON.parse(
 		await readFile(
 			resolve(root, '.pluxel/dev-console', `${server.instance.instanceId}.json`),
@@ -102,21 +98,21 @@ it('captures startup provenance, protects discovery, and keeps credentials out o
 	)
 	expect(descriptor).toMatchObject({
 		protocol: SCRIPT_PROTOCOL,
-		serviceId: 'fixture/server',
-		profile: 'app',
-		project: root,
+		instanceId: server.instance.instanceId,
+		root,
 	})
+	expect(descriptor).not.toHaveProperty('profile')
+	expect(descriptor).not.toHaveProperty('project')
 	const discoveryStat = await lstat(resolve(root, '.pluxel/dev-console'))
 	const socketDirectoryStat = await lstat(dirname(descriptor.socketPath))
 	expect(discoveryStat.mode & 0o777).toBe(0o700)
 	expect(socketDirectoryStat.mode & 0o777).toBe(0o700)
-	const selected = await selectDevInstance({ root, serviceId: 'fixture/server' })
+	const selected = await selectDevInstance({ root })
 	using client = await connectDevInstance(selected)
 	const status = await client.describe()
 	expect(status).toMatchObject({
 		instanceId: server.instance.instanceId,
 		root,
-		serviceId: 'fixture/server',
 		codeKinds: ['project'],
 		capabilities: expect.arrayContaining(['plugin.instance']),
 	})
@@ -242,22 +238,17 @@ it('closes discovery and waits for actual cooperative settlement before completi
 		lstat(resolve(root, '.pluxel/dev-console', `${server.instance.instanceId}.json`)),
 	).rejects.toMatchObject({ code: 'ENOENT' })
 })
-it('rejects non-private or redirected discovery and invalid startup provenance', async () => {
+it('rejects non-private or redirected discovery', async () => {
 	const { root } = await project()
 	await mkdir(resolve(root, '.pluxel/dev-console'), { recursive: true })
 	await chmod(resolve(root, '.pluxel/dev-console'), 0o755)
 	await expect(startProjectScriptServer({ root, execute: async () => null })).rejects.toMatchObject(
 		{ code: 'discovery_permissions' },
 	)
-	await chmod(resolve(root, '.pluxel/dev-console'), 0o700)
-	vi.stubEnv('PITCHFORK_DAEMON_ID', 'invalid')
-	await expect(startProjectScriptServer({ root, execute: async () => null })).rejects.toMatchObject(
-		{ code: 'invalid_service_id' },
-	)
-	vi.stubEnv('PITCHFORK_DAEMON_ID', undefined)
-	vi.stubEnv('PLUXEL_DEV_PROFILE', 'app')
-	vi.stubEnv('PLUXEL_DEV_PROJECT', undefined)
-	await expect(startProjectScriptServer({ root, execute: async () => null })).rejects.toMatchObject(
-		{ code: 'invalid_project' },
-	)
+	const redirected = await project()
+	const outside = await project()
+	await symlink(outside.root, resolve(redirected.root, '.pluxel'))
+	await expect(
+		startProjectScriptServer({ root: redirected.root, execute: async () => null }),
+	).rejects.toMatchObject({ code: 'file_not_allowed' })
 })

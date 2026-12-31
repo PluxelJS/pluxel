@@ -11,11 +11,14 @@ import { describe, expect, it } from 'vitest'
 const NodeModulesRef = defineServiceRef<NodeModules>()
 const WorkersRef = defineServiceRef<Workers>()
 
-const worker = defineWorkerTask<{ value: number }, { value: number; threadId: number }>(
-	import.meta.url,
-	'./fixtures/node-worker.ts',
-)
-const nodeEntry = defineNodeModule(import.meta.url, './fixtures/node-worker.ts')
+const worker = defineWorkerTask<{ value: number }, { value: number; threadId: number }>({
+	moduleUrl: import.meta.url,
+	entry: './fixtures/node-worker.ts',
+})
+const nodeEntry = defineNodeModule({
+	moduleUrl: import.meta.url,
+	entry: './fixtures/node-worker.ts',
+})
 
 @Plugin()
 class NodeConsumer extends BasePlugin {
@@ -43,10 +46,7 @@ describe('test host Node source compiler', () => {
 	it('compiles real worker entries and disposes only the owning host artifacts', async () => {
 		await using first = await createTestHost({ services: [nodeModules(), workers()] })
 		await using second = await createTestHost({ services: [nodeModules(), workers()] })
-		const [a, b] = await Promise.all([
-			first.start(NodeConsumer.nodeAddress()),
-			second.start(NodeConsumer.nodeAddress()),
-		])
+		const [a, b] = await Promise.all([first.start(NodeConsumer), second.start(NodeConsumer)])
 		const result = await a.run(21)
 		expect(result.value).toBe(42)
 		expect(result.threadId).toBeGreaterThan(0)
@@ -62,8 +62,11 @@ describe('test host Node source compiler', () => {
 	it('reports a failed compilation and can still compile a valid entry', async () => {
 		await using fixture = await createDiskFixture({ 'broken.ts': 'export default = ;' })
 		await using host = await createTestHost({ services: [nodeModules()] })
-		const plugin = await host.start(NodeConsumer.nodeAddress())
-		const broken = defineNodeModule(pathToFileURL(fixture.getPath('owner.ts')), './broken.ts')
+		const plugin = await host.start(NodeConsumer)
+		const broken = defineNodeModule({
+			moduleUrl: pathToFileURL(fixture.getPath('owner.ts')),
+			entry: './broken.ts',
+		})
 		await expect(plugin.artifact(broken)).rejects.toThrow(Error)
 		const url = await plugin.artifact()
 		expect(existsSync(url)).toBe(true)
@@ -78,12 +81,11 @@ describe('test host Node source compiler', () => {
 					? { root: dirname(fixture.getPath('ready.mjs')) }
 					: { resolve: () => fixture.getPath('ready.mjs') }
 			const packaged = Reflect.apply(defineNodeModule, undefined, [
-				import.meta.url,
-				'./missing-source.ts',
+				{ moduleUrl: import.meta.url, entry: './missing-source.ts' },
 				'ready',
 			]) as ReturnType<typeof defineNodeModule>
 			await using host = await createTestHost({ services: [nodeModules(options)] })
-			const plugin = await host.start(NodeConsumer.nodeAddress())
+			const plugin = await host.start(NodeConsumer)
 			const artifact = await plugin.artifact(packaged)
 			expect(artifact.href).toBe(pathToFileURL(fixture.getPath('ready.mjs')).href)
 			await expect(plugin.artifact()).rejects.toThrow(/no packaged artifact/)
@@ -92,7 +94,7 @@ describe('test host Node source compiler', () => {
 
 	it('does not install Node services for a bare host', async () => {
 		await using host = await createTestHost()
-		const plugin = await host.start(NodeConsumer.nodeAddress())
+		const plugin = await host.start(NodeConsumer)
 		expect(plugin.capabilities()).toEqual({ nodeModules: false, workers: false })
 	})
 })

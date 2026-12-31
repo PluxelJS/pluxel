@@ -182,7 +182,7 @@ export function ActivityRail({ onShowPlugins }: { onShowPlugins: () => void }) {
 								{unavailable && !resolved.icon ? (
 									<IconPlugConnectedX size={20} stroke={1.7} aria-hidden />
 								) : (
-									<WorkbenchEntryIcon icon={resolved.icon} />
+									<WorkbenchEntryIcon icon={resolved.icon} icons={snapshot.layout?.icons} />
 								)}
 								{unavailable && <span className="plx-activity__unavailableDot" aria-hidden />}
 							</span>

@@ -1,6 +1,10 @@
+import { fontFromUrl } from 'fumapress/plugins/takumi'
 import lxgwWenKai from '../assets/fonts/LXGWWenKai-Regular.ttf?inline'
 
-// Embed the font in the server bundle so static OG generation also works offline.
+// Takumi otherwise passes the entire inline font URL to the native renderer as
+// the cache key for every concurrent page render.
+const font = { ...fontFromUrl(lxgwWenKai), key: 'LXGWWenKai-Regular-1.522' }
+
 export function generateOgImage({
 	title,
 	description,
@@ -12,7 +16,7 @@ export function generateOgImage({
 }) {
 	return {
 		options: {
-			fonts: [lxgwWenKai],
+			fonts: [font],
 		},
 		node: (
 			<div

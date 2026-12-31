@@ -1,14 +1,18 @@
 import type { RootContext } from '@pluxel/core'
-import { defineHostService, installScopeService, type HostService } from '@pluxel/host/application'
+import {
+	defineHostService,
+	installOwnerViewService,
+	type HostService,
+} from '@pluxel/host/application'
 import { requireFields, requireRecord, requireText } from './codec'
-import { requireScopeDefMeta } from './definition'
+import { scopeIdentity } from './definition'
 import { PermissionDirectory, type InMemoryDecision } from './directory'
 import { Perm, PermissionEngine } from './token'
 
 export type PermissionsOptions = { readonly scopes?: readonly Perm.Scope<any>[] } & (
-	| { readonly mode?: 'provider'; readonly superSubjects?: never }
-	| { readonly mode: 'allow-all'; readonly superSubjects?: never }
-	| { readonly mode: 'default-effect'; readonly superSubjects?: readonly string[] }
+	| { readonly mode?: 'provider'; readonly allowSubjects?: never }
+	| { readonly mode: 'allow-all'; readonly allowSubjects?: never }
+	| { readonly mode: 'default-effect'; readonly allowSubjects?: readonly string[] }
 )
 
 /** Install one permission directory. The default mode requires an engine provided by a Plugin. */
@@ -25,16 +29,16 @@ export function permissions(options: PermissionsOptions = {}): HostService {
 			inMemory = () => true
 			break
 		case 'default-effect': {
-			requireFields(options, ['mode', 'scopes', 'superSubjects'], 'permission options')
-			const configured = options.superSubjects
+			requireFields(options, ['mode', 'scopes', 'allowSubjects'], 'permission options')
+			const configured = options.allowSubjects
 			if (configured !== undefined && !Array.isArray(configured)) {
-				throw new TypeError('Permission superSubjects must be an array')
+				throw new TypeError('Permission allowSubjects must be an array')
 			}
-			const superSubjects = new Set(
-				Array.from(configured ?? [], (value) => requireText(value, 'Super subject')),
+			const allowSubjects = new Set(
+				Array.from(configured ?? [], (value) => requireText(value, 'Allow subject')),
 			)
 			inMemory = (subjectKey, action) =>
-				action.defaultEffect === 'allow' || superSubjects.has(subjectKey)
+				action.defaultEffect === 'allow' || allowSubjects.has(subjectKey)
 			break
 		}
 		default:
@@ -45,7 +49,7 @@ export function permissions(options: PermissionsOptions = {}): HostService {
 	const rootScopes = Array.from(scopes)
 	const scopeIds = new Set<string>()
 	for (const scope of rootScopes) {
-		if (requireScopeDefMeta(scope).owner) {
+		if (scopeIdentity(scope).definition) {
 			throw new TypeError(`Host permission scope ${scope.key} must use defineRootPermissionScope`)
 		}
 		if (scopeIds.has(scope.scopeId)) {
@@ -65,15 +69,17 @@ export function permissions(options: PermissionsOptions = {}): HostService {
 	return defineHostService({
 		name: 'Permissions',
 		provides: [
-			installScopeService(Perm, {
-				access: 'all',
-				create: (ctx) => directoryFor(ctx.root).perm(ctx),
+			installOwnerViewService(Perm, {
+				access: 'owner',
+				createRoot: (root) => directoryFor(root),
+				createView: (directory, owner) => directory.perm(owner),
 			}),
 			...(mode === 'provider'
 				? [
-						installScopeService(PermissionEngine, {
+						installOwnerViewService(PermissionEngine, {
 							access: 'owner',
-							create: (ctx) => directoryFor(ctx.root).engine(ctx),
+							createRoot: (root) => directoryFor(root),
+							createView: (directory, owner) => directory.engine(owner),
 						}),
 					]
 				: []),

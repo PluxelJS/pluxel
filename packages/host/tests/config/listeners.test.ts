@@ -1,4 +1,4 @@
-import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
+import { BasePlugin, Plugin, PluginPart, type ConfigControl, type PluginInit } from '@pluxel/core'
 import {
 	notifyRunningPluginConfigUpdate,
 	requireConfigService,
@@ -13,10 +13,11 @@ const changes: string[] = []
 let validations = 0
 
 class DeliverySettings extends PluginPart<Pipeline> {
-	readonly config = this.configs.use(target)
+	declare static readonly $spec: typeof target
+	readonly config = this.$use.config(target)
 
-	init() {
-		this.configs.onUpdate(this.config, ({ applied, desired }) => {
+	init(init: PluginInit) {
+		init.onConfigUpdate(this.config, ({ applied, desired }) => {
 			changes.push(`delivery ${applied.target} -> ${desired.target}`)
 		})
 	}
@@ -38,11 +39,15 @@ const route = v.object({
 
 @Plugin()
 class Pipeline extends BasePlugin {
-	readonly delivery = this.parts.use(DeliverySettings)
-	readonly config = this.configs.use(route)
+	declare static readonly $spec: {
+		readonly config: typeof route
+		readonly parts: { readonly delivery: typeof DeliverySettings }
+	}
+	readonly delivery = this.$use.part(DeliverySettings)
+	readonly config = this.$use.config(route)
 
-	init() {
-		this.configs.onUpdate(this.config, ({ applied, desired }) => {
+	init(init: PluginInit) {
+		init.onConfigUpdate(this.config, ({ applied, desired }) => {
 			changes.push(`pipeline ${applied.route} -> ${desired.route}`)
 			if (desired.route === 'offline') throw new Error('routing is unavailable')
 		})
@@ -88,18 +93,23 @@ it('notifies the part before the owner and retries from the last confirmed confi
 })
 
 class StaticEndpoint extends PluginPart<StaticPipeline> {
-	readonly config = this.configs.use(target)
+	declare static readonly $spec: typeof target
+	readonly config = this.$use.config(target)
 }
 
 let ownerNotifications = 0
 
 @Plugin()
 class StaticPipeline extends BasePlugin {
-	readonly endpoint = this.parts.use(StaticEndpoint)
-	readonly config = this.configs.use(target)
+	declare static readonly $spec: {
+		readonly config: typeof target
+		readonly parts: { readonly endpoint: typeof StaticEndpoint }
+	}
+	readonly endpoint = this.$use.part(StaticEndpoint)
+	readonly config = this.$use.config(target)
 
-	init() {
-		this.configs.onUpdate(this.config, () => {
+	init(init: PluginInit) {
+		init.onConfigUpdate(this.config, () => {
 			ownerNotifications++
 		})
 	}
@@ -125,24 +135,32 @@ const inspected = Promise.withResolvers<void>()
 
 @Plugin()
 class Sender extends BasePlugin {
-	readonly config = this.configs.use(target)
+	declare static readonly $spec: typeof target
+	readonly config = this.$use.config(target)
 
-	async init() {
+	async init(init: PluginInit) {
 		offered.resolve(this.config)
 		await inspected.promise
-		this.configs.onUpdate(this.config, () => {})
+		init.onConfigUpdate(this.config, () => {})
 	}
 }
 
 @Plugin()
 class Receiver extends BasePlugin {
-	readonly config = this.configs.use(target)
+	declare static readonly $spec: typeof target
+	readonly config = this.$use.config(target)
+	private lateRegister: (() => void) | undefined
 
-	async init() {
+	async init(init: PluginInit) {
+		this.lateRegister = () => {
+			init.onConfigUpdate(this.config, () => {})
+		}
 		try {
 			const foreign = await offered.promise
-			expect(() => this.configs.onUpdate(foreign, () => {})).toThrow(/another Plugin\/Part owner/i)
-			expect(() => this.configs.onUpdate({ ...this.config }, () => {})).toThrow(
+			expect(() => init.onConfigUpdate(foreign as never, () => {})).toThrow(
+				/another Plugin\/Part owner/i,
+			)
+			expect(() => init.onConfigUpdate({ ...this.config } as never, () => {})).toThrow(
 				/injected config field/i,
 			)
 			this.registerListener()
@@ -153,14 +171,14 @@ class Receiver extends BasePlugin {
 	}
 
 	registerListener() {
-		this.configs.onUpdate(this.config, () => {})
+		this.lateRegister?.()
 	}
 }
 
 it('binds listener registration to the exact config field and its own init window', async () => {
 	await using host = await createHost({
 		plugins: [plugin(Sender, { autoStart: true }), plugin(Receiver, { autoStart: true })],
-		policy: { execution: { startConcurrency: 2 } },
+		policy: { startConcurrency: 2 },
 	})
 	const started = await host.start()
 	expect(started).toMatchObject({ core: { summary: { lifecycleReport: { issues: [] } } } })
@@ -172,10 +190,11 @@ const admitted = Promise.withResolvers<AbortSignal>()
 
 @Plugin()
 class Stream extends BasePlugin {
-	readonly config = this.configs.use(target)
+	declare static readonly $spec: typeof target
+	readonly config = this.$use.config(target)
 
-	init() {
-		this.configs.onUpdate(this.config, async ({ signal }) => {
+	init(init: PluginInit) {
+		init.onConfigUpdate(this.config, async ({ signal }) => {
 			await new Promise<void>((resolve) => {
 				signal.addEventListener('abort', () => resolve(), { once: true })
 				admitted.resolve(signal)
@@ -218,44 +237,48 @@ const richConfig = v.object({
 })
 
 class RichDelivery extends PluginPart<RichOwner> {
-	readonly config = this.configs.use(target)
+	declare static readonly $spec: typeof target
+	readonly config = this.$use.config(target)
+	private control!: ConfigControl<typeof target>
 	view() {
-		return this.configs.get(target)
+		return this.control.get()
 	}
 	save(targetValue: string, rev: string) {
-		return this.configs.patch(
-			target,
-			{ set: { target: targetValue } },
-			{ expectedManagedRevision: rev },
-		)
+		return this.control.patch({ set: { target: targetValue } }, { expectedManagedRevision: rev })
 	}
-	init() {
-		this.configs.onUpdate(this.config, () => {})
+	init(init: PluginInit) {
+		this.control = init.configControl(target)
+		init.onConfigUpdate(this.config, () => {})
 	}
 }
 
 @Plugin()
 class RichOwner extends BasePlugin {
-	readonly config = this.configs.use(richConfig)
-	readonly delivery = this.parts.use(RichDelivery)
+	declare static readonly $spec: {
+		readonly config: typeof richConfig
+		readonly parts: { readonly delivery: typeof RichDelivery }
+	}
+	readonly config = this.$use.config(richConfig)
+	readonly delivery = this.$use.part(RichDelivery)
+	private control!: ConfigControl<typeof richConfig>
 	refuse = false
 	attempts = 0
 	nestedCode = ''
 	view() {
-		return this.configs.get(richConfig)
+		return this.control.get()
 	}
 	removeChild(expectedManagedRevision: string) {
-		return this.configs.patch(
-			richConfig,
+		return this.control.patch(
 			{ remove: [['delivery', 'target'] as never] },
 			{ expectedManagedRevision },
 		)
 	}
 	save(routes: Map<number | string, string>, expectedManagedRevision: string) {
-		return this.configs.patch(richConfig, { set: { routes } }, { expectedManagedRevision })
+		return this.control.patch({ set: { routes } }, { expectedManagedRevision })
 	}
-	init() {
-		this.configs.onUpdate(this.config, async ({ desired }) => {
+	init(init: PluginInit) {
+		this.control = init.configControl(richConfig)
+		init.onConfigUpdate(this.config, async ({ desired }) => {
 			this.attempts++
 			const nested = await this.view()
 			if (nested.ok === false) this.nestedCode = nested.code
@@ -266,7 +289,8 @@ class RichOwner extends BasePlugin {
 }
 
 it('rejects the first managed config read after the generation stops', async () => {
-	await using host = await createHost({ document: false, plugins: [plugin(RichOwner)] })
+	await using host = await createHost({ document: 'session', plugins: [plugin(RichOwner)] })
+	await host.start()
 	const node = RichOwner.nodeAddress()
 	await host.startNode(node)
 	const instance = requirePluginService(host.ctx).getInstance(node) as RichOwner
@@ -275,7 +299,8 @@ it('rejects the first managed config read after the generation stops', async () 
 })
 
 it('reads the owner configuration without enumerating the dependency graph', async () => {
-	await using host = await createHost({ document: false, plugins: [plugin(RichOwner)] })
+	await using host = await createHost({ document: 'session', plugins: [plugin(RichOwner)] })
+	await host.start()
 	const node = RichOwner.nodeAddress()
 	await host.startNode(node)
 	const registry = requirePluginService(host.ctx)
@@ -287,7 +312,7 @@ it('reads the owner configuration without enumerating the dependency graph', asy
 
 it('conditionally persists the owner slice, isolates rich values, and retries a failed revision', async () => {
 	await using host = await createHost({
-		document: false,
+		document: 'session',
 		plugins: [plugin(RichOwner, { autoStart: true })],
 	})
 	await host.start()
@@ -363,16 +388,18 @@ const shaped = v.pipe(
 	v.transform(({ shape }) => (shape === 'map' ? new Map([['value', 3]]) : { value: 3 })),
 )
 class ShapePart extends PluginPart<Composite> {
-	config = this.configs.use(shaped)
+	declare static readonly $spec: typeof shaped
+	config = this.$use.config(shaped)
 }
 @Plugin()
 class Composite extends BasePlugin {
-	part = this.parts.use(ShapePart)
+	declare static readonly $spec: { readonly parts: { readonly part: typeof ShapePart } }
+	part = this.$use.part(ShapePart)
 }
 it('rejects non-record transform outputs at the exact Part before publishing a composite', async () => {
 	await using host = await createHost({
 		plugins: [plugin(Composite, { autoStart: true })],
-		document: false,
+		document: 'session',
 	})
 	await host.start()
 	const node = Composite.nodeAddress()
@@ -387,36 +414,42 @@ it('rejects non-record transform outputs at the exact Part before publishing a c
 	expect(await host.config.get(node)).toEqual(before)
 })
 
+const ownSettingsSchema = v.object({ helper: v.optional(v.string(), 'local') })
+
 class LocalHelper extends PluginPart<OwnSettings> {}
 class OwnSettings extends PluginPart<LocalOwner> {
-	readonly helper = this.parts.use(LocalHelper)
-	readonly config = this.configs.use(v.object({ helper: v.optional(v.string(), 'local') }))
+	declare static readonly $spec: typeof ownSettingsSchema
+	readonly helper = this.$use.part(LocalHelper)
+	readonly config = this.$use.config(ownSettingsSchema)
+	private control!: ConfigControl<typeof ownSettingsSchema>
 
-	init() {
-		this.configs.onUpdate(this.config, ({ desired }) => {
+	init(init: PluginInit) {
+		this.control = init.configControl(this.config)
+		init.onConfigUpdate(this.config, ({ desired }) => {
 			return desired.helper === 'restart' ? { restartRequired: true } : undefined
 		})
 	}
 	read() {
-		return this.configs.get(this.config)
+		return this.control.get()
 	}
 	write(helper: string, expectedManagedRevision: string) {
-		return this.configs.patch(this.config, { set: { helper } }, { expectedManagedRevision })
+		return this.control.patch({ set: { helper } }, { expectedManagedRevision })
 	}
 	restore(expectedManagedRevision: string) {
-		return this.configs.reset(this.config, { expectedManagedRevision })
+		return this.control.reset({ expectedManagedRevision })
 	}
 }
 
 @Plugin()
 class LocalOwner extends BasePlugin {
-	readonly settings = this.parts.use(OwnSettings)
+	declare static readonly $spec: { readonly parts: { readonly settings: typeof OwnSettings } }
+	readonly settings = this.$use.part(OwnSettings)
 }
 
 it('injects and edits a Part field that shares a name with a configless child Part', async () => {
 	const node = LocalOwner.nodeAddress()
 	await using host = await createHost({
-		document: false,
+		document: 'session',
 		plugins: [plugin(LocalOwner, { autoStart: true })],
 	})
 	await host.start()
@@ -447,33 +480,45 @@ it('injects and edits a Part field that shares a name with a configless child Pa
 })
 
 class LeafSettings extends PluginPart<SettingsGroup> {
-	config = this.configs.use(target)
+	declare static readonly $spec: typeof target
+	config = this.$use.config(target)
+	private control!: ConfigControl<typeof target>
 
-	init() {
-		this.configs.onUpdate(this.config, ({ desired }) =>
+	init(init: PluginInit) {
+		this.control = init.configControl(this.config)
+		init.onConfigUpdate(this.config, ({ desired }) =>
 			desired.target === 'reload' ? { restartRequired: true } : undefined,
 		)
 	}
 	read() {
-		return this.configs.get(this.config)
+		return this.control.get()
 	}
 	write(value: string, expectedManagedRevision: string) {
-		return this.configs.patch(this.config, { set: { target: value } }, { expectedManagedRevision })
+		return this.control.patch({ set: { target: value } }, { expectedManagedRevision })
 	}
 }
 class SettingsGroup extends PluginPart<MirroredSettings> {
-	leaf = this.parts.use(LeafSettings)
+	declare static readonly $spec: { readonly parts: { readonly leaf: typeof LeafSettings } }
+	leaf = this.$use.part(LeafSettings)
 }
+const emptySchema = v.object({})
 @Plugin()
 class MirroredSettings extends BasePlugin {
-	config = this.configs.use(v.object({}))
-	left = this.parts.use(SettingsGroup)
-	right = this.parts.use(SettingsGroup)
+	declare static readonly $spec: {
+		readonly config: typeof emptySchema
+		readonly parts: {
+			readonly left: typeof SettingsGroup
+			readonly right: typeof SettingsGroup
+		}
+	}
+	config = this.$use.config(emptySchema)
+	left = this.$use.part(SettingsGroup)
+	right = this.$use.part(SettingsGroup)
 }
 
 it('keeps nested occurrences of a configless group isolated through an update and restart', async () => {
 	await using host = await createHost({
-		document: false,
+		document: 'session',
 		plugins: [plugin(MirroredSettings, { autoStart: true })],
 	})
 	await host.start()
@@ -505,25 +550,31 @@ const presetSchema = v.pipe(
 	v.object({ label: v.optional(v.string(), 'initial'), usePreset: v.optional(v.boolean()) }),
 	v.transform(({ label, usePreset }) => (usePreset && sharedPreset ? sharedPreset : { label })),
 )
-@Plugin({ forkable: true })
+@Plugin()
 class PresetReader extends BasePlugin {
-	config = this.configs.use(presetSchema)
+	static readonly forkable = true
+	declare static readonly $spec: typeof presetSchema
+	config = this.$use.config(presetSchema)
+	private control!: ConfigControl<typeof presetSchema>
 
-	init() {
-		this.configs.onUpdate(this.config, () => {})
+	init(init: PluginInit) {
+		this.control = init.configControl(this.config)
+		init.onConfigUpdate(this.config, () => {})
 	}
 	read() {
-		return this.configs.get(this.config)
+		return this.control.get()
 	}
 }
 
 it('retains both fork bindings when a schema returns a field already published by its sibling', async () => {
-	const source = PresetReader.nodeAddress('source')
-	const copy = PresetReader.nodeAddress('copy')
+	const source = PresetReader.fork('source').nodeAddress()
+	const copy = PresetReader.fork('copy').nodeAddress()
 	await using host = await createHost({
-		document: false,
+		document: 'session',
 		plugins: [
-			plugin(PresetReader, { forks: { source: { autoStart: true }, copy: { autoStart: true } } }),
+			PresetReader,
+			plugin(PresetReader.fork('source'), { autoStart: true }),
+			plugin(PresetReader.fork('copy'), { autoStart: true }),
 		],
 	})
 	await host.start()

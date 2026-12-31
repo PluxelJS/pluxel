@@ -1,30 +1,11 @@
+import { parseWorkbenchIconName } from './icon-glyph.ts'
+import type { WorkbenchIcon } from './icon-names.ts'
+
+export type { WorkbenchIcon } from './icon-names.ts'
+
 const GROUP_ID = /^[A-Za-z][A-Za-z0-9._-]{0,63}$/
 const ROUTE_PARAMETER = /^[A-Za-z][A-Za-z0-9_]*$/
 const ROUTE_LITERAL_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._~-]*$/
-
-const WORKBENCH_ICONS = [
-	'api',
-	'brand-discord',
-	'brand-telegram',
-	'building',
-	'chart-bar',
-	'cloud-upload',
-	'history',
-	'message-chatbot',
-	'plug-connected',
-	'receipt',
-	'search',
-	'settings',
-	'shield-lock',
-	'test-pipe',
-	'text-recognition',
-	'typography',
-	'users',
-] as const
-
-export type WorkbenchIcon = (typeof WORKBENCH_ICONS)[number]
-
-const WORKBENCH_ICON_VALUES = new Set<string>(WORKBENCH_ICONS)
 
 export type WorkbenchGroup = Readonly<{
 	id: string
@@ -37,6 +18,7 @@ export type WorkbenchTabPlacement = Readonly<{
 	label?: string
 	icon?: WorkbenchIcon
 	group?: WorkbenchGroup
+	default?: boolean
 	order: number
 }>
 
@@ -84,7 +66,10 @@ export function parseWorkbenchPlacement(input: unknown): WorkbenchPlacement {
 	}
 	switch (input.kind) {
 		case 'tab': {
-			assertExactKeys('tab', input, ['kind', 'label', 'icon', 'group', 'order'])
+			assertExactKeys('tab', input, ['kind', 'label', 'icon', 'group', 'default', 'order'])
+			if (input.default !== undefined && typeof input.default !== 'boolean') {
+				throw new TypeError('[workbench] tab(): default must be a boolean')
+			}
 			return Object.freeze({
 				kind: 'tab',
 				...(input.label === undefined
@@ -92,6 +77,7 @@ export function parseWorkbenchPlacement(input: unknown): WorkbenchPlacement {
 					: { label: requiredText('tab', 'label', input.label, 256) }),
 				...(input.icon === undefined ? {} : { icon: readWorkbenchIcon(input.icon) }),
 				...(input.group === undefined ? {} : { group: normalizeGroup('tab', input.group) }),
+				...(input.default ? { default: true } : {}),
 				order: finiteOrder('tab', input.order),
 			})
 		}
@@ -224,10 +210,7 @@ function requiredGroupId(api: string, value: unknown): string {
 }
 
 function readWorkbenchIcon(value: unknown): WorkbenchIcon {
-	if (typeof value !== 'string' || !WORKBENCH_ICON_VALUES.has(value)) {
-		throw new TypeError('[workbench] icon is not part of the fixed Workbench icon set')
-	}
-	return value as WorkbenchIcon
+	return parseWorkbenchIconName(value)
 }
 
 function requiredText(api: string, field: string, value: unknown, max: number): string {

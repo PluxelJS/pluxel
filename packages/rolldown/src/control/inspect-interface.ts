@@ -2,16 +2,18 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { findPackageJSON } from 'node:module'
 import { basename, dirname, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { serverFS } from 'tsrs/fs'
 import {
 	API,
 	NodeBuilderFlags,
 	ObjectFlags,
 	SignatureKind,
 	SymbolFlags,
+	type Printer,
 	type Project,
 	type Symbol as TypeSymbol,
 	type Type,
-} from 'typescript/unstable/sync'
+} from 'tsrs/sync'
 import {
 	SyntaxKind,
 	isBinaryExpression,
@@ -30,7 +32,7 @@ import {
 	isTypeReferenceNode,
 	isVariableDeclaration,
 	type Node,
-} from 'typescript/unstable/ast'
+} from 'tsrs/ast'
 import { inspectControlConfig, type ControlConfigInspection } from './inspect-config'
 import { publicInstanceMembers, readDocumentation } from './public-members'
 
@@ -77,6 +79,7 @@ export interface ControlInspector extends Disposable {
 
 type ControlProgram = {
 	project: Project
+	printer: Printer
 	localFile: (file: string) => string | undefined
 	writeLocation: Node
 }
@@ -148,7 +151,7 @@ export function createControlInspector(options: {
 					const owner = dirname(realpathSync(path))
 					if (!owner.includes(modules)) packageRoots.add(owner + sep)
 				}
-				return dependencyFile(path) ? undefined : null
+				return dependencyFile(path) ? serverFS.useOS : undefined
 			},
 			fileExists(path) {
 				return (
@@ -158,11 +161,17 @@ export function createControlInspector(options: {
 					(dependencyFile(path) && existsSync(path))
 				)
 			},
+			directoryExists: serverFS.useOS,
+			getAccessibleEntries: serverFS.useOS,
+			realpath: serverFS.useOS,
+			stat: serverFS.useOS,
+			writeFile: serverFS.useOS,
+			removeFile: serverFS.useOS,
 		},
 	})
 	try {
-		const snapshot = api.updateSnapshot({ openProjects: [config] })
-		const project = snapshot.getProject(config)
+		const snapshot = api.createSnapshot({ openProjects: [config] })
+		const project = snapshot.getConfiguredProject(config)
 		if (!project) throw new Error('TypeScript could not open the control declarations')
 		const write = project.program.getSourceFile(writeProbe)?.statements[0]
 		if (
@@ -172,7 +181,12 @@ export function createControlInspector(options: {
 			!isElementAccessExpression(write.expression.left)
 		)
 			throw new Error('TypeScript could not open the control accessor write location')
-		const program = { project, localFile, writeLocation: write.expression.left.argumentExpression }
+		const program = {
+			project,
+			printer: api.printer,
+			localFile,
+			writeLocation: write.expression.left.argumentExpression,
+		}
 		const exportedType = (declaration: string, exportName: string) => {
 			const file = project.program.getSourceFile(declaration)
 			const module = file && project.checker.getSymbolAtLocation(file)
@@ -187,6 +201,7 @@ export function createControlInspector(options: {
 			inspectConfig({ declaration, exportName }) {
 				return inspectControlConfig(
 					project,
+					api.printer,
 					exportedType(declaration, exportName + 'ConfigInput'),
 					exportedType(declaration, exportName + 'ConfigOutput'),
 					exportedType(declaration, exportName + 'ConfigDeclaration'),
@@ -194,7 +209,7 @@ export function createControlInspector(options: {
 			},
 			inspect({ declaration, instanceExport, kind = 'plugin', member }) {
 				const type = exportedType(declaration, instanceExport)
-				if (!type.getSymbol()) {
+				if (!type.getSymbol() && !type.isIntersectionType()) {
 					throw new Error(
 						`Cannot resolve ${instanceExport}; check the material and its declaration dependencies`,
 					)
@@ -257,16 +272,14 @@ function inspectInstance(
 						declaration,
 						typeFlags,
 					)
-					return node ? [label + project.emitter.printNode(node)] : []
+					return node ? [label + program.printer.printNode(node)] : []
 				})
 			} catch (error) {
 				// TS7's synthetic-node decoder and native printer can fail on valid generic overloads.
-				if (
-					!(
-						error instanceof RangeError ||
-						(error instanceof Error && error.message.startsWith('panic:'))
-					)
-				)
+				if (!(
+					error instanceof RangeError ||
+					(error instanceof Error && error.message.startsWith('panic:'))
+				))
 					throw error
 				signatures = []
 			}
@@ -313,11 +326,17 @@ function inspectInstance(
 			...(doc && { documentation: doc }),
 		})
 	}
-	const owner =
-		instance
-			.getSymbol()
-			?.declarations.map((handle) => handle.resolve())
-			.filter((node) => node !== undefined) ?? []
+	const ownerSymbols = instance.isIntersectionType()
+		? instance.getTypes().flatMap((part) => {
+				const symbol = part.getSymbol()
+				return symbol ? [symbol] : []
+			})
+		: instance.getSymbol()
+			? [instance.getSymbol()!]
+			: []
+	const owner = ownerSymbols.flatMap((symbol) =>
+		symbol.declarations.map((handle) => handle.resolve()).filter((node) => node !== undefined),
+	)
 	const doc = readDocumentation(owner, true)
 	return {
 		...(doc && { documentation: doc }),

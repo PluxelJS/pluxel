@@ -186,7 +186,7 @@ if (await confirmInUI(prepared.plan)) {
 import { PackageManagerPlugin } from '@pluxel/plugin-package-manager/control'
 import { Commands } from '@pluxel/commands/control'
 
-const target = { definition: PackageManagerPlugin.address(), name: 'prepare' }
+const target = { definition: PackageManagerPlugin, name: 'prepare' }
 const prepared = await ctx
 	.service(Commands)
 	.execute(target, { specs: ['@acme/example-plugin@^2.0.0'] })

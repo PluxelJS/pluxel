@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { pluginNodeIndexKey, type PluginNodeAddress } from '@pluxel/core'
-import type { ConfigRevisionNotice } from '@pluxel/host'
+import type { ConfigRevisionNotice } from '@pluxel/host/internal'
 import type {
 	ConfigPresentationPlan,
 	ConfigResult,

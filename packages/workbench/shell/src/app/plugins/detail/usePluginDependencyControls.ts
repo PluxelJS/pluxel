@@ -108,7 +108,7 @@ export function usePluginDependencyControls() {
 			readPluginPolicyTarget(deploymentPolicy, {
 				field: 'dependencyOverrides',
 				consumer: owner,
-				requirement,
+				token: requirement,
 			}),
 		[owner, deploymentPolicy],
 	)
@@ -229,7 +229,7 @@ export function usePluginDependencyControls() {
 							{
 								fork,
 								...(config && { config }),
-								selectFor: { consumer: owner, requirement },
+								selectFor: { consumer: owner, token: requirement },
 							},
 							{
 								expectedManagedRevision: deploymentPolicy.managedRevision,
@@ -238,7 +238,12 @@ export function usePluginDependencyControls() {
 								}),
 							},
 						)
-						if (result.ok || result.state === 'unknown' || result.code === 'revision_conflict')
+						if (
+							result.ok ||
+							result.state === 'unknown' ||
+							result.code === 'policy_revision_conflict' ||
+							result.code === 'config_revision_conflict'
+						)
 							await refreshAll()
 						return result
 					} catch (error) {
@@ -275,7 +280,8 @@ export function usePluginDependencyControls() {
 					if (
 						result.ok ||
 						result.code === 'persistence_failed' ||
-						result.code === 'revision_conflict'
+						result.code === 'policy_revision_conflict' ||
+						result.code === 'config_revision_conflict'
 					) {
 						await refreshAll()
 					}

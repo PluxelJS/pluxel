@@ -1,5 +1,7 @@
 import type { WorkerOptions } from 'node:worker_threads'
-import { createNodeModuleDeclaration } from '../node/declaration'
+import { createNodeModuleDeclaration, type NodeModuleInput } from '../node/declaration'
+
+export type WorkerTaskInput = NodeModuleInput
 
 declare const workerTaskBrand: unique symbol
 
@@ -94,13 +96,11 @@ export type WorkersOptions = Readonly<{
 
 /** Declare a module-level worker task for `ctx.service(Workers).run()`. */
 export function defineWorkerTask<Input, Output>(
-	moduleUrl: string | URL,
-	entryPath: string,
+	input: WorkerTaskInput,
 ): WorkerTaskDeclaration<Input, Output> {
 	return createNodeModuleDeclaration(
-		moduleUrl,
-		entryPath,
-		arguments[2],
+		input,
+		arguments[1],
 		'defineWorkerTask',
 	) as unknown as WorkerTaskDeclaration<Input, Output>
 }

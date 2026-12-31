@@ -38,42 +38,34 @@ export type EventsConfig = Readonly<Omit<EventureOptions, 'logger'>>
 
 type CreateChannel = <D extends EventDescriptor>(config?: EventsConfig) => EventChannel<D>
 
-export interface EventsService extends Pick<
+/** Host-wide ambient event bus (no DI edge). Subscriptions are owned by `ctx.caller ?? ctx`. */
+export type EventsBus = Pick<
 	Eventure<Events>,
 	'on' | 'off' | 'once' | 'many' | 'at' | 'when' | 'waitFor' | 'emit' | 'emitAll' | 'emitSettled'
-> {
+>
+
+export interface EventsService {
 	readonly ctx: PluxelContext
 	/** Create an independent provider channel on this Context. The factory can be passed by value. */
 	readonly channel: CreateChannel
 	/** Build a named group once using the same Context-bound channel factory. */
 	group<const T extends EventChannelFields<T>>(define: (channel: CreateChannel) => T): Readonly<T>
+	/** Host-wide ambient event bus (no DI edge). */
+	readonly bus: EventsBus
 }
 
-/**
- * @internal Context-bound creation of provider channels and access to the root ambient event bus.
- */
-export class EventsServiceView implements EventsService {
-	readonly ctx: PluxelContext
+class EventsBusView implements EventsBus {
+	readonly #ctx: PluxelContext
 	readonly #getBackend: () => Eventure<Events>
-	#channel?: CreateChannel
 
 	constructor(ctx: PluxelContext, getBackend: () => Eventure<Events>) {
-		this.ctx = ctx
+		this.#ctx = ctx
 		this.#getBackend = getBackend
 		Object.freeze(this)
 	}
 
-	get channel(): CreateChannel {
-		return (this.#channel ??= <D extends EventDescriptor>(config?: EventsConfig) =>
-			createEventChannel<D>(this.ctx, config))
-	}
-
-	group<const T extends EventChannelFields<T>>(define: (channel: CreateChannel) => T): Readonly<T> {
-		return groupEventChannels(define(this.channel))
-	}
-
 	private get owner(): PluxelContext {
-		return this.ctx.caller ?? this.ctx
+		return this.#ctx.caller ?? this.#ctx
 	}
 
 	on<K extends keyof Events>(
@@ -151,6 +143,30 @@ export class EventsServiceView implements EventsService {
 		...args: EventArgs<Events[K]>
 	): Promise<EmitSettledRecord<EventListener<Events[K]>, Awaited<EventResult<Events[K]>>>[]> {
 		return this.#getBackend().emitSettled(event, ...args)
+	}
+}
+
+/**
+ * @internal Context-bound creation of provider channels and access to the root ambient event bus.
+ */
+export class EventsServiceView implements EventsService {
+	readonly ctx: PluxelContext
+	readonly bus: EventsBus
+	#channel?: CreateChannel
+
+	constructor(ctx: PluxelContext, getBackend: () => Eventure<Events>) {
+		this.ctx = ctx
+		this.bus = new EventsBusView(ctx, getBackend)
+		Object.freeze(this)
+	}
+
+	get channel(): CreateChannel {
+		return (this.#channel ??= <D extends EventDescriptor>(config?: EventsConfig) =>
+			createEventChannel<D>(this.ctx, config))
+	}
+
+	group<const T extends EventChannelFields<T>>(define: (channel: CreateChannel) => T): Readonly<T> {
+		return groupEventChannels(define(this.channel))
 	}
 }
 

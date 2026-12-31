@@ -46,14 +46,12 @@ export async function writeFileAtomic(
 			try {
 				await fs.unlink(temporary)
 			} catch (cleanup) {
-				if (
-					!(
-						cleanup &&
-						typeof cleanup === 'object' &&
-						'code' in cleanup &&
-						cleanup.code === 'ENOENT'
-					)
-				)
+				if (!(
+					cleanup &&
+					typeof cleanup === 'object' &&
+					'code' in cleanup &&
+					cleanup.code === 'ENOENT'
+				))
 					errors.push(cleanup)
 			}
 		}

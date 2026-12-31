@@ -21,10 +21,12 @@ export {
 
 export {
 	DEFAULT_PLUGIN_LOG_POLICY,
+	PluginLogPolicyRevisionConflictError,
 	RuntimePluginLogPolicy,
 	normalizePluginLogPolicySnapshot,
 	parsePluginLogPolicySnapshot,
 	serializePluginLogPolicySnapshot,
+	type PluginLogPolicyOverride,
 	type PluginLogPolicyPersistence,
 	type PluginLogPolicyMutationResult,
 	type PluginLogPolicySnapshot,
@@ -53,6 +55,7 @@ export type {
 
 export type { RuntimeLoggingHostOptions } from './service'
 export type { LogTapeConfig } from './config'
+export type { RuntimeLogSinkConfig } from './sink'
 export {
 	markLogs,
 	readLogs,

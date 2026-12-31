@@ -7,8 +7,8 @@ import type {
 } from '../types'
 import process from 'node:process'
 import * as p from '@clack/prompts'
-import c from 'ansis'
 import { dirname } from 'pathe'
+import c from '../utils/color'
 import { WorkspaceManager } from '../workspace-manager'
 import {
   COMMAND_ERROR_CODES,

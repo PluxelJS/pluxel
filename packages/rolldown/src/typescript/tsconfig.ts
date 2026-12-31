@@ -1,9 +1,9 @@
-import { createHash } from 'node:crypto'
-import { existsSync, statSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { dirname, isAbsolute, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, resolve } from 'node:path'
 import { parse as parseJsonc } from 'jsonc-parser'
+import { isDirectoryPath, isRegularFile, sha256, toPosix } from '../internal/fs-utils'
 
 interface ParsedTsconfigLayer {
 	path: string
@@ -27,30 +27,6 @@ export interface EffectiveTsconfig {
 	paths?: { baseDir: string; entries: Record<string, string[]> }
 	baseUrl?: string
 	typeRoots?: string[]
-}
-
-function sha256(content: string): string {
-	return createHash('sha256').update(content).digest('hex')
-}
-
-function toPosix(path: string): string {
-	return path.split(sep).join('/')
-}
-
-function isDirectoryPath(target: string): boolean {
-	try {
-		return statSync(target).isDirectory()
-	} catch {
-		return false
-	}
-}
-
-function isRegularFile(target: string): boolean {
-	try {
-		return statSync(target).isFile()
-	} catch {
-		return false
-	}
 }
 
 function expandConfigDir(value: string, configDirPosix: string): string {

@@ -94,7 +94,7 @@ describe('native ZenFS storage assembly', () => {
 		await writeFileAtomic(files, 'value', 'COMPOSED')
 		expect(await files.readFile('value', 'utf8')).toBe('COMPOSED')
 		expect(config.mounts['/'].readable).not.toHaveProperty('uuid')
-		await host.dispose()
+		await host.close()
 		expect(events).toEqual([
 			'create:readable',
 			'create:writable',
@@ -148,7 +148,7 @@ describe('native ZenFS storage assembly', () => {
 		expect(outcomes[1]).toEqual(outcomes[0])
 		await expect(fs.ready()).rejects.toBe((outcomes[0] as PromiseRejectedResult).reason)
 		expect(events).toEqual(['create:root', 'create:failing', 'close:failing', 'close:root'])
-		await expect(host.dispose()).rejects.toBeDefined()
+		await expect(host.close()).rejects.toBeDefined()
 		expect({ contexts: boundContexts.size, caches: caches.size }).toEqual(before)
 	})
 
@@ -168,7 +168,7 @@ describe('native ZenFS storage assembly', () => {
 			mounts: { '/': root, '/blocked': trackedBackend(events, 'child') },
 		})
 		await expect(fs.ready()).rejects.toBe(failure)
-		await host.dispose()
+		await host.close()
 		expect(events).toEqual(['create:child', 'close:child'])
 		await root.close()
 	})
@@ -191,7 +191,7 @@ describe('native ZenFS storage assembly', () => {
 			mounts: { '/': { backend: composite, child: trackedBackend(events, 'child') } },
 		})
 		await fs.ready()
-		await host.dispose()
+		await host.close()
 		expect(events).toEqual(['create:child', 'close:parent', 'close:child'])
 	})
 
@@ -242,14 +242,14 @@ describe('native ZenFS storage assembly', () => {
 			const witness = filesystem({ mounts: { '/': child } })
 			try {
 				await parent.fs.ready()
-				await parent.host.dispose()
+				await parent.host.close()
 				expect(events).toEqual(['close:parent'])
 				const files = await witness.fs.directory('still-live')
 				await writeFileAtomic(files, 'record', 'BORROWED_CHILD')
 				expect(await files.readFile('record', 'utf8')).toBe('BORROWED_CHILD')
 			} finally {
-				await parent.host.dispose()
-				await witness.host.dispose()
+				await parent.host.close()
+				await witness.host.close()
 				await child.close()
 			}
 			expect(events).toEqual(['close:parent', 'close:child'])
@@ -275,7 +275,7 @@ describe('native ZenFS storage assembly', () => {
 		}
 		const { host, fs } = filesystem({ mounts: { '/': backend } })
 		await fs.ready()
-		await Promise.all([host.dispose(), host.dispose()])
+		await Promise.all([host.close(), host.close()])
 		expect(released).toEqual(['asyncDispose'])
 	})
 
@@ -317,7 +317,7 @@ describe('native ZenFS storage assembly', () => {
 			} satisfies Backend<FileSystem, { child: FileSystem & Disposable }>
 			const { host, fs } = filesystem({ mounts: { '/': { backend: composite, child } } })
 			await fs.ready()
-			const closing = await Promise.allSettled([host.dispose()])
+			const closing = await Promise.allSettled([host.close()])
 			expect(closing[0]?.status).toBe(failing ? 'rejected' : 'fulfilled')
 			expect(
 				closing.flatMap((result) =>
@@ -370,7 +370,7 @@ describe('native ZenFS storage assembly', () => {
 		>
 		const { host, fs } = filesystem({ mounts: { '/': { backend: composite, child } } })
 		await fs.ready()
-		await host.dispose()
+		await host.close()
 		expect(events).toEqual(['close:parent', 'asyncDispose:child'])
 	})
 
@@ -423,7 +423,7 @@ describe('native ZenFS storage assembly', () => {
 		const files = await fs.directory('fixed-methods')
 		await writeFileAtomic(files, 'record', 'FIXED')
 		expect(await files.readFile('record', 'utf8')).toBe('FIXED')
-		await host.dispose()
+		await host.close()
 		expect(events).toEqual(['close:parent', 'close:child'])
 	})
 
@@ -463,7 +463,7 @@ describe('native ZenFS storage assembly', () => {
 			await writeFileAtomic(files, 'record', 'FOREIGN_GRAPH')
 			expect(await files.readFile('record', 'utf8')).toBe('FOREIGN_GRAPH')
 		} finally {
-			await foreignGraph.host.dispose()
+			await foreignGraph.host.close()
 		}
 
 		await using disk = await createDiskFixture()
@@ -488,7 +488,7 @@ describe('native ZenFS storage assembly', () => {
 		const first = filesystem({ mounts: { '/': { backend: custom, prefix } }, durableMounts: ['/'] })
 		const files = await first.fs.directory('documents', { durable: true })
 		await writeFileAtomic(files, 'record', 'EXTERNAL')
-		await first.host.dispose()
+		await first.host.close()
 		expect(closes).toEqual([prefix])
 		const borrowed = new CustomFS(nativeFs, prefix)
 		const readonly = filesystem({ mounts: { '/': borrowed }, readOnly: true })
@@ -498,15 +498,15 @@ describe('native ZenFS storage assembly', () => {
 			expect(await read.readFile('record', 'utf8')).toBe('EXTERNAL')
 			await expect(read.writeFile('record', 'BAD')).rejects.toMatchObject({ code: 'EROFS' })
 			await expect(read.mkdir('bad')).rejects.toMatchObject({ code: 'EROFS' })
-			await readonly.host.dispose()
+			await readonly.host.close()
 			expect(borrowed.attributes.has('readonly')).toBe(false)
 			expect(closes).toEqual([prefix])
 			const write = await writable.fs.directory('documents', { writable: true })
 			await writeFileAtomic(write, 'record', 'BORROWED')
 			expect(await write.readFile('record', 'utf8')).toBe('BORROWED')
 		} finally {
-			await readonly.host.dispose()
-			await writable.host.dispose()
+			await readonly.host.close()
+			await writable.host.close()
 			await borrowed.close()
 		}
 		expect(closes).toEqual([prefix, prefix])

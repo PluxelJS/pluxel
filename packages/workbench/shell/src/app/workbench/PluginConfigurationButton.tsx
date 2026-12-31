@@ -19,7 +19,7 @@ export function PluginConfigurationButton({
 	const ariaLabel = `${m['nav.openPluginConfig']({}, opts)} ${label}`
 	const openConfig = () =>
 		void session.workbench
-			.open({ to: buildPluginDetailHref(owner) })
+			.open({ to: buildPluginDetailHref(owner, '/config') })
 			.then((result) => session.check(result))
 			.catch((error: unknown) => session.report(error))
 

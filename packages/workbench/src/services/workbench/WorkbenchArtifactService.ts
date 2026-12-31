@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import {
 	pluginDefinitionAddressEqual,
@@ -25,6 +24,7 @@ import * as React from 'react'
 import * as ReactDom from 'react-dom'
 import { version as runtimeVersion } from '../../../package.json'
 import { runtimeWorkbenchFederationArtifactPath } from '../../paths'
+import { sha256 } from './sha256'
 
 export type WorkbenchArtifactCandidate = Readonly<{
 	plan: WorkbenchFederationProducerPlan
@@ -127,7 +127,6 @@ export type WorkbenchArtifactCurrentCheckpoint = Readonly<{
 	}>
 }>
 
-const SHA256 = /^[a-f\d]{64}$/
 const PROFILE_COMPATIBILITY = createWorkbenchFederationCompatibilitySet({
 	react: React.version,
 	reactDom: ReactDom.version,
@@ -591,12 +590,6 @@ function referenceKey(producer: string, buildRevision: string): string {
 		return ''
 	}
 	return `${producer}\0${buildRevision}`
-}
-
-function sha256(input: Uint8Array): string {
-	const value = createHash('sha256').update(input).digest('hex')
-	if (!SHA256.test(value)) throw new Error('unreachable SHA-256 state')
-	return value
 }
 
 function contentTypeForFile(path: string): string {

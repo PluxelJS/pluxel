@@ -1,22 +1,46 @@
-import { CatalogLayout } from '@pluxel/services/management'
+import { CatalogLayout, management } from '@pluxel/services/management'
 import { requireFs, requireHostDocuments } from '@pluxel/core/internal'
 import {
+	BasePlugin,
+	Plugin,
 	defineServiceRef,
 	formatPluginDefinitionReference,
 	type PluginDefinitionAddress,
 	type PluginNodeAddress,
 } from '@pluxel/core'
+import { createHost, plugin } from '@pluxel/host'
 import {
 	createServiceInternalTestHost,
 	type ServiceInternalTestHost,
 } from '@pluxel/services/internal/test'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { managementAccess } from '../../src/management/access'
+import {
+	readPluginCatalog,
+	writePluginCatalogLayout,
+} from '../../src/management/api/features/pluginCatalog/service.ts'
 import { PluginCatalogLayoutService } from '../../src/management/services/management/PluginCatalogLayoutService.ts'
 import {
 	automaticCatalogGroups,
 	catalogFamilies,
 	type PluginCatalogLayoutEntry,
 } from '../../src/management/services/management/catalog-groups.ts'
+
+@Plugin({ displayName: 'Telegram Adapter', category: 'Channels' })
+class TelegramAdapter extends BasePlugin {}
+
+@Plugin({ displayName: 'QQ Adapter', category: 'Legacy' })
+class QqAdapter extends BasePlugin {}
+
+@Plugin({ displayName: 'Hub Core' })
+class HubCore extends BasePlugin {}
+
+@Plugin({ displayName: 'Relay Worker' })
+class RelayWorker extends BasePlugin {
+	constructor(readonly hub: HubCore) {
+		super()
+	}
+}
 
 const CatalogLayoutRef = defineServiceRef<CatalogLayout>()
 const hosts: ServiceInternalTestHost[] = []
@@ -32,9 +56,14 @@ const node = (name: string, forkId?: string): PluginNodeAddress =>
 	forkId === undefined
 		? { definition: definition(name), variant: 'default' }
 		: { definition: definition(name), variant: 'fork', forkId }
-const entry = (name: string, requires: string[] = []): PluginCatalogLayoutEntry => ({
+const entry = (
+	name: string,
+	requires: string[] = [],
+	category?: string,
+): PluginCatalogLayoutEntry => ({
 	address: node(name),
 	requires: requires.map(definition),
+	...(category === undefined ? {} : { category }),
 })
 const ref = (name: string) => formatPluginDefinitionReference(definition(name))
 const automatic = (entries: PluginCatalogLayoutEntry[]) =>
@@ -125,6 +154,62 @@ describe('automatic dependency groups', () => {
 		expect(() =>
 			automatic([entry('A'), { address: node('A', 'fork'), requires: [definition('B')] }]),
 		).toThrow('inconsistent facts')
+		expect(() =>
+			automatic([entry('A', [], 'Alpha'), { address: node('A', 'fork'), category: 'Beta' }]),
+		).toThrow('inconsistent facts')
+	})
+
+	it('groups declared categories (including singletons) ahead of dependency and shared sections', () => {
+		const groups = automatic([
+			entry('Solo', [], 'Solo / Ops'),
+			entry('Telegram', ['SharedDb'], 'Channels'),
+			entry('QQ', [], 'Channels'),
+			entry('Reports', ['Documents', 'SharedDb']),
+			entry('Documents'),
+			entry('Research', ['Dataset', 'SharedDb']),
+			entry('Dataset'),
+			entry('SharedDb', ['Storage']),
+			entry('Storage'),
+		])
+		expect(
+			groups.map((group) => ({
+				sectionId: group.sectionId,
+				name: group.name,
+				basis: group.basis,
+				nodes: group.nodes.map((address) => address.definition.exportName),
+			})),
+		).toEqual([
+			{
+				sectionId: 'category:Channels',
+				name: 'Channels',
+				basis: { kind: 'category', category: 'Channels' },
+				nodes: ['QQ', 'Telegram'],
+			},
+			{
+				sectionId: 'category:Solo%20%2F%20Ops',
+				name: 'Solo / Ops',
+				basis: { kind: 'category', category: 'Solo / Ops' },
+				nodes: ['Solo'],
+			},
+			{
+				sectionId: `auto:${ref('Reports')}`,
+				name: 'Reports',
+				basis: { kind: 'dependency', definition: definition('Reports') },
+				nodes: ['Documents', 'Reports'],
+			},
+			{
+				sectionId: `auto:${ref('Research')}`,
+				name: 'Research',
+				basis: { kind: 'dependency', definition: definition('Research') },
+				nodes: ['Dataset', 'Research'],
+			},
+			{
+				sectionId: 'auto:shared',
+				name: '共享依赖',
+				basis: { kind: 'shared' },
+				nodes: ['SharedDb', 'Storage'],
+			},
+		])
 	})
 })
 
@@ -265,5 +350,121 @@ describe('editable group document', () => {
 			),
 		])
 		expect(await layout.listSections(entries)).toMatchObject([{ name: 'Second' }])
+	})
+
+	it('gives manual groups and ungrouped entries precedence over declared category and restores category on reset', async () => {
+		const { layout, storage } = await setup()
+		const entries = [
+			entry('Telegram', [], 'Channels'),
+			entry('QQ', [], 'Channels'),
+			entry('Solo', [], 'Tools'),
+		]
+
+		const defaults = await layout.listSections(entries)
+		expect(defaults).toMatchObject([
+			{
+				sectionId: 'category:Channels',
+				name: 'Channels',
+				basis: { kind: 'category', category: 'Channels' },
+			},
+			{
+				sectionId: 'category:Tools',
+				name: 'Tools',
+				basis: { kind: 'category', category: 'Tools' },
+			},
+		])
+
+		// Manual group overrides declared category; ungrouped overrides declared category.
+		await storage.put(
+			'plugin-groups.json',
+			JSON.stringify(
+				document([{ id: 'custom', name: 'Custom', plugins: [ref('Telegram')] }], [ref('Solo')]),
+			),
+		)
+		expect(await layout.listSections(entries)).toMatchObject([
+			{
+				sectionId: 'manual:custom',
+				name: 'Custom',
+				basis: { kind: 'manual' },
+				nodes: [node('Telegram')],
+			},
+			{
+				sectionId: 'category:Channels',
+				name: 'Channels',
+				basis: { kind: 'category', category: 'Channels' },
+				nodes: [node('QQ')],
+			},
+		])
+
+		// Saving surviving category sections pins them as manual groups.
+		const saved = await layout.updateSections(
+			defaults.map((section) =>
+				section.sectionId === 'category:Channels' ? { ...section, name: 'Messaging' } : section,
+			),
+			entries,
+		)
+		expect(saved).toMatchObject([
+			{ name: 'Messaging', basis: { kind: 'manual' } },
+			{ name: 'Tools', basis: { kind: 'manual' } },
+		])
+
+		// Resetting (sections: null) clears plugin-groups.json and restores declared categories.
+		const reset = await layout.updateSections(null, entries)
+		expect(reset).toEqual(defaults)
+	})
+
+	it('flows @Plugin({ category }) and Host plugin({ category }) overrides through readPluginCatalog and reset', async () => {
+		await using host = await createHost({
+			document: 'session',
+			services: [managementAccess(), management()],
+			plugins: [TelegramAdapter, plugin(QqAdapter, { category: 'Channels' }), HubCore, RelayWorker],
+		})
+		await host.start()
+
+		const initial = await readPluginCatalog(host.ctx)
+		expect(
+			initial.plugins.find((item) => item.rootExportName === 'TelegramAdapter')?.category,
+		).toBe('Channels')
+		expect(initial.plugins.find((item) => item.rootExportName === 'QqAdapter')?.category).toBe(
+			'Channels',
+		)
+		expect(
+			initial.plugins.find((item) => item.rootExportName === 'HubCore')?.category,
+		).toBeUndefined()
+		expect(initial.sections).toMatchObject([
+			{
+				sectionId: 'category:Channels',
+				name: 'Channels',
+				basis: { kind: 'category', category: 'Channels' },
+				nodes: expect.arrayContaining([TelegramAdapter.nodeAddress(), QqAdapter.nodeAddress()]),
+			},
+			{
+				name: 'Relay Worker',
+				basis: { kind: 'dependency', definition: RelayWorker.definitionAddress() },
+			},
+		])
+
+		// User manual edit overrides category; ungrouped QqAdapter stays out of Channels.
+		const manual = await writePluginCatalogLayout(host.ctx, {
+			sections: [
+				{
+					sectionId: 'manual:ops',
+					name: 'Operations',
+					nodes: [TelegramAdapter.nodeAddress()],
+				},
+			],
+		})
+		expect(manual).toMatchObject([
+			{
+				sectionId: 'manual:ops',
+				name: 'Operations',
+				basis: { kind: 'manual' },
+				nodes: [TelegramAdapter.nodeAddress()],
+			},
+		])
+
+		// Reset restores declared & Host-overridden categories.
+		const restored = await writePluginCatalogLayout(host.ctx, { sections: null })
+		expect(restored).toEqual(initial.sections)
 	})
 })

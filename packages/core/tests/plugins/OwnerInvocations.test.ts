@@ -56,6 +56,21 @@ describe('owner invocations', () => {
 		})
 	})
 
+	it('releases OwnerInvocationLease automatically via TC39 Symbol.dispose (using)', async () => {
+		await withCoreInternalTestHost(async (host) => {
+			const owner = createOwnerContext(host.ctx, 'using-owner')
+			let leaseSignal!: AbortSignal
+			{
+				using lease = enterOwnerInvocation(owner)
+				leaseSignal = lease.signal
+				expect(leaseSignal.aborted).toBe(false)
+			}
+			// Lease was disposed when leaving the block, so closing completes synchronously.
+			expect(closeOwnerInvocations(owner)).toBeUndefined()
+			expect(leaseSignal.aborted).toBe(true)
+		})
+	})
+
 	it('closes an unused owner synchronously without allocating an invocation gate', async () => {
 		await withCoreInternalTestHost(async (host) => {
 			const owner = createOwnerContext(host.ctx, 'unused-owner')

@@ -1,4 +1,4 @@
-import MagicString from 'magic-string'
+import { RolldownMagicString } from './magic-string.ts'
 import {
 	parseStandaloneWithLang,
 	readIdentifier,
@@ -53,7 +53,7 @@ export async function lowerScriptServiceRefs(options: {
 	if (calls.length === 0) return undefined
 	let factory = '__pluxelScriptServiceRef'
 	while (options.code.includes(factory)) factory += '$'
-	const output = new MagicString(options.code)
+	const output = new RolldownMagicString(options.code)
 	for (const call of calls) {
 		const parameters = (call.typeArguments as AstNode | undefined)?.params as AstNode[] | undefined
 		const type = parameters?.length === 1 ? parameters[0] : undefined

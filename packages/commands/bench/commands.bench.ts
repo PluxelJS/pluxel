@@ -33,6 +33,7 @@ function defineUpdate(name = 'item.update') {
 
 const update = defineUpdate()
 const input = { id: 'item-42', count: 42, tags: ['stable', 'bench'] }
+const benchSignal = new AbortController().signal
 const router = createArgvRouter()
 router.bind(update, { routes: ['item update'], cli: { positionals: ['id'] } })
 const largePayload = Array.from({ length: 100 }, (_, index) => ({
@@ -90,7 +91,6 @@ for (let index = 0; index < catalog.length; index += 1) {
 	catalogRouter1000.bind(command, binding)
 }
 
-// oxlint-disable-next-line vitest/expect-expect -- A Vitest 5 benchmark test measures the registered work rather than asserting a result.
 test('command definition', async ({ bench }) => {
 	await bench.compare(
 		bench('define with cached schema identities', () => {
@@ -110,20 +110,18 @@ test('command definition', async ({ bench }) => {
 	)
 })
 
-// oxlint-disable-next-line vitest/expect-expect -- A Vitest 5 benchmark test measures the registered work rather than asserting a result.
 test('validated execution, small JSON', async ({ bench }) => {
 	await bench.compare(
 		bench('direct execute, small JSON', async () => {
 			consume(await update.execute(input))
 		}),
-		bench('direct execute with deadline, small JSON', async () => {
-			consume(await update.execute(input, { deadlineMs: Number.MAX_SAFE_INTEGER }))
+		bench('direct execute with signal, small JSON', async () => {
+			consume(await update.execute(input, { signal: benchSignal }))
 		}),
 		options,
 	)
 })
 
-// oxlint-disable-next-line vitest/expect-expect -- A Vitest 5 benchmark test measures the registered work rather than asserting a result.
 test('validated execution, payload scaling', async ({ bench }) => {
 	await bench.compare(
 		bench('direct execute, 1-item JSON round trip', async () => {
@@ -136,14 +134,12 @@ test('validated execution, payload scaling', async ({ bench }) => {
 	)
 })
 
-// oxlint-disable-next-line vitest/expect-expect -- A Vitest 5 benchmark test measures the registered work rather than asserting a result.
 test('shared ParseBox DSL', async ({ bench }) => {
 	await bench('direct execute with ParseBox transform', async () => {
 		consume(await searchPlayers.execute({ query: 'warnings >= 3', limit: 25 }))
 	}).run(options)
 })
 
-// oxlint-disable-next-line vitest/expect-expect -- A Vitest 5 benchmark test measures the registered work rather than asserting a result.
 test('argv resolution scaling', async ({ bench }) => {
 	await bench.compare(
 		bench('100 resolves among 1 route', () => {
@@ -171,7 +167,6 @@ test('argv resolution scaling', async ({ bench }) => {
 	)
 })
 
-// oxlint-disable-next-line vitest/expect-expect -- A Vitest 5 benchmark test measures the registered work rather than asserting a result.
 test('argv construction scaling', async ({ bench }) => {
 	await bench.compare(
 		bench('bind 10 argv routes transactionally', () => {

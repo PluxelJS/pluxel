@@ -13,6 +13,7 @@ import { readModuleImports } from '../compiler/imports'
 import { hasExportCondition, readSourceExportEntries } from '../source-exports'
 import { readRawManifest } from '../workspace/manifest'
 import type { WorkspacePackageJson } from '../workspace/package-json'
+import { PLUXEL_IMPORT_META_HINT, pruneCodeForTarget } from './runtime-meta'
 
 export type Witness = Readonly<{
 	target: HostTarget
@@ -52,8 +53,8 @@ export function importTargetWitness(
 	chain: readonly string[],
 ): Witness | undefined {
 	if (specifier.startsWith('node:') || builtins.has(specifier)) {
-		if (dynamic) return { target, kind: 'dynamic-node-builtin', chain }
-		if (target !== 'node') return { target, kind: 'node-builtin', chain }
+		if (target !== 'node')
+			return { target, kind: dynamic ? 'dynamic-node-builtin' : 'node-builtin', chain }
 	} else if (!dynamic) {
 		if (target !== 'node' && specifier.endsWith('.node')) return { target, kind: 'native', chain }
 		if (target !== 'node' && NODE_FRAMEWORK_EXPORTS.has(specifier))
@@ -72,11 +73,16 @@ function isRequiredDependency(manifest: WorkspacePackageJson, name: string): boo
 	)
 }
 
-type TargetImport = { specifier: string; dynamic: boolean; require?: true }
+type TargetImport = {
+	specifier: string
+	dynamic: boolean
+	require?: true
+	reachableTargets?: ReadonlySet<HostTarget>
+}
 
 const NODE_MODULES_SEGMENT = `${sep}node_modules${sep}`
 
-export function parseTargetImports(code: string, file: string): TargetImport[] | undefined {
+function parseRawTargetImports(code: string, file: string): TargetImport[] | undefined {
 	const module = readModuleImports(code, file, { commonjs: true })
 	if (!module) return undefined
 	const imports: TargetImport[] = []
@@ -86,6 +92,40 @@ export function parseTargetImports(code: string, file: string): TargetImport[] |
 		else imports.push({ specifier, dynamic: kind === 'dynamic' })
 	}
 	return imports
+}
+
+export function parseTargetImports(code: string, file: string): TargetImport[] | undefined {
+	const base = parseRawTargetImports(code, file)
+	if (!base || base.length === 0 || !code.includes(PLUXEL_IMPORT_META_HINT)) return base
+
+	const keyOf = (item: TargetImport): string =>
+		`${item.specifier}\0${item.dynamic ? '1' : '0'}\0${item.require ? '1' : '0'}`
+	const targetsByKey = new Map<string, Set<HostTarget>>()
+	for (const target of HOST_TARGETS) {
+		const prunedCode = pruneCodeForTarget(code, file, target)
+		const prunedImports = parseRawTargetImports(prunedCode, 'module.mjs') ?? base
+		for (const item of prunedImports) {
+			const key = keyOf(item)
+			let set = targetsByKey.get(key)
+			if (!set) {
+				set = new Set()
+				targetsByKey.set(key, set)
+			}
+			set.add(target)
+		}
+	}
+
+	const out: TargetImport[] = []
+	for (const item of base) {
+		const reachable = targetsByKey.get(keyOf(item))
+		if (!reachable || reachable.size === 0) continue
+		if (reachable.size === HOST_TARGETS.length) {
+			out.push(item)
+		} else {
+			out.push({ ...item, reachableTargets: reachable })
+		}
+	}
+	return out
 }
 
 export function readTargetImports(file: string): TargetImport[] {
@@ -134,7 +174,7 @@ function getTargetResolver(
 	target: HostTarget,
 	require = false,
 ): ResolverFactory {
-	const key = require ? `${target}:require` : target
+	const key = `${target}${require ? ':require' : ''}`
 	let resolver = session.resolvers.get(key)
 	if (!resolver) {
 		resolver = new ResolverFactory({
@@ -335,8 +375,9 @@ export function analyzePluginTargets(
 				imports = readTargetImports(currentFile)
 				importCache.set(currentFile, imports)
 			}
-			for (const { specifier, dynamic, require } of imports) {
+			for (const { specifier, dynamic, require, reachableTargets } of imports) {
 				if (state.stopped) break
+				if (reachableTargets && !reachableTargets.has(target)) continue
 				if (specifier === '#i18n' || specifier === '#i18n/messages') continue
 				const nextChain = [...relativeChain, specifier]
 				const name = readPackageName(specifier)
@@ -425,7 +466,7 @@ export function analyzePluginTargets(
 			imports = readTargetImports(file)
 			importCache.set(file, imports)
 		}
-		for (const { specifier, dynamic, require } of imports) {
+		for (const { specifier, dynamic, require, reachableTargets } of imports) {
 			if (specifier === '#i18n' || specifier === '#i18n/messages') continue
 			const importChain = [...chain, specifier]
 			const name = readPackageName(specifier)
@@ -434,6 +475,7 @@ export function analyzePluginTargets(
 			for (const [evaluation, state] of active) {
 				if (state.stopped) continue
 				const { target } = evaluation
+				if (reachableTargets && !reachableTargets.has(target)) continue
 				const witness = importTargetWitness(target, specifier, dynamic, importChain)
 				if (witness) record(witness, state)
 				if (

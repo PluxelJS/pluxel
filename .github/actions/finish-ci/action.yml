@@ -58,7 +58,7 @@ runs:
         mkdir -p .pluxel
         report=".pluxel/ci-task-details-${{ inputs.scope }}.txt"
         vp run --last-details > "$report" || true
-        if [ -s "$report" ] && grep -Eq '0 cache misses?([[:space:]]|$)' "$report"; then
+        if [ -s "$report" ] && grep -Eq '^Statistics:.*[[:space:]]0 cache misses([[:space:]]|$)' "$report"; then
           echo "has-misses=false" >> "$GITHUB_OUTPUT"
         else
           echo "has-misses=true" >> "$GITHUB_OUTPUT"

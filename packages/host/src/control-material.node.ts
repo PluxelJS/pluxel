@@ -61,7 +61,8 @@ function readControlAt(
 		if (!entry) return Object.freeze({ state: 'unavailable', reason: 'missing' })
 		return Object.freeze({
 			state: 'available',
-			format: 2,
+			format: 3,
+			forkable: entry.forkable,
 			contracts: entry.contracts,
 			material,
 		})

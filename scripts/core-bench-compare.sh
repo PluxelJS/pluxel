@@ -23,8 +23,8 @@ BASE_SHA="$(git rev-parse "$BASE_REF")"
 HEAD_SHA="$(git rev-parse "$HEAD_REF")"
 
 NODE_MAJOR="$(node -p 'Number(process.versions.node.split(".")[0])')"
-if [ "$NODE_MAJOR" -lt 24 ]; then
-	echo "[bench] Node 24 or newer is required; found $(node --version)." >&2
+if [ "$NODE_MAJOR" -lt 26 ]; then
+	echo "[bench] Node 26 or newer is required; found $(node --version)." >&2
 	exit 1
 fi
 
@@ -96,7 +96,7 @@ run_bench() {
 	if [ -n "$reference" ]; then
 		PLUXEL_BENCH_OUTPUT_DIR="$output_dir" \
 			PLUXEL_BENCH_REFERENCE="$reference" \
-			node --experimental-strip-types packages/core/bench/pluginLifecycle.bench.ts >>"$log_file" 2>&1 || core_status=$?
+			node packages/core/bench/pluginLifecycle.bench.ts >>"$log_file" 2>&1 || core_status=$?
 		if [ "$core_status" != 0 ]; then
 			tail -200 "$log_file"
 			# A strict Core regression writes its report. Also measure Host before returning the failure.
@@ -105,7 +105,7 @@ run_bench() {
 	else
 		if ! PLUXEL_BENCH_OUTPUT_DIR="$output_dir" \
 			PLUXEL_BENCH_STRICT=0 \
-			node --experimental-strip-types packages/core/bench/pluginLifecycle.bench.ts >>"$log_file" 2>&1; then
+			node packages/core/bench/pluginLifecycle.bench.ts >>"$log_file" 2>&1; then
 			tail -200 "$log_file"
 			return 1
 		fi

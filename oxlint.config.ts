@@ -75,6 +75,8 @@ const baselineRules: RuleMap = {
 	'typescript/no-unnecessary-type-assertion': 'off',
 	'typescript/no-unnecessary-type-conversion': 'off',
 	'typescript/no-unnecessary-type-parameters': 'off',
+	'typescript/no-unsafe-class-instance-assignment': 'off',
+	'typescript/no-unsafe-enum-assignment': 'off',
 	'typescript/no-unsafe-enum-comparison': 'off',
 	'typescript/no-unsafe-type-assertion': 'off',
 	'typescript/no-unsafe-unary-minus': 'off',

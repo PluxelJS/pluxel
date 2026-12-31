@@ -51,12 +51,17 @@ export async function startHostApplication<Startup>(
 		readonly startup: Startup
 	},
 	host: PluginHost,
+	signal?: AbortSignal,
 ): Promise<PluginApplyReport> {
 	try {
+		signal?.throwIfAborted()
 		await prepareHostApplication(application, host)
-		const report = await host.start()
+		signal?.throwIfAborted()
+		const report = await host.start(signal ? { signal } : undefined)
+		signal?.throwIfAborted()
 		if (application.acceptStartup) {
-			const status = await host.status()
+			const status = await host.status(signal ? { signal } : undefined)
+			signal?.throwIfAborted()
 			const accepted = await application.acceptStartup({
 				host,
 				startup: application.startup,
@@ -70,6 +75,7 @@ export async function startHostApplication<Startup>(
 			const status = await readUnreadyHostStatus(host.ctx, startupRecoveryNodes(host.ctx, report))
 			if (status) throw new HostApplicationStartupError(report, status)
 		}
+		signal?.throwIfAborted()
 		await application.launch?.({ host, startup: application.startup })
 		return report
 	} catch (error) {

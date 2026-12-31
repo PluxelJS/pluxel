@@ -4,8 +4,9 @@
 
 import { BasePlugin, formatPluginNodeReference, Plugin } from '@pluxel/core'
 
-@Plugin({ forkable: true })
+@Plugin()
 export class DemoWorker extends BasePlugin {
+	static readonly forkable = true
 	override init(): void {
 		this.ctx.logger.info('ready', {
 			address: formatPluginNodeReference(this.ctx.pluginInfo.nodeAddress),

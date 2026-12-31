@@ -18,14 +18,22 @@ description: 在当前插件的左侧、右侧或底部添加轻量辅助面板�
 
 ```ts
 // src/workbench.ts
+import { definePluginRef } from '@pluxel/core'
 import { workbench } from '@pluxel/workbench'
+import type { ReportsPlugin } from './index.ts'
 
-export const ReportsWorkbench = workbench.define(import.meta.url, {
-	guide: workbench.content({
-		document: './guide.md',
-		// 声明放置在左侧面板，并指定标题与排序权重
-		placement: { kind: 'panel', region: 'left', label: '操作指南', order: 10 },
-	}),
+const ReportsRef = definePluginRef<ReportsPlugin>()
+
+export const ReportsWorkbench = workbench.define({
+	owner: ReportsRef,
+	moduleUrl: import.meta.url,
+	entries: {
+		guide: workbench.content({
+			document: './guide.md',
+			// 声明放置在左侧面板，并指定标题与排序权重
+			placement: { kind: 'panel', region: 'left', label: '操作指南', order: 10 },
+		}),
+	},
 })
 ```
 

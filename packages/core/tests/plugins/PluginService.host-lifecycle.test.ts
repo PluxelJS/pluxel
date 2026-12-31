@@ -1,4 +1,4 @@
-import type { CoreHostConfig } from '@pluxel/core'
+import type { CoreHostConfig, PluginInit } from '@pluxel/core'
 import {
 	consumePluginDefinitionCandidate,
 	type CoreCommitPublication,
@@ -35,7 +35,7 @@ class OrderedPart extends PluginPart<Provider> {
 
 @Plugin()
 class Provider extends BasePlugin {
-	readonly part = this.parts.use(OrderedPart)
+	readonly part = this.$use.part(OrderedPart)
 
 	override init() {
 		events.push('plugin:init')
@@ -57,9 +57,9 @@ let optionalCleanups: number
 class Optional extends BasePlugin {
 	connected = false
 
-	override init() {
+	override init(setup: PluginInit) {
 		optionalStarts++
-		const provider = this.plugins.optional(ProviderRef)
+		const provider = setup.optional(ProviderRef)
 		this.connected = provider !== undefined
 		if (provider)
 			this.ctx.effects.defer(() => {
@@ -284,8 +284,8 @@ const FailedLinkRef = definePluginRef<FailedLink>()
 
 @Plugin()
 class LinkObserver extends BasePlugin {
-	override init() {
-		this.plugins.optional(FailedLinkRef)
+	override init(setup: PluginInit) {
+		setup.optional(FailedLinkRef)
 	}
 }
 
@@ -404,8 +404,10 @@ class TeardownConsumer extends BasePlugin {
 	}
 }
 
-@Plugin({ forkable: true })
-class ToggleForkable extends BasePlugin {}
+@Plugin()
+class ToggleForkable extends BasePlugin {
+	static readonly forkable = true
+}
 
 it('keeps reads on the committed graph during teardown and publishes stopped generations if onGraphCommitted throws', async () => {
 	const publications: CoreCommitPublication[] = []
@@ -462,7 +464,7 @@ it('keeps reads on the committed graph during teardown and publishes stopped gen
 
 it('allows removing forkability and dematerializing existing forks in one atomic update', async () => {
 	await using host = hostWithHooks({})
-	const forkAddress = ToggleForkable.nodeAddress('east')
+	const forkAddress = ToggleForkable.fork('east').nodeAddress()
 	const first = host.pluginService.beginUpdate({ reason: 'initial' })
 	const v1 = consumePluginDefinitionCandidate(ToggleForkable)
 	first.materializeNode(ToggleForkable.nodeAddress(), v1)
@@ -475,7 +477,7 @@ it('allows removing forkability and dematerializing existing forks in one atomic
 		declaration: Object.freeze({ ...v1.declaration, forkable: false }),
 	})
 	const next = host.pluginService.beginUpdate({ reason: 'drop-forkable' })
-	next.replaceDefinition(ToggleForkable.address(), nonForkable)
+	next.replaceDefinition(ToggleForkable.definitionAddress(), nonForkable)
 	next.dematerializeNode(forkAddress, { cascadeDependents: false })
 	const nextResult = await next.commit()
 	expect(nextResult.ok).toBe(true)

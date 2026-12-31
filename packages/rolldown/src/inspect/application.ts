@@ -188,7 +188,7 @@ export async function inspectApplicationInputs(options: {
 			if (!schemaRef) {
 				gaps.push(
 					diagnostic(
-						new DeclarationGap('unresolved_symbol', 'Cannot locate configs.use() for input.'),
+						new DeclarationGap('unresolved_symbol', 'Cannot locate this.$use.config() for input.'),
 						input.node,
 						file,
 					),
@@ -210,6 +210,13 @@ export async function inspectApplicationInputs(options: {
 						symbol.local,
 					)
 				if (target) schemaLocation = loc(target, symbol.moduleId)
+			} else if (unwrapped.type === 'MemberExpression') {
+				const resolved = await checked(
+					resolver.resolveValue({ module: schemaModule, node: unwrapped }),
+				)
+				if (resolved?.kind === 'expression' && resolved.node !== unwrapped) {
+					schemaLocation = loc(resolved.node, resolved.module.id)
+				}
 			}
 			const usage = loc(input.node, file)
 			bindings.push({

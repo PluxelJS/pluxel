@@ -1,4 +1,5 @@
 import type { RootContext } from '@pluxel/core'
+import { readWorkbenchBackend } from './services/workbench'
 import { WorkbenchHost } from './token'
 
 const ARTIFACT_BASE = '/__pluxel/runtime/federation/'
@@ -7,7 +8,7 @@ const ARTIFACT_BASE = '/__pluxel/runtime/federation/'
 export function createWorkbenchArtifactHandler(
 	root: RootContext,
 ): (request: Request) => Promise<Response | undefined> {
-	const backend = root.service(WorkbenchHost)
+	const backend = readWorkbenchBackend(root.service(WorkbenchHost))
 	return async (request) => {
 		const pathname = new URL(request.url).pathname
 		if (!pathname.startsWith(ARTIFACT_BASE)) return undefined

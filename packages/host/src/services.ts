@@ -2,9 +2,13 @@ import {
 	getServiceDefinitionKey,
 	getServiceDefinitionAccess,
 	getServiceInstallationDefinition,
+	installOwnerViewService as coreInstallOwnerViewService,
+	installRootService as coreInstallRootService,
+	installScopeService as coreInstallScopeService,
 	resolveContextService,
 } from '@pluxel/core/internal'
 import {
+	type Context,
 	type EffectsScope,
 	type RootContext,
 	type PluginNodeAddress,
@@ -13,10 +17,32 @@ import {
 import type {
 	CorePluginLifecycleHooks,
 	CoreGenerationRejection,
+	OwnerViewServiceInstallation,
+	RootServiceInstallation,
+	ScopeServiceInstallation,
 	ServiceDefinition,
 	ServiceAccess,
 	ServiceInstallation,
 } from '@pluxel/core/host'
+
+export const installRootService: <T>(
+	definition: ServiceDefinition<T, 'all' | 'root'>,
+	options: { readonly access?: 'all' | 'root'; create(ctx: RootContext): NoInfer<T> },
+) => RootServiceInstallation<T> = coreInstallRootService
+
+export const installScopeService: <T, A extends 'all' | 'owner' = 'all'>(
+	definition: ServiceDefinition<T, A>,
+	options: { readonly access?: A; create(ctx: Context): NoInfer<T> },
+) => ScopeServiceInstallation<T, A> = coreInstallScopeService
+
+export const installOwnerViewService: <B, T, A extends 'all' | 'owner' = 'all'>(
+	definition: ServiceDefinition<T, A>,
+	options: {
+		readonly access?: A
+		createRoot(ctx: RootContext): B
+		createView(backing: B, owner: Context): NoInfer<T>
+	},
+) => OwnerViewServiceInstallation<B, T, A> = coreInstallOwnerViewService
 
 export type HostServiceDependencies = Readonly<
 	Record<string, ServiceDefinition<any, 'all' | 'root'>>

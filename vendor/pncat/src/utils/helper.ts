@@ -6,6 +6,12 @@ export function isObject(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
+export function toArray<T>(value: T | T[] | null | undefined): T[] {
+  if (value === null || value === undefined)
+    return []
+  return Array.isArray(value) ? value : [value]
+}
+
 export function cloneDeep<T>(data: T): T {
   return structuredClone(data)
 }

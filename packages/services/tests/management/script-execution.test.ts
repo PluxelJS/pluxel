@@ -49,7 +49,7 @@ async function artifact(body: string): Promise<ScriptArtifact> {
 }
 async function settled(control: ScriptControlClient, id: string): Promise<ScriptRunSnapshot> {
 	for (let attempt = 0; attempt < 2; attempt++) {
-		const run = await control.result(id, 1000)
+		const run = await control.result(id, { waitMs: 1000 })
 		if (['succeeded', 'failed', 'cancelled'].includes(run.state)) return run
 	}
 	throw new Error('Run did not settle')
@@ -90,7 +90,7 @@ it('executes authenticated uploads on a real TLS Host, retaining identity and re
 			{
 				moduleId: counterFixture,
 				className: 'ScriptCounter',
-				definition: ScriptCounter.address(),
+				definition: ScriptCounter.definitionAddress(),
 			},
 		],
 	})
@@ -101,7 +101,7 @@ it('executes authenticated uploads on a real TLS Host, retaining identity and re
 				{ root: process.cwd(), mode: 'test', env: {}, bindings: {} },
 				{ workbench: false, managementHttp: { scripts } },
 			),
-			document: false,
+			document: 'session',
 		})
 		setHostCatalogProvenance(
 			host.ctx,
@@ -111,7 +111,8 @@ it('executes authenticated uploads on a real TLS Host, retaining identity and re
 					{
 						control: {
 							state: 'available',
-							format: 2,
+							format: 3,
+							forkable: false,
 							contracts: generation.manifest.definitions[0].contracts,
 							material: generation,
 						},
@@ -182,7 +183,7 @@ it('executes authenticated uploads on a real TLS Host, retaining identity and re
 			expect(description.protocol.capabilities).toContain('plugins.control-materials')
 			const index = await managementClient.materials.manifest()
 			expect(index.materials).toHaveLength(1)
-			expect(index.definitions[0].definition).toEqual(ScriptCounter.address())
+			expect(index.definitions[0].definition).toEqual(ScriptCounter.definitionAddress())
 			const credentials = join(directory, 'sync-credentials.json')
 			await writeFile(credentials, JSON.stringify({ password: SCRIPT_TEST_PASSWORD }), {
 				mode: 0o600,
@@ -214,7 +215,7 @@ it('executes authenticated uploads on a real TLS Host, retaining identity and re
 					out: join(directory, 'synced-control'),
 					definitions: [
 						{
-							definition: ScriptCounter.address(),
+							definition: ScriptCounter.definitionAddress(),
 							exportName: 'ScriptCounter',
 							module: expect.any(String),
 						},

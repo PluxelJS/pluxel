@@ -1,3 +1,4 @@
+import { base64ToBytes } from './base64'
 import {
 	configBytesToBase64,
 	immutableConfigRecord,
@@ -67,7 +68,7 @@ function decodeBase64(text: unknown): Uint8Array<ArrayBuffer> {
 	if (typeof text !== 'string') return invalid()
 	let raw: Uint8Array<ArrayBuffer>
 	try {
-		raw = Uint8Array.from(atob(text), (c) => c.charCodeAt(0))
+		raw = base64ToBytes(text)
 	} catch {
 		return invalid()
 	}

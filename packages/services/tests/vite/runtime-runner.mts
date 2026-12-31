@@ -551,7 +551,7 @@ async function invokeHotUpdate(
 	mutate: () => Promise<void>,
 ): Promise<void> {
 	const hook = typeof route.hotUpdate === 'function' ? route.hotUpdate : route.hotUpdate?.handler
-	if (typeof hook !== 'function') throw new Error('static Vite hot-update hook is missing')
+	if (typeof hook !== 'function') throw new TypeError('static Vite hot-update hook is missing')
 	// Subscribe before changing bytes: the route's dependency watcher can admit and settle a batch
 	// before the explicit hook runs. Reports already present at entry belong to earlier mutations.
 	// The route-owned subscription remains valid across Host replacement.

@@ -53,10 +53,10 @@ it('reloads a shared file into the same native Store and its derived Store witho
 	await using temporary = await createDiskFixture()
 	const { zenfs, file } = fixture(temporary.path)
 	await using writer = createCoreTestHost({ zenfs })
-	const source = await writer.add(SharedState.nodeAddress())
+	const source = await writer.add(SharedState)
 	await source.state.flush()
 	await using reader = createCoreTestHost({ zenfs })
-	const target = await reader.add(SharedState.nodeAddress())
+	const target = await reader.add(SharedState)
 	const store = target.store
 	const projection = createStore(() => store.state.items?.[0]?.name)
 	const observed: unknown[] = []
@@ -83,7 +83,7 @@ it('validates an external snapshot against the live native schema before notifyi
 	await using temporary = await createDiskFixture()
 	const { zenfs, file } = fixture(temporary.path, SchemaState)
 	await using host = createCoreTestHost({ zenfs })
-	const owner = await host.add(SchemaState.nodeAddress())
+	const owner = await host.add(SchemaState)
 	await owner.state.flush()
 	const runtime = requireStateHost(getCoreTestHostContext(host))
 	const changes: unknown[] = []
@@ -113,7 +113,7 @@ it('clears a transient read error when the same file becomes readable again', as
 	await using temporary = await createDiskFixture()
 	const { zenfs } = fixture(temporary.path)
 	await using host = createCoreTestHost({ zenfs })
-	const owner = await host.add(SharedState.nodeAddress())
+	const owner = await host.add(SharedState)
 	await owner.state.flush()
 	const ctx = getCoreTestHostContext(host)
 	const runtime = requireStateHost(ctx)
@@ -136,7 +136,7 @@ it('keeps saving local changes after an observer throws during external loading'
 	await using temporary = await createDiskFixture()
 	const { zenfs, file } = fixture(temporary.path)
 	await using host = createCoreTestHost({ zenfs })
-	const owner = await host.add(SharedState.nodeAddress())
+	const owner = await host.add(SharedState)
 	await owner.state.flush()
 	const runtime = requireStateHost(getCoreTestHostContext(host))
 	const observerError = new Error('consumer failed')
@@ -163,7 +163,7 @@ it('observes native writes from another process and reports malformed updates wi
 	await using temporary = await createDiskFixture()
 	const { zenfs, file } = fixture(temporary.path)
 	await using host = createCoreTestHost({ zenfs })
-	const owner = await host.add(SharedState.nodeAddress())
+	const owner = await host.add(SharedState)
 	await owner.state.flush()
 	await promisify(execFile)(process.execPath, [
 		'--input-type=module',

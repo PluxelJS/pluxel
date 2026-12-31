@@ -1,24 +1,16 @@
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, Plugin, type PluginInit } from '@pluxel/core'
+import * as v from 'valibot'
 
-const schema = {
-	'~standard': {
-		version: 1 as const,
-		vendor: 'script-transport-test',
-		types: undefined as { input: Record<string, unknown>; output: { count: number } } | undefined,
-		validate(input: unknown) {
-			const count = (input as { count?: unknown })?.count ?? 2
-			return typeof count === 'number'
-				? { value: { count } }
-				: { issues: [{ message: 'Expected number' }] }
-		},
-	},
-}
+const schema = v.object({
+	count: v.optional(v.number(), 2),
+})
 @Plugin()
 export class ScriptCounter extends BasePlugin {
-	readonly config = this.configs.use(schema)
+	declare static readonly $spec: typeof schema
+	readonly config = this.$use.config(schema)
 	count = 2
-	init() {
-		this.configs.onUpdate(this.config, ({ desired }) => {
+	override init(setup: PluginInit) {
+		setup.onConfigUpdate(this.config, ({ desired }) => {
 			this.count = desired.count
 		})
 	}

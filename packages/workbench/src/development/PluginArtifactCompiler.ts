@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { pluginDefinitionIndexKey, type Context } from '@pluxel/core'
@@ -9,6 +9,7 @@ import type {
 import type { WorkbenchArtifactCandidate } from '../services/workbench/WorkbenchArtifactService'
 import type { WorkbenchContentArtifactCandidate } from '../services/workbench/WorkbenchContentArtifactService'
 import type { WorkbenchProducerStatusReporter } from '../services/workbench/WorkbenchProducerStatusService'
+import { SHA256_HEX, sha256 } from '../services/workbench/sha256'
 import {
 	WORKBENCH_FEDERATION_MANIFEST_FILE,
 	type WorkbenchFederationProducerPlan,
@@ -108,7 +109,6 @@ export type PreparedWorkbenchArtifacts = Readonly<{
 }>
 
 const ARTIFACT_CACHE_KEEP = 5
-const SHA256 = /^[a-f\d]{64}$/
 
 /**
  * Route-neutral development artifact compiler.
@@ -651,7 +651,7 @@ export class PluginArtifactCompiler {
 		const names = await readdir(root).catch((): string[] => [])
 		const revisions: Array<{ name: string; path: string; mtime: number }> = []
 		for (const name of names) {
-			if (!SHA256.test(name)) continue
+			if (!SHA256_HEX.test(name)) continue
 			const path = join(root, name)
 			const artifact = await stat(join(path, WORKBENCH_CONTENT_ARTIFACT_FILE)).catch(
 				(): null => null,
@@ -804,14 +804,10 @@ async function validateExistingContentArtifact(
 }
 
 function parseSha256(input: unknown, label: string): string {
-	if (typeof input !== 'string' || !SHA256.test(input)) {
+	if (typeof input !== 'string' || !SHA256_HEX.test(input)) {
 		throw new TypeError(`[workbench] ${label} must be a lowercase SHA-256 digest`)
 	}
 	return input
-}
-
-function sha256(input: Uint8Array | string): string {
-	return createHash('sha256').update(input).digest('hex')
 }
 
 function errorCode(error: unknown): string {

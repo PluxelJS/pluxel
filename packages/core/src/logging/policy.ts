@@ -70,7 +70,8 @@ export function normalizePluginLogPolicySnapshot(input: unknown): PluginLogPolic
 	const raw = input as Record<string, unknown>
 	if (raw.version !== 3)
 		throw new Error(`Unsupported plugin log policy version: ${String(raw.version)}`)
-	if (!Array.isArray(raw.overrides)) throw new Error('Plugin log policy overrides must be an array')
+	if (!Array.isArray(raw.overrides))
+		throw new TypeError('Plugin log policy overrides must be an array')
 	if (raw.overrides.length > MAX_PLUGIN_OVERRIDES)
 		throw new Error(`Plugin log policy has too many overrides: ${raw.overrides.length}`)
 	const seen = new Set<string>()
@@ -95,6 +96,21 @@ export const DEFAULT_PLUGIN_LOG_POLICY: PluginLogPolicySnapshot = {
 }
 
 type CompiledOverride = { owner: PluginNodeAddress; rank: number }
+
+export class PluginLogPolicyRevisionConflictError extends Error {
+	override readonly name = 'PluginLogPolicyRevisionConflictError'
+	readonly code = 'plugin_log_policy_revision_conflict' as const
+
+	constructor(
+		readonly expectedRevision: number,
+		readonly currentRevision: number,
+	) {
+		super(
+			`Plugin log policy revision conflict: expected ${expectedRevision}, current ${currentRevision}`,
+		)
+		Object.setPrototypeOf(this, PluginLogPolicyRevisionConflictError.prototype)
+	}
+}
 
 export class RuntimePluginLogPolicy {
 	private defaultRank = LEVEL_RANK.info
@@ -156,9 +172,7 @@ export class RuntimePluginLogPolicy {
 
 	assertRevision(expectedRevision: number): void {
 		if (expectedRevision !== this.revisionValue)
-			throw new Error(
-				`Plugin log policy revision conflict: expected ${expectedRevision}, current ${this.revisionValue}`,
-			)
+			throw new PluginLogPolicyRevisionConflictError(expectedRevision, this.revisionValue)
 	}
 
 	replace(snapshot: PluginLogPolicySnapshot): PluginLogPolicyMutationResult {

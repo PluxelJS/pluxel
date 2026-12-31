@@ -5,6 +5,9 @@ import {
 	readBoundedBytes,
 	readBoundedStream,
 	readBoundedText,
+	type BodySource,
+	type ReadBoundedOptions,
+	type ResponseBody,
 } from '@pluxel/kit/bytes'
 
 function streamed(chunks: readonly Uint8Array[], headers?: HeadersInit) {
@@ -65,6 +68,7 @@ it.each(['identity', 'gzip'])(
 		}
 		await expect(readBoundedBytes(response, 4194304)).rejects.toMatchObject({
 			name: 'ByteLimitError',
+			code: 'byte_limit_exceeded',
 			maxBytes: 4194304,
 			actualBytes: 4194305,
 		})
@@ -88,6 +92,7 @@ it.each<HeadersInit>([
 	})
 	await expect(readBoundedBytes({ body, headers: new Headers(headers) }, 3)).rejects.toMatchObject({
 		name: 'ByteLimitError',
+		code: 'byte_limit_exceeded',
 		maxBytes: 3,
 		actualBytes: 4,
 	})
@@ -109,18 +114,125 @@ it('aborts a stalled read even when transport cancellation does not settle', asy
 	const cause = new Error('stopped')
 	const cancel = vi.fn<() => Promise<void>>(() => new Promise(() => {}))
 	const body = new ReadableStream<Uint8Array>({ cancel })
-	const pending = readBoundedStream(body, 4, controller.signal)
+	const pending = readBoundedStream(body, 4, { signal: controller.signal })
 	controller.abort(cause)
 	await expect(pending).rejects.toBe(cause)
 	expect(cancel).toHaveBeenCalledOnce()
 	expect(body.locked).toBe(false)
 })
 
+it('fast-fails on expectedBytes above maxBytes before pulling and respects content-length', async () => {
+	const streamPull = vi.fn<() => void>()
+	const streamCancel = vi.fn<() => void>()
+	const streamBody = new ReadableStream<Uint8Array>(
+		{ pull: streamPull, cancel: streamCancel },
+		{ highWaterMark: 0 },
+	)
+	const options: ReadBoundedOptions = { expectedBytes: 5 }
+	await expect(readBoundedStream(streamBody, 4, options)).rejects.toMatchObject({
+		name: 'ByteLimitError',
+		code: 'byte_limit_exceeded',
+		maxBytes: 4,
+		actualBytes: 5,
+	})
+	expect(streamPull).not.toHaveBeenCalled()
+	expect(streamCancel).toHaveBeenCalledOnce()
+	expect(streamBody.locked).toBe(false)
+
+	const bytesPull = vi.fn<() => void>()
+	const bytesCancel = vi.fn<() => void>()
+	const response: ResponseBody = {
+		body: new ReadableStream<Uint8Array>(
+			{ pull: bytesPull, cancel: bytesCancel },
+			{ highWaterMark: 0 },
+		),
+		headers: new Headers(),
+	}
+	await expect(readBoundedBytes(response, 4, { expectedBytes: 9 })).rejects.toMatchObject({
+		name: 'ByteLimitError',
+		code: 'byte_limit_exceeded',
+		maxBytes: 4,
+		actualBytes: 9,
+	})
+	expect(bytesPull).not.toHaveBeenCalled()
+	expect(bytesCancel).toHaveBeenCalledOnce()
+
+	const oversizedHeaderCancel = vi.fn<() => void>()
+	const oversizedHeaderResponse: ResponseBody = {
+		body: new ReadableStream<Uint8Array>({ cancel: oversizedHeaderCancel }, { highWaterMark: 0 }),
+		headers: new Headers({ 'content-length': '10' }),
+	}
+	await expect(
+		readBoundedBytes(oversizedHeaderResponse, 4, { expectedBytes: 2 }),
+	).rejects.toMatchObject({
+		name: 'ByteLimitError',
+		code: 'byte_limit_exceeded',
+		maxBytes: 4,
+		actualBytes: 10,
+	})
+	expect(oversizedHeaderCancel).toHaveBeenCalledOnce()
+
+	const textCancel = vi.fn<() => void>()
+	await expect(
+		readBoundedText(
+			{
+				body: new ReadableStream<Uint8Array>({ cancel: textCancel }, { highWaterMark: 0 }),
+				headers: new Headers(),
+			},
+			4,
+			{ expectedBytes: 6 },
+		),
+	).rejects.toMatchObject({
+		name: 'ByteLimitError',
+		code: 'byte_limit_exceeded',
+		maxBytes: 4,
+		actualBytes: 6,
+	})
+	expect(textCancel).toHaveBeenCalledOnce()
+})
+
+it('supports options.signal abort on readBoundedBytes and readBoundedText', async () => {
+	const cause = new Error('cancelled')
+	const bytesCancel = vi.fn<() => void>()
+	const controller = new AbortController()
+	const pendingBytes = readBoundedBytes(
+		{ body: new ReadableStream<Uint8Array>({ cancel: bytesCancel }), headers: new Headers() },
+		16,
+		{ signal: controller.signal },
+	)
+	controller.abort(cause)
+	await expect(pendingBytes).rejects.toBe(cause)
+	expect(bytesCancel).toHaveBeenCalledOnce()
+
+	const textCancel = vi.fn<() => void>()
+	await expect(
+		readBoundedText(
+			{ body: new ReadableStream<Uint8Array>({ cancel: textCancel }), headers: new Headers() },
+			16,
+			{ signal: AbortSignal.abort(cause) },
+		),
+	).rejects.toBe(cause)
+	expect(textCancel).toHaveBeenCalledOnce()
+})
+
+it('uses options.expectedBytes as a non-authoritative single-buffer hint and exposes ByteLimitError.code', async () => {
+	const error = new ByteLimitError(4, 8)
+	expect(error).toBeInstanceOf(RangeError)
+	expect(error.code).toBe('byte_limit_exceeded')
+	expect(error._tag).toBe('ByteLimitError')
+
+	const payload = Uint8Array.of(10, 20, 30, 40)
+	const source: BodySource = streamed([payload.subarray(0, 2), payload.subarray(2, 4)])
+	const bytes = await readBoundedStream(source.body, 8, { expectedBytes: 4 })
+	expect(bytes).toEqual(payload)
+	expect(bytes.buffer.byteLength).toBe(4)
+})
+
 it('discards early failures and releases the reader when a stream errors', async () => {
 	const cancel = vi.fn<() => void>()
 	await expect(readBoundedStream(new ReadableStream({ cancel }), -1)).rejects.toThrow(RangeError)
 	await expect(
-		readBoundedStream(new ReadableStream({ cancel }), 1, AbortSignal.abort('stop')),
+		readBoundedStream(new ReadableStream({ cancel }), 1, { signal: AbortSignal.abort('stop') }),
 	).rejects.toBe('stop')
 	discardBody({ body: new ReadableStream({ cancel }) })
 	expect(cancel).toHaveBeenCalledTimes(3)

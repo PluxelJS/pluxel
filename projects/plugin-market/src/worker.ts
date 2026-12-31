@@ -7,13 +7,13 @@ export default {
 		if (isHostedRegistryPath(new URL(request.url).pathname) && !hasHostedRegistryBindings(env))
 			return new Response(null, { status: 404 })
 		return host.run({ env: marketEnvironment(env), signal: request.signal, ctx }, async (sdk) => {
-			const { instance } = await sdk.plugin(market.nodeAddress()).instance()
+			const { instance } = await sdk.plugin(market).instance()
 			return instance.fetch(request, env)
 		})
 	},
 	async scheduled(_controller, env, ctx) {
 		await host.run({ env: marketEnvironment(env), ctx }, async (sdk) => {
-			const { instance } = await sdk.plugin(market.nodeAddress()).instance()
+			const { instance } = await sdk.plugin(market).instance()
 			return instance.processNotifications(env)
 		})
 	},

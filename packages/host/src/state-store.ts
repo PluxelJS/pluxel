@@ -79,6 +79,7 @@ export class HostPolicyReadOnlyError extends Error {
 export class HostPolicyStore {
 	readonly ready: Promise<void>
 	readonly declaredNodes: ReadonlyMap<string, PluginNodeAddress>
+	readonly definitionCategories: ReadonlyMap<string, string>
 	isReady = false
 	private managed: HostPolicyInput = Object.freeze({})
 	private revision = 0
@@ -106,9 +107,11 @@ export class HostPolicyStore {
 		private readonly deployment: DeploymentFile | undefined = documents.storage
 			? new DeploymentFile(documents.storage)
 			: undefined,
+		definitionCategories: ReadonlyMap<string, string> = new Map(),
 	) {
 		this.nodeModes = indexChoices(options.nodeModes)
 		this.declaredNodes = new Map(declaredNodes.map((node) => [pluginNodeIndexKey(node), node]))
+		this.definitionCategories = new Map(definitionCategories)
 		assertResolvedHostStoreStorage(documents)
 		this.retention = documents.retention ?? (documents.storage ? 'unknown' : 'session')
 		ctx.effects.defer(() => this.dispose(), { tag: 'HostPolicyStore' })
@@ -366,15 +369,15 @@ export function resolveHostPolicyValues(
 		dependencyOverrides: resolveNodeChoices(
 			declared.dependencyOverrides,
 			saved.dependencyOverrides,
-			({ consumer, requirement }) => ({
+			({ consumer, token }) => ({
 				field: 'dependencyOverrides',
 				consumer,
-				requirement,
+				token,
 			}),
 			selections,
 			modeForNode,
-		).flatMap(({ consumer, requirement, provider }) =>
-			provider === null ? [] : [{ consumer, requirement, provider }],
+		).flatMap(({ consumer, token, provider }) =>
+			provider === null ? [] : [{ consumer, token, provider }],
 		),
 		providerDefaults: globalChoice('providerDefaults'),
 	})
@@ -499,10 +502,10 @@ function applyManagedPolicyAction(
 				break
 			}
 			case 'set-dependency-override': {
-				const { consumer, requirement, provider } = operation
+				const { consumer, token, provider } = operation
 				const key = pluginNodeIndexKey(consumer)
 				const choices = assignments.get(key) ?? []
-				choices.push({ consumer, requirement, provider })
+				choices.push({ consumer, token, provider })
 				assignments.set(key, choices)
 				break
 			}

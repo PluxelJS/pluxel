@@ -5,7 +5,7 @@ import type {
 	WorkbenchInternalStoreObserver,
 } from '../../workbench/client-protocol.ts'
 import {
-	assertWorkbenchPortableValue,
+	validateWorkbenchPortableValue,
 	type WorkbenchPortableValue,
 } from '../../workbench/portable-value.ts'
 import { waitForObserver } from './observer-delivery.ts'
@@ -125,7 +125,8 @@ export function readInitialWorkbenchState(
 }
 
 function capture(value: unknown): WorkbenchPortableValue {
-	assertWorkbenchPortableValue(value, 'Workbench View state')
 	// The queued frame belongs to the lease, including when the producer owns a mutable Store.
-	return structuredClone(value)
+	return structuredClone(
+		validateWorkbenchPortableValue(value, 'Workbench View state'),
+	) as WorkbenchPortableValue
 }

@@ -30,6 +30,7 @@ export default defineConfig({
 			mantine: 'src/mantine/index.ts',
 			federation: 'src/workbench/federation.ts',
 			'internal/transport': 'src/workbench/shared-transport.ts',
+			'internal/toolchain': 'src/workbench/toolchain.ts',
 			'internal/react': 'src/workbench/react-internal.tsx',
 			vite: 'src/vite.ts',
 		},
@@ -73,7 +74,7 @@ export default defineConfig({
 			},
 			'check-types': {
 				command:
-					'tsc --noEmit --pretty false && tsc --noEmit --pretty false -p shell/tsconfig.json',
+					'tsrs --noEmit --pretty false && tsrs --noEmit --pretty false -p shell/tsconfig.json',
 				dependsOn: [
 					'prepare-i18n',
 					{ task: 'compile', from: ['dependencies', 'devDependencies', 'peerDependencies'] },

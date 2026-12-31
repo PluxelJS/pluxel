@@ -5,7 +5,7 @@ description: 使用官方服务预设快速搭建生产服务，或按需挑选�
 
 宿主（Host）除了托管插件的依赖图之外，还可以为插件提供统一的外部基础设施服务，如 HTTP、指令和 Workbench 管理面板。
 
-Core 的 Context 直接提供 `ctx.logger`、`ctx.effects` 和 `ctx.events`。Plugin Context 另有 `ctx.fs()`、`ctx.state`、`ctx.vault`、`ctx.wretch` 和 `ctx.fetch`，配置日志后的根 Context 另有 `root.logging`。应用通过 `coreConfig.zenfs` 选择文件后端，通过 `coreConfig.vault` 配置凭据后端，通过 `coreConfig.logtape` 配置日志。出站策略通过 `coreConfig.http` 声明。 [受管出站 HTTP](../plugin-development/outbound-http.md)
+Core 的 Context 直接提供 `ctx.logger`、`ctx.effects` 和 `ctx.events`（`channel`、`group`、`bus`）。Plugin Context 另有 `ctx.signal`、`ctx.caller`、`ctx.fs()`、`ctx.state`、`ctx.vault`、`ctx.wretch` 和 `ctx.fetch`，配置日志后的根 Context 另有 `root.logging`。应用通过 `coreConfig.zenfs` 选择文件后端，通过 `coreConfig.vault` 配置凭据后端，通过 `coreConfig.logtape` 配置日志。出站策略通过 `coreConfig.http` 声明。 [受管出站 HTTP](../plugin-development/outbound-http.md)
 
 你可以直接使用官方推荐的 `servicesPreset()` 开箱组合，也可以根据特定需求按需挑选服务甚至编写自定义服务。
 
@@ -61,13 +61,13 @@ Standalone 由交付根目录派生 `artifacts/node`，modules 按已安装的�
 services: await servicesPreset(startup, {
 	workbench: {
 		service: {
-			initialShortcuts: [{ target: OrdersPlugin.nodeAddress(), entryKey: 'overview' }],
+			initialShortcuts: [{ target: OrdersPlugin, entryKey: 'overview' }],
 		},
 	},
 })
 ```
 
-- `target`：插件的节点地址；
+- `target`：插件节点目标（支持插件类、`.fork(id)`、`/control` 描述符或纯 `PluginNodeAddress`；在 Vite 开发模式下，若希望避免与 `services` 回调产生热更新耦合，可使用 `import type` + `definePluginRef<OrdersPlugin>().nodeAddress()`）；
 - `entryKey`：插件在 Workbench 声明中定义的稳定视图键；
 - 这些入口仅作为用户的初始布局推荐，用户后续可以自由在界面中取消固定或重新调整。
 
@@ -87,14 +87,14 @@ export default defineHostApplication(async (startup) => ({
 	services: await servicesPreset(startup, {
 		workbench: {
 			service: {
-				initialShortcuts: [{ target: VaultAdminPlugin.nodeAddress(), entryKey: 'overview' }],
+				initialShortcuts: [{ target: VaultAdminPlugin, entryKey: 'overview' }],
 			},
 		},
 	}),
 }))
 ```
 
-[Vault 页面操作](../workbench/operations.md#管理-vault) · [凭据后端与 Management 操作](./configuration.md#部署凭据与-vault-绑定)
+[Vault 页面操作](../workbench/operations.md#管理-vault) · [凭据后端与 Management 操作](./configuration.md#配置凭据与-vault)
 
 ## 无界面应用与定制宿主
 
@@ -189,22 +189,22 @@ export class OptionalWorkbenchPlugin extends BasePlugin {
 }
 ```
 
-引用仅在服务未安装时返回 `undefined`；访问限制、构造失败及身份契约错误继续抛出。`defineServiceRef` 可省略：必需服务直接导入声明，不需要另一种定义写法。两种入口都只通过 `ctx.service` 解析。
+引用仅在服务未安装时返回 `undefined`；访问限制、构造失败及身份契约错误继续抛出。`defineServiceRef<T>()` 通过 `SERVICE_ACCESS` / `ServiceAccessOf<T>` 在编译期保留目标服务的访问权（`'all'` / `'root'` / `'owner'`），使 `ctx.service(ref)` 与 `ctx.service(Service)` 具备相同的编译期与运行期访问守卫。`defineServiceRef` 可省略：必需服务直接导入声明，不需要另一种定义写法。两种入口都只通过 `ctx.service` 解析。
 
 服务身份由工具链根据声明的规范入口与具名导出生成。导出名、包或入口改变会改变身份；显示名称和任意字符串不参与匹配。
 
-进程内脚本通过 `sdk.ctx` 使用内建能力，通过 `sdk.ctx.service(...)` 读取根服务；先 `const ctx = await sdk.plugin(address).context()` 再 `ctx.service(...)` 借用运行代的 owner 服务。远端编译只为应用安装的服务生成类型与契约材料，见 [Agent SDK](../development/agent-sdk.md)。
+进程内脚本通过 `sdk.ctx` 使用内建能力，通过 `sdk.ctx.service(...)` 读取根服务；先 `const ctx = await sdk.plugin(target).context()` 再 `ctx.service(...)` 借用运行代的 owner 服务。远端编译只为应用安装的服务生成类型与契约材料，见 [Agent SDK](../development/agent-sdk.md)。
 
 ## 选择自定义服务还是插件
 
 在消费方代码里，`ctx.service(Service)` 与构造函数注入插件看起来很像，但两者的生命周期与治理边界不同：
 
-| 对比项       | 自定义 Host Service                                                                       | Plugin                                                                             |
-| ------------ | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| 生命周期     | 绑定整个 Host 根；在插件启动前 `prepare()`，在所有插件停完后关闭，不支持独立启停或 HMR    | 位于 Core 依赖图内；支持独立启停、重启、动态加载与开发期 HMR                       |
-| 故障影响     | 准备失败导致整个 Host 启动失败                                                            | 启动失败仅阻塞依赖它的下游插件，不影响无关节点                                     |
-| 生态能力     | 通过安装器代码参数配置；无独立 Valibot 配置表单、托管数据库 owner 视图或 Workbench 发布页 | 直接使用 `configs.use()`、`fromEnv()`、托管 `Sqlite`/`Pg` 与 `WorkbenchRef` 管理页 |
-| 多实例与替换 | 同一个服务声明在单个 Host 内全局唯一                                                      | 支持 `forkable` 多实例隔离、抽象插件令牌与按消费者覆盖实现                         |
+| 对比项       | 自定义 Host Service                                                                       | Plugin                                                                                  |
+| ------------ | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| 生命周期     | 绑定整个 Host 根；在插件启动前 `prepare()`，在所有插件停完后关闭，不支持独立启停或 HMR    | 位于 Core 依赖图内；支持独立启停、重启、动态加载与开发期 HMR                            |
+| 故障影响     | 准备失败导致整个 Host 启动失败                                                            | 启动失败仅阻塞依赖它的下游插件，不影响无关节点                                          |
+| 生态能力     | 通过安装器代码参数配置；无独立 Valibot 配置表单、托管数据库 owner 视图或 Workbench 发布页 | 直接使用 `this.$use.config()`、`fromEnv()`、托管 `Sqlite`/`Pg` 与 `WorkbenchRef` 管理页 |
+| 多实例与替换 | 同一个服务声明在单个 Host 内全局唯一                                                      | 支持 `static readonly forkable = true` 多实例隔离、抽象插件令牌与按消费者覆盖实现       |
 
 **优先写成自定义服务**的场景：
 

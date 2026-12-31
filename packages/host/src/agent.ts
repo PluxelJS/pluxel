@@ -1,8 +1,10 @@
 /** Shared type declarations for the public Script SDK namespace. */
 export type {
+	PluginControlTarget,
 	Script,
 	ScriptSdk,
 	ScriptContext,
+	ScriptLogWaitOptions,
 	ScriptPlugin,
 	ScriptPluginConfig,
 	ScriptPluginSnapshot,
@@ -25,10 +27,12 @@ export type {
 	ScriptErrorDetails,
 } from './agent/sdk-outcomes'
 export type {
+	AnyPluginControlForkTarget,
+	AnyPluginDescriptor,
+	PluginControlConfigInput,
+	PluginControlConfigOutput,
+	PluginControlForkTarget,
+	PluginControlInstance,
+	PluginControlTargetBase,
 	PluginDescriptor,
-	PluginControlNodeAddress,
-	PluginTypedNodeAddress,
-	PluginConfigInput,
-	PluginConfigOutput,
-	PluginInstance,
 } from '@pluxel/core/internal/control-reference'

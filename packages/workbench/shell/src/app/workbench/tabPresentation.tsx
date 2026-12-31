@@ -1,5 +1,6 @@
 import { type Locale } from '#i18n'
 import { m } from '#i18n/messages'
+import { formatPluginNodeReference, pluginNodeAddressEqual } from '@pluxel/core'
 import {
 	IconApps,
 	IconFile,
@@ -14,11 +15,23 @@ import {
 	IconWorld,
 } from '@tabler/icons-react'
 import type { ReactNode } from 'react'
+import { matchWorkbenchRoute } from '../../../../src/workbench/routes'
+import type { WorkbenchTargetSnapshot } from '../../workbench/client-snapshot'
+import { parsePluginDetailHref, parseWorkbenchHref } from '../../workbench/paths'
+import { resolveWorkbenchDirectoryRoute } from '../../workbench/route-directory'
 import { OUTBOUND_HTTP_PATH } from '../outbound-http/paths'
+import type { PanelIdentity } from './panelTabs'
+import { WorkbenchEntryIcon } from './WorkbenchEntryIcon'
 
 export interface DocumentTabPresentation {
 	icon: ReactNode
 	title: string
+}
+
+export interface DocumentTabIconContext {
+	readonly globalSnapshot?: WorkbenchTargetSnapshot
+	readonly ownerSnapshot?: WorkbenchTargetSnapshot
+	readonly panel?: PanelIdentity
 }
 
 function stripBasepath(pathname: string, basepath: string): string {
@@ -30,7 +43,7 @@ function stripBasepath(pathname: string, basepath: string): string {
 }
 
 /**
- * Resolves semantic icons and live locale-aware titles for built-in workbench tabs.
+ * Resolves semantic icons and live locale-aware titles for built-in and published workbench tabs.
  * Dynamic document titles (such as specific plugin names or plugin-scoped logs) stay intact.
  */
 export function resolveDocumentTabPresentation(
@@ -39,6 +52,7 @@ export function resolveDocumentTabPresentation(
 	fallbackTitle: string,
 	basepath: string,
 	locale: Locale,
+	context?: DocumentTabIconContext,
 ): DocumentTabPresentation {
 	if (nodeId === 'navigation') {
 		return {
@@ -56,6 +70,26 @@ export function resolveDocumentTabPresentation(
 		return {
 			icon: <IconTerminal2 size={14} />,
 			title: m['nav.consoleLogs']({}, { locale }),
+		}
+	}
+	if (context?.panel && context.ownerSnapshot?.layout) {
+		const panelEntry = context.ownerSnapshot.layout.entries.find(
+			(entry) =>
+				entry.placement.kind === 'panel' &&
+				entry.descriptor.key === context.panel!.key &&
+				formatPluginNodeReference(entry.target.node) === context.panel!.owner,
+		)
+		if (panelEntry?.placement.icon) {
+			return {
+				icon: (
+					<WorkbenchEntryIcon
+						icon={panelEntry.placement.icon}
+						icons={context.ownerSnapshot.layout.icons}
+						size={14}
+					/>
+				),
+				title: fallbackTitle,
+			}
 		}
 	}
 	if (!href) {
@@ -83,6 +117,29 @@ export function resolveDocumentTabPresentation(
 		return { icon: <IconPuzzle size={14} />, title: m['nav.pages.plugins']({}, opts) }
 	}
 	if (pathname.startsWith('/plugins/')) {
+		const entryKey = searchParams?.get('entry')
+		const detail = entryKey ? parsePluginDetailHref(pathname) : null
+		const tabEntry =
+			detail && context?.globalSnapshot?.layout
+				? context.globalSnapshot.layout.entries.find(
+						(candidate) =>
+							candidate.placement.kind === 'tab' &&
+							candidate.descriptor.key === entryKey &&
+							pluginNodeAddressEqual(candidate.target.node, detail.target),
+					)
+				: undefined
+		if (tabEntry?.placement.icon) {
+			return {
+				icon: (
+					<WorkbenchEntryIcon
+						icon={tabEntry.placement.icon}
+						icons={context?.globalSnapshot?.layout?.icons}
+						size={14}
+					/>
+				),
+				title: fallbackTitle,
+			}
+		}
 		return { icon: <IconPuzzle size={14} />, title: fallbackTitle }
 	}
 	if (pathname === '/logs') {
@@ -103,6 +160,29 @@ export function resolveDocumentTabPresentation(
 	}
 	if (pathname === '/security/audit') {
 		return { icon: <IconHistory size={14} />, title: m['nav.pages.securityAudit']({}, opts) }
+	}
+	const globalSnapshot = context?.globalSnapshot
+	if (globalSnapshot?.layout && globalSnapshot.directory) {
+		const canonical = parseWorkbenchHref(pathname)
+		const matchedRoute = canonical
+			? globalSnapshot.directory.routes.find(
+					(candidate) =>
+						pluginNodeAddressEqual(candidate.entry.target.node, canonical.target) &&
+						matchWorkbenchRoute(candidate.compiled, canonical.path) !== null,
+				)
+			: resolveWorkbenchDirectoryRoute(globalSnapshot.directory, pathname)
+		if (matchedRoute?.entry.placement.icon) {
+			return {
+				icon: (
+					<WorkbenchEntryIcon
+						icon={matchedRoute.entry.placement.icon}
+						icons={globalSnapshot.layout.icons}
+						size={14}
+					/>
+				),
+				title: fallbackTitle,
+			}
+		}
 	}
 	return { icon: <IconFile size={14} />, title: fallbackTitle }
 }

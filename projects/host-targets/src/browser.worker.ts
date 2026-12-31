@@ -13,7 +13,7 @@ const worker = globalThis as unknown as DedicatedWorkerGlobalScope
 const source = new URL('/greeting.json', worker.location.href).href
 const env = { GREETING_SOURCE: source, GREETING_NAME: import.meta.env.VITE_GREETING_NAME }
 const ready = startEmbeddedHost(demoApplication(plugins), { env })
-let consumerAddress = plugins.Consumer.nodeAddress()
+let consumer = plugins.Consumer
 let settled = Promise.resolve()
 if (import.meta.hot) {
 	import.meta.hot.accept('@pluxel-example/host-targets-plugins', (next) => {
@@ -21,17 +21,14 @@ if (import.meta.hot) {
 			.then(async () => {
 				if (!next) throw new Error('Worker plugin module failed to evaluate. See the Vite log.')
 				const application = demoApplication({ Provider: next.Provider, Consumer: next.Consumer })
-				const { plugins: selected } = await application({ env })
-				const address = next.Consumer.nodeAddress()
+				await application({ env })
+				const nextConsumer = next.Consumer
 				const host = await ready
-				const report = await host.updateCatalog(
-					selected.map(({ plugin }) => plugin),
-					{
-						onGraphCommitted() {
-							consumerAddress = address
-						},
+				const report = await host.updateCatalog([next.Provider, next.Consumer], {
+					onGraphCommitted() {
+						consumer = nextConsumer
 					},
-				)
+				})
 				assertDemoUpdate(report)
 				return worker.postMessage({ host: 'browser' } satisfies DemoUpdate, [])
 			})
@@ -53,7 +50,7 @@ worker.addEventListener('message', ({ data, ports }: MessageEvent<BrowserCommand
 				await host.close()
 				reply.postMessage({ kind: 'closed' } satisfies BrowserReply, [])
 			} else if (data === 'read') {
-				const value = await runDemo(host, { address: consumerAddress, target: 'browser' })
+				const value = await runDemo(host, { consumer, target: 'browser' })
 				reply.postMessage({ kind: 'result', value } satisfies BrowserReply, [])
 			}
 		} catch (error) {

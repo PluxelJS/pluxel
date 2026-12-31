@@ -3,7 +3,6 @@ import {
 	installScopeService as installKernelScopeService,
 	installOwnerViewService as installKernelOwnerViewService,
 	type ServiceDefinition,
-	type ServiceAccess,
 	type RootServiceInstallation,
 	type ScopeServiceInstallation,
 	type OwnerViewServiceInstallation,
@@ -12,12 +11,12 @@ import type { Context, RootContext } from '../context/Context'
 
 // These factories execute only in a Core Context; the fixed-plan implementation belongs to the kernel.
 export const installRootService = installKernelRootService as <T>(
-	definition: ServiceDefinition<T, ServiceAccess>,
+	definition: ServiceDefinition<T, 'all' | 'root'>,
 	options: { readonly access?: 'all' | 'root'; create(ctx: RootContext): NoInfer<T> },
 ) => RootServiceInstallation<T>
 export const installScopeService = installKernelScopeService as <
 	T,
-	A extends ServiceAccess = ServiceAccess,
+	A extends 'all' | 'owner' = 'all',
 >(
 	definition: ServiceDefinition<T, A>,
 	options: { readonly access?: A; create(ctx: Context): NoInfer<T> },
@@ -25,7 +24,7 @@ export const installScopeService = installKernelScopeService as <
 export const installOwnerViewService = installKernelOwnerViewService as <
 	B,
 	T,
-	A extends ServiceAccess = ServiceAccess,
+	A extends 'all' | 'owner' = 'all',
 >(
 	definition: ServiceDefinition<T, A>,
 	options: {

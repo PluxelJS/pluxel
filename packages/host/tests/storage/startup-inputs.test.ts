@@ -6,8 +6,10 @@ import { mergeRecord, snapshotHostConfig } from '../../src/config-records'
 import { canonicalHostPolicyInput, snapshotHostPolicy } from '../../src/policy-input'
 import { createDocumentStorage } from '../support/document-storage'
 
-@Plugin({ forkable: true })
-class Tenant extends BasePlugin {}
+@Plugin()
+class Tenant extends BasePlugin {
+	static readonly forkable = true
+}
 
 it.each([
 	['pluxel.yaml', '{'],
@@ -26,7 +28,7 @@ it.each([
 })
 
 it('refuses saved startup intent referring to a fork excluded by the selected deployment mode', async () => {
-	const fork = Tenant.nodeAddress('east')
+	const fork = Tenant.fork('east').nodeAddress()
 	const disk = createDocumentStorage()
 	await disk.put(
 		'pluxel.yaml',
@@ -48,7 +50,9 @@ it('validates authored declarations as portable input without reading accessors'
 	const owner = parsePluginNodeAddress(Tenant.nodeAddress())
 	const read = vi.fn(() => ({ node: owner, autoStart: true }))
 	const accessor = Object.defineProperty([], '0', { enumerable: true, get: read })
-	expect(() => canonicalHostPolicyInput({ autoStart: accessor })).toThrow(/accessors/)
+	expect(() => canonicalHostPolicyInput({ autoStart: accessor })).toThrow(
+		/enumerable data properties|accessors/,
+	)
 	expect(() => snapshotHostConfig({}, accessor)).toThrow(/data elements/)
 	expect(read).not.toHaveBeenCalled()
 	expect(() =>
@@ -65,9 +69,9 @@ it('validates authored declarations as portable input without reading accessors'
 	for (const policy of [
 		{ mode: 'typo' },
 		{ modes: { typo: 'saved-first' } },
-		{ execution: { startConcurrency: 0 } },
+		{ startConcurrency: 0 },
 	]) {
-		expect(() => snapshotHostPolicy(policy as never)).toThrow(/policy/)
+		expect(() => snapshotHostPolicy(policy as never)).toThrow(/policy|startConcurrency/)
 	}
 	for (const value of [Array(1), () => 1]) {
 		expect(() => snapshotHostConfig({}, [{ owner, config: { value } }])).toThrow(
@@ -77,17 +81,17 @@ it('validates authored declarations as portable input without reading accessors'
 })
 
 it('stores identity-only policy addresses and rejects copied implementation evidence', () => {
-	const fork = Tenant.nodeAddress('east')
+	const fork = Tenant.fork('east')
 	expect(canonicalHostPolicyInput({ forks: [{ node: fork, deploy: true }] }).forks).toEqual([
-		{ node: parsePluginNodeAddress(fork), deploy: true },
+		{ node: fork.nodeAddress(), deploy: true },
 	])
-	expect(() => canonicalHostPolicyInput({ forks: [{ node: { ...fork }, deploy: true }] })).toThrow(
-		'copied or detached',
-	)
+	expect(() =>
+		canonicalHostPolicyInput({ forks: [{ node: { ...fork } as never, deploy: true }] }),
+	).toThrow('copied or detached')
 })
 
 it('reuses only the frozen choices admitted for the same policy field', () => {
-	const choice = { node: Tenant.nodeAddress('east'), deploy: true }
+	const choice = { node: Tenant.fork('east').nodeAddress(), deploy: true }
 	const input = Object.freeze([choice])
 	const { forks } = canonicalHostPolicyInput({ forks: input })
 	choice.deploy = false

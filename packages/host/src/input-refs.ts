@@ -1,5 +1,4 @@
-import type { CompositeConfigSchema, SecretInput } from '@pluxel/core'
-import type { ConfigSchemaCarrier, CONFIG_SCHEMA } from '@pluxel/core/toolchain'
+import type { SecretInput } from '@pluxel/core'
 import { cloneConfigValue } from '@pluxel/core/internal'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 
@@ -22,11 +21,14 @@ export class InputBindingError extends Error {
 
 const INPUT_REF: unique symbol = Symbol('Host input')
 declare const INPUT_FORMAT: unique symbol
+declare const INFERRED_INPUT_FORMAT: unique symbol
 
-export type EnvInputFormat = 'auto' | 'text' | 'json'
+export type EnvInputFormat = 'text' | 'json'
 export type FileInputFormat = EnvInputFormat | 'binary'
+type EnvRefFormat = EnvInputFormat | typeof INFERRED_INPUT_FORMAT
+type FileRefFormat = FileInputFormat | typeof INFERRED_INPUT_FORMAT
 
-type EnvOptions = Readonly<{ format?: Exclude<EnvInputFormat, 'auto'>; optional?: boolean }>
+export type EnvOptions = Readonly<{ format?: EnvInputFormat; optional?: boolean }>
 export type FileTextOptions = Readonly<{
 	format?: 'text'
 	trimTrailingNewline?: boolean
@@ -37,20 +39,22 @@ export type FileStructuredOptions = Readonly<{
 	trimTrailingNewline?: never
 	optional?: boolean
 }>
-type FileOptions = FileTextOptions | FileStructuredOptions
+export type FileOptions = FileTextOptions | FileStructuredOptions
 
-export type EnvValueRef<Format extends EnvInputFormat = EnvInputFormat> = Readonly<{
+export type EnvValueRef<Format extends EnvRefFormat = EnvRefFormat> = Readonly<{
 	[INPUT_REF]: 'env'
 	[INPUT_FORMAT]?: Format
 	name: string
 	options: EnvOptions
 }>
-export type FileValueRef<Format extends FileInputFormat = FileInputFormat> = Readonly<{
+export type FileValueRef<Format extends FileRefFormat = FileRefFormat> = Readonly<{
 	[INPUT_REF]: 'file'
 	[INPUT_FORMAT]?: Format
 	path: string
 	options: FileOptions
 }>
+/** @internal File reference accepted by JSON config layers (`format` omitted without `trimTrailingNewline`, or `format: 'json'`). */
+export type JsonFileValueRef = FileValueRef<'json' | typeof INFERRED_INPUT_FORMAT>
 export type SecretValueRef<T = unknown> = Readonly<{ [INPUT_REF]: 'code'; value: T }>
 export type InputValueRef = EnvValueRef | FileValueRef | SecretValueRef
 
@@ -63,36 +67,44 @@ function checkSource(
 	options: { format?: FileOptions['format']; optional?: boolean; trimTrailingNewline?: boolean },
 	file: boolean,
 ): void {
-	if (typeof name !== 'string' || !name.trim() || name.includes('\0')) invalid()
-	if (!file && !/^[A-Za-z_][A-Za-z_0-9]*$/.test(name)) invalid()
-	if (!options || ![Object.prototype, null].includes(Object.getPrototypeOf(options))) invalid()
+	const kind = file ? 'fromFile()' : 'fromEnv()'
+	if (typeof name !== 'string' || !name.trim() || name.includes('\0'))
+		invalid(`${kind} requires a non-empty ${file ? 'file path' : 'environment variable name'}.`)
+	if (!file && !/^[A-Za-z_][A-Za-z_0-9]*$/.test(name))
+		invalid(`fromEnv() variable name must be a valid identifier: ${name}.`)
+	if (
+		!options ||
+		typeof options !== 'object' ||
+		![Object.prototype, null].includes(Object.getPrototypeOf(options))
+	)
+		invalid(`${kind} options must be a plain object.`)
 	for (const key of Reflect.ownKeys(options)) {
 		const prop = Object.getOwnPropertyDescriptor(options, key)!
-		if (
-			!prop.enumerable ||
-			!('value' in prop) ||
-			(key !== 'format' && key !== 'optional' && !(file && key === 'trimTrailingNewline'))
-		)
-			invalid()
+		if (!prop.enumerable || !('value' in prop))
+			invalid(`${kind} options.${String(key)} must be an enumerable data property.`)
+		if (key !== 'format' && key !== 'optional' && !(file && key === 'trimTrailingNewline'))
+			invalid(`${kind} does not support option ${String(key)}.`)
 	}
 	if (
 		options.format !== undefined &&
 		!['text', 'json', ...(file ? ['binary'] : [])].includes(options.format)
 	)
-		invalid()
-	if (options.optional !== undefined && typeof options.optional !== 'boolean') invalid()
+		invalid(`${kind} format must be ${file ? "'text', 'json', or 'binary'" : "'text' or 'json'"}.`)
+	if (options.optional !== undefined && typeof options.optional !== 'boolean')
+		invalid(`${kind} options.optional must be a boolean.`)
 	if (options.trimTrailingNewline !== undefined) {
 		if (options.format === 'json' || options.format === 'binary')
 			invalid('trimTrailingNewline requires text format or an omitted format.')
-		if (typeof options.trimTrailingNewline !== 'boolean') invalid()
+		if (typeof options.trimTrailingNewline !== 'boolean')
+			invalid('fromFile() options.trimTrailingNewline must be a boolean.')
 	}
 }
 
 export function fromEnv(
 	name: string,
 	options?: EnvOptions & { readonly format?: undefined },
-): EnvValueRef<'auto'>
-export function fromEnv<Format extends Exclude<EnvInputFormat, 'auto'>>(
+): EnvValueRef<typeof INFERRED_INPUT_FORMAT>
+export function fromEnv<Format extends EnvInputFormat>(
 	name: string,
 	options: EnvOptions & { readonly format: Format },
 ): EnvValueRef<Format>
@@ -108,13 +120,20 @@ export function fromEnv(name: string, options: EnvOptions = {}): EnvValueRef {
 
 export function fromFile(
 	path: string,
-	options?: FileTextOptions & { readonly format?: undefined },
-): FileValueRef<'auto'>
-export function fromFile<Format extends Exclude<FileInputFormat, 'auto'>>(
+	options?: Readonly<{ format?: undefined; trimTrailingNewline?: undefined; optional?: boolean }>,
+): FileValueRef<typeof INFERRED_INPUT_FORMAT>
+export function fromFile(
+	path: string,
+	options: Readonly<{ format?: 'text'; trimTrailingNewline: boolean; optional?: boolean }>,
+): FileValueRef<'text'>
+export function fromFile<Format extends FileInputFormat>(
 	path: string,
 	options: FileOptions & { readonly format: Format },
 ): FileValueRef<Format>
-export function fromFile(path: string, options: FileTextOptions): FileValueRef<'auto' | 'text'>
+export function fromFile(
+	path: string,
+	options: FileTextOptions,
+): FileValueRef<'text' | typeof INFERRED_INPUT_FORMAT>
 export function fromFile(path: string, options: FileOptions | undefined): FileValueRef
 export function fromFile(path: string, options: FileOptions = {}): FileValueRef {
 	checkSource(path, options, true)
@@ -150,10 +169,10 @@ type HasInputRef<T, Depth extends 0[] = []> =
 									: false
 
 /** Explicitly supply a credential from memory without exposing the value in declaration metadata. */
-export function fromSecret<T>(
+export function inlineSecret<T>(
 	value: T & (true extends HasUndefined<NoInfer<T>> | HasInputRef<NoInfer<T>> ? never : unknown),
 ): SecretValueRef<T> {
-	if (value === undefined) invalid('fromSecret() requires a defined value.')
+	if (value === undefined) invalid('inlineSecret() requires a defined value.')
 	const snapshot = cloneConfigValue(value) as T
 	return Object.freeze(
 		Object.defineProperty({ [INPUT_REF]: 'code' as const }, 'value', {
@@ -195,15 +214,15 @@ export type HostConfigDeclaration<AllowFile extends boolean = true> = AllowFile 
 	? PortableConfigObject
 	: Readonly<Record<string, unknown>> & NonBinding
 
-type FileRef<AllowFile extends boolean, Format extends FileInputFormat> = AllowFile extends false
+type FileRef<AllowFile extends boolean, Format extends FileRefFormat> = AllowFile extends false
 	? never
 	: FileValueRef<Format>
-type TextConfigRef<AllowFile extends boolean> = EnvValueRef | FileRef<AllowFile, EnvInputFormat>
+type TextConfigRef<AllowFile extends boolean> = EnvValueRef | FileRef<AllowFile, EnvRefFormat>
 type JsonConfigRef<AllowFile extends boolean> =
-	| EnvValueRef<'auto' | 'json'>
-	| FileRef<AllowFile, 'auto' | 'json'>
+	| EnvValueRef<'json' | typeof INFERRED_INPUT_FORMAT>
+	| FileRef<AllowFile, 'json' | typeof INFERRED_INPUT_FORMAT>
 type ConfigRef<T, AllowFile extends boolean> = true extends IsAny<T> | IsExactly<T, unknown>
-	? EnvValueRef | FileRef<AllowFile, FileInputFormat>
+	? EnvValueRef | FileRef<AllowFile, FileRefFormat>
 	: T extends null | undefined
 		? IsExactly<T, undefined> extends true
 			? never
@@ -242,18 +261,11 @@ type ConfigDeclarationObject<T, AllowFile extends boolean> = true extends
 		? { readonly [K in keyof T]?: ConfigDeclarationValue<T[K], AllowFile> } & NonBinding
 		: never
 
-export type ConfigDeclarationInput<
-	S extends ConfigSchemaCarrier[typeof CONFIG_SCHEMA],
-	AllowFile extends boolean = true,
-> = S extends StandardSchemaV1
-	? ConfigDeclarationObject<StandardSchemaV1.InferInput<S>, AllowFile>
-	: S extends CompositeConfigSchema<infer Owner, infer Parts>
-		? ([Owner] extends [never] ? NonBinding : ConfigDeclarationInput<Owner, AllowFile>) & {
-				readonly [
-					K in keyof Parts as [Parts[K][typeof CONFIG_SCHEMA]] extends [never] ? never : K
-				]?: ConfigDeclarationInput<Parts[K][typeof CONFIG_SCHEMA], AllowFile>
-			}
-		: never
+export type ConfigDeclarationInput<T, AllowFile extends boolean = true> = [T] extends [never]
+	? never
+	: T extends StandardSchemaV1
+		? ConfigDeclarationObject<StandardSchemaV1.InferInput<T>, AllowFile>
+		: ConfigDeclarationObject<T, AllowFile>
 
 type EnvRecord = Readonly<Record<string, string | undefined>>
 const emptyEnv: EnvRecord = Object.freeze(Object.create(null))

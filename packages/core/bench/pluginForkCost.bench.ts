@@ -11,7 +11,7 @@ import {
 	requirePluginService,
 	type ConcretePluginDefinitionCandidate,
 } from '@pluxel/core/internal'
-import { __setPluginDefinition } from '@pluxel/core/toolchain'
+import { __setPluginDefinition, PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
 
 const sizes = [1, 10, 100, 1_000] as const
 const queryTargetOperations = 20_000
@@ -34,6 +34,7 @@ let constructedGenerations = 0
 
 // The benchmark uses imperative lowering because Node's strip-only runner cannot parse decorators.
 class ForkCostProviderV1 extends BasePlugin {
+	static readonly forkable = true
 	readonly ownedState = new Uint8Array(providerStateBytes)
 
 	constructor() {
@@ -43,6 +44,7 @@ class ForkCostProviderV1 extends BasePlugin {
 }
 
 class ForkCostProviderV2 extends BasePlugin {
+	static readonly forkable = true
 	readonly ownedState = new Uint8Array(providerStateBytes)
 
 	constructor() {
@@ -52,11 +54,12 @@ class ForkCostProviderV2 extends BasePlugin {
 }
 
 for (const implementation of [ForkCostProviderV1, ForkCostProviderV2]) {
-	Plugin({ forkable: true })(implementation)
+	Plugin()(implementation)
 	__setPluginDefinition(implementation, {
-		abiVersion: 3,
+		abiVersion: PLUGIN_LOWERING_ABI_VERSION,
 		kind: 'plugin',
 		definition,
+		forkable: true,
 	})
 }
 
@@ -78,7 +81,7 @@ function createIndependent(index: number): {
 	}) satisfies PluginDefinitionAddress
 	Plugin()(Independent)
 	__setPluginDefinition(Independent, {
-		abiVersion: 3,
+		abiVersion: PLUGIN_LOWERING_ABI_VERSION,
 		kind: 'plugin',
 		definition: independentDefinition,
 	})

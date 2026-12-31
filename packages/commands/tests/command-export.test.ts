@@ -1,28 +1,31 @@
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { newHttpBatchRpcSession, nodeHttpBatchRpcResponse, RpcStub } from 'capnweb'
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
 import { Result, TaggedError } from '@pluxel/core/better-result'
 import { createCoreContextHost } from '@pluxel/core/host'
 import { createCoreInternalTestHost } from '@pluxel/core/internal/test'
-import { expect, expectTypeOf, it } from 'vitest'
+import { expect, it } from 'vitest'
 import {
-	createCommandEndpoint,
+	createCommandClient,
 	discoverCommandManifest,
+	openCapnwebSession,
 	readCommandFailure,
 	sanitizeCommandRpcError,
-	type CapnwebCommandApi,
-	type CapnwebCommandErrors,
+	type CommandApiErrors,
+	type CommandGatewayRpc,
 } from '../src/capnweb'
 import { createCommandManifest } from '../src/manifest'
 import { projectCommandTools } from '../src/mcp'
 import {
 	Commands,
 	commands,
+	createCommandGateway,
 	defineCallContext,
 	defineCommandApi,
 	defineCommandSpec,
 	definePluginCommands,
+	describeCommand,
 } from '../src/pluxel'
 import { Type } from '../src/typebox'
 
@@ -51,11 +54,14 @@ class Reports extends BasePlugin {
 					: Result.ok({ text: [reader, project, label].filter(Boolean).join('/') }),
 			size: ({ text }) => Result.ok(text.length),
 			erase: () => Result.ok(null),
+			ping: ({ text }) => Result.ok(text.length),
 		})
 	}
 }
 
-const reportCommands = definePluginCommands(Reports, {
+const reportsRef = definePluginRef<Reports>()
+
+const reportCommands = definePluginCommands(reportsRef, {
 	read: defineCommandSpec({
 		description: 'Read a project report',
 		input: Type.Object({
@@ -64,6 +70,7 @@ const reportCommands = definePluginCommands(Reports, {
 			label: Type.Optional(Type.String()),
 		}),
 		output: Type.Object({ text: Type.String() }),
+		annotations: { effect: 'read' },
 		context: { reader: reportReader },
 		errors: [ProjectNotFound],
 	}),
@@ -71,20 +78,33 @@ const reportCommands = definePluginCommands(Reports, {
 		description: 'Measure report text',
 		input: Type.Object({ text: Type.String() }),
 		output: Type.Integer(),
+		annotations: { effect: 'read' },
 	}),
 	erase: defineCommandSpec({
 		description: 'Delete a report',
 		input: Type.Object({}),
 		output: Type.Null(),
+		annotations: { effect: 'destructive' },
+	}),
+	ping: defineCommandSpec({
+		description: 'Measure report text at root',
+		input: Type.Object({ text: Type.String() }),
+		output: Type.Integer(),
+		annotations: { effect: 'read' },
 	}),
 })
 
 const appApi = defineCommandApi({
-	admin: { reports: reportCommands },
-	ping: reportCommands.size,
+	admin: {
+		reports: {
+			read: reportCommands.read,
+			size: reportCommands.size,
+			erase: reportCommands.erase,
+		},
+	},
+	ping: reportCommands.ping,
 })
-type AppCommands = CapnwebCommandApi<typeof appApi>
-type AppCommandErrors = CapnwebCommandErrors<typeof appApi>
+type AppCommandErrors = CommandApiErrors<typeof appApi>
 
 function createCommandsHost() {
 	const commandService = commands()
@@ -101,28 +121,31 @@ function createCommandsHost() {
 	)
 }
 
-it('compiles before starting the Host and pipelines contextual calls through nested groups and root commands', async () => {
-	const endpoint = await createCommandEndpoint(appApi, { discovery: true })
-	expect(endpoint.manifest).toEqual(await createCommandManifest(appApi))
-	expect(endpoint.manifest.commands.find(({ path }) => path.at(-1) === 'read')).toMatchObject({
-		path: ['admin', 'reports', 'read'],
-		requiredContexts: ['reports.reader'],
-	})
+it('compiles before starting the Host and pipelines contextual calls through single-invoke gateway sessions', async () => {
+	const gateway = await createCommandGateway(appApi, { catalog: true })
+	expect(gateway.manifest).toEqual(await createCommandManifest(appApi))
+	expect(gateway.manifest.schemaVersion).toBe(6)
+	expect(gateway.manifest.commands.find(({ path }) => path === 'admin.reports.read')).toMatchObject(
+		{
+			path: 'admin.reports.read',
+			requiredContexts: ['reports.reader'],
+			errorReasons: ['project_not_found'],
+		},
+	)
 
 	await using host = createCommandsHost()
 	const directory = host.ctx.service(Commands)
 	const context = [reportReader.of('job:reader')]
-	const allow: NonNullable<Parameters<typeof endpoint.openSession>[1]>['allow'] = ({ path }) =>
-		path.at(-1) !== 'erase'
 
-	using local = new RpcStub(endpoint.openSession(directory, { context, allow }))
-	await expect(local.admin.reports.read({ project: 'weekly' })).rejects.toMatchObject({
-		commandFailure: { _tag: 'CommandNotFoundError' },
+	using local = createCommandClient<typeof appApi>(
+		new RpcStub(openCapnwebSession(gateway, directory, { context })),
+	)
+	await expect(local.invoke('admin.reports.read', { project: 'weekly' })).rejects.toMatchObject({
+		commandFailure: { _tag: 'CommandNotFoundError', path: 'admin.reports.read' },
 	})
 	await host.start(Reports)
-	using target = endpoint.openSession(directory, { context, allow })
-	using localReports = target.admin.reports
-	await expect(localReports.read({ project: 'weekly' })).resolves.toEqual({
+	using sessionTarget = openCapnwebSession(gateway, directory, { context })
+	await expect(sessionTarget.invoke('admin.reports.read', { project: 'weekly' })).resolves.toEqual({
 		text: 'job:reader/weekly',
 	})
 
@@ -134,8 +157,8 @@ it('compiles before starting the Host and pipelines contextual calls through nes
 			return
 		}
 		posts++
-		const sessionTarget = endpoint.openSession(directory, { context, allow })
-		void nodeHttpBatchRpcResponse(req, res, sessionTarget, { onSendError: sanitizeCommandRpcError })
+		const target = openCapnwebSession(gateway, directory, { context })
+		void nodeHttpBatchRpcResponse(req, res, target, { onSendError: sanitizeCommandRpcError })
 	})
 	try {
 		await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -145,49 +168,48 @@ it('compiles before starting the Host and pipelines contextual calls through nes
 		expect(anonymous.status).toBe(401)
 		const manifest = await discoverCommandManifest(request())
 		expect(manifest.commands.map(({ path }) => path)).toEqual([
-			['admin', 'reports', 'read'],
-			['admin', 'reports', 'size'],
-			['ping'],
+			'admin.reports.erase',
+			'admin.reports.read',
+			'admin.reports.size',
+			'ping',
 		])
 		expect(
 			projectCommandTools(manifest).find(({ tool }) => tool.name === 'admin_reports_read'),
 		).toMatchObject({
-			path: ['admin', 'reports', 'read'],
+			path: 'admin.reports.read',
+			errorReasons: ['project_not_found'],
 			tool: { inputSchema: { required: ['project'] } },
 		})
 
 		async function measure(project: string) {
-			using api = newHttpBatchRpcSession<AppCommands>(request())
-			using reports = api.admin.reports.dup()
-			using first = reports.read({ project })
-			return await api.ping({ text: first.text })
+			using stub = newHttpBatchRpcSession<CommandGatewayRpc>(request())
+			const api = createCommandClient<typeof appApi>(stub)
+			using first = api.invoke('admin.reports.read', { project })
+			return await api.invoke('ping', { text: first.text })
 		}
 		await expect(measure('weekly')).resolves.toBe('job:reader/weekly'.length)
 		expect(posts).toBe(2)
 
-		const failure = readCommandFailure<AppCommandErrors['admin']['reports']['read']>(
-			await measure('missing').catch((error: unknown) => error),
-		)
-		if (failure?._tag !== 'CommandDomainError' || failure.reason !== 'project_not_found')
-			throw new Error('Expected a ProjectNotFound failure')
-		expectTypeOf(failure.details.project).toEqualTypeOf<string>()
-		expect(failure.details.project).toBe('missing')
+		const failure = readCommandFailure(await measure('missing').catch((error: unknown) => error))
+		expect(failure).toEqual({
+			path: 'admin.reports.read',
+			_tag: 'CommandRejectedError',
+			reason: 'project_not_found',
+			message: 'Project not found',
+			details: { project: 'missing' },
+		} satisfies AppCommandErrors['admin.reports.read'])
 		expect(posts).toBe(3)
 
-		await expect(local.admin.reports.erase({})).rejects.toMatchObject({
-			commandFailure: { _tag: 'CommandNotFoundError' },
-		})
-		using reports = await local.admin.reports
-		await expect(reports.read({ project: 'weekly' })).resolves.toMatchObject({
+		await expect(local.invoke('admin.reports.read', { project: 'weekly' })).resolves.toMatchObject({
 			text: 'job:reader/weekly',
 		})
 		await host.remove(Reports).commit()
-		await expect(reports.read({ project: 'weekly' })).rejects.toMatchObject({
-			commandFailure: { _tag: 'CommandNotFoundError' },
+		await expect(local.invoke('admin.reports.read', { project: 'weekly' })).rejects.toMatchObject({
+			commandFailure: { _tag: 'CommandNotFoundError', path: 'admin.reports.read' },
 		})
-		expect(await local.describeCommands()).toEqual(manifest)
+		expect(await local.catalog.manifest()).toEqual(manifest)
 		await host.start(Reports)
-		await expect(reports.read({ project: 'weekly' })).resolves.toMatchObject({
+		await expect(local.invoke('admin.reports.read', { project: 'weekly' })).resolves.toMatchObject({
 			text: 'job:reader/weekly',
 		})
 	} finally {
@@ -196,7 +218,7 @@ it('compiles before starting the Host and pipelines contextual calls through nes
 	}
 })
 
-it('validates the static publication without a running Host', async () => {
+it('validates the static publication without a running Host, rejecting invalid segments and duplicate mounts', () => {
 	expect(() =>
 		defineCommandApi({
 			get reports(): typeof reportCommands {
@@ -205,51 +227,119 @@ it('validates the static publication without a running Host', async () => {
 		}),
 	).toThrow('enumerable data property')
 	expect(() => defineCommandApi({ reports: {} })).toThrow('at least one command')
-	await expect(
-		createCommandEndpoint(defineCommandApi({ reports: { '': reportCommands.read } })),
-	).rejects.toThrow('Unusable Cap’n Web method')
+
+	for (const segment of ['', 'a.b', 'a b', 'a\nb', 'a/b', 'note:read']) {
+		expect(() => defineCommandApi({ [segment]: reportCommands.read })).toThrow(
+			expect.objectContaining({
+				_tag: 'CommandConfigError',
+				message: expect.stringContaining('Invalid command tree key'),
+			}),
+		)
+		expect(() => defineCommandApi({ reports: { [segment]: reportCommands.read } })).toThrow(
+			expect.objectContaining({
+				_tag: 'CommandConfigError',
+				message: expect.stringContaining('Invalid command tree key'),
+			}),
+		)
+	}
+
+	expect(() =>
+		defineCommandApi({
+			admin: { reports: { size: reportCommands.size } },
+			ping: reportCommands.size,
+		}),
+	).toThrow(
+		expect.objectContaining({
+			_tag: 'CommandConfigError',
+			details: expect.objectContaining({
+				command: 'size',
+				reason: 'duplicate',
+			}),
+		}),
+	)
 })
 
-it('validates a pure spec before binding a Plugin or invoking a domain constructor', () => {
+it('validates a pure spec before binding a Plugin and derives sorted unique errorReasons', () => {
 	const input = Type.Object({})
 	const output = Type.Null()
-	const options = { description: 'Valid command', input, output }
-	class Reserved extends TaggedError('InputValidationError')<{ message: string }> {}
-	class WireEnvelope extends TaggedError('CommandDomainError')<{ message: string }> {}
-	for (const error of [Reserved, WireEnvelope]) {
+	const options = {
+		description: 'Valid command',
+		input,
+		output,
+		annotations: { effect: 'read' as const },
+	}
+	class ReservedInput extends TaggedError('InputValidationError')<{ message: string }> {}
+	class ReservedRejected extends TaggedError('CommandRejectedError')<{ message: string }> {}
+	for (const error of [ReservedInput, ReservedRejected]) {
 		expect(() => defineCommandSpec({ ...options, errors: [error] })).toThrow(
 			'Reserved command error tag',
 		)
 	}
+	class NotSnakeCase extends TaggedError('CommandDomainError')<{ message: string }> {}
+	expect(() => defineCommandSpec({ ...options, errors: [NotSnakeCase] })).toThrow(
+		'Expected a snake_case domain error tag',
+	)
 	expect(() => defineCommandSpec({ ...options, errors: [Error] } as never)).toThrow(
 		'derived from TaggedError',
 	)
 	expect(() => defineCommandSpec({ ...options, description: '  ' })).toThrow('Command description')
-	expect(() => defineCommandSpec({ description: 'Missing input', output } as never)).toThrow(
-		'explicit input schema',
-	)
-	expect(() => defineCommandSpec({ description: 'Missing output', input } as never)).toThrow(
-		'explicit output schema',
-	)
+	expect(() =>
+		defineCommandSpec({
+			description: 'Missing input',
+			output,
+			annotations: { effect: 'read' },
+		} as never),
+	).toThrow('explicit input schema')
+	expect(() =>
+		defineCommandSpec({
+			description: 'Missing output',
+			input,
+			annotations: { effect: 'read' },
+		} as never),
+	).toThrow('explicit output schema')
+	expect(() =>
+		defineCommandSpec({ description: 'Missing effect', input, output } as never),
+	).toThrow('annotations')
 	expect(() =>
 		defineCommandSpec({ ...options, context: { signal: reportReader } } as never),
 	).toThrow('Invalid command context property signal')
 	expect(() => defineCommandSpec({ ...options, context: { reader: {} } } as never)).toThrow(
 		'Invalid command context property reader',
 	)
-	class RequiredArgument extends TaggedError('required_argument')<{ message: string }> {
-		override readonly name = 'RequiredArgument'
-		readonly code = 'required_argument'
-
+	class ZetaError extends TaggedError('zeta_error')<{ message: string }> {
+		override readonly name = 'ZetaError'
+		readonly code = 'zeta_error'
 		constructor(value: string) {
 			super({ message: value.trim() })
 		}
 	}
-	const spec = defineCommandSpec({ ...options, errors: [RequiredArgument] })
+	class AlphaError extends TaggedError('alpha_error')<{ message: string }> {
+		override readonly name = 'AlphaError'
+		readonly code = 'alpha_error'
+	}
+	const errors = [ZetaError, AlphaError, ZetaError]
+	const spec = defineCommandSpec({ ...options, errors })
+	errors.length = 0
+	expect(Object.isFrozen(spec.errors)).toBe(true)
+	expect(spec.errors?.[0]).toBe(ZetaError)
+	expect(Object.isFrozen(ZetaError)).toBe(false)
+	const plainSpec = defineCommandSpec(options)
+	const defs = definePluginCommands(reportsRef, {
+		withErrors: spec,
+		plain: plainSpec,
+	})
+	expect(describeCommand(defs.withErrors).errorReasons).toEqual(['alpha_error', 'zeta_error'])
+	expect(describeCommand(defs.plain).errorReasons).toBeUndefined()
+
 	for (const key of ['', 'a.b', 'a b', 'a\nb']) {
-		expect(() => definePluginCommands(Reports, { [key]: spec })).toThrow('Invalid command tree key')
+		expect(() => definePluginCommands(reportsRef, { [key]: spec })).toThrow(
+			'Invalid command tree key',
+		)
 	}
 	expect(
-		definePluginCommands(Reports, { input: { output: spec, dispose: spec } }).input.dispose.name,
-	).toBe('input.dispose')
+		definePluginCommands(reportsRef, {
+			input: { output: spec, dispose: spec },
+			catalog: { 'read-note': spec, map: spec, dup: spec },
+		}).catalog['read-note'].name,
+	).toBe('catalog.read-note')
 })

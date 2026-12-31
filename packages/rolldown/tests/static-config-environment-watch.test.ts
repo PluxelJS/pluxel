@@ -35,7 +35,8 @@ describe('static config environment production watch', () => {
 				import { BasePlugin, Plugin } from '@pluxel/core'
 				import { DemoConfig } from './barrel'
 				@Plugin() export class DemoPlugin extends BasePlugin {
-					readonly settings = this.configs.use(DemoConfig)
+					declare static readonly $spec: typeof DemoConfig
+					readonly settings = this.$use.config(DemoConfig)
 				}
 				export const plugins = [plugin(DemoPlugin, { config: { port: fromEnv('APP_PORT') } })] as const
 			`,
@@ -135,7 +136,10 @@ describe('static config environment production watch', () => {
 			import { plugin, defineHostApplication, fromEnv } from '@pluxel/host'
 			import { Schema } from './schema'
 			import { BasePlugin, Plugin } from '@pluxel/core'
-			@Plugin() class DemoPlugin extends BasePlugin { readonly settings = this.configs.use(Schema) }
+			@Plugin() class DemoPlugin extends BasePlugin {
+				declare static readonly $spec: typeof Schema
+				readonly settings = this.$use.config(Schema)
+			}
 			export default defineHostApplication(() => ({
 				plugins: [plugin(DemoPlugin, { config: { port: fromEnv('APP_PORT') } })],
 			}))

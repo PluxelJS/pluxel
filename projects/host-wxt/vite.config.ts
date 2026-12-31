@@ -61,7 +61,6 @@ export default defineConfig({
 				},
 			},
 			'check-types': {
-				command: 'tsc --noEmit --pretty false',
 				dependsOn: [
 					'prepare',
 					{ task: 'compile', from: ['dependencies', 'devDependencies', 'peerDependencies'] },

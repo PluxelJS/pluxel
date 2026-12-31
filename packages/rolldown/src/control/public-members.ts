@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { findPackageJSON } from 'node:module'
 import { pathToFileURL } from 'node:url'
-import type { Project, Symbol as TypeSymbol, Type } from 'typescript/unstable/sync'
+import type { Project, Symbol as TypeSymbol, Type } from 'tsrs/sync'
 import {
 	SyntaxKind,
 	isGetAccessorDeclaration,
@@ -14,7 +14,7 @@ import {
 	type NamedMemberBase,
 	type Node,
 	type ParameterDeclaration,
-} from 'typescript/unstable/ast'
+} from 'tsrs/ast'
 
 export function readDocumentation(nodes: readonly Node[], summary: boolean): string | undefined {
 	const comments = new Set(
@@ -110,6 +110,8 @@ export function* publicInstanceMembers(
 		const declaration = declarations[0]
 		if (!declaration) continue
 		const display = declaration.name.getText()
+		if (computed && (display === '[SERVICE_ACCESS]' || display.endsWith('.SERVICE_ACCESS]')))
+			continue
 		const name = computed ? display : property.name
 		if (selected !== undefined && selected !== name) continue
 		yield { property, declarations, declaration, name, display }

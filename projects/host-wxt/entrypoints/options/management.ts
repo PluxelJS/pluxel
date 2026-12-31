@@ -59,11 +59,10 @@ export type RuleForm = NonNullable<RuleView['form']>
 
 export function writeRuleConfig(key: RuleKey, revision: string, change?: PluginConfigChange) {
 	return withHost(async (host, rules) => {
-		const node = rules[key].nodeAddress()
 		const options = { expectedManagedRevision: revision }
 		const result = change
-			? await host.config.patch(node, change, options)
-			: await host.config.reset(node, undefined, options)
+			? await host.config.patch(rules[key], change, options)
+			: await host.config.reset(rules[key], undefined, options)
 		if (!result.ok) throw configError(result)
 		return result
 	})

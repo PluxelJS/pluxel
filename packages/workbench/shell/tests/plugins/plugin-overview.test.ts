@@ -38,7 +38,7 @@ it('locks only the addressed policy target and applies node modes to absent choi
 				target: {
 					field: 'dependencyOverrides',
 					consumer: address,
-					requirement: other.definition,
+					token: other.definition,
 				},
 				mode: 'declared-first',
 				source: 'declared',
@@ -58,14 +58,14 @@ it('locks only the addressed policy target and applies node modes to absent choi
 		readPluginPolicyTarget(policy, {
 			field: 'dependencyOverrides',
 			consumer: address,
-			requirement: other.definition,
+			token: other.definition,
 		}),
 	).toMatchObject({ source: 'declared', shadowed: true, canWrite: false })
 	expect(
 		readPluginPolicyTarget(policy, {
 			field: 'dependencyOverrides',
 			consumer: address,
-			requirement: address.definition,
+			token: address.definition,
 		})?.canWrite,
 	).toBe(true)
 	expect(

@@ -1,5 +1,6 @@
 import { formatPluginNodeRoute } from '@pluxel/core'
 import { createFileRoute } from '@tanstack/react-router'
+import { PLUGIN_OUTBOUND_HTTP_PATH } from '../../outbound-http/paths'
 import { PluginScreen } from '../../plugins/detail/PluginScreen'
 import { validatePluginDetailSearch } from '../pluginDetailSearch'
 import { parsePluginDetailHref } from '../../../workbench/paths'
@@ -16,7 +17,17 @@ export const Route = createFileRoute('/_workbench/plugins/$')({
 	staticData: {
 		worksplit: {
 			title: '插件详情',
-			documentKey: ({ params }) => JSON.stringify([params]),
+			documentKey: ({ params }) => {
+				const splat = typeof params._splat === 'string' ? params._splat : ''
+				const parsed = parsePluginDetailHref(`/plugins/${splat}`)
+				if (
+					parsed &&
+					(!parsed.path || parsed.path === '/config' || parsed.path === PLUGIN_OUTBOUND_HTTP_PATH)
+				) {
+					return JSON.stringify(['plugin-detail', formatPluginNodeRoute(parsed.target)])
+				}
+				return JSON.stringify([params])
+			},
 		},
 	},
 	component: PluginDetailRoute,

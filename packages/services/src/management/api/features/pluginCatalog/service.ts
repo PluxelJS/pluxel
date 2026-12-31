@@ -74,11 +74,13 @@ function layoutEntries(
 	catalog: HostPluginCatalogSnapshot,
 	entries: readonly HostPluginCatalogEntry[],
 ): PluginCatalogLayoutEntry[] {
-	return entries.map(({ address, displayName }) => {
+	return entries.map(({ address, displayName, category }) => {
 		const declaration = catalog.declarations.get(pluginDefinitionIndexKey(address.definition))
+		const resolvedCategory = category ?? declaration?.category
 		return {
 			address,
 			displayName,
+			...(resolvedCategory === undefined ? {} : { category: resolvedCategory }),
 			requires: declaration?.requires ?? [],
 			...(declaration?.provides === undefined ? {} : { provides: declaration.provides }),
 		}

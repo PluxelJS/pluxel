@@ -1,11 +1,12 @@
 import type { CatalogOptions, PackageManager, WorkspaceSchema } from '../types'
 import { existsSync } from 'node:fs'
+import { glob } from 'node:fs/promises'
+import { posix } from 'node:path'
 import process from 'node:process'
-import { findUp } from 'find-up'
-import { dirname, join, resolve } from 'pathe'
-import { glob } from 'tinyglobby'
+import { dirname, join, relative, resolve } from 'pathe'
 import { DEFAULT_IGNORE_PATHS, PACKAGE_MANAGER_CONFIG } from '../constants'
 import { getCwd } from '../utils'
+import { findUp } from '../utils/find-up'
 import { findWorkspacePatterns } from './workspace-patterns'
 
 const TRAILING_SLASH_RE = /\/+$/
@@ -74,14 +75,53 @@ async function globPackageJsonPaths(patterns: string[], options: CatalogOptions)
   if (patterns.length === 0)
     return []
 
-  const packagePaths = await glob(patterns, {
-    ignore: DEFAULT_IGNORE_PATHS.concat(options.ignorePaths || []),
-    cwd: getCwd(options),
-    onlyFiles: true,
-    followSymbolicLinks: false,
-    dot: false,
-    expandDirectories: false,
+  const positivePatterns: string[] = []
+  const negativePatterns: string[] = []
+  for (const pattern of patterns) {
+    if (pattern.startsWith('!'))
+      negativePatterns.push(pattern.slice(1))
+    else
+      positivePatterns.push(pattern)
+  }
+
+  if (positivePatterns.length === 0)
+    return []
+
+  const cwd = getCwd(options)
+  const ignorePatterns = [
+    ...DEFAULT_IGNORE_PATHS,
+    ...(options.ignorePaths || []),
+    ...negativePatterns,
+  ]
+
+  const matched = new Set<string>()
+  const entries = glob(positivePatterns, {
+    cwd,
+    withFileTypes: true,
+    exclude(dirent) {
+      if (dirent.isSymbolicLink())
+        return true
+      const rel = relative(cwd, join(dirent.parentPath, dirent.name))
+      if (!rel || rel === '.')
+        return false
+      const dirCandidate = dirent.isDirectory() ? `${rel}/` : rel
+      return ignorePatterns.some(pattern =>
+        posix.matchesGlob(rel, pattern)
+        || (dirent.isDirectory() && posix.matchesGlob(dirCandidate, pattern)),
+      )
+    },
   })
+
+  for await (const dirent of entries) {
+    if (!dirent.isFile() || dirent.isSymbolicLink())
+      continue
+    const rel = relative(cwd, join(dirent.parentPath, dirent.name))
+    if (ignorePatterns.some(pattern => posix.matchesGlob(rel, pattern)))
+      continue
+    matched.add(rel)
+  }
+
+  const packagePaths = Array.from(matched)
   packagePaths.sort((a, b) => a.localeCompare(b))
   return packagePaths
 }

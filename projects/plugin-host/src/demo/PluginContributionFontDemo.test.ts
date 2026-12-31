@@ -1,4 +1,3 @@
-import { elysia } from '@pluxel/services/elysia'
 import { createTestHost } from '@pluxel/test'
 import { expect, it } from 'vitest'
 import {
@@ -9,10 +8,10 @@ import { FONT_KIND, FONT_MANAGER_PLUGIN_NAME } from './PluginContributionFontDem
 import { FontConsumerWorkbench } from './PluginContributionFontDemo.workbench'
 
 it('shares the font catalog while each report writes its own selection', async () => {
-	await using host = await createTestHost({ workbench: true, services: [elysia()] })
-	const sales = PluginContributionFontConsumer.nodeAddress('sales')
-	const finance = PluginContributionFontConsumer.nodeAddress('finance')
-	await host.start([PluginContributionFontManager.nodeAddress(), sales, finance])
+	await using host = await createTestHost({ workbench: true })
+	const sales = PluginContributionFontConsumer.fork('sales')
+	const finance = PluginContributionFontConsumer.fork('finance')
+	await host.start([PluginContributionFontManager, sales, finance])
 
 	const options = {
 		entry: FontConsumerWorkbench.appearanceFont,

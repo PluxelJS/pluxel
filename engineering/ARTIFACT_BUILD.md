@@ -4,7 +4,9 @@ Rolldown 将 server 声明编译为 browser producer/Content 和 Node artifact�
 
 ## Workbench source declaration
 
-semantic pass 在 TS 擦除前读取 `workbench.define(import.meta.url, entries)`，用 canonical Plugin definition 与 entry key 生成 identity。它相对 define 所在的源码模块解析 `document` 和 `renderer`，读取 Content 的可选 `slots`，并与运行时共用路径和 placement 校验。View 的浏览器 descriptor 投影包含完整的已验证 placement。
+semantic pass 在 TS 擦除前读取 `workbench.define({ owner, moduleUrl, entries })`，用 `owner`（`PluginRef`）对应的 canonical Plugin definition 与 entry key 生成 identity。它相对 `moduleUrl` 指定的源码模块解析 `document` 和 `renderer`，读取 Content 的可选 `slots`，并与运行时共用路径和 placement 校验。View 的浏览器 descriptor 投影包含完整的已验证 placement（保留纯字符串 `icon`，不携带字形数据）。
+
+配套的 `workbenchIconsPlugin`（`packages/rolldown/src/workbench/icon-lowering.ts`）同时安装在 `tsdown/pipeline.ts` 与 `vite/pluxel.ts`，覆盖插件包 `vp pack`、`standalone` / `modules`、`@pluxel/host-vite` 开发服务与 `definePluxelVitestConfig`。它在 transform 阶段静态求值模块顶层 `workbench.define(...)` 及其跨模块纯 helper 中的 `placement.icon` / `group.icon`（含外部包的 `Attachment.place(...)`），依据纯构建期依赖 `@iconify-json/tabler` 的 outline-only 索引校验规范名（拒绝 `-filled`、官方别名与动态表达式，并给出规范名或编辑距离候选提示；同一校验也接入 `pluxel lint`），将去重并排序的 `WorkbenchIconGlyph` 映射经 `@pluxel/workbench/internal/toolchain` 的 `__attachWorkbenchIcons` 注入编译产物，同时将跨模块 helper 加入 Vite/Rolldown watch 图。`scripts/sync-workbench-icons.mjs` 维护 `@pluxel/workbench` 的纯类型 `WorkbenchIcon` 联合与 `@iconify-json/tabler` 同步。
 
 Markdown 由 build-time CommonMark/GFM+directive compiler 生成有界 portable AST。HTML、图片、不安全/相对链接、task list、frontmatter、非法 slot topology 和不支持语法拒绝。data/action 只 lower metadata，真实 schema 留在 server；Markdown 加入 watch graph，但源码/parser 不交付 server/browser。
 
@@ -16,7 +18,7 @@ Mixed Content/View 的 Bridge 只 import renderer identity projection。renderer
 
 ### Node declarations 与 native owner
 
-module-level `defineNodeModule(import.meta.url, literal)` 和 `defineWorkerTask<Input, Output>` 共用唯一 `pluginArtifactBuildPlugin`，在同次 server transform 收集已 lower plans/declarations。Node 输出 `dist/artifacts/node/<key>.mjs`，与 Workbench 分开 identity/revision/validator/target，只共享编排和有界接纳。`workbench: false` 跳过 renderer/Markdown compiler/accessor。
+module-level `defineNodeModule({ moduleUrl, entry })` 和 `defineWorkerTask<Input, Output>({ moduleUrl, entry })` 共用唯一 `pluginArtifactBuildPlugin`，在同次 server transform 收集已 lower plans/declarations（服务类 `NodeModules`、`Workers` 声明 `access = 'owner'` 且不暴露公开 `.ctx` 字段）。Node 输出 `dist/artifacts/node/<key>.mjs`，与 Workbench 分开 identity/revision/validator/target，只共享编排和有界接纳。`workbench: false` 跳过 renderer/Markdown compiler/accessor。
 
 Node artifact 为单文件 ESM：普通 JS/TS 依赖内联，拒绝 Pluxel runtime/Core value import、CSS/browser asset 和嵌套声明。受控 native residual 必须由发出 import 的最近 package 在 direct dependencies/optionalDependencies 声明，并具有 napi/binary/gypfile 或 .node entry 证据。未声明与同名多 entry 解析拒绝。
 

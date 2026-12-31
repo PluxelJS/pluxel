@@ -1,5 +1,5 @@
-import c from 'ansis'
 import { diffLines } from 'diff'
+import c from '../../utils/color'
 
 interface DiffHighlightOptions {
   indentSize?: number

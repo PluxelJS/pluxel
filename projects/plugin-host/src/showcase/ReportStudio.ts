@@ -1,21 +1,20 @@
 import {
 	type Workbench,
-	assertWorkbenchPortableValue,
 	createWorkbenchWatch,
+	validateWorkbenchPortableValue,
 } from '@pluxel/workbench'
 
 import { ElysiaApp } from '@pluxel/services/elysia'
-import { Commands, defineCommandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
+import { Commands } from '@pluxel/commands/pluxel'
 import { Workers, defineWorkerTask } from '@pluxel/services/workers'
 import { Cache, type CacheScope, type CacheStats } from '@pluxel/plugin-cache'
 import { CanvasPlugin } from '@pluxel/plugin-canvas'
 import { FontsPlugin, type PortableFontsSnapshot } from '@pluxel/plugin-fonts'
 import { Result } from '@pluxel/core/better-result'
-import { Type } from '@pluxel/commands/typebox'
 import { EChartsPlugin } from '@pluxel/plugin-echarts'
 import { Otel } from '@pluxel/plugin-otel'
 import { Rates, type RateDecision, type RateLimiter } from '@pluxel/plugin-rates'
-import { BasePlugin, formatPluginNodeReference, Plugin, defineServiceRef } from '@pluxel/core'
+import { BasePlugin, defineServiceRef, formatPluginNodeReference, Plugin } from '@pluxel/core'
 import * as f from 'valibot-form'
 import * as v from 'valibot'
 import { RpcTarget } from 'capnweb'
@@ -24,7 +23,12 @@ import { TakumiPlugin } from '@pluxel/plugin-takumi'
 import { TakumiMarkdownPlugin, type MarkdownRenderer } from '@pluxel/plugin-takumi-markdown'
 import { TypstPlugin } from '@pluxel/plugin-typst'
 import type { ReportFont, ReportRenderInput } from './report-render.contracts'
-import { SHOWCASE_ENGINES, type ShowcaseRenderRequest } from './ReportStudio.contracts'
+import { reportStudioCommands } from './ReportStudio.commands'
+import {
+	MAX_TITLE_LENGTH,
+	SHOWCASE_ENGINES,
+	type ShowcaseRenderRequest,
+} from './ReportStudio.contracts'
 import {
 	ReportStudioWorkbench,
 	type ReportStudioApi,
@@ -35,15 +39,16 @@ import {
 	type ShowcaseSnapshot,
 } from './ReportStudio.workbench'
 
+export { reportStudioCommands }
+
 const WorkbenchRef = defineServiceRef<Workbench>()
 const MAX_ARTIFACTS = 8
-const MAX_TITLE_LENGTH = 80
 const WIDTH = 720
 const HEIGHT = 405
-const renderTask = defineWorkerTask<ReportRenderInput, Uint8Array>(
-	import.meta.url,
-	'./report-render.task.tsx',
-)
+const renderTask = defineWorkerTask<ReportRenderInput, Uint8Array>({
+	moduleUrl: import.meta.url,
+	entry: './report-render.task.tsx',
+})
 
 type RenderedPreview = Readonly<{
 	engine: ShowcaseRendererKind
@@ -84,7 +89,8 @@ const StudioConfig = v.object({
 /** Render and publish report previews, inspect recent artifacts, and monitor the preview cache. */
 @Plugin({ displayName: 'Report Studio · Architecture Lab' })
 export class ReportStudioPlugin extends BasePlugin {
-	private readonly config = this.configs.use(StudioConfig)
+	declare static readonly $spec: typeof StudioConfig
+	private readonly config = this.$use.config(StudioConfig)
 	/** Emits the artifact after the draft and release writes succeed. */
 	readonly generated = this.ctx.events.channel<readonly [artifact: ShowcaseArtifact]>()
 	private cache?: CacheScope
@@ -464,28 +470,6 @@ $$
 	}
 }
 
-export const reportStudioCommands = definePluginCommands(ReportStudioPlugin, {
-	generate: defineCommandSpec({
-		description: 'Render, cache and publish one Report Studio preview.',
-		input: Type.Object({
-			title: Type.String({ minLength: 1, maxLength: MAX_TITLE_LENGTH }),
-			engine: Type.Union(SHOWCASE_ENGINES.map((engine) => Type.Literal(engine))),
-		}),
-		output: Type.Object({
-			id: Type.String(),
-			engine: Type.Union(SHOWCASE_ENGINES.map((engine) => Type.Literal(engine))),
-			byteLength: Type.Integer(),
-			objectKey: Type.String(),
-			cacheHit: Type.Boolean(),
-		}),
-	}),
-	clearCache: defineCommandSpec({
-		description: 'Clear the Report Studio caller-owned preview cache.',
-		input: Type.Object({}),
-		output: Type.Null(),
-	}),
-})
-
 class ReportStudioTarget extends RpcTarget implements ReportStudioApi {
 	constructor(
 		private readonly studio: ReportStudioPlugin,
@@ -495,9 +479,7 @@ class ReportStudioTarget extends RpcTarget implements ReportStudioApi {
 	}
 
 	snapshotDto(): ShowcaseSnapshot {
-		const snapshot = this.studio.snapshot()
-		assertWorkbenchPortableValue(snapshot)
-		return snapshot
+		return validateWorkbenchPortableValue(this.studio.snapshot())
 	}
 
 	watch(observer: ShowcaseObserver): RpcTarget {
@@ -509,21 +491,15 @@ class ReportStudioTarget extends RpcTarget implements ReportStudioApi {
 	}
 
 	async generateDto(request: ShowcaseRenderRequest): Promise<ShowcaseArtifact> {
-		const result = await this.studio.generate(request)
-		assertWorkbenchPortableValue(result)
-		return result
+		return validateWorkbenchPortableValue(await this.studio.generate(request))
 	}
 
 	async probeOutboundDto(): Promise<NonNullable<ShowcaseSnapshot['lastOutbound']>> {
-		const result = await this.studio.probeOutbound()
-		assertWorkbenchPortableValue(result)
-		return result
+		return validateWorkbenchPortableValue(await this.studio.probeOutbound())
 	}
 
 	async clearCacheDto(): Promise<ShowcaseCacheStats> {
-		const result = await this.studio.clearCache()
-		assertWorkbenchPortableValue(result)
-		return result
+		return validateWorkbenchPortableValue(await this.studio.clearCache())
 	}
 }
 

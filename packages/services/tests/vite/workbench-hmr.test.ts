@@ -16,7 +16,7 @@ it('recovers Workbench definitions and dependents through the physical Vite watc
 	await expect(
 		execFileAsync(
 			process.execPath,
-			['--import', 'tsx', fileURLToPath(new URL('./workbench-hmr-runner.mts', import.meta.url))],
+			[fileURLToPath(new URL('./workbench-hmr-runner.mts', import.meta.url))],
 			{
 				cwd: packageRoot,
 				env: {

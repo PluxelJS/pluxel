@@ -13,8 +13,9 @@ import { createCoreTestHost, getCoreTestHostContext } from '../../src/internal-t
 import { requireStateHost } from '../../src/internal/storage'
 import { StateCodec } from '../../src/state/codec'
 
-@Plugin({ forkable: true })
+@Plugin()
 class HandleOwner extends BasePlugin {
+	static readonly forkable = true
 	readonly state = this.ctx.state
 	admission() {
 		return enterOwnerInvocation(this.ctx)
@@ -48,7 +49,7 @@ describe('State native Store admission and generation lifetime', () => {
 
 	it('rejects non-JSON and asynchronous initializers before acquiring a writer', async () => {
 		await using host = createCoreTestHost()
-		const { state } = await host.add(HandleOwner.nodeAddress())
+		const { state } = await host.add(HandleOwner)
 		await expect(state.flush()).rejects.toMatchObject({ code: 'not_open' })
 		for (const input of [undefined, Symbol(), 1n, () => 42] as const)
 			expect(() => state.open(input as never)).toThrow(
@@ -78,7 +79,7 @@ describe('State native Store admission and generation lifetime', () => {
 						? undefined
 						: { mounts: { '/': { backend: Passthrough, fs: nativeFs, prefix: disk.path } } },
 			})
-			const { state } = await host.add(HandleOwner.nodeAddress())
+			const { state } = await host.add(HandleOwner)
 			const error = {
 				code: 'durability_unavailable',
 				message: expect.stringContaining(retention),
@@ -99,7 +100,7 @@ describe('State native Store admission and generation lifetime', () => {
 
 	it('rejects malformed durability options before selecting the default Store', async () => {
 		await using host = createCoreTestHost()
-		const { state } = await host.add(HandleOwner.nodeAddress())
+		const { state } = await host.add(HandleOwner)
 		for (const options of [{ durable: 'yes' }, { durable: true, typo: true }])
 			expect(() => state.open({}, options as never)).toThrow(TypeError)
 		expect(requireStateHost(getCoreTestHostContext(host)).status()).toEqual([])
@@ -118,7 +119,7 @@ describe('State native Store admission and generation lifetime', () => {
 		const schema = v.object({ visits: v.number() })
 		{
 			await using host = createCoreTestHost({ zenfs })
-			const { state } = await host.add(HandleOwner.nodeAddress())
+			const { state } = await host.add(HandleOwner)
 			const opening = state.open({ visits: 0 }, { durable: true, schema })
 			const sharing = state.open({ visits: 1 }, { schema })
 			expect(() => state.open({}, { schema: v.object({}) })).toThrow(TypeError)
@@ -131,7 +132,7 @@ describe('State native Store admission and generation lifetime', () => {
 			await state.flush()
 		}
 		await using reopened = createCoreTestHost({ zenfs })
-		const { state } = await reopened.add(HandleOwner.nodeAddress())
+		const { state } = await reopened.add(HandleOwner)
 		const store = await state.open({ visits: 0 }, { durable: true, schema })
 		expect(store.state.visits).toBe(5)
 	})
@@ -142,11 +143,11 @@ describe('State native Store admission and generation lifetime', () => {
 		await using host = await createCoreTestHost({
 			zenfs: { mounts: { '/': { backend: Passthrough, fs: nativeFs, prefix } } },
 		})
-		const owner = await host.add(HandleOwner.nodeAddress())
+		const owner = await host.add(HandleOwner)
 		expect(owner.state).toBeDefined()
 		expect(requireStateHost(getCoreTestHostContext(host)).status()).toEqual([])
 		await expect(stat(nodeFile(prefix, HandleOwner))).rejects.toMatchObject({ code: 'ENOENT' })
-		await host.remove(HandleOwner.nodeAddress())
+		await host.remove(HandleOwner)
 		expect(requireStateHost(getCoreTestHostContext(host)).status()).toEqual([])
 	})
 
@@ -177,7 +178,7 @@ describe('State native Store admission and generation lifetime', () => {
 			await using host = await createCoreTestHost({
 				zenfs: { mounts: { '/': { backend: Passthrough, fs: native, prefix } } },
 			})
-			const owner = await host.add(ownerClass.nodeAddress())
+			const owner = await host.add(ownerClass)
 			expect(requireStateHost(getCoreTestHostContext(host)).status()).toEqual([])
 			const state = owner instanceof HandleOwner ? owner.state : owner.state()
 			const store = await state.open({ value: 'initial' })
@@ -226,7 +227,7 @@ describe('State native Store admission and generation lifetime', () => {
 			await using host = await createCoreTestHost({
 				zenfs: { mounts: { '/': { backend: Passthrough, fs: native, prefix } } },
 			})
-			const owner = await host.add(HandleOwner.nodeAddress())
+			const owner = await host.add(HandleOwner)
 			const opening = owner.state.open({ seed: 'unpublished candidate' })
 			const sharing = owner.state.open({})
 			void opening.catch(() => {})
@@ -245,7 +246,7 @@ describe('State native Store admission and generation lifetime', () => {
 			try {
 				await entered.promise
 				let stopped = false
-				stopping = target === 'Plugin' ? host.remove(HandleOwner.nodeAddress()) : host.dispose()
+				stopping = target === 'Plugin' ? host.remove(HandleOwner) : host.close()
 				void stopping.then((): undefined => {
 					stopped = true
 					return undefined
@@ -264,11 +265,11 @@ describe('State native Store admission and generation lifetime', () => {
 					throw error
 				})
 				expect(persisted).toBe(backing === 'existing' ? text : undefined)
-				await host.dispose()
+				await host.close()
 				await using reopened = await createCoreTestHost({
 					zenfs: { mounts: { '/': { backend: Passthrough, fs: nativeFs, prefix } } },
 				})
-				const replacement = await reopened.add(HandleOwner.nodeAddress())
+				const replacement = await reopened.add(HandleOwner)
 				const restored = await replacement.state.open<Record<string, string>>({})
 				expect(restored.state.value).toBe(backing === 'existing' ? 'confirmed' : undefined)
 				expect(restored.state.seed).toBeUndefined()

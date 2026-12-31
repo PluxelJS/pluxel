@@ -5,7 +5,7 @@ import {
 } from '@pluxel/core/logging'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { getConfig, type Config, type LogRecord } from '@logtape/logtape'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { resolveLogTapeConfig } from '../../src/logging/config'
 import { createCoreTestHost, getCoreTestHostContext } from '../../src/internal-test'
 import { prepareCoreContext } from '@pluxel/core/host'
@@ -181,5 +181,31 @@ describe('Core native LogTape declarations', () => {
 				resolveLogTapeConfig({ input: { sinks: {}, loggers: [] }, options: options as never }),
 			).toThrow('[core.logtape]')
 		expect(getConfig()).toBeNull()
+	})
+
+	it('appends diagnostic properties and errors to the default console sink while keeping info compact', async () => {
+		const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {})
+		const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+		try {
+			await using host = createCoreTestHost({ logtape: {} })
+			const root = getCoreTestHostContext(host)
+			await prepareCoreContext(root)
+
+			const singleError = new Error('single failure')
+			const richError = new Error('rich failure')
+			root.logger.info('routine startup', { operation: 'boot' })
+			root.logger.error('observer failed', { error: singleError })
+			root.logger.error('job failed', { jobId: 'job-1', error: richError })
+
+			expect(infoSpy).toHaveBeenCalledOnce()
+			expect(infoSpy.mock.calls[0]).not.toContainEqual({ operation: 'boot' })
+
+			expect(errorSpy).toHaveBeenCalledTimes(2)
+			expect(errorSpy.mock.calls[0]?.at(-1)).toBe(singleError)
+			expect(errorSpy.mock.calls[1]?.at(-1)).toEqual({ jobId: 'job-1', error: richError })
+		} finally {
+			infoSpy.mockRestore()
+			errorSpy.mockRestore()
+		}
 	})
 })

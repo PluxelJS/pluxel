@@ -35,7 +35,6 @@ export default defineConfig({
 					},
 				}),
 			],
-			langs: ['js', 'jsx', 'ts', 'tsx'],
 		},
 	},
 })

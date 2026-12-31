@@ -4,8 +4,9 @@ export {
 	type PluginLoweringErrorCode,
 	type PluginLoweringHeader,
 } from './plugins/runtime/lowering-abi.ts'
+export { readForkId } from './plugins/runtime/identity.ts'
 export { isStartTimeoutMs } from './context/plugin-execution'
-export { CONFIG_SCHEMA, type ConfigSchemaCarrier } from './services/config/secret'
+export { isPluginCategory } from './plugins/decorators/PluginDecorator'
 export {
 	__definePluginRef,
 	__setPluginConfig,
@@ -31,3 +32,19 @@ export {
 	type ServiceDefinitionLoweringPayload,
 	type ServiceRefLoweringPayload,
 } from './services/definition'
+
+export {
+	__bindApplicationPrebuild,
+	__decodePrebuildPayload,
+	__readApplicationPrebuild,
+	type EncodedPrebuildPayload,
+	type PluxelEvaluateDeclarationsOptions,
+	type PluxelEvaluateTransform,
+	type PluxelPackagePrebuildContext,
+	type PluxelPackagePrebuildContributor,
+	type PluxelPrebuildContext,
+	type PluxelPrebuildContributor,
+	type PluxelPrebuildPackage,
+	type PluxelPrebuildPackageFragment,
+	type PrebuildRawSource,
+} from './internal/prebuild'

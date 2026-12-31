@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 import * as contracts from '@pluxel/core/internal/control-manifest'
 import { formatPluginDefinitionReference, pluginDefinitionIndexKey } from '@pluxel/core'
-import MagicString from 'magic-string'
+import { RolldownMagicString, toSourceMap } from './magic-string'
 import type { TsdownPlugin } from 'vite-plus/pack'
 import { generateControl } from './control/generate'
 import {
@@ -52,7 +52,7 @@ export function createServiceBuildPlugin(options: {
 			for (const definition of lowered.services)
 				definitions.set(JSON.stringify(definition.definition), definition)
 			if (lowered.replacements.length === 0) return null
-			const output = new MagicString(code)
+			const output = new RolldownMagicString(code)
 			for (const replacement of lowered.replacements)
 				output.overwrite(replacement.start, replacement.end, replacement.text)
 			const imports = [
@@ -62,7 +62,7 @@ export function createServiceBuildPlugin(options: {
 				lowered.hasRefs ? '__defineServiceRef as __pluxelDefineServiceRef' : undefined,
 			].filter(Boolean)
 			output.prepend(`import { ${imports.join(', ')} } from '@pluxel/core/toolchain';\n`)
-			return { code: output.toString(), map: output.generateMap({ hires: true }) }
+			return { code: output.toString(), map: toSourceMap(output, { hires: true }) }
 		},
 		generateBundle: {
 			order: 'pre',

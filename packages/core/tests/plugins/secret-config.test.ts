@@ -4,7 +4,7 @@ import {
 	configSecretPath,
 	visitConfigSecrets,
 } from '@pluxel/core/internal'
-import { secret, type ConfigInputPatch, type SecretInput } from '@pluxel/core'
+import { secret, type ConfigInputPatch, type SecretInput, type ValibotSchemaV1 } from '@pluxel/core'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import { expect, expectTypeOf, it } from 'vitest'
 import * as v from 'valibot'
@@ -45,14 +45,29 @@ it('rejects root, nested, positional, and defaulted credentials', () => {
 	]) {
 		expect(() => assertConfigSecretPlacement(schema)).toThrow(/secret\(\)/)
 	}
-	expect(() => secret(value as StandardSchemaV1)).toThrow('contain another')
-	expect(() => secret(v.object({ value }) as StandardSchemaV1)).toThrow('contain another')
-	expect(() => secret(v.optional(v.string(), 'literal') as StandardSchemaV1)).toThrow(
+	expect(() => secret(value as unknown as ValibotSchemaV1)).toThrow('contain another')
+	expect(() => secret(v.object({ value }) as unknown as ValibotSchemaV1)).toThrow('contain another')
+	expect(() => secret(v.optional(v.string(), 'literal') as unknown as ValibotSchemaV1)).toThrow(
 		'non-undefined default',
 	)
 	expect(() =>
-		secret(v.pipe(v.optional(v.string(), 'literal'), v.description('Token')) as StandardSchemaV1),
+		secret(
+			v.pipe(
+				v.optional(v.string(), 'literal'),
+				v.description('Token'),
+			) as unknown as ValibotSchemaV1,
+		),
 	).toThrow('non-undefined default')
+	const foreignSchema: StandardSchemaV1<string, string> = {
+		'~standard': {
+			version: 1,
+			vendor: 'foreign',
+			validate: (input: unknown) => ({ value: String(input) }),
+		},
+	}
+	expect(() => secret(foreignSchema as unknown as ValibotSchemaV1)).toThrow(
+		'secret() requires a Valibot schema',
+	)
 	expect(
 		assertConfigSecretPlacement(
 			v.object({

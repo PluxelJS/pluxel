@@ -10,13 +10,6 @@ export type OxFix = {
 }
 
 export type OxFixer = {
-	insertTextBefore(nodeOrToken: EstreeNode, text: string): OxFix
-	insertTextBeforeRange(range: OxRange, text: string): OxFix
-	insertTextAfter(nodeOrToken: EstreeNode, text: string): OxFix
-	insertTextAfterRange(range: OxRange, text: string): OxFix
-	remove(nodeOrToken: EstreeNode): OxFix
-	removeRange(range: OxRange): OxFix
-	replaceText(nodeOrToken: EstreeNode, text: string): OxFix
 	replaceTextRange(range: OxRange, text: string): OxFix
 }
 
@@ -67,25 +60,9 @@ export type OxRuleMeta = {
 }
 
 export type OxRuleContext = {
-	id: string
 	filename: string
-	physicalFilename: string
-	cwd: string
-	options: readonly unknown[]
 	sourceCode: {
 		readonly text: string
-		getAncestors(node: EstreeNode): EstreeNode[]
-		getDeclaredVariables(node: EstreeNode): { references: { identifier: EstreeNode }[] }[]
-		getScope(node: EstreeNode): {
-			set: ReadonlyMap<string, unknown>
-			through: { identifier: EstreeNode }[]
-		}
-		getFirstToken(node: EstreeNode): (EstreeNode & { range: OxRange }) | null
-		getText(
-			node?: EstreeNode | null,
-			beforeCount?: number | null,
-			afterCount?: number | null,
-		): string
 		visitorKeys: Readonly<Record<string, readonly string[]>>
 	}
 	report(diagnostic: OxDiagnostic): void

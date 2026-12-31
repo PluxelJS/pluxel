@@ -34,7 +34,7 @@ export default defineConfig({
 		tasks: repositoryTasks({
 			'check-tests': 'vp test run',
 			compile: 'vp pack',
-			'check-types': 'tsc --noEmit --pretty false',
+			'check-types': {},
 		}),
 	},
 })

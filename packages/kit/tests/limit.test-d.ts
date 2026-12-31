@@ -13,7 +13,11 @@ test('limiter infers sync, async and thenable results and contextual signal', ()
 	const thenable: PromiseLike<boolean> = Promise.resolve(true)
 	expectTypeOf(queue.run(() => thenable)).toEqualTypeOf<Promise<boolean>>()
 	expectTypeOf(queue.close()).toEqualTypeOf<Promise<void>>()
+	expectTypeOf(queue[Symbol.asyncDispose]()).toEqualTypeOf<Promise<void>>()
+	expectTypeOf(queue).toExtend<AsyncDisposable>()
 	const keyed = keyedLimit<string>({ concurrency: 1 })
+	expectTypeOf(keyed[Symbol.asyncDispose]()).toEqualTypeOf<Promise<void>>()
+	expectTypeOf(keyed).toExtend<AsyncDisposable>()
 	expectTypeOf(keyed.run('file', () => ({ saved: true }))).toEqualTypeOf<
 		Promise<{ saved: boolean }>
 	>()

@@ -10,7 +10,6 @@ import type {
 } from '../types'
 import process from 'node:process'
 import * as p from '@clack/prompts'
-import c from 'ansis'
 import { relative } from 'pathe'
 import { COMMON_DEPS_FIELDS } from '../constants'
 import {
@@ -22,6 +21,7 @@ import {
   parseSpec,
   toCatalogSpecifier,
 } from '../utils'
+import c from '../utils/color'
 import { WorkspaceManager } from '../workspace-manager'
 import {
   COMMAND_ERROR_CODES,

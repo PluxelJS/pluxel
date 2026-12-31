@@ -104,7 +104,7 @@ export function createRootTasks(): Record<string, Task> {
 		({ kind, manifest }) => kind === 'package' && !ciDedicatedPackages.has(manifest.name),
 	)
 	// Plan B: `vp lint --type-aware --type-check` is the single authoritative whole-repo typechecker.
-	// Only run supplemental `tsc --noEmit` for packages/files excluded by `oxlint.config.ts`
+	// Only run supplemental `tsrs --noEmit` for packages/files excluded by `oxlint.config.ts`
 	// (`vendor/**`, `**/*.typecheck.*`, non-default tsconfigs like `tsconfig.control.json`, and `scripts/tsconfig.json`).
 	const supplementalTypecheckCache = new Map<string, boolean>()
 	const requiresSupplementalTypecheck = (pkg: (typeof packages)[number]) => {
@@ -161,7 +161,7 @@ export function createRootTasks(): Record<string, Task> {
 					script === 'build'
 						? `node scripts/check-source-declarations.mjs && node scripts/check-emitted-declarations.mjs --scope ${scope}`
 						: script === 'typecheck' && scope !== 'plugins'
-							? 'tsc --noEmit --pretty false -p scripts/tsconfig.json'
+							? 'tsrs --noEmit --pretty false -p scripts/tsconfig.json'
 							: [],
 				cache: false,
 				dependsOn: selected
@@ -266,6 +266,7 @@ export function createRootTasks(): Record<string, Task> {
 				'plugins/*/LICENSE',
 				'plugins/*/*/LICENSE',
 				'.tegami/**',
+				'.vite-hooks/pre-commit',
 				'pnpm-workspace.yaml',
 				'pnpm-lock.yaml',
 				'mise.toml',
@@ -330,7 +331,6 @@ export function createRootTasks(): Record<string, Task> {
 				'packages/cli/bin/**',
 				'packages/cli/dist/**',
 				'packages/rolldown/dist/**',
-				'packages/rolldown/plugin-lint.config.mjs',
 				'projects/**',
 				'packages/*/package.json',
 				'plugins/*/package.json',
@@ -352,7 +352,7 @@ export function createRootTasks(): Record<string, Task> {
 			]),
 		},
 		'verify:typecheck': {
-			command: 'tsc --noEmit --pretty false -p scripts/tsconfig.json',
+			command: 'tsrs --noEmit --pretty false -p scripts/tsconfig.json',
 			dependsOn: supplementalTypecheckDeps(packages),
 			cache: rootCache(scriptsTypecheckInputs),
 		},
@@ -390,7 +390,7 @@ export function createRootTasks(): Record<string, Task> {
 			cache: false,
 		},
 		'ci:typecheck-extra': {
-			command: 'tsc --noEmit --pretty false -p scripts/tsconfig.json',
+			command: 'tsrs --noEmit --pretty false -p scripts/tsconfig.json',
 			dependsOn: supplementalTypecheckDeps(ciPackages.filter(({ kind }) => kind !== 'vendor')),
 			cache: rootCache(scriptsTypecheckInputs),
 		},

@@ -12,9 +12,12 @@ import * as v from 'valibot'
 import { requireHostPolicyStore } from '../../src/install'
 import { plugin, createHost } from '../../src/index'
 
+const configuredSchema = v.object({ value: v.optional(v.string(), 'startup') })
+
 @Plugin()
 class Configured extends BasePlugin {
-	readonly config = this.configs.use(v.object({ value: v.optional(v.string(), 'startup') }))
+	declare static readonly $spec: typeof configuredSchema
+	readonly config = this.$use.config(configuredSchema)
 }
 
 @Plugin()
@@ -55,7 +58,7 @@ describe('Host built-in storage without Services', () => {
 		const prefix = await temporaryDirectory()
 		const options = {
 			plugins: [plugin(DurableFiles, { autoStart: true })],
-			document: false as const,
+			document: 'session' as const,
 			coreConfig: {
 				zenfs: {
 					mounts: { '/': { backend: Passthrough, fs: nativeFs, prefix } },
@@ -67,14 +70,14 @@ describe('Host built-in storage without Services', () => {
 			await using host = await createHost(options)
 			await host.start()
 			await using scope = createScriptScope({ ctx: host.ctx })
-			const { instance } = await scope.sdk.plugin(DurableFiles.nodeAddress()).instance()
+			const { instance } = await scope.sdk.plugin(DurableFiles).instance()
 			await instance.write()
 		}
 		{
 			await using host = await createHost(options)
 			await host.start()
 			await using scope = createScriptScope({ ctx: host.ctx })
-			const { instance } = await scope.sdk.plugin(DurableFiles.nodeAddress()).instance()
+			const { instance } = await scope.sdk.plugin(DurableFiles).instance()
 			await expect(instance.read()).resolves.toBe('persisted before close')
 		}
 	})
@@ -91,6 +94,7 @@ describe('Host built-in storage without Services', () => {
 				plugins: [plugin(Configured)],
 				coreConfig: { zenfs: storage },
 			})
+			await seed.start()
 			expect(
 				await requireHostDocuments(seed.ctx, 'deployment').getText('pluxel.yaml'),
 			).toBeUndefined()
@@ -119,6 +123,7 @@ describe('Host built-in storage without Services', () => {
 				policy: { modes: { autoStart: 'saved-first' } },
 				coreConfig: { zenfs: { ...storage, readOnly: true } },
 			})
+			await reopened.start()
 			await expect(reopened.config.get(owner)).resolves.toMatchObject({
 				ok: true,
 				readonly: true,
@@ -135,7 +140,10 @@ describe('Host built-in storage without Services', () => {
 				ok: false,
 				code: 'mutation_rejected',
 			})
-			await expect(reopened.setAutoStart(owner, false)).rejects.toMatchObject({
+			await expect(
+				reopened.policy.setAutoStart({ node: owner, autoStart: false }),
+			).resolves.toMatchObject({
+				ok: false,
 				code: 'mutation_rejected',
 			})
 			expect(requireHostPolicyStore(reopened.ctx).snapshot().autoStart).toEqual([
@@ -197,16 +205,19 @@ describe('Host built-in storage without Services', () => {
 					durableMounts: ['/'],
 				},
 			},
-			document: false,
+			document: 'session',
 		})
 		try {
+			await host.start()
 			await expect(
 				host.config.patch(owner, { set: { value: 'temporary' } }),
 			).resolves.toMatchObject({
 				ok: true,
 				persistence: { status: 'confirmed' },
 			})
-			await host.setAutoStart(owner, true)
+			await expect(
+				host.policy.setAutoStart({ node: owner, autoStart: true }),
+			).resolves.toMatchObject({ ok: true })
 			expect(requireStateHost(host.ctx).status()).toEqual([])
 		} finally {
 			await host.close()

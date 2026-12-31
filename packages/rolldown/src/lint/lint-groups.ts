@@ -47,3 +47,32 @@ export function validateExplicitLintGroups(value: unknown, field = 'lint'): Plux
 	if (parsed.messages.length > 0) throw new TypeError(parsed.messages.join('\n'))
 	return parsed.groups
 }
+
+// The synchronous config entry consumes only policy, never the compiler or rule implementations.
+export const ruleCategories = {
+	'plugin-declaration': 'correctness',
+	'plugin-use-contract': 'correctness',
+	'plugin-caller-view': 'correctness',
+	'plugin-no-process-exit': 'correctness',
+	'plugin-spec-sync': 'correctness',
+	'plugin-config-usage': 'correctness',
+	'plugin-di-contract': 'correctness',
+	'plugin-init-contract': 'correctness',
+	'plugin-ref-contract': 'correctness',
+	'plugin-runtime-meta': 'correctness',
+	'app-assembly-contract': 'correctness',
+	'app-external-plugins': 'correctness',
+	'log-no-rendered-error': 'logging',
+	'log-canonical-error-prop': 'logging',
+	'log-no-direct-get-logger': 'logging',
+} as const
+
+export type PluxelRuleName = keyof typeof ruleCategories
+export const pluxelRuleNames: readonly PluxelRuleName[] = Object.keys(
+	ruleCategories,
+) as PluxelRuleName[]
+
+export function isLintRuleEnabled(rule: PluxelRuleName, lint: PluxelLintGroups): boolean {
+	const category = ruleCategories[rule]
+	return category === 'correctness' || lint[category] !== false
+}

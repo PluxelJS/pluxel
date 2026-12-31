@@ -11,6 +11,6 @@ Pluxel 的构建、Vite 源码转换与离线查询工具。应用和插件包�
 | `/vite` 的 `pluxelVite()` | Vite 应用及 Worker 的源码检查与降阶；[源码边界](../../docs/development/tooling.md#source-build-boundary)                     |
 | `/distribution`           | static artifact finalizer、签名和离线验证；[交付](../../docs/development/distribution.md)                                    |
 
-应用入口采用 `defineHostApplication(factory)`。构建静态分析 Plugin 和部署输入声明，不执行工厂或读取环境、秘密文件；运行时才应用输入。
+应用入口采用 `defineHostApplication(factory)`（Node 宿主）或 `defineApplication(factory)`（Portable 蓝图）。构建静态分析 Plugin 和部署输入声明，不执行工厂或读取环境、秘密文件；运行时才应用输入。
 
 Semantic pass、candidate generation、watcher 与制品发布的内部不变量见 [TOOLCHAIN.md](../../engineering/TOOLCHAIN.md)，发行物约束见 [DISTRIBUTION.md](../../engineering/DISTRIBUTION.md)。

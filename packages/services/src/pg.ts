@@ -1,3 +1,4 @@
+import type { SERVICE_ACCESS } from '@pluxel/core'
 import { defineHostService, installScopeService, type HostService } from '@pluxel/host/application'
 import type { PgDatabase } from 'drizzle-orm/pg-core'
 import type { PgQueryResultHKT, PgTransaction } from 'drizzle-orm/pg-core/session'
@@ -8,7 +9,7 @@ import {
 	type DatabaseEvolutionMode,
 } from './database/artifact'
 import { bindDatabaseOwner } from './database/owner'
-import type { PgDriver } from './database/pg/driver'
+import { readPgDriver, type PgDriver } from './database/pg/driver'
 
 export type { PgDriver } from './database/pg/driver'
 
@@ -77,6 +78,11 @@ export function definePgDatabase<const TSchema extends Record<string, unknown>>(
 }
 
 /** PostgreSQL access scoped to the calling Plugin and its migration history. */
+export interface Pg {
+	readonly [SERVICE_ACCESS]?: 'owner'
+}
+
+/** PostgreSQL access scoped to the calling Plugin and its migration history. */
 export abstract class Pg {
 	static readonly access = 'owner' as const
 
@@ -87,8 +93,8 @@ export abstract class Pg {
 }
 
 /** Install the owner-scoped Pg service with a driver opened once per Host on first use. */
-export function pg(open: PgDriver): HostService {
-	if (typeof open !== 'function') throw new TypeError('[pluxel/pg] pg() requires a driver')
+export function pg(driver: PgDriver): HostService {
+	const open = readPgDriver(driver)
 	const scope = installScopeService(Pg, {
 		create(owner) {
 			const acquire = bindDatabaseOwner(owner, 'postgresql')

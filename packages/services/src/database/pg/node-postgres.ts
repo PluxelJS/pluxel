@@ -1,5 +1,6 @@
 import type { Pool, PoolConfig } from 'pg'
 import type { PgDriver } from '../../pg'
+import { createPgDriver } from './driver'
 
 /** Native pg configuration creates a Host-owned pool on first use; an existing pool is borrowed. */
 export function nodePostgres(options: PoolConfig | Pool = {}): PgDriver {
@@ -15,8 +16,8 @@ export function nodePostgres(options: PoolConfig | Pool = {}): PgDriver {
 		(!Number.isInteger(config.max) || config.max <= 0)
 	)
 		throw new TypeError('[pluxel/pg] pg max must be a positive integer')
-	return async (onError) => {
+	return createPgDriver(async (onError) => {
 		const { createPostgresDatabaseAdapter } = await import('./adapters/postgres')
 		return createPostgresDatabaseAdapter(config, onError)
-	}
+	})
 }

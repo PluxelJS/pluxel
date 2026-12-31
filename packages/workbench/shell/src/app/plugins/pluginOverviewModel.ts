@@ -29,7 +29,7 @@ export function findPluginByRoute(
 function targetKey(target: HostNodePolicyTarget): string {
 	return 'node' in target
 		? `${target.field}:${pluginNodeIndexKey(target.node)}`
-		: `${target.field}:${pluginNodeIndexKey(target.consumer)}:${pluginDefinitionIndexKey(target.requirement)}`
+		: `${target.field}:${pluginNodeIndexKey(target.consumer)}:${pluginDefinitionIndexKey(target.token)}`
 }
 
 function indexPolicy(policy: PluginDeploymentPolicy) {

@@ -4,12 +4,13 @@ import {
 	pluginDefinitionAddressEqual,
 	type Context,
 	type PluginDefinitionAddress,
+	type SERVICE_ACCESS,
 } from '@pluxel/core'
 import { isPluginInitializing, ownerInvocationLifetime } from '@pluxel/core/internal'
 import { Result, type AnyTaggedError } from 'better-result'
 import {
-	CommandNotFoundError,
 	CommandConfigError,
+	CommandNotFoundError,
 	InternalCommandError,
 	PublicationGoneError,
 	type CommandFailure,
@@ -17,13 +18,22 @@ import {
 import type {
 	CommandInfer,
 	CommandObjectSchema,
+	CommandPresentation,
 	ReadonlyWire,
 	CommandSchema,
 	CommandWire,
 } from '../types'
-import { executeCommandApi, type CommandApiDefinition } from '../static-api'
+import { assertCommandSegment } from '../internal/path'
 import { linkAbortSignals } from '../internal/signal'
-import type { CommandCatalogSnapshot, CommandDirectory, CommandAddress } from './directory'
+import type {
+	CommandCatalogSnapshot,
+	CommandDirectory,
+	CommandPublication,
+	CommandTarget,
+	HostCommandDescriptor,
+	HostCommandSearchOptions,
+	HostCommandSearchResult,
+} from './directory'
 import {
 	contextGetter,
 	executeWithContext,
@@ -37,28 +47,33 @@ import {
 	type HostCommandContext,
 } from './context'
 import {
-	assertCommandSegment,
 	dataEntries,
 	isCommandGroup,
-	isCommandSpec,
-	prepareCommandSpec,
 	readCommandDefinition,
 	type AnyCommandDef,
 	type AnyCommandSpec,
 	type CommandDef,
 	type CommandGroup,
-	type CommandSpec,
-	type CommandSpecTree,
 } from './definition'
 
-export type CommandInvocationEvent = {
+type Invocation = {
 	readonly definition: PluginDefinitionAddress
 	readonly name: string
 	readonly get: HostCommandContext['get']
+}
+
+export type CommandInvocationEvent = Invocation & {
+	/** Pairs start and finish events within one commands() installation. */
+	readonly invocationId: number
 } & (
-	| { readonly phase: 'start' }
-	| { readonly phase: 'finish'; readonly durationMs: number; readonly outcome: string }
-)
+		| { readonly phase: 'start' }
+		| { readonly phase: 'finish'; readonly durationMs: number; readonly outcome: string }
+	)
+
+export type InvocationObserver = (
+	owner: Context,
+	invocation: Invocation,
+) => (outcome: string) => void
 
 type CommandHandler<
 	I extends CommandObjectSchema,
@@ -72,39 +87,46 @@ type CommandHandler<
 	| Result<ReadonlyWire<CommandWire<O>>, CommandFailure | E>
 	| Promise<Result<ReadonlyWire<CommandWire<O>>, CommandFailure | E>>
 
-type CommandHandlers<T> = T extends
-	| CommandDef<infer I, infer O, infer C, infer E>
-	| CommandSpec<infer I, infer O, infer C, infer E>
-	? CommandHandler<I, O, C, E>
-	: { readonly [K in keyof T & string]: CommandHandlers<T[K]> }
+type CommandHandlers<T> =
+	T extends CommandDef<infer I, infer O, infer C, infer E>
+		? CommandHandler<I, O, C, E>
+		: { readonly [K in keyof T & string]: CommandHandlers<T[K]> }
+
+/** A local typed reference to one committed registration for a static CommandDef. */
+export interface StaticCommandPublication<
+	I extends CommandObjectSchema,
+	O extends CommandSchema,
+	C extends ContextSpec = {},
+	E extends AnyTaggedError = never,
+> {
+	readonly descriptor: HostCommandDescriptor
+	readonly current: boolean
+	execute<const Entries extends ContextEntries>(
+		input: CommandWire<NoInfer<I>>,
+		...call: ContextCallArgs<NoInfer<C>, Entries>
+	): Promise<Result<ReadonlyWire<CommandWire<O>>, CommandFailure | E>>
+}
 
 type DefinitionMetadata = NonNullable<ReturnType<typeof readCommandDefinition>>
 
+/** Owner-bound access to the Host command catalog. */
 export interface Commands {
-	[executeCommandApi](
-		command: CommandApiDefinition,
-		input: unknown,
-		call: HostCommandCallOptions,
-	): Promise<Result<unknown, AnyTaggedError>>
+	readonly [SERVICE_ACCESS]?: 'all'
 }
 
 /** Owner-bound access to the Host command catalog. */
-export class Commands {
-	declare readonly ctx: Context
-	readonly #directory: CommandDirectory
+export abstract class Commands {
+	static readonly access = 'all' as const
 
 	/** @internal Installed by commands(). */
-	constructor(
-		ctx: Context,
-		directory: CommandDirectory,
-		private readonly observeInvocation?: (event: CommandInvocationEvent) => void,
-	) {
-		Object.defineProperty(this, 'ctx', { value: ctx, enumerable: true })
-		this.#directory = directory
+	constructor() {
+		if (new.target === Commands) {
+			throw new TypeError('Commands cannot be constructed directly')
+		}
 	}
 
 	/** Bind an owned command or subtree during init. Dispose it early with Symbol.dispose. */
-	register<
+	abstract register<
 		I extends CommandObjectSchema,
 		O extends CommandSchema,
 		C extends ContextSpec,
@@ -113,22 +135,79 @@ export class Commands {
 		definition: CommandDef<I, O, C, E>,
 		execute: CommandHandler<NoInfer<I>, NoInfer<O>, NoInfer<C>, NoInfer<E>>,
 	): Disposable
-	register<G extends CommandGroup>(
+	abstract register<G extends CommandGroup>(
 		definitions: G,
 		handlers: CommandHandlers<NoInfer<G>>,
 	): Disposable
-	/** Bind a reusable spec tree under the current Plugin definition. The dotted prefix is optional. */
-	register<T extends CommandSpecTree>(
-		specs: T,
-		handlers: CommandHandlers<NoInfer<T>>,
-		options?: { readonly prefix?: string },
+
+	abstract snapshot(): CommandCatalogSnapshot
+	abstract search(options?: HostCommandSearchOptions): HostCommandSearchResult
+	abstract present(
+		targets: readonly (CommandTarget | AnyCommandDef)[],
+		locale?: string,
+	): readonly (CommandPresentation | null)[]
+	abstract subscribe(listener: (revision: number) => void | Promise<void>): () => void
+
+	/** Resolve the current registration. Deferred calls must not follow a replacement. */
+	abstract capture<
+		I extends CommandObjectSchema,
+		O extends CommandSchema,
+		C extends ContextSpec,
+		E extends AnyTaggedError,
+	>(
+		target: CommandDef<I, O, C, E>,
+	): Result<StaticCommandPublication<I, O, C, E>, CommandNotFoundError | PublicationGoneError>
+	abstract capture(target: CommandTarget): Result<CommandPublication, CommandNotFoundError>
+
+	abstract execute<
+		I extends CommandObjectSchema,
+		O extends CommandSchema,
+		C extends ContextSpec,
+		E extends AnyTaggedError,
+		const Entries extends ContextEntries,
+	>(
+		target: CommandDef<I, O, C, E>,
+		input: CommandWire<NoInfer<I>>,
+		...call: ContextCallArgs<NoInfer<C>, Entries>
+	): Promise<Result<ReadonlyWire<CommandWire<O>>, CommandFailure | E>>
+	abstract execute(
+		target: CommandTarget,
+		input: unknown,
+		call?: HostCommandCallOptions,
+	): Promise<Result<unknown, AnyTaggedError>>
+}
+
+class CommandsView extends Commands {
+	readonly #owner: Context
+	readonly #directory: CommandDirectory
+	readonly #observeInvocation?: InvocationObserver
+
+	constructor(owner: Context, directory: CommandDirectory, observeInvocation?: InvocationObserver) {
+		super()
+		this.#owner = owner
+		this.#directory = directory
+		this.#observeInvocation = observeInvocation
+	}
+
+	override register<
+		I extends CommandObjectSchema,
+		O extends CommandSchema,
+		C extends ContextSpec,
+		E extends AnyTaggedError,
+	>(
+		definition: CommandDef<I, O, C, E>,
+		execute: CommandHandler<NoInfer<I>, NoInfer<O>, NoInfer<C>, NoInfer<E>>,
 	): Disposable
-	register(
-		tree: AnyCommandDef | CommandGroup | CommandSpecTree,
+	override register<G extends CommandGroup>(
+		definitions: G,
+		handlers: CommandHandlers<NoInfer<G>>,
+	): Disposable
+	override register(
+		tree: AnyCommandDef | CommandGroup,
 		binding: unknown,
-		options?: { readonly prefix?: string },
+		...extra: unknown[]
 	): Disposable {
-		const owner = this.ctx
+		const owner = this.#owner
 		const info = owner.pluginInfo
 		if (!info || !isPluginInitializing(owner))
 			throw new CommandConfigError({ message: 'Register commands during Plugin or Part init()' })
@@ -137,6 +216,11 @@ export class Commands {
 			throw new CommandConfigError({
 				message: 'Commands can only be registered by a default Plugin node',
 				details: { definition: formatPluginDefinitionReference(definition) },
+			})
+		if (extra.length > 0 && extra[0] !== undefined)
+			throw new CommandConfigError({
+				message:
+					'Commands.register() only accepts owned definitions from definePluginCommands() without options',
 			})
 
 		const registered: (() => void)[] = []
@@ -158,22 +242,13 @@ export class Commands {
 				const next = [...path, key]
 				const handler = bindings.get(key)
 				bindings.delete(key)
-				const member = ownedGroup && readCommandDefinition(value)
+				const member = readCommandDefinition(value)
 				if (member) {
 					registered.push(this.#bindOwned(member, handler, definition))
-				} else if (!ownedGroup && isCommandSpec(value)) {
-					const name = next.join('.')
-					registered.push(
-						this.#bind(value, name, handler, definition, () => prepareCommandSpec(name, value)),
-					)
 				} else {
-					if (
-						ownedGroup
-							? !isCommandGroup(value)
-							: isCommandGroup(value) || readCommandDefinition(value)
-					)
+					if (!isCommandGroup(value))
 						throw new CommandConfigError({
-							message: 'Expected a command definition or spec at ' + next.join('.'),
+							message: 'Expected a command definition or group at ' + next.join('.'),
 						})
 					bindTree(value, handler, next)
 				}
@@ -186,26 +261,14 @@ export class Commands {
 			ancestors.delete(branch)
 		}
 		try {
-			if ((root || ownedGroup) && options !== undefined)
-				throw new CommandConfigError({
-					message: 'Only reusable command specs accept a registration prefix',
-				})
 			if (root) {
 				registered.push(this.#bindOwned(root, binding, definition))
+			} else if (ownedGroup) {
+				bindTree(tree, binding, [])
 			} else {
-				if (
-					options !== undefined &&
-					dataEntries(options, 'command registration options').some(([key]) => key !== 'prefix')
-				)
-					throw new CommandConfigError({
-						message: 'Expected command registration options with an optional prefix',
-					})
-				const { prefix } = options ?? {}
-				if (prefix !== undefined && typeof prefix !== 'string')
-					throw new CommandConfigError({ message: 'Expected a dotted command prefix' })
-				const path = prefix === undefined ? [] : prefix.split('.')
-				for (const segment of path) assertCommandSegment(segment)
-				bindTree(tree, binding, path)
+				throw new CommandConfigError({
+					message: 'Expected a CommandDef or CommandGroup from definePluginCommands()',
+				})
 			}
 		} catch (error) {
 			dispose()
@@ -215,7 +278,7 @@ export class Commands {
 	}
 
 	#bindOwned(metadata: DefinitionMetadata, binding: unknown, definition: PluginDefinitionAddress) {
-		if (!pluginDefinitionAddressEqual(metadata.owner.address(), definition))
+		if (!pluginDefinitionAddressEqual(metadata.definition, definition))
 			throw new CommandConfigError({
 				message: 'Register commands on their owning Plugin definition',
 				details: {
@@ -231,7 +294,7 @@ export class Commands {
 		name: string,
 		binding: unknown,
 		definition: PluginDefinitionAddress,
-		prepare: () => ReturnType<typeof prepareCommandSpec>,
+		prepare: DefinitionMetadata['plan'],
 	) {
 		if (typeof binding !== 'function')
 			throw new CommandConfigError({
@@ -252,10 +315,10 @@ export class Commands {
 			})
 		}
 		const execute = binding as (input: unknown, context: HostCommandContext) => unknown
-		const owner = this.ctx
+		const owner = this.#owner
 		const descriptor = Object.freeze({ ...plan.descriptor, definition })
 		const lifetime = ownerInvocationLifetime(owner)
-		const observe = this.observeInvocation
+		const observe = this.#observeInvocation
 		const gone = () =>
 			Result.err(
 				new PublicationGoneError({
@@ -265,7 +328,7 @@ export class Commands {
 		async function invoke(input: unknown, options: HostCommandCallOptions = {}) {
 			if (lifetime.closed || !registration.published()) return gone()
 			try {
-				const { signal, deadlineMs, cli, values } = readCommandCall(options)
+				const { signal, cli, values } = readCommandCall(options)
 				if (lifetime.closed || !registration.published()) return gone()
 				const lease = enterOwnerInvocation(owner)
 				let linked: ReturnType<typeof linkAbortSignals> | undefined
@@ -275,30 +338,25 @@ export class Commands {
 						if (entry.options.signal) signals.push(entry.options.signal(entry.value))
 					}
 					linked = linkAbortSignals(...signals)
-					const run = { signal: linked.signal!, deadlineMs, cli }
+					const run = { signal: linked.signal!, cli }
 					const dispatch = () =>
 						requireContexts(plan.fields, values) ??
 						plan.invoke(input, run, (decoded, execution) =>
 							executeWithContext(plan.fields, values, execution, (ctx) => execute(decoded, ctx)),
 						)
 					if (!observe) return await dispatch()
-					const facts = { definition, name: descriptor.name, get: contextGetter(values) }
-					const start = performance.now()
-					observe(Object.freeze({ ...facts, phase: 'start' }))
+					const finish = observe(owner, {
+						definition,
+						name: descriptor.name,
+						get: contextGetter(values),
+					})
 					let outcome = 'InternalCommandError'
 					try {
 						const result = await dispatch()
 						outcome = result.isOk() ? 'ok' : result.error._tag
 						return result
 					} finally {
-						observe(
-							Object.freeze({
-								...facts,
-								phase: 'finish',
-								durationMs: performance.now() - start,
-								outcome,
-							}),
-						)
+						finish(outcome)
 					}
 				} finally {
 					linked?.dispose()
@@ -311,18 +369,43 @@ export class Commands {
 		const registration = this.#directory.register(owner, {
 			descriptor,
 			spec,
+			present: plan.present,
+			hasDynamicText: typeof spec.description === 'function' || typeof spec.title === 'function',
 			execute: invoke,
 		})
 		return registration.dispose
 	}
 
-	snapshot(): CommandCatalogSnapshot {
+	override snapshot(): CommandCatalogSnapshot {
 		return this.#directory.snapshot()
 	}
-	subscribe(listener: (revision: number) => void | Promise<void>): () => void {
+	override search(options?: HostCommandSearchOptions): HostCommandSearchResult {
+		return this.#directory.search(options)
+	}
+	override present(
+		targets: readonly (CommandTarget | AnyCommandDef)[],
+		locale?: string,
+	): readonly (CommandPresentation | null)[] {
+		return this.#directory.present(targets, locale)
+	}
+	override subscribe(listener: (revision: number) => void | Promise<void>): () => void {
 		return this.#directory.subscribe(listener)
 	}
-	execute<
+	override capture<
+		I extends CommandObjectSchema,
+		O extends CommandSchema,
+		C extends ContextSpec,
+		E extends AnyTaggedError,
+	>(
+		target: CommandDef<I, O, C, E>,
+	): Result<StaticCommandPublication<I, O, C, E>, CommandNotFoundError | PublicationGoneError>
+	override capture(target: CommandTarget): Result<CommandPublication, CommandNotFoundError>
+	override capture(
+		target: CommandTarget | AnyCommandDef,
+	): Result<CommandPublication, CommandNotFoundError | PublicationGoneError> {
+		return this.#directory.capture(target)
+	}
+	override execute<
 		I extends CommandObjectSchema,
 		O extends CommandSchema,
 		C extends ContextSpec,
@@ -333,47 +416,25 @@ export class Commands {
 		input: CommandWire<NoInfer<I>>,
 		...call: ContextCallArgs<NoInfer<C>, Entries>
 	): Promise<Result<ReadonlyWire<CommandWire<O>>, CommandFailure | E>>
-	execute(
-		target: CommandAddress,
+	override execute(
+		target: CommandTarget,
 		input: unknown,
 		call?: HostCommandCallOptions,
 	): Promise<Result<unknown, AnyTaggedError>>
-	async execute(
-		target: CommandAddress | AnyCommandDef,
+	override execute(
+		target: CommandTarget | AnyCommandDef,
 		input: unknown,
 		call?: HostCommandCallOptions,
-	) {
-		const definition = readCommandDefinition(target)
-		return definition
-			? this.#executeDefinition(definition, input, call)
-			: this.#directory.execute(target as CommandAddress, input, call)
+	): Promise<Result<unknown, AnyTaggedError>> {
+		return this.#directory.execute(target, input, call)
 	}
+}
 
-	static {
-		Object.defineProperty(Commands.prototype, executeCommandApi, {
-			value(
-				this: Commands,
-				command: CommandApiDefinition,
-				input: unknown,
-				call: HostCommandCallOptions,
-			): Promise<Result<unknown, AnyTaggedError>> {
-				const definition = readCommandDefinition(command)
-				if (!definition)
-					return Promise.resolve(
-						Result.err(new CommandNotFoundError({ message: 'Invalid static command definition' })),
-					)
-				return this.#executeDefinition(definition, input, call)
-			},
-			writable: true,
-			configurable: true,
-		})
-	}
-
-	#executeDefinition(
-		{ owner, name, spec }: DefinitionMetadata,
-		input: unknown,
-		call: HostCommandCallOptions | undefined,
-	) {
-		return this.#directory.execute({ definition: owner.address(), name }, input, call, spec)
-	}
+/** @internal Installed by commands(). */
+export function createCommandsView(
+	owner: Context,
+	directory: CommandDirectory,
+	observeInvocation?: InvocationObserver,
+): Commands {
+	return new CommandsView(owner, directory, observeInvocation)
 }

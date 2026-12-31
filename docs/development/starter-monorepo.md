@@ -50,4 +50,4 @@ vp run @example/http-plugin#check-tests tests/plugin.test.ts
 
 ## 开发与生产部署
 
-`vp run dev` 打印应用和 Workbench 地址。`vp run build` 打包前端到 `host/dist/public`，并从同一个应用工厂构建 `host/dist/app.mjs`。在安装了运行依赖的工作区中用 `vp run @example/host#start` 启动 Node 生产进程。完整验收用 `vp run verify`，其中包含构建。[分发与部署](./distribution.md)
+`vp run dev` 通过 Pitchfork 启动后台服务（用 `vp run dev:status` 或 `vp run dev:logs` 查看访问地址与历史日志；前台调试用 `vp run dev:local`）。`vp run build` 打包前端到 `host/dist/public`，并从同一个应用工厂构建 `host/dist/app.mjs`。在安装了运行依赖的工作区中用 `vp run @example/host#start` 启动 Node 生产进程。完整验收用 `vp run verify`，其中包含构建。[分发与部署](./distribution.md)

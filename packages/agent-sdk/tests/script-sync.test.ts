@@ -54,6 +54,7 @@ async function fixture(
 		packageName?: string
 		canonicalExportName?: string
 		entry?: PluginControlMaterialsSnapshot['definitions'][number]['definition']['entry']
+		forkable?: boolean
 		service?: ControlCatalogServiceEntry['access']
 		sibling?: string
 		catalog?: (rows: readonly ControlCatalogEntry[]) => readonly ControlCatalogEntry[]
@@ -92,11 +93,12 @@ async function fixture(
 		access: options.service ?? 'all',
 		source: 'index.d.mts',
 	}
+	const forkable = options.forkable ?? false
 	const files: Record<string, string> = {
 		'index.mjs': renderPluginDescriptors(
 			plugins.map((plugin) => ({
 				exportName: plugin.exportName,
-				descriptor: { format: 2, definition: plugin.definition, contracts },
+				descriptor: { format: 3, definition: plugin.definition, forkable, contracts },
 			})),
 			options.service
 				? [
@@ -121,7 +123,7 @@ export type { ${name}Instance };
 export type ${name}ConfigDeclaration = readonly [{ readonly expression: 'schema' }];
 export type ${name}ConfigInput = { step?: number };
 export type ${name}ConfigOutput = { step: number };
-export declare const ${name}: PluginDescriptor<${name}ConfigInput, ${name}ConfigOutput, ${name}Instance>;`,
+export declare const ${name}: PluginDescriptor<${name}ConfigInput, ${name}ConfigOutput, ${name}Instance, ${forkable}>;`,
 			),
 			options.service
 				? `import type { ServiceDefinition } from '@pluxel/core';
@@ -161,6 +163,7 @@ export declare const ${exportName}: ServiceDefinition<${exportName}Instance, '${
 		definitions: plugins.map((plugin) => ({
 			...plugin,
 			module: 'index.mjs',
+			forkable,
 			contracts,
 			source: 'index.d.mts',
 		})),
@@ -689,7 +692,7 @@ ${inspection.importStatement}
 ${serviceInspection.importStatement}
 export default (async (sdk) => {
 	const select = sdk.plugin;
-	const counter = select(Counter.nodeAddress());
+	const counter = select(Counter);
 	const { get, patch } = counter.config;
 	const before = await get();
 	const result = await patch({ set: { step: 2 } }, { expectedManagedRevision: before.managedRevision });
@@ -703,9 +706,58 @@ export default (async (sdk) => {
 	expect(artifact.code).not.toContain('class CounterInstance')
 	await writeFile(
 		script,
-		`import type {Script} from '@pluxel/agent-sdk/host';\n${first.definitions[0].importStatement}\nexport default (async(sdk) => {const {patch}=sdk.plugin(Counter.nodeAddress()).config;return patch({set:{step:'wrong'}})}) satisfies Script;\n`,
+		`import type {Script} from '@pluxel/agent-sdk/host';\n${first.definitions[0].importStatement}\nexport default (async(sdk) => {const {patch}=sdk.plugin(Counter).config;return patch({set:{step:'wrong'}})}) satisfies Script;\n`,
 	)
 	await expect(compile()).rejects.toMatchObject({ code: 'typecheck_failed' })
+}, 30_000)
+
+it('preserves forkable descriptor metadata across format 5 manifest synchronization', async () => {
+	const controller = new AbortController()
+	compilationController = controller
+	const { directory, reader } = await fixture({ forkable: true })
+	using source = reader
+	const out = join(directory, 'forkable-control')
+	const synced = await writePluginControl({ source, out })
+	const manifest = JSON.parse(await readFile(join(out, 'current/manifest.json'), 'utf8'))
+	expect(manifest.format).toBe(5)
+	expect(manifest.definitions[0]).toMatchObject({ exportName: 'Counter', forkable: true })
+	const moduleText = await readFile(synced.definitions[0].module, 'utf8')
+	expect(moduleText).toContain('"forkable":true')
+	expect(moduleText).toContain('"format":3')
+	await writeFile(
+		join(directory, 'tsconfig.json'),
+		JSON.stringify({
+			extends: resolve(import.meta.dirname, '../tsconfig.json'),
+			compilerOptions: {
+				lib: ['ESNext', 'DOM'],
+				types: ['node'],
+				typeRoots: [
+					resolve(import.meta.dirname, '../../host/node_modules/@types'),
+					resolve(import.meta.dirname, '../node_modules/@types'),
+				],
+			},
+		}),
+	)
+	const script = join(directory, 'fork-task.ts')
+	await writeFile(
+		script,
+		`import type { Script } from '@pluxel/agent-sdk/host';
+${synced.definitions[0].importStatement}
+export default (async (sdk) => {
+	const east = sdk.plugin(Counter.fork('east'));
+	const { instance } = await east.instance();
+	return { address: east.address, count: instance.add(1) };
+}) satisfies Script;
+`,
+	)
+	const pending = compileScript({ file: script, signal: controller.signal })
+	pendingCompilations.add(pending)
+	try {
+		const artifact = await pending
+		expect(artifact.code).toContain('east')
+	} finally {
+		pendingCompilations.delete(pending)
+	}
 }, 30_000)
 
 it('rejects corrupted or mixed chunks before publishing and preserves author files and edited snapshots', async () => {

@@ -9,7 +9,7 @@ import { migrateDatabaseInstance } from './migrations'
 import { grantExtensionUsage, resolveExtensionSchemas } from './extensions'
 import { validateMigrationArtifact } from '../node-migrations'
 import { prepareDatabaseSystem, SYSTEM_SCHEMA } from './system'
-import type { PgDriver, DatabaseAdapter } from './driver'
+import type { PgDriverOpener, DatabaseAdapter } from './driver'
 import type { Pg } from '../../pg'
 
 type AnyDatabase = PgDatabase<PgQueryResultHKT, any>
@@ -98,7 +98,7 @@ class DatabaseCoordinator {
 
 	constructor(
 		private readonly root: CoreContext,
-		private readonly open: PgDriver,
+		private readonly open: PgDriverOpener,
 	) {
 		root.effects.defer(() => this.dispose(), { tag: 'DatabaseCoordinator' })
 	}
@@ -489,7 +489,7 @@ export function acquirePgDatabase<Definition extends Pg.Definition>(
 	ownerId: string,
 	definition: Definition,
 	artifact: DatabaseArtifact,
-	open: PgDriver,
+	open: PgDriverOpener,
 ): Promise<Pg.Handle<Definition>> {
 	const root = owner.root
 	let coordinator = coordinators.get(root)

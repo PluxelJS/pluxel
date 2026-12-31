@@ -15,7 +15,7 @@ it('withdraws and republishes the Vault View while host Vault management remains
 	})
 	const target = VaultAdminPlugin.nodeAddress()
 	const principal = { provider: 'local', subject: 'local' }
-	const plugin = await host.start(target)
+	const plugin = await host.start(VaultAdminPlugin)
 	const management = new RuntimeManagementTargetImpl(plugin.ctx.root)
 	const epoch = plugin.ctx.root.service(WorkbenchHost).createSession(principal, () => {})
 	using session = new RpcStub(epoch.target)
@@ -34,20 +34,25 @@ it('withdraws and republishes the Vault View while host Vault management remains
 	expect(await management.securityOverviewDto()).toMatchObject({ vault: { enabled: true } })
 
 	const openPublished = () =>
-		host.workbench.open({ target, entry: VaultWorkbench.overview, principal, location: '/vault' })
-	await host.stop(target)
+		host.workbench.open({
+			target: VaultAdminPlugin,
+			entry: VaultWorkbench.overview,
+			principal,
+			location: '/vault',
+		})
+	await host.stop(VaultAdminPlugin)
 	expect(epoch.signal.aborted).toBe(true)
 	await expect(openFromLayout()).rejects.toThrow('Workbench publication changed')
 	await expect(openPublished()).rejects.toMatchObject({ code: 'target_unavailable' })
 	expect(await management.securityOverviewDto()).toMatchObject({ vault: { enabled: true } })
 
-	await host.start(target)
+	await host.start(VaultAdminPlugin)
 	using reopened = await openPublished()
 	expect(reopened.kind).toBe('view')
 })
 
 it('can run headless with only the built-in Vault capability', async () => {
 	await using headless = await createTestHost()
-	await headless.start(VaultAdminPlugin.nodeAddress())
-	expect(headless.isRunning(VaultAdminPlugin.nodeAddress())).toBe(true)
+	await headless.start(VaultAdminPlugin)
+	expect(headless.isRunning(VaultAdminPlugin)).toBe(true)
 })

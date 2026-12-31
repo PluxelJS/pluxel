@@ -376,22 +376,166 @@ describe('Workbench opened View client', () => {
 		expect(disposeResult).toHaveBeenCalledTimes(1)
 	})
 
-	it('rejects layout icon values outside the fixed host set', async () => {
-		const disposeResult = vi.fn()
-		const session = {
+	it('validates layout icon names, glyph budgets, path whitelist, and referenced-key invariants', async () => {
+		const validGlyph = {
+			paths: [
+				{ d: 'M12 3l8 4v6c0 5-3.5 8-8 9c-4.5-1-8-4-8-9v-6z' },
+				{ d: 'M11 11a1 1 0 1 0 2 0', fill: 'currentColor', stroke: 'none', opacity: 0.5 },
+			],
+		}
+		const disposeOk = vi.fn()
+		const okSession = {
 			layoutDto: vi.fn().mockResolvedValue({
 				profile: 1,
 				revision: 1,
 				target: null,
-				entries: [{ ...entry, placement: { ...entry.placement, icon: 'remote-icon' } }],
-				[Symbol.dispose]: disposeResult,
+				entries: [
+					{
+						...entry,
+						placement: {
+							...entry.placement,
+							icon: 'radar',
+							group: { id: 'ops', label: 'Ops', icon: 'cpu' },
+						},
+					},
+				],
+				icons: {
+					radar: validGlyph,
+					cpu: { paths: [{ d: 'M5 5h14v14h-14z' }] },
+				},
+				[Symbol.dispose]: disposeOk,
 			}),
 		} as unknown as RpcStub<WorkbenchSessionApi>
 
-		await expect(readWorkbenchLayout(session, { target: null })).rejects.toThrow(
-			'fixed Workbench icon set',
-		)
-		expect(disposeResult).toHaveBeenCalledTimes(1)
+		const parsed = await readWorkbenchLayout(okSession, { target: null })
+		expect(parsed.icons).toEqual({
+			radar: validGlyph,
+			cpu: { paths: [{ d: 'M5 5h14v14h-14z' }] },
+		})
+		expect(Object.isFrozen(parsed.icons)).toBe(true)
+		expect(disposeOk).toHaveBeenCalledTimes(1)
+
+		const invalidCases: Array<{ label: string; layout: Record<string, unknown>; error: string }> = [
+			{
+				label: 'filled suffix in placement.icon',
+				layout: {
+					entries: [{ ...entry, placement: { ...entry.placement, icon: 'radar-filled' } }],
+				},
+				error: 'filled variants are not supported',
+			},
+			{
+				label: 'non-kebab icon name in placement.icon',
+				layout: {
+					entries: [{ ...entry, placement: { ...entry.placement, icon: 'Remote_Icon' } }],
+				},
+				error: 'canonical kebab-case Tabler outline icon name',
+			},
+			{
+				label: 'unreferenced extra icon key in layout.icons',
+				layout: {
+					entries: [{ ...entry, placement: { ...entry.placement, icon: 'radar' } }],
+					icons: {
+						radar: validGlyph,
+						cpu: { paths: [{ d: 'M5 5h14v14h-14z' }] },
+					},
+				},
+				error: 'unreferenced icon "cpu"',
+			},
+			{
+				label: 'empty paths array',
+				layout: {
+					entries: [{ ...entry, placement: { ...entry.placement, icon: 'radar' } }],
+					icons: { radar: { paths: [] } },
+				},
+				error: 'must not be empty',
+			},
+			{
+				label: 'too many paths (> 32)',
+				layout: {
+					entries: [{ ...entry, placement: { ...entry.placement, icon: 'radar' } }],
+					icons: {
+						radar: { paths: Array.from({ length: 33 }, () => ({ d: 'M0 0h1' })) },
+					},
+				},
+				error: 'maximum of 32 paths',
+			},
+			{
+				label: 'disallowed characters in path d',
+				layout: {
+					entries: [{ ...entry, placement: { ...entry.placement, icon: 'radar' } }],
+					icons: { radar: { paths: [{ d: 'M0 0" onclick="alert(1)' }] } },
+				},
+				error: 'valid bounded SVG path string',
+			},
+			{
+				label: 'disallowed fill color',
+				layout: {
+					entries: [{ ...entry, placement: { ...entry.placement, icon: 'radar' } }],
+					icons: { radar: { paths: [{ d: 'M0 0h1', fill: '#ff0000' }] } },
+				},
+				error: 'fill must be "currentColor"',
+			},
+			{
+				label: 'disallowed stroke value',
+				layout: {
+					entries: [{ ...entry, placement: { ...entry.placement, icon: 'radar' } }],
+					icons: { radar: { paths: [{ d: 'M0 0h1', stroke: 'red' }] } },
+				},
+				error: 'stroke must be "none"',
+			},
+			{
+				label: 'out-of-range opacity',
+				layout: {
+					entries: [{ ...entry, placement: { ...entry.placement, icon: 'radar' } }],
+					icons: { radar: { paths: [{ d: 'M0 0h1', opacity: 0 }] } },
+				},
+				error: 'opacity must be a finite number in (0, 1]',
+			},
+			{
+				label: 'unsupported attribute on path',
+				layout: {
+					entries: [{ ...entry, placement: { ...entry.placement, icon: 'radar' } }],
+					icons: { radar: { paths: [{ d: 'M0 0h1', strokeWidth: 4 }] } },
+				},
+				error: 'unsupported field "strokeWidth"',
+			},
+			{
+				label: 'oversized glyph (> 4096 bytes)',
+				layout: {
+					entries: [{ ...entry, placement: { ...entry.placement, icon: 'radar' } }],
+					icons: {
+						radar: {
+							paths: [{ d: `M0 0 ${'L1 1 '.repeat(600)}` }, { d: `M0 0 ${'L2 2 '.repeat(600)}` }],
+						},
+					},
+				},
+				error: 'maximum size of 4096 bytes',
+			},
+			{
+				label: 'custom viewBox field is rejected',
+				layout: {
+					entries: [{ ...entry, placement: { ...entry.placement, icon: 'radar' } }],
+					icons: { radar: { viewBox: '0 0 32 32', paths: [{ d: 'M0 0h1' }] } },
+				},
+				error: 'unsupported field "viewBox"',
+			},
+		]
+
+		for (const testCase of invalidCases) {
+			const disposeResult = vi.fn()
+			const session = {
+				layoutDto: vi.fn().mockResolvedValue({
+					profile: 1,
+					revision: 1,
+					target: null,
+					...testCase.layout,
+					[Symbol.dispose]: disposeResult,
+				}),
+			} as unknown as RpcStub<WorkbenchSessionApi>
+
+			await expect(readWorkbenchLayout(session, { target: null })).rejects.toThrow(testCase.error)
+			expect(disposeResult).toHaveBeenCalledTimes(1)
+		}
 	})
 
 	it('accepts unavailable federated layout entries and does not open them', async () => {

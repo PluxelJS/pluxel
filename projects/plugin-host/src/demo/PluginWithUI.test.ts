@@ -15,9 +15,9 @@ describe('PluginWithUI Workbench observer', () => {
 			workbench: true,
 			services: [elysia(), commands(), nodeModules(), workers()],
 		})
-		await host.start(PluginWithUI.nodeAddress())
+		await host.start(PluginWithUI)
 		using opened = await host.workbench.open({
-			target: PluginWithUI.nodeAddress(),
+			target: PluginWithUI,
 			entry: PluginWithUIWorkbench.overview,
 			principal,
 		})

@@ -38,10 +38,6 @@ export type CompiledLogSearch = Readonly<{
 	matches(line: RuntimeLogLine): boolean
 }>
 
-function escapeRegExp(value: string): string {
-	return value.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-
 function searchableText(line: RuntimeLogLine): string {
 	const parts: string[] = [stripAnsi(messageToText(line))]
 	if (line.name) parts.push(line.name)
@@ -83,7 +79,7 @@ export function compileLogSearch(
 		}
 	}
 	const needle = options.caseSensitive ? trimmed : trimmed.toLowerCase()
-	const highlight = new RegExp(escapeRegExp(trimmed), flags)
+	const highlight = new RegExp(RegExp.escape(trimmed), flags)
 	return {
 		active: true,
 		error: null,

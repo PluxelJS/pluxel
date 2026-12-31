@@ -155,7 +155,10 @@ describe('Vite Node carrier boundaries', () => {
 		dispatchSrvxViteNodeRequest(server, () => Promise.reject(undefined), createRequest(), response)
 		await vi.waitFor(() => expect(error).toHaveBeenCalledOnce())
 
+		const message = error.mock.calls[0]![0] as string
 		const reported = error.mock.calls[0]![1].error as Error
+		expect(message).toContain('[services/elysia/vite] srvx request dispatch failed')
+		expect(message).toContain('without a rejection reason')
 		expect(reported).toBeInstanceOf(Error)
 		expect(reported.message).toContain('without a rejection reason')
 		expect(ssrFixStacktrace).not.toHaveBeenCalled()
@@ -281,5 +284,34 @@ describe('Vite Node carrier boundaries', () => {
 		)
 		expect(matches).not.toHaveBeenCalled()
 		expect(handle).not.toHaveBeenCalled()
+	})
+
+	it('includes failure details in Vite logger messages for business upgrade errors', async () => {
+		const { error, httpServer, server } = createUpgradeServer()
+		const socket = new PassThrough()
+		const destroy = vi.spyOn(socket, 'destroy')
+		const attachment = attachSrvxViteNodeCarrier(server, {
+			fetch: () => new Response('Not Found', { status: 404 }),
+			businessWebSocket: {
+				matches: () => true,
+				handle: () => Promise.reject(new Error('upgrade boom')),
+			},
+		})
+		try {
+			httpServer.emit(
+				'upgrade',
+				createUpgradeRequest('/__pluxel/runtime/session'),
+				socket,
+				Buffer.alloc(0),
+			)
+			await vi.waitFor(() => expect(error).toHaveBeenCalledOnce())
+			const [message, options] = error.mock.calls[0]! as [string, { error: Error }]
+			expect(message).toContain('[services/elysia/vite] business WebSocket upgrade failed')
+			expect(message).toContain('upgrade boom')
+			expect(options.error.message).toBe('upgrade boom')
+			expect(destroy).toHaveBeenCalledOnce()
+		} finally {
+			await attachment.close()
+		}
 	})
 })

@@ -364,10 +364,10 @@ async function verifyViteApplication(root: string): Promise<void> {
 			'export default (async (sdk) => {',
 			'  const running: boolean[] = []',
 			'  for (const plugin of [AuditPlugin, TodoPlugin, HttpPlugin, VaultAdminPlugin]) {',
-			'    const status = await sdk.plugin(plugin.nodeAddress()).status()',
+			'    const status = await sdk.plugin(plugin).status()',
 			"    running.push(status?.lifecycleState === 'running')",
 			'  }',
-			'  const vault = await sdk.plugin(VaultAdminPlugin.nodeAddress()).status()',
+			'  const vault = await sdk.plugin(VaultAdminPlugin).status()',
 			'  return { running, vaultArtifact: vault?.execution.artifact.kind }',
 			'}) satisfies Script',
 		].join('\n'),
@@ -413,7 +413,7 @@ async function verifyViteApplication(root: string): Promise<void> {
 		await verifyWorkbenchNavigation(`http://127.0.0.1:${port}`)
 		const discovered = JSON.parse(
 			await runVpCapture(
-				['exec', 'pluxel', 'agent', 'show-dev-status', '--profile', 'local', '--root', consoleRoot],
+				['exec', 'pluxel', 'agent', 'show-dev-status', '--root', consoleRoot],
 				root,
 			),
 		)
@@ -428,8 +428,6 @@ async function verifyViteApplication(root: string): Promise<void> {
 					'agent',
 					'run-script',
 					statusFile,
-					'--profile',
-					'local',
 					'--root',
 					consoleRoot,
 					'--instance',
@@ -576,7 +574,6 @@ function startVite(root: string, port: number) {
 		{
 			cwd: hostRoot,
 			stdio: 'inherit',
-			env: { ...process.env, PLUXEL_DEV_PROFILE: 'local', PLUXEL_DEV_PROJECT: root },
 		},
 	)
 	const exit = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(

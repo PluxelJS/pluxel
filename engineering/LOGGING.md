@@ -1,6 +1,6 @@
 # 日志：身份、策略与有界读取
 
-Core 拥有日志安装、身份、动态 policy 和 bounded store，Management/Workbench 读取同一个 manager。作者调用见[日志指南](../docs/plugin-development/logging.md)，原生配置见 [Host logging](../docs/host/configuration.md#host-logging)。
+Core 拥有日志安装、身份、动态 policy 和 bounded store，Management/Workbench 读取同一个 manager。作者调用见[日志指南](../docs/plugin-development/logging.md)，原生配置见 [Host logging](../docs/host/configuration.md#日志配置host-logging)。
 
 ## 模型
 
@@ -45,7 +45,7 @@ Host 自动等待 Core prepare；Core-only 嵌入者启动 Plugin 前等待 `pre
 
 原生 `Config<string, string>` 保留 sinks、filters、loggers、contextLocalStorage、parentSinks、captureSourceLocation 和对象 identity；sink/filter/formatter 按上游执行。RuntimeLoggingHostOptions 只补充 profile、初始 Plugin policy、debug topics、policy load failure 和借用 policy store。
 
-同步 config factory 在 prepare 求值一次，额外取得 rootId 和 createRuntimeLogSink()；后者只在 factory 执行期创建绑定本 manager 的 bounded sink。
+同步 config factory 在 prepare 求值一次，额外取得 `rootId` 和 `createRuntimeLogSink(config?: RuntimeLogSinkConfig)`；后者只在 factory 执行期创建绑定本 manager 的 bounded sink。
 
 Core 日志预设通过 console 输出 `info` 及以上的记录，有界 store 记录 `trace` 及以上的记录，默认 profile 为 `pluxel`。自定义配置完整替换预设。文件、JSON、OTel、脱敏与流式输出直接采用上游 sink 和 formatter。选择 store 或访问 `root.logging.stores` 时惰性创建 store registry。
 
@@ -71,9 +71,9 @@ v3 policy 使用 structured node owner、default/override level（含 off）。�
 
 首次 category 严格解析 route，immutable category/address 用 WeakMap 缓存，mutation 替换 rank cache。稳定流不重复 decode/hex encoding，缓存不保活 logger/Plugin。native threshold 是静态下限，policy 是动态下限；需从 UI 调整 trace 到 off 时，接收 Plugin 日志的 logger/store 应接收 trace。
 
-- default/plugin set/clear 为 O(1)，回执为 `{ revision, persistence }`。
+- default/plugin set/clear 为 O(1)，回执为 `{ revision, persistence }`，单条节点覆盖由 `PluginLogPolicyOverride` 描述。
 - getPolicy/reset/replace/persistence snapshot 为 O(N)。
-- RPC expectedRevision 防止并发覆盖；保存串行并合并中间状态。
+- RPC `expectedRevision` 防止并发覆盖，版本不匹配抛出 `PluginLogPolicyRevisionConflictError`；保存串行并合并中间状态。
 - 最多 100,000 个 overrides，owner 严格校验；off 使用独立 numeric rank。
 
 policyStore 是同步 `(root: RootContext) => PluginLogPolicyStore` factory，日志 prepare 时求值一次；默认借用 `services/host/logging/plugin-policy/<profile>.json`。Logging 拥有 candidate/失败回执，[FS](FS.md) 拥有文档 IO/final drain，借用 backend 不由 Logging 关闭。

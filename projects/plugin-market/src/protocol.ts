@@ -1,4 +1,4 @@
-import semver from 'semver'
+import { normalize } from 'verkit'
 import validatePackageName from 'validate-npm-package-name'
 
 export const registry = 'https://registry.npmjs.org' as const
@@ -123,7 +123,7 @@ export function packageName(value: unknown): value is string {
 }
 
 export function exactVersion(value: unknown): value is string {
-	return typeof value === 'string' && value.length <= 128 && semver.valid(value) === value
+	return typeof value === 'string' && value.length <= 128 && normalize(value) === value
 }
 
 export function coordinate(value: unknown): Coordinate {
@@ -203,10 +203,9 @@ export function pageLimit(value: unknown = 20): number {
 }
 
 export function encodeCursor(scope: string, after: unknown): string {
-	return btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify({ scope, after }))))
-		.replaceAll('+', '-')
-		.replaceAll('/', '_')
-		.replaceAll('=', '')
+	return new TextEncoder()
+		.encode(JSON.stringify({ scope, after }))
+		.toBase64({ alphabet: 'base64url', omitPadding: true })
 }
 
 export function decodeCursor(raw: string | undefined, scope: string): unknown {
@@ -216,9 +215,7 @@ export function decodeCursor(raw: string | undefined, scope: string): unknown {
 			throw new Error('Invalid cursor')
 		const value: unknown = JSON.parse(
 			new TextDecoder('utf-8', { fatal: true }).decode(
-				Uint8Array.from(atob(raw.replaceAll('-', '+').replaceAll('_', '/')), (character) =>
-					character.charCodeAt(0),
-				),
+				Uint8Array.fromBase64(raw, { alphabet: 'base64url' }),
 			),
 		)
 		if (!object(value) || value.scope !== scope || Object.keys(value).length !== 2)

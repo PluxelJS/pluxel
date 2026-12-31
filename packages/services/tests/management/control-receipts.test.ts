@@ -26,7 +26,7 @@ const stop = { address, command: 'stop' } as const
 async function launch(storage?: HostDocumentStorage) {
 	const host = await createHost({
 		plugins: [plugin(Publisher), plugin(Subscriber)],
-		document: storage ? { storage: () => storage } : false,
+		document: storage ? { storage: () => storage } : 'session',
 		services: [managementAccess(), management()],
 	})
 	try {
@@ -172,8 +172,9 @@ it('returns a stopped receipt as the last reference to a removed plugin disappea
 	await using host = await createHost({
 		plugins: [],
 		services: [managementAccess(), management()],
-		document: false,
+		document: 'session',
 	})
+	await host.start()
 	await host.updateCatalog([Publisher, Subscriber])
 	using remote = new RpcStub(createHostManagementTarget(host.ctx))
 	const client = createRuntimeManagementClient(remote)
@@ -206,7 +207,7 @@ it('keeps lifecycle and layout writes independent of a failing presentation exte
 				},
 			}),
 		],
-		document: false,
+		document: 'session',
 	})
 	await host.start()
 	using remote = new RpcStub(createHostManagementTarget(host.ctx))

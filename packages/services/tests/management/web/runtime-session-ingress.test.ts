@@ -49,6 +49,7 @@ function createUpgradeRequest(
 
 function createAuthentication(): ManagementAuthenticationSession {
 	const controller = new AbortController()
+	const release = vi.fn()
 	return {
 		signal: controller.signal,
 		authorizationSignal: controller.signal,
@@ -59,7 +60,8 @@ function createAuthentication(): ManagementAuthenticationSession {
 		}),
 		submit: async () => ({ kind: 'failed', code: 'authentication_failed' }),
 		logout: async () => undefined,
-		release: vi.fn(),
+		release,
+		[Symbol.dispose]: release,
 	}
 }
 

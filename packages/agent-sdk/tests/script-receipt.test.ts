@@ -12,7 +12,7 @@ const prefix = 'pluxel-script-v3.'
 const identity = { instanceId: 'instance_1', runId: 'run-2', requestHash: 'a'.repeat(64) }
 const local: ScriptReceipt = {
 	version: 3,
-	connection: { kind: 'local', root: resolve('/workspace/应用'), serviceId: 'workspace/app' },
+	connection: { kind: 'local', root: resolve('/workspace/应用') },
 	...identity,
 }
 const remote: ScriptReceipt = {
@@ -111,9 +111,7 @@ describe('original-owner script receipts', () => {
 			{ kind: 'local', root: 'relative' },
 			{ kind: 'local', root: '/bad\0root' },
 			{ kind: 'local', root: '/' + '界'.repeat(1366) },
-			{ kind: 'local', root: '/ok', serviceId: '' },
-			{ kind: 'local', root: '/ok', serviceId: null },
-			{ kind: 'local', root: '/ok', serviceId: 'x'.repeat(1025) },
+			{ kind: 'local', root: '/ok', serviceId: 'workspace/app' },
 			{ kind: 'local', root: '/ok', nonce: 'secret' },
 			{ kind: 'local', root: '/ok', endpoint: 'https://host.test/' },
 			{ kind: 'remote', endpoint: 'https://secret:password@host.test/' },

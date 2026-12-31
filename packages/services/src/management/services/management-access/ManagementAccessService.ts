@@ -7,7 +7,7 @@ import type { ManagementAccessProvider, ManagementAccessRegistration } from './t
 /** Owner-bound registration surface for the host Management authentication provider. */
 export class ManagementAccessService {
 	constructor(
-		public readonly ctx: PluxelContext,
+		private readonly ctx: PluxelContext,
 		private readonly managementAccess: ManagementAccessAuthorityService,
 	) {
 		pinOwnerContext(this, ctx)

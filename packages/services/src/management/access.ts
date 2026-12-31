@@ -1,15 +1,21 @@
 import { resolveContextService } from '@pluxel/core/internal'
-import type { RootContext, Context } from '@pluxel/core'
-import { installOwnerViewService, installRootService } from '@pluxel/core/host'
+import { SERVICE_ACCESS, type RootContext, type Context } from '@pluxel/core'
+import { installScopeService, installRootService } from '@pluxel/core/host'
 import { defineHostService, type HostService } from '@pluxel/host'
 import { ManagementAccessAuthorityService } from './services/management-access/ManagementAccessAuthorityService'
 import { ManagementAccessService } from './services/management-access/ManagementAccessService'
-export abstract class ManagementAccess {}
-export interface ManagementAccess extends ManagementAccessService {}
+export abstract class ManagementAccess {
+	static readonly access = 'owner' as const
+}
+export interface ManagementAccess extends Pick<ManagementAccessService, 'provide'> {
+	readonly [SERVICE_ACCESS]?: 'owner'
+}
 export abstract class ManagementAccessAuthority {
 	static readonly access = 'root' as const
 }
-export interface ManagementAccessAuthority extends ManagementAccessAuthorityService {}
+export interface ManagementAccessAuthority extends ManagementAccessAuthorityService {
+	readonly [SERVICE_ACCESS]?: 'root'
+}
 export type * from './services/management-access/types'
 export type {
 	ManagementAuthenticationSession,
@@ -24,17 +30,17 @@ export function managementAccess(): HostService {
 			installRootService(ManagementAccessAuthority, {
 				create: (ctx) => new ManagementAccessAuthorityService(ctx as RootContext),
 			}),
-			installOwnerViewService(ManagementAccess, {
-				createRoot: (ctx) =>
-					new ManagementAccessService(
-						ctx as RootContext,
-						resolveContextService(ctx, ManagementAccessAuthority),
-					),
-				createView: (root, owner) =>
-					new ManagementAccessService(
+			installScopeService(ManagementAccess, {
+				create: (owner) => {
+					const service = new ManagementAccessService(
 						owner as Context,
-						resolveContextService(root.ctx.root, ManagementAccessAuthority),
-					),
+						resolveContextService(owner.root, ManagementAccessAuthority),
+					)
+					const view: ManagementAccess = {
+						provide: (provider) => service.provide(provider),
+					}
+					return Object.freeze(view)
+				},
 			}),
 		],
 	})

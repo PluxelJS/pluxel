@@ -698,6 +698,41 @@ main:has(> .configuration-playground-page) {
 	min-height: 0;
 }
 
+.configuration-playground-placeholder {
+	position: absolute;
+	inset: 0;
+	overflow: auto;
+	padding: 0.875rem 1rem;
+	background: var(--color-fd-card);
+	color: var(--color-fd-foreground);
+	font-family: var(--font-mono);
+	font-size: 0.875rem;
+	line-height: 1.55;
+}
+
+.configuration-playground-placeholder .shiki {
+	margin: 0;
+	background: transparent !important;
+}
+
+.dark .configuration-playground-placeholder .shiki span {
+	color: var(--shiki-dark) !important;
+}
+
+.configuration-playground-placeholder-status {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	float: right;
+	padding: 0.2rem 0.55rem;
+	border: 1px solid var(--color-fd-border);
+	border-radius: 999px;
+	background: var(--color-fd-background);
+	color: var(--color-fd-muted-foreground);
+	font-family: var(--default-font-family);
+	font-size: 0.72rem;
+}
+
 .configuration-playground-layout {
 	min-width: 0;
 	display: grid;

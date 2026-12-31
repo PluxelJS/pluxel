@@ -10,7 +10,7 @@ const ID = /^[a-zA-Z0-9_-]{1,128}$/
 export type ScriptReceipt = Readonly<{
 	version: 3
 	connection:
-		| Readonly<{ kind: 'local'; root: string; serviceId?: string }>
+		| Readonly<{ kind: 'local'; root: string }>
 		| Readonly<{ kind: 'remote'; endpoint: string }>
 	instanceId: string
 	runId: string
@@ -59,7 +59,7 @@ function validate(value: unknown): ScriptReceipt {
 		!/^[a-f0-9]{64}$/.test(input.requestHash)
 	)
 		invalid()
-	const connection = record(input.connection, ['kind', 'root', 'serviceId', 'endpoint'])
+	const connection = record(input.connection, ['kind', 'root', 'endpoint'])
 	let target: ScriptReceipt['connection']
 	if (connection.kind === 'local') {
 		if (
@@ -67,18 +67,15 @@ function validate(value: unknown): ScriptReceipt {
 			!ID.test(input.instanceId) ||
 			!text(connection.root, 4096) ||
 			!isAbsolute(connection.root) ||
-			'endpoint' in connection ||
-			('serviceId' in connection && !text(connection.serviceId, 1024))
+			'endpoint' in connection
 		)
 			invalid()
 		target = {
 			kind: 'local',
 			root: connection.root,
-			...(typeof connection.serviceId === 'string' ? { serviceId: connection.serviceId } : {}),
 		}
 	} else if (connection.kind === 'remote') {
-		if (!text(connection.endpoint, 4096) || 'root' in connection || 'serviceId' in connection)
-			invalid()
+		if (!text(connection.endpoint, 4096) || 'root' in connection) invalid()
 		let endpoint: string
 		try {
 			endpoint = parseRemoteEndpoint(connection.endpoint)
@@ -139,7 +136,6 @@ export function encodeScriptReceipt(input: ScriptReceipt): string {
 					? {
 							kind: connection.kind,
 							root: connection.root,
-							...(connection.serviceId === undefined ? {} : { serviceId: connection.serviceId }),
 						}
 					: { kind: connection.kind, endpoint: connection.endpoint },
 			instanceId: input.instanceId,

@@ -1,6 +1,6 @@
 import { ConfigValidationError } from '@pluxel/core/services'
 import { VaultError } from '@pluxel/core/vault'
-import { snapshotConfigInput } from './config-records'
+import { assertDataObject, snapshotConfigInput } from './config-records'
 import { pluginCatalogEntry } from './catalog'
 import { removeHostNodeMetadata } from './services'
 import { clearLoggingPolicy } from '@pluxel/core/logging/internal'
@@ -9,12 +9,16 @@ import { ConfigMutationRejectedError, HostPolicyMutationRejectedError } from './
 import { hostGraphPolicyPatch } from './state'
 import { requirePluginHostCoordinator, requireHostPolicyStore } from './install'
 import {
-	parsePluginNodeAddress,
+	DetachedPluginTargetError,
 	pluginNodeIndexKey,
+	type ConfigInputPatch,
 	type Context,
 	type PluginDefinitionAddress,
+	type PluginDefinitionTarget,
 	type PluginForkNodeAddress,
+	type PluginForkNodeTarget,
 	type PluginNodeAddress,
+	type PluginNodeTarget,
 } from '@pluxel/core'
 import {
 	configValueEqual,
@@ -22,6 +26,9 @@ import {
 	clearOutboundHttpNode,
 	requireConfigService,
 	requirePluginService,
+	resolveDefinitionTarget,
+	resolveNodeTarget,
+	type PluginTargetConfigInput,
 } from '@pluxel/core/internal'
 import {
 	PluginGraphRejectedError,
@@ -35,7 +42,7 @@ import { DeploymentEditError } from './document-storage'
 
 class ForkMetadataPersistenceError extends Error {
 	override readonly name = 'ForkMetadataPersistenceError'
-	readonly code = 'fork_metadata_persistence_failed'
+	readonly code = 'fork_metadata_persistence_failed' as const
 	constructor(
 		public readonly backend: 'services' | 'logging' | 'outbound-http',
 		cause: unknown,
@@ -45,23 +52,30 @@ class ForkMetadataPersistenceError extends Error {
 }
 
 export type HostForkEnsureResult =
-	| {
+	| Readonly<{
 			ok: false
 			code: 'invalid_config'
 			state: 'unchanged'
 			message: string
 			errors?: import('@pluxel/core/services').ConfigValidationErrors
-	  }
-	| {
+	  }>
+	| Readonly<{
 			ok: true
 			status: 'applied' | 'deferred'
 			node: PluginForkNodeAddress
 			report: PluginApplyReport
-	  }
-	| {
+	  }>
+	| Readonly<{
+			ok: false
+			code: 'policy_revision_conflict' | 'config_revision_conflict'
+			state: 'unchanged'
+			message: string
+			managedRevision: string
+	  }>
+	| Readonly<{
 			ok: false
 			code:
-				| 'revision_conflict'
+				| 'fork_config_mismatch'
 				| 'mutation_rejected'
 				| 'invalid_fork_address'
 				| 'policy_shadowed'
@@ -75,94 +89,115 @@ export type HostForkEnsureResult =
 				| 'graph_rejected'
 			state: 'unchanged'
 			message: string
-	  }
-	| {
+	  }>
+	| Readonly<{
 			ok: false
 			code: 'persistence_failed'
 			state: 'unknown'
 			message: string
-	  }
+	  }>
 
 export type HostForkRemoveResult =
-	| {
+	| Readonly<{
 			ok: false
 			code: 'mutation_rejected' | 'unlock_required'
 			state: 'unchanged'
 			message: string
-	  }
-	| {
+	  }>
+	| Readonly<{
 			ok: true
 			status: 'removed' | 'removed-with-lifecycle-issues'
 			node: PluginForkNodeAddress
 			report: PluginApplyReport
-	  }
-	| { ok: true; status: 'already-absent'; node: PluginForkNodeAddress }
-	| {
+	  }>
+	| Readonly<{ ok: true; status: 'already-absent'; node: PluginForkNodeAddress }>
+	| Readonly<{
+			ok: false
+			code: 'policy_revision_conflict' | 'config_revision_conflict'
+			state: 'unchanged'
+			message: string
+			managedRevision: string
+	  }>
+	| Readonly<{
 			ok: false
 			code: 'fork_referenced'
 			state: 'unchanged'
 			references: readonly Readonly<{
 				consumer: PluginNodeAddress
-				requirement: PluginDefinitionAddress
+				token: PluginDefinitionAddress
 			}>[]
 			message: string
-	  }
-	| {
+	  }>
+	| Readonly<{
 			ok: false
-			code:
-				| 'revision_conflict'
-				| 'invalid_fork_address'
-				| 'invalid_input'
-				| 'graph_rejected'
-				| 'policy_shadowed'
+			code: 'invalid_fork_address' | 'invalid_input' | 'graph_rejected' | 'policy_shadowed'
 			state: 'unchanged'
 			message: string
-	  }
-	| {
+	  }>
+	| Readonly<{
 			ok: false
 			code: 'persistence_failed'
 			state: 'retained' | 'stopped-retained' | 'unknown'
 			node: PluginForkNodeAddress
 			report?: PluginApplyReport
 			message: string
-	  }
+	  }>
 
-export type HostForkRemoveOptions = HostOperationOptions & {
-	/** Conditional baseline for fork configuration, independent of the policy managed revision. */
-	readonly expectedConfigManagedRevision?: string
-}
-
-export type HostForkEnsureOptions = HostForkRemoveOptions & {
-	/** Omitted preserves existing policy; a new fork remains disabled for auto-start. */
-	autoStart?: boolean
-	/** Sparse initial input for a newly persisted fork. */
-	config?: Readonly<Record<string, unknown>>
-	selectFor?: Readonly<{
-		consumer: PluginNodeAddress
-		requirement: PluginDefinitionAddress
+export type HostForkRemoveOptions = HostOperationOptions &
+	Readonly<{
+		/** Conditional baseline for fork configuration, independent of the policy managed revision. */
+		expectedConfigManagedRevision?: string
 	}>
-}
 
-export async function ensureFork(
+export type HostForkEnsureOptions<TTarget extends PluginForkNodeTarget = PluginForkNodeTarget> =
+	HostForkRemoveOptions &
+		Readonly<{
+			/** Omitted preserves existing policy; a new fork remains disabled for auto-start. */
+			autoStart?: boolean
+			/** Sparse initial input for a newly persisted fork. */
+			config?: [PluginTargetConfigInput<TTarget>] extends [never]
+				? never
+				: ConfigInputPatch<PluginTargetConfigInput<TTarget>> & object
+			selectFor?: Readonly<{
+				consumer: PluginNodeTarget
+				token: PluginDefinitionTarget
+			}>
+		}>
+
+export async function ensureFork<TTarget extends PluginForkNodeTarget = PluginForkNodeTarget>(
 	ctx: Context,
-	fork: PluginForkNodeAddress,
-	options: HostForkEnsureOptions = {},
+	fork: TTarget,
+	options?: NoInfer<HostForkEnsureOptions<TTarget>>,
 ): Promise<HostForkEnsureResult> {
+	const resolvedOptions = (options ?? {}) as HostForkEnsureOptions
 	const node = parseForkAddress(fork)
 	if (!node) return invalidFork('Invalid fork node address')
 	const coordinator = requirePluginHostCoordinator(ctx)
 	try {
+		const selectFor =
+			resolvedOptions.selectFor === undefined
+				? undefined
+				: (() => {
+						assertDataObject(resolvedOptions.selectFor, 'fork ensure selectFor', [
+							'consumer',
+							'token',
+						])
+						return {
+							consumer: resolveNodeTarget(resolvedOptions.selectFor.consumer).address,
+							token: resolveDefinitionTarget(resolvedOptions.selectFor.token),
+						}
+					})()
 		const patch = hostGraphPolicyPatch(
 			{ type: 'ensure-fork', node },
-			...(options.autoStart === undefined
+			...(resolvedOptions.autoStart === undefined
 				? []
-				: [{ type: 'set-auto-start' as const, node, autoStart: options.autoStart }]),
-			...(options.selectFor
+				: [{ type: 'set-auto-start' as const, node, autoStart: resolvedOptions.autoStart }]),
+			...(selectFor
 				? [
 						{
 							type: 'set-dependency-override' as const,
-							consumer: options.selectFor.consumer,
-							requirement: options.selectFor.requirement,
+							consumer: selectFor.consumer,
+							token: selectFor.token,
 							provider: node,
 						},
 					]
@@ -171,13 +206,20 @@ export async function ensureFork(
 		return await coordinator.runExclusive(
 			'fork-ensure',
 			async (session): Promise<HostForkEnsureResult> => {
-				session.validateGraphPolicyPatch(patch, options.expectedManagedRevision)
+				session.validateGraphPolicyPatch(patch, resolvedOptions.expectedManagedRevision)
 				const store = requireConfigService(ctx) as HostConfigStore
 				const conflict = configRevisionConflict(
 					store.managedRevisionFor(node),
-					options.expectedConfigManagedRevision,
+					resolvedOptions.expectedConfigManagedRevision,
 				)
-				if (conflict) return conflict
+				if (conflict)
+					return Object.freeze({
+						ok: false as const,
+						code: 'config_revision_conflict' as const,
+						state: 'unchanged' as const,
+						message: conflict.message,
+						managedRevision: conflict.managedRevision,
+					})
 				const update = (onGraphCommitted?: () => void) =>
 					session.update({
 						graphPolicyPatch: patch,
@@ -186,28 +228,28 @@ export async function ensureFork(
 						onGraphCommitted,
 					})
 				let report: PluginApplyReport
-				if (options.config === undefined) report = await update()
+				if (resolvedOptions.config === undefined) report = await update()
 				else {
 					const { catalog, graphPolicy } = session.state()
 					const authority = pluginCatalogEntry(catalog, node.definition)?.candidate.declaration
 						.config
 					if (!authority)
-						return {
-							ok: false,
-							code: 'invalid_config',
-							state: 'unchanged',
+						return Object.freeze({
+							ok: false as const,
+							code: 'invalid_config' as const,
+							state: 'unchanged' as const,
 							message: 'Fork has no configuration declaration',
-						}
+						})
 					let managed: Readonly<Record<string, unknown>>
 					try {
-						managed = snapshotConfigInput(options.config)
+						managed = snapshotConfigInput(resolvedOptions.config)
 					} catch (error) {
-						return {
-							ok: false,
-							code: 'invalid_config',
-							state: 'unchanged',
+						return Object.freeze({
+							ok: false as const,
+							code: 'invalid_config' as const,
+							state: 'unchanged' as const,
 							message: error instanceof Error ? error.message : String(error),
-						}
+						})
 					}
 					const existing = indexHostGraphPolicy(graphPolicy.snapshot).forkNodeKeys.has(
 						pluginNodeIndexKey(node),
@@ -224,23 +266,23 @@ export async function ensureFork(
 								Object.fromEntries(candidate.change.after),
 							)
 						)
-							return {
-								ok: false,
-								code: 'revision_conflict',
-								state: 'unchanged',
+							return Object.freeze({
+								ok: false as const,
+								code: 'fork_config_mismatch' as const,
+								state: 'unchanged' as const,
 								message: 'Fork already exists with different initial input',
-							}
+							})
 						report = await update()
 					} else {
 						const result = await store.validateEffective(node, authority, candidate.effective)
 						if (result.ok === false)
-							return {
-								ok: false,
-								code: 'invalid_config',
-								state: 'unchanged',
+							return Object.freeze({
+								ok: false as const,
+								code: 'invalid_config' as const,
+								state: 'unchanged' as const,
 								message: 'Invalid initial fork configuration',
 								errors: result.errors,
-							}
+							})
 						const transaction = store.stageManagedConfig({
 							owner: node,
 							authority,
@@ -265,14 +307,16 @@ export async function ensureFork(
 						}
 					}
 				}
-				return {
-					ok: true,
-					status: requirePluginService(ctx).isRunning(node) ? 'applied' : 'deferred',
+				return Object.freeze({
+					ok: true as const,
+					status: requirePluginService(ctx).isRunning(node)
+						? ('applied' as const)
+						: ('deferred' as const),
 					node,
 					report,
-				}
+				})
 			},
-			options,
+			resolvedOptions,
 		)
 	} catch (error) {
 		return forkMutationFailure(error)
@@ -281,7 +325,7 @@ export async function ensureFork(
 
 export async function removeFork(
 	ctx: Context,
-	fork: PluginForkNodeAddress,
+	fork: PluginForkNodeTarget,
 	options?: HostForkRemoveOptions,
 ): Promise<HostForkRemoveResult> {
 	const node = parseForkAddress(fork)
@@ -292,7 +336,7 @@ export async function removeFork(
 	try {
 		return await coordinator.runExclusive(
 			'fork-remove',
-			async (session) => {
+			async (session): Promise<HostForkRemoveResult> => {
 				const removalPatch = hostGraphPolicyPatch(
 					{ type: 'remove-node-policy', node },
 					{ type: 'remove-fork', node },
@@ -303,11 +347,18 @@ export async function removeFork(
 					store.managedRevisionFor(node),
 					options?.expectedConfigManagedRevision,
 				)
-				if (conflict) return conflict
+				if (conflict)
+					return Object.freeze({
+						ok: false as const,
+						code: 'config_revision_conflict' as const,
+						state: 'unchanged' as const,
+						message: conflict.message,
+						managedRevision: conflict.managedRevision,
+					})
 				const state = session.state().graphPolicy.snapshot
 				if (!indexHostGraphPolicy(state).forkNodeKeys.has(pluginNodeIndexKey(node))) {
 					await store.removeForkSecrets(node, async (): Promise<void> => undefined)
-					return { ok: true, status: 'already-absent', node }
+					return Object.freeze({ ok: true as const, status: 'already-absent' as const, node })
 				}
 				await store.checkForkSecretRemoval(node)
 				// Reject readonly metadata before stopping a generation.
@@ -349,18 +400,25 @@ export async function removeFork(
 					),
 				)
 				const report = combineRemovalReports(stopReport, finalReport)
-				return {
-					ok: true,
-					status: hasDrainIssues(stopReport) ? 'removed-with-lifecycle-issues' : 'removed',
+				return Object.freeze({
+					ok: true as const,
+					status: hasDrainIssues(stopReport)
+						? ('removed-with-lifecycle-issues' as const)
+						: ('removed' as const),
 					node,
 					report,
-				}
+				})
 			},
 			options,
 		)
 	} catch (error) {
 		if (error instanceof VaultError && error.code === 'missing_identity')
-			return { ok: false, code: 'unlock_required', state: 'unchanged', message: error.message }
+			return Object.freeze({
+				ok: false as const,
+				code: 'unlock_required' as const,
+				state: 'unchanged' as const,
+				message: error.message,
+			})
 		return removeFailure(
 			error,
 			node,
@@ -372,35 +430,68 @@ export async function removeFork(
 
 function parseForkAddress(input: unknown): PluginForkNodeAddress | undefined {
 	try {
-		const parsed = parsePluginNodeAddress(input)
+		const parsed = resolveNodeTarget(input as PluginNodeTarget).address
 		return parsed.variant === 'fork' ? parsed : undefined
-	} catch {
+	} catch (error) {
+		if (error instanceof DetachedPluginTargetError) throw error
 		return undefined
 	}
 }
 
 function invalidFork(message: string): HostForkEnsureResult & HostForkRemoveResult {
-	return { ok: false, code: 'invalid_fork_address', state: 'unchanged', message }
+	return Object.freeze({
+		ok: false as const,
+		code: 'invalid_fork_address' as const,
+		state: 'unchanged' as const,
+		message,
+	})
 }
 
 function forkMutationFailure(error: unknown): HostForkEnsureResult {
 	if (error instanceof VaultError && error.code === 'missing_identity')
-		return { ok: false, code: 'unlock_required', state: 'unchanged', message: error.message }
+		return Object.freeze({
+			ok: false as const,
+			code: 'unlock_required' as const,
+			state: 'unchanged' as const,
+			message: error.message,
+		})
 	if (error instanceof ConfigValidationError)
-		return {
-			ok: false,
-			code: 'invalid_config',
-			state: 'unchanged',
+		return Object.freeze({
+			ok: false as const,
+			code: 'invalid_config' as const,
+			state: 'unchanged' as const,
 			message: error.message,
 			errors: error.errors,
-		}
-
+		})
 	if (error instanceof DeploymentEditError)
-		return { ok: false, code: 'invalid_config', state: 'unchanged', message: error.message }
+		return Object.freeze({
+			ok: false as const,
+			code: 'invalid_config' as const,
+			state: 'unchanged' as const,
+			message: error.message,
+		})
 	if (error instanceof ConfigMutationRejectedError)
-		return { ok: false, code: 'mutation_rejected', state: 'unchanged', message: error.message }
-	if (error instanceof HostPolicyRevisionConflictError || error instanceof HostPolicyReadOnlyError)
-		return { ok: false, code: error.code, state: 'unchanged', message: error.message }
+		return Object.freeze({
+			ok: false as const,
+			code: 'mutation_rejected' as const,
+			state: 'unchanged' as const,
+			message: error.message,
+		})
+	if (error instanceof HostPolicyRevisionConflictError)
+		return Object.freeze({
+			ok: false as const,
+			code: 'policy_revision_conflict' as const,
+			state: 'unchanged' as const,
+			message: error.message,
+			managedRevision: error.managedRevision,
+		})
+	if (error instanceof HostPolicyReadOnlyError)
+		return Object.freeze({
+			ok: false as const,
+			code: error.code,
+			state: 'unchanged' as const,
+			message: error.message,
+		})
 	if (
 		error instanceof HostPolicyMutationRejectedError &&
 		(error.code === 'policy_shadowed' ||
@@ -411,28 +502,28 @@ function forkMutationFailure(error: unknown): HostForkEnsureResult {
 			error.code === 'requirement_not_found' ||
 			error.code === 'provider_incompatible')
 	) {
-		return {
-			ok: false,
+		return Object.freeze({
+			ok: false as const,
 			code: error.code,
-			state: 'unchanged',
+			state: 'unchanged' as const,
 			message: error.issue.message,
-		}
+		})
 	}
 	if (error instanceof PluginGraphRejectedError) {
-		return {
-			ok: false,
-			code: 'graph_rejected',
-			state: 'unchanged',
+		return Object.freeze({
+			ok: false as const,
+			code: 'graph_rejected' as const,
+			state: 'unchanged' as const,
 			message: error.message,
-		}
+		})
 	}
 	if (error instanceof HostPolicyPersistenceError) {
-		return {
-			ok: false,
-			code: 'persistence_failed',
+		return Object.freeze({
+			ok: false as const,
+			code: 'persistence_failed' as const,
 			state: error.state,
 			message: error.message,
-		}
+		})
 	}
 	throw error
 }
@@ -444,50 +535,78 @@ function removeFailure(
 	report?: PluginApplyReport,
 ): HostForkRemoveResult {
 	if (error instanceof DeploymentEditError)
-		return { ok: false, code: 'invalid_input', state: 'unchanged', message: error.message }
-	if (error instanceof HostPolicyRevisionConflictError || error instanceof HostPolicyReadOnlyError)
-		return { ok: false, code: error.code, state: 'unchanged', message: error.message }
+		return Object.freeze({
+			ok: false as const,
+			code: 'invalid_input' as const,
+			state: 'unchanged' as const,
+			message: error.message,
+		})
+	if (error instanceof HostPolicyRevisionConflictError)
+		return Object.freeze({
+			ok: false as const,
+			code: 'policy_revision_conflict' as const,
+			state: 'unchanged' as const,
+			message: error.message,
+			managedRevision: error.managedRevision,
+		})
+	if (error instanceof HostPolicyReadOnlyError)
+		return Object.freeze({
+			ok: false as const,
+			code: error.code,
+			state: 'unchanged' as const,
+			message: error.message,
+		})
 	if (error instanceof HostPolicyMutationRejectedError && error.code === 'policy_shadowed') {
-		return { ok: false, code: error.code, state: 'unchanged', message: error.message }
+		return Object.freeze({
+			ok: false as const,
+			code: error.code,
+			state: 'unchanged' as const,
+			message: error.message,
+		})
 	}
 	if (error instanceof ConfigMutationRejectedError)
-		return { ok: false, code: 'mutation_rejected', state: 'unchanged', message: error.message }
+		return Object.freeze({
+			ok: false as const,
+			code: 'mutation_rejected' as const,
+			state: 'unchanged' as const,
+			message: error.message,
+		})
 	if (error instanceof HostPolicyMutationRejectedError && error.issue.code === 'fork_referenced') {
-		return {
-			ok: false,
-			code: 'fork_referenced',
-			state: 'unchanged',
+		return Object.freeze({
+			ok: false as const,
+			code: 'fork_referenced' as const,
+			state: 'unchanged' as const,
 			references: error.issue.references,
 			message: error.issue.message,
-		}
+		})
 	}
 	if (error instanceof PluginGraphRejectedError) {
-		return {
-			ok: false,
-			code: 'graph_rejected',
-			state: 'unchanged',
+		return Object.freeze({
+			ok: false as const,
+			code: 'graph_rejected' as const,
+			state: 'unchanged' as const,
 			message: error.message,
-		}
+		})
 	}
 	if (error instanceof HostPolicyPersistenceError) {
-		return {
-			ok: false,
-			code: 'persistence_failed',
-			state: 'unknown',
+		return Object.freeze({
+			ok: false as const,
+			code: 'persistence_failed' as const,
+			state: 'unknown' as const,
 			node,
 			...(report ? { report } : {}),
 			message: error.message,
-		}
+		})
 	}
 	if (error instanceof ForkMetadataPersistenceError) {
-		return {
-			ok: false,
-			code: 'persistence_failed',
+		return Object.freeze({
+			ok: false as const,
+			code: 'persistence_failed' as const,
 			state,
 			node,
 			...(report ? { report } : {}),
 			message: error.message,
-		}
+		})
 	}
 	throw error
 }

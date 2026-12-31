@@ -1,4 +1,9 @@
-import type { BasePlugin } from '@pluxel/core'
+import {
+	type BasePlugin,
+	type PluginContext,
+	type RootContext,
+	definePluginRef,
+} from '@pluxel/core'
 import {
 	allOfScopes,
 	createPermContext,
@@ -10,23 +15,26 @@ import {
 	PermissionEngineError,
 	permissions,
 	permContext,
-	type Perm,
-	type PermissionEngine,
+	Perm,
+	PermissionEngine,
 } from '@pluxel/services/permissions'
 
 declare class ReportPlugin extends BasePlugin {}
 declare class DiscordPlugin extends BasePlugin {}
 
-const tenantScope = defineRootPermissionScope('tenant', String)
+const DiscordRef = definePluginRef<DiscordPlugin>()
+const ReportRef = definePluginRef<ReportPlugin>()
+
+const tenantScope = defineRootPermissionScope({ key: 'tenant', type: String })
 permissions({ scopes: [tenantScope] })
 
-const discordPerms = definePluginPermissions(DiscordPlugin, {
+const discordPerms = definePluginPermissions(DiscordRef, {
 	scopes: { channel: { type: BigInt } },
 	actions: {
 		send: { description: 'Send message', defaultEffect: 'deny', scopes: ['channel', tenantScope] },
 	},
 })
-const reportPerms = definePluginPermissions(ReportPlugin, {
+const reportPerms = definePluginPermissions(ReportRef, {
 	scopes: {
 		project: { type: String, label: (locale) => (locale === 'zh-CN' ? '项目' : 'Project') },
 	},
@@ -40,7 +48,7 @@ const reportPerms = definePluginPermissions(ReportPlugin, {
 	},
 })
 
-definePluginPermissions(DiscordPlugin, {
+definePluginPermissions(DiscordRef, {
 	scopes: { channel: { type: BigInt } },
 	actions: {
 		bad: {
@@ -51,6 +59,13 @@ definePluginPermissions(DiscordPlugin, {
 		},
 	},
 })
+
+// @ts-expect-error A class is not a static permission owner.
+definePluginPermissions(ReportPlugin, {})
+// @ts-expect-error Wire addresses cannot declare ownership.
+definePluginPermissions(ReportRef.definitionAddress(), {})
+// @ts-expect-error A structural lookalike is not a PluginRef.
+definePluginPermissions({ definition: ReportRef.definitionAddress() }, {})
 
 export async function permissionTypes(perm: Perm, discord: Perm) {
 	const denied: 'ForbiddenError' = new ForbiddenError({ message: 'Denied' })._tag
@@ -66,7 +81,10 @@ export async function permissionTypes(perm: Perm, discord: Perm) {
 	const pattern: Perm.ActionPattern = discordPerms.pattern('message.*')
 	const allPattern: Perm.ActionPattern = discordPerms.all
 	const declCheck: Perm.PluginDeclaration = discordPerms
-	const scopeId: string = formatPermissionScopeId(ReportPlugin.address(), 'project')
+	const scopeId: string = formatPermissionScopeId({
+		definition: ReportPlugin.definitionAddress(),
+		key: 'project',
+	})
 	const parsed: Perm.ScopeAddress = parsePermissionScopeId(scopeId)
 
 	const entries: readonly Perm.ScopeEntry[] = [project.of('A'), channel.of(7n)]
@@ -123,4 +141,14 @@ export async function permissionTypes(perm: Perm, discord: Perm) {
 		parsed,
 		selector,
 	}
+}
+
+export function permissionServiceAccess(root: RootContext, pluginCtx: PluginContext) {
+	// @ts-expect-error Perm is owner-only and unavailable on RootContext.
+	root.service(Perm)
+	// @ts-expect-error PermissionEngine is owner-only and unavailable on RootContext.
+	root.service(PermissionEngine)
+	const ownerPerm: Perm = pluginCtx.service(Perm)
+	const ownerEngine: PermissionEngine = pluginCtx.service(PermissionEngine)
+	return { ownerPerm, ownerEngine }
 }

@@ -1,4 +1,4 @@
-import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
+import { BasePlugin, Plugin, PluginPart, type ConfigControl, type PluginInit } from '@pluxel/core'
 import { requirePluginService } from '@pluxel/core/internal'
 import { plugin, createHost } from '@pluxel/host'
 import { RpcStub, serialize } from 'capnweb'
@@ -24,30 +24,35 @@ const Connections = v.object({
 })
 
 class ConnectionPart extends PluginPart<ConnectionPair> {
-	readonly config = this.configs.use(Connections)
+	declare static readonly $spec: typeof Connections
+	readonly config = this.$use.config(Connections)
+	private configControl!: ConfigControl<typeof Connections>
 	save(label: string, expectedManagedRevision: string) {
-		return this.configs.patch(
-			Connections,
+		return this.configControl.patch(
 			{ set: { labels: { description: label } } },
 			{ expectedManagedRevision },
 		)
 	}
-	init() {
-		this.configs.onUpdate(this.config, () => {})
+	override init(setup: PluginInit) {
+		this.configControl = setup.configControl(this.config)
+		setup.onConfigUpdate(this.config, () => {})
 	}
 }
 
 @Plugin()
 class ConnectionPair extends BasePlugin {
-	readonly east = this.parts.use(ConnectionPart)
-	readonly west = this.parts.use(ConnectionPart)
+	declare static readonly $spec: {
+		readonly parts: { readonly east: typeof ConnectionPart; readonly west: typeof ConnectionPart }
+	}
+	readonly east = this.$use.part(ConnectionPart)
+	readonly west = this.$use.part(ConnectionPart)
 }
 
 test('transports each original Part-only declaration and preserves typed issue paths', async () => {
 	await using host = await createHost({
 		plugins: [plugin(ConnectionPair)],
 		services: [managementAccess(), management()],
-		document: false,
+		document: 'session',
 	})
 	await host.start()
 	using remote = new RpcStub(createHostManagementTarget(host.ctx))
@@ -149,7 +154,7 @@ test('keeps separate occurrences of the same Part isolated across Plugin and RPC
 	await using host = await createHost({
 		plugins: [plugin(ConnectionPair, { autoStart: true })],
 		services: [managementAccess(), management()],
-		document: false,
+		document: 'session',
 	})
 	await host.start()
 	const owner = ConnectionPair.nodeAddress()

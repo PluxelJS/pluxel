@@ -2,6 +2,12 @@
 
 Tegami 管理公开包版本、Version Packages PR、npm publish lock、git tags 与 GitHub Releases。发布自动化接受 `main` 同一提交的成功 CI push run，由 CI 完成事件或手动触发。
 
+## 稳定交付
+
+准备发布时，对比最近已发布版本与 `main` 的最终差异，统一整理[发布说明](#发布说明格式)，通过 PR 合入 `main`。保留用户可见的变化、包 bump 与迁移要求，省去已撤回的方案和中间提交。
+
+Tegami 生成的版本 PR 同样以 `main` 为目标。按[合并审查](CONTRIBUTION_REVIEW.md)核对版本号、changelog 和 lockfile，合并后由[自动流程](#自动流程)发布。
+
 ## 版本模型
 
 公开包使用 Core 的统一版本线。`pluxel` group 的 `syncBump` 同步 bump 类型，`syncGitTag` 合并 tag；绝对版本由 `scripts/release-policy.mts` 的 Tegami `initDraft` hook 计算。
@@ -33,7 +39,7 @@ package versions、内部依赖版本和 `.tegami/publish-lock.yaml` 由 Tegami 
 ## 自动流程
 
 1. PR CI 的 `governance:check` 校验已有 pending metadata、公开目标和版本一致性；有发布计划时检查新包初发 intent。
-2. 合并到 main 后，CI 执行 `workspace:ci`，范围见[工作区工具链](../docs/development/workspace-toolchain.md#github-actions)。
+2. 合并到 `main` 后，CI 运行全量检查，范围见[工作区工具链](../docs/development/workspace-toolchain.md#github-actions-ci-配置)。
 3. `.github/workflows/release.yml` 接收成功 CI 的 `workflow_run`，执行 `vp run tegami ci`。
 4. 有 pending changelog 时，Tegami 更新 versions、包 changelog 与 lockfile，创建或更新 `tegami/version-packages` PR，此阶段不构建或发布。
 5. 版本 PR 合并且同一提交 CI 成功后，从提交的 publish lock 发布 npm、创建 tags 与 GitHub Releases。

@@ -45,6 +45,38 @@ it('scales default Vitest workers proportionally while honoring explicit overrid
 	}
 })
 
+it('rejects conflicting resolve conditions fail-fast while preserving compatible resolve options', () => {
+	const defaults = definePluxelVitestConfig()
+	expect(() => definePluxelVitestConfig({ resolve: { conditions: ['browser'] } })).toThrow(
+		/Conflicting resolve\.conditions/,
+	)
+	expect(() => definePluxelVitestConfig({ resolve: { externalConditions: ['browser'] } })).toThrow(
+		/Conflicting resolve\.externalConditions/,
+	)
+	expect(() => definePluxelVitestConfig({ ssr: { resolve: { conditions: ['browser'] } } })).toThrow(
+		/Conflicting ssr\.resolve\.conditions/,
+	)
+	expect(() =>
+		definePluxelVitestConfig({ ssr: { resolve: { externalConditions: ['browser'] } } }),
+	).toThrow(/Conflicting ssr\.resolve\.externalConditions/)
+
+	const merged = definePluxelVitestConfig({
+		resolve: {
+			alias: { '@custom': '/virtual/custom' },
+			conditions: defaults.resolve?.conditions,
+			externalConditions: defaults.resolve?.externalConditions,
+		},
+		ssr: {
+			resolve: {
+				conditions: defaults.ssr?.resolve?.conditions,
+				externalConditions: defaults.ssr?.resolve?.externalConditions,
+			},
+		},
+	})
+	expect(merged.resolve?.alias).toEqual({ '@custom': '/virtual/custom' })
+	expect(merged.resolve?.conditions).toEqual(defaults.resolve?.conditions)
+})
+
 async function withSourceGraph(
 	lint: PluxelVitestToolchainConfig['lint'],
 	run: (vitest: Vitest) => Promise<void>,
@@ -79,7 +111,7 @@ it('checks all logging rules in the Vitest source graph by default', async () =>
 			'[pluxel/log-canonical-error-prop]',
 		)
 		await expect(ssr.transformRequest('/src/logtape.ts')).rejects.toThrow(
-			'[pluxel/no-direct-logtape-get-logger]',
+			'[pluxel/log-no-direct-get-logger]',
 		)
 	})
 })
@@ -91,7 +123,7 @@ it('keeps correctness rules in the Vitest source graph when logging is disabled'
 			code: expect.stringContaining('logger.error'),
 		})
 		await expect(ssr.transformRequest('/src/plugin.ts')).rejects.toThrow(
-			'[pluxel/plugin-base-class-requires-plugin-registration]',
+			'[pluxel/plugin-declaration]',
 		)
 	})
 })

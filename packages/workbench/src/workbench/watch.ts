@@ -6,7 +6,7 @@ export type WorkbenchWatchOptions = Readonly<{
 	/** The current open's signal. An already closed open cannot subscribe. */
 	signal: AbortSignal
 	/** Register a local latest-state invalidation source; its returned registration is owned by the watch. */
-	subscribe(notify: (revision: number) => void): Disposable
+	subscribe(notify: (revision: number) => void): Disposable | (() => void)
 }>
 
 /**
@@ -21,7 +21,7 @@ export function createWorkbenchWatch(options: WorkbenchWatchOptions): RpcTarget 
 class WorkbenchWatch extends RpcTarget {
 	readonly #observer: RpcStub<WorkbenchWatchOptions['observer']>
 	readonly #signal: AbortSignal
-	#subscription?: Disposable
+	#disposeSubscription?: () => void
 	#active = true
 	#draining = false
 	#pending?: number
@@ -42,11 +42,19 @@ class WorkbenchWatch extends RpcTarget {
 				this.#pending = revision
 				if (!this.#draining) void this.#drain()
 			})
-			if (!subscription || typeof subscription[Symbol.dispose] !== 'function') {
-				throw new TypeError('Workbench watch subscribe must return a Disposable')
+			const disposeSubscription =
+				typeof subscription === 'function'
+					? subscription
+					: subscription && typeof subscription[Symbol.dispose] === 'function'
+						? () => subscription[Symbol.dispose]()
+						: undefined
+			if (!disposeSubscription) {
+				throw new TypeError(
+					'Workbench watch subscribe must return a Disposable or cleanup function',
+				)
 			}
-			if (this.#active) this.#subscription = subscription
-			else subscription[Symbol.dispose]()
+			if (this.#active) this.#disposeSubscription = disposeSubscription
+			else disposeSubscription()
 		} catch (error) {
 			try {
 				this[Symbol.dispose]()
@@ -63,9 +71,9 @@ class WorkbenchWatch extends RpcTarget {
 		this.#pending = undefined
 		this.#signal.removeEventListener('abort', this.#onAbort)
 		try {
-			this.#subscription?.[Symbol.dispose]()
+			this.#disposeSubscription?.()
 		} finally {
-			this.#subscription = undefined
+			this.#disposeSubscription = undefined
 			this.#observer[Symbol.dispose]()
 		}
 	}

@@ -2,16 +2,28 @@ import type { CatalogHandler, CatalogOptions, PackageJson, PackageJsonMeta } fro
 import type { WorkspaceManager } from '../../workspace-manager'
 import { existsSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import * as p from '@clack/prompts'
-import c from 'ansis'
 import { join } from 'pathe'
-import tildify from 'tildify'
 import { PACKAGE_MANAGER_CONFIG } from '../../constants'
 import { detectIndent, detectWorkspaceRoot, readJsonFile, writeJsonFile } from '../../io'
 import { cleanupPackageJSON } from '../../utils'
+import c from '../../utils/color'
 import { diffHighlight } from './diff'
 import { COMMAND_ERROR_CODES, createCommandError } from './error'
 import { runAgentInstall, runHooks } from './process'
+
+function tildify(absolutePath: string): string {
+  const home = homedir().replaceAll('\\', '/').replace(/\/+$/, '')
+  if (!home)
+    return absolutePath
+  const normalized = absolutePath.replaceAll('\\', '/')
+  if (normalized === home)
+    return '~'
+  if (normalized.startsWith(`${home}/`))
+    return `~${normalized.slice(home.length)}`
+  return absolutePath
+}
 
 interface ConfirmationOptions extends Pick<CatalogOptions, 'yes' | 'verbose'> {
   workspace: WorkspaceManager

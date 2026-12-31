@@ -1,12 +1,13 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { readFile, readdir, writeFile } from 'node:fs/promises'
-import { dirname, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createFixture } from 'fs-fixture'
 import { build, createServer, type Plugin } from 'vite'
 import { expect, it } from 'vitest'
 import { i18nVitePlugin } from '../../src/i18n/vite-plugin.ts'
+import { typecheckProject } from '../../src/typescript/typecheck.ts'
 
 const messageFormat = fileURLToPath(import.meta.resolve('@inlang/plugin-message-format'))
 const imports = {
@@ -147,28 +148,20 @@ m.unknown()`
 			return { code: chunk.code, map: map.source }
 		}
 		const cold = await runBuild()
-		const tsc = resolve(
-			dirname(fileURLToPath(import.meta.resolve('typescript/package.json'))),
-			'bin/tsc',
-		)
-		execFileSync(
-			process.execPath,
-			[
-				tsc,
-				'--noEmit',
-				'--strict',
-				'--skipLibCheck',
-				'--module',
-				'ESNext',
-				'--moduleResolution',
-				'Bundler',
-				'types.ts',
-			],
-			{
-				cwd: resolve(root, 'two'),
-				stdio: 'pipe',
+		const twoTypes = typecheckProject({
+			cwd: resolve(root, 'two'),
+			tsconfig: {
+				compilerOptions: {
+					noEmit: true,
+					strict: true,
+					skipLibCheck: true,
+					module: 'ESNext',
+					moduleResolution: 'Bundler',
+				},
+				files: ['types.ts'],
 			},
-		)
+		})
+		expect(twoTypes.format()).toBe('')
 		const live = await server.ssrLoadModule('/entry.js')
 		expect({ one: live.one, two: live.two }).toEqual(expected)
 		const publicOutput = resolve(root, 'one/.pluxel/i18n')
@@ -274,3 +267,57 @@ it.each([true, false])(
 		}
 	},
 )
+
+it('tree-shakes unused messages in Vite builds when using text(m.used)', async () => {
+	await using fixture = await createFixture({
+		'package.json': JSON.stringify({
+			type: 'module',
+			imports,
+		}),
+		'project.inlang/settings.json': JSON.stringify({
+			baseLocale: 'zh-CN',
+			locales: ['zh-CN', 'en'],
+			modules: [messageFormat],
+			'plugin.inlang.messageFormat': { pathPattern: './messages/{locale}.json' },
+		}),
+		'messages/en.json': JSON.stringify({
+			used: 'Remove glossary entries',
+			unused: 'UNUSED_VITE_TEXT_EN',
+		}),
+		'messages/zh-CN.json': JSON.stringify({
+			used: '删除术语',
+			unused: 'UNUSED_VITE_TEXT_ZH',
+		}),
+		'entry.js': [
+			"import { text } from '#i18n'",
+			"import { m } from '#i18n/messages'",
+			'export const title = text(m.used)',
+		].join('\n'),
+	})
+	const root = fixture.path
+	const result = await build({
+		root,
+		configFile: false,
+		logLevel: 'silent',
+		plugins: [i18nVitePlugin({ root })],
+		build: {
+			write: false,
+			minify: false,
+			lib: { entry: resolve(root, 'entry.js'), formats: ['es'] },
+		},
+	})
+	const bundle = Array.isArray(result) ? result[0] : result
+	if (!bundle || !('output' in bundle)) throw new Error('Expected an immediate Vite build')
+	const chunk = bundle.output.find((file) => file.type === 'chunk' && file.isEntry)
+	if (chunk?.type !== 'chunk') throw new Error('Expected an entry chunk')
+	expect(chunk.code).toContain('Remove glossary entries')
+	expect(chunk.code).toContain('删除术语')
+	expect(chunk.code).not.toContain('UNUSED_VITE_TEXT_')
+	const mod = await import(
+		'data:text/javascript;base64,' + Buffer.from(chunk.code).toString('base64')
+	)
+	expect(mod.title('en')).toBe('Remove glossary entries')
+	expect(mod.title('en-GB')).toBe('Remove glossary entries')
+	expect(mod.title('zh-CN')).toBe('删除术语')
+	expect(mod.title()).toBe('删除术语')
+})

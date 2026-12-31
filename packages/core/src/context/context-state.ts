@@ -12,6 +12,7 @@ export type ContextState = {
 	effects?: Context['effects']
 	events?: Context['events']
 	fs?: (requirement?: FsRequirement) => Promise<FsPromises>
+	signal?: AbortSignal
 	// Owner admission closes before cleanup. Outgoing calls stay available until cleanup finishes.
 	ownerGate?: OwnerInvocationAdmission
 	consumerGate?: ConsumerInvocationAdmission

@@ -1,5 +1,17 @@
-import { parsePluginNodeAddress, pluginNodeIndexKey } from '@pluxel/core'
+import {
+	parsePluginNodeAddress,
+	pluginNodeIndexKey,
+	resolvePluginNodeAddress,
+	type PluginNodeTarget,
+} from '@pluxel/core'
 import type { WorkbenchEntryLink } from './definition.ts'
+
+/** Host-side shortcut configuration accepting any concrete PluginNodeTarget. */
+export type WorkbenchShortcutInput = Readonly<{
+	target: PluginNodeTarget
+	entryKey: string
+	location?: string
+}>
 
 /** Reads capability-free data without resolving or opening the referenced entry. */
 export function readWorkbenchEntryLink(input: unknown): WorkbenchEntryLink {
@@ -63,6 +75,47 @@ export function readWorkbenchShortcuts(input: unknown): readonly WorkbenchEntryL
 			let link: WorkbenchEntryLink
 			try {
 				link = readWorkbenchEntryLink(value)
+			} catch (cause) {
+				throw new TypeError(
+					`[workbench] invalid sidebar shortcut at index ${index}: ${String(cause)}`,
+					{ cause },
+				)
+			}
+			const identity = JSON.stringify([pluginNodeIndexKey(link.target), link.entryKey])
+			if (identities.has(identity)) throw new TypeError('[workbench] duplicate sidebar shortcut')
+			identities.add(identity)
+			return link
+		}),
+	)
+}
+
+/** Normalizes Host-side shortcut inputs whose `target` may be any PluginNodeTarget. */
+export function readWorkbenchShortcutInputs(input: unknown): readonly WorkbenchEntryLink[] {
+	if (!Array.isArray(input)) throw new TypeError('[workbench] shortcuts must be an array')
+	const identities = new Set<string>()
+	return Object.freeze(
+		Array.from(input, (value, index) => {
+			let link: WorkbenchEntryLink
+			try {
+				if (
+					!value ||
+					typeof value !== 'object' ||
+					Array.isArray(value) ||
+					!Object.hasOwn(value, 'target') ||
+					!Object.hasOwn(value, 'entryKey') ||
+					Object.keys(value).some((key) => !['target', 'entryKey', 'location'].includes(key))
+				) {
+					throw new TypeError(
+						'[workbench] entry link must contain target, entryKey and optional location',
+					)
+				}
+				const record = value as Record<string, unknown>
+				const target = resolvePluginNodeAddress(record.target as PluginNodeTarget)
+				link = readWorkbenchEntryLink({
+					target,
+					entryKey: record.entryKey,
+					...(Object.hasOwn(record, 'location') ? { location: record.location } : {}),
+				})
 			} catch (cause) {
 				throw new TypeError(
 					`[workbench] invalid sidebar shortcut at index ${index}: ${String(cause)}`,

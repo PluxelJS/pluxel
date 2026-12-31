@@ -73,7 +73,7 @@ workspace/file/link 不转换为 registry 范围。catalog 只统一声明，nom
 
 Core 对 Context 与 [Eventure](../vendor/eventure/UPSTREAM.md)的复用是构建源码边界：两者以 devDependency 链接，用 tsdown `alwaysBundle` 内联 JS 与声明。Core tarball 中不可留下外部 import 或发布依赖。直接使用 standalone kernel 才安装 `@pluxel/context`；修改 Eventure 同时核对 vendor 回归和 Core 打包消费。
 
-Workbench fixed singleton set 由 host 安装并由 MF build contract 精确锁定：React/ReactDOM 及实际 subpath、Mantine core/hooks、MF React Bridge、Workbench 根、`/client`、`/react`、`/internal/react`。Plugin UI 把自己 import 的 React/Mantine 声明为 peer，独立开发时配 dev 副本。query-core 仅为 renderer owner 内部实现。每个使用 Drizzle 的包直接声明 drizzle-orm；只在确需共享身份的公开边界使用 peer。
+Workbench fixed singleton set 由 host 安装并由 MF build contract 精确锁定：React/ReactDOM 及实际 subpath、Mantine core/hooks、MF React Bridge、Workbench 根、`/client`、`/react`、`/internal/react`。Plugin UI 把自己 import 的 React/Mantine 声明为 peer，独立开发时配 dev 副本。query-core 仅为 renderer owner 内部实现。每个使用 Drizzle 或 Valibot 的包分别在 `dependencies` 直接声明 `drizzle-orm`（`catalog:backend`）或 `valibot`（`catalog:validation`）；`@pluxel/core` 只依赖纯类型的 `@standard-schema/spec`，不引入 `valibot` 运行时依赖；只在确需共享身份的公开边界使用 peer。[Schema 边界](CONFIG.md#schema-边界valibot-与-standard-schema)
 
 Workbench target 和交换 RPC 能力的基础库使用精确的 Cap’n Web peer，开发环境配同版 dev 副本。插件从 `@pluxel/core/store` 使用 Core 的普通依赖所提供的原生 Store 与派生 API。
 
@@ -83,7 +83,7 @@ Workbench target 和交换 RPC 能力的基础库使用精确的 Cap’n Web pee
 
 Vite+ 在执行首个编译任务前收集所有 `vite.config.ts`。配置治理[追踪相对路径](../packages/rolldown/src/config/vite-config-scan.ts)上的静态引用和字面量 `import()`，因为这些辅助文件会一起打包。Commands 与 Workbench 从轻量配置模块取得 `servicePackage()`，由任务图先编译 Rolldown，再由 `tsdownConfig` [解析并加载已构建入口](../packages/rolldown/src/config/runtime.ts)。冷检出可通过 `vp install --frozen-lockfile` 和 `vp run @pluxel/commands#compile` 验证这一顺序。
 
-`vp run verify` 委托 `workspace:verify`，本地与 CI 使用同一任务图。各包 scripts 委托 compile/check-types/check-tests 等任务，具体命令与依赖由本包 `vite.config.ts` 拥有，共享默认由 `scripts/vite-tasks.ts` 提供。`workspace:build` 完成后检查源码声明污染，verify 复用该结果；全仓类型检查在 verify/CI 中以 `vp lint --type-aware --type-check` 为权威入口，仅对 oxlint 排除集合（`vendor/**`、含 `*.typecheck.*` 的包和 `scripts/tsconfig.json`）补充 `tsc --noEmit`，避免重复扫描已检查包。插件包已在 `compile` 预检完成 `lintPluginPackage`，verify/CI 仅通过 `lint:applications` 补充非插件应用源码检查。
+`vp run verify` 委托 `workspace:verify`，本地与 CI 使用同一任务图。各包 scripts 委托 compile/check-types/check-tests 等任务，具体命令与依赖由本包 `vite.config.ts` 拥有，共享默认由 `scripts/vite-tasks.ts` 提供。`workspace:build` 完成后检查源码声明污染，verify 复用该结果；全仓类型检查在 verify/CI 中以 `vp lint --type-aware --type-check` 为权威入口，仅对 oxlint 排除集合（`vendor/**`、含 `*.typecheck.*` 的包和 `scripts/tsconfig.json`）补充 `tsrs --noEmit`，避免重复扫描已检查包。插件包已在 `compile` 预检完成 `lintPluginPackage`，verify/CI 仅通过 `lint:applications` 补充非插件应用源码检查。
 
 CI 以原生聚合任务和显式并发数执行，记录实际任务、缓存命中和日志；缓存位于当前 checkout 的 `node_modules/.vite/task-cache`，输入须涵盖影响产物的配置和环境。命令及工具 pin 见[工作区工具链](../docs/development/workspace-toolchain.md#统一命令入口)。Vite+ 按 `packageManager` 选择包管理器；CI 使用 `PNPM_CONFIG_PM_ON_FAIL=ignore`，任务透传已有 pnpm 上下文，跨仓库 source 将 `PNPM_CONFIG_WORKSPACE_DIR` 绑定当前 checkout。
 

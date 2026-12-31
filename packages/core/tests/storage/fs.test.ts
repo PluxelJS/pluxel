@@ -24,7 +24,7 @@ class FilePart extends PluginPart<FileOwner> {
 @Plugin()
 class FileOwner extends BasePlugin {
 	readonly directory = this.ctx.fs
-	readonly filesPart = this.parts.use(FilePart)
+	readonly filesPart = this.$use.part(FilePart)
 }
 
 describe('Core-owned filesystem', () => {
@@ -157,7 +157,7 @@ describe('Core-owned filesystem', () => {
 		const put = documents.put('config.json', 'complete')
 		await started
 		let closed = false
-		const close = host.dispose().then((): void => {
+		const close = host.close().then((): void => {
 			closed = true
 			return undefined
 		})
@@ -251,7 +251,7 @@ describe('Core-owned filesystem', () => {
 					requireFs(getCoreTestHostContext(host)).ready(requirement as never),
 				).rejects.toThrow(TypeError)
 		} finally {
-			await host.dispose()
+			await host.close()
 		}
 	})
 
@@ -316,7 +316,7 @@ describe('Core-owned filesystem', () => {
 		)
 		await expect(filesystem.ready()).rejects.toBe(failure)
 		expect(attempts).toBe(1)
-		await host.dispose()
+		await host.close()
 		await expect(filesystem.ready()).rejects.toMatchObject({ code: 'EBADF' })
 	})
 
@@ -327,16 +327,16 @@ describe('Core-owned filesystem', () => {
 		await using second = await createCoreTestHost({
 			zenfs: { mounts: { '/': { backend: InMemory } } },
 		})
-		const owner = await first.add(FileOwner.nodeAddress())
+		const owner = await first.add(FileOwner)
 		const getDirectory = owner.directory
 		const directory = await getDirectory()
 		await writeFileAtomic(directory, 'document', 'PRESERVE')
 		expect(await owner.filesPart.readDocument()).toBe('PRESERVE')
-		const other = await second.add(FileOwner.nodeAddress())
+		const other = await second.add(FileOwner)
 		const otherDirectory = await other.directory()
 		await expect(otherDirectory.readFile('document')).rejects.toMatchObject({ code: 'ENOENT' })
-		await first.remove(FileOwner.nodeAddress())
-		const restarted = await first.add(FileOwner.nodeAddress())
+		await first.remove(FileOwner)
+		const restarted = await first.add(FileOwner)
 		expect(await restarted.directory()).toBe(directory)
 		expect(await restarted.filesPart.readDocument()).toBe('PRESERVE')
 		expect(await directory.readFile('document', 'utf8')).toBe('PRESERVE')
@@ -418,7 +418,7 @@ describe('Core-owned filesystem', () => {
 				code: 'ENOTSUP',
 			})
 		} finally {
-			await memory.dispose()
+			await memory.close()
 		}
 		await using disk = await createDiskFixture()
 		const prefix = disk.path
@@ -427,7 +427,7 @@ describe('Core-owned filesystem', () => {
 		await requireFs(getCoreTestHostContext(writable))
 			.open('host/config')
 			.put('settings.json', 'OLD')
-		await writable.dispose()
+		await writable.close()
 		const readonly = await createCoreTestHost({
 			zenfs: { ...config, readOnly: true },
 		})
@@ -440,7 +440,7 @@ describe('Core-owned filesystem', () => {
 			).toBeUndefined()
 			expect(await readdir(prefix)).toEqual(['host'])
 		} finally {
-			await readonly.dispose()
+			await readonly.close()
 		}
 	})
 
@@ -454,7 +454,7 @@ describe('Core-owned filesystem', () => {
 		const filesystem = requireFs(root)
 		const directory = await filesystem.directory('services/final')
 		root.effects.defer(() => writeFileAtomic(directory, 'last', 'FINAL'))
-		await host.dispose()
+		await host.close()
 		expect(await readFile(join(prefix, 'services/final/last'), 'utf8')).toBe('FINAL')
 		await expect(directory.readFile('last')).rejects.toMatchObject({ code: 'EBADF' })
 		await expect(filesystem.directory('other')).rejects.toMatchObject({ code: 'EBADF' })
@@ -466,7 +466,7 @@ describe('Core-owned filesystem', () => {
 			const directory = await requireFs(getCoreTestHostContext(host)).directory('services/owned')
 			const handle = await directory.open('pending', 'w+')
 			await handle.writeFile(`pending-${index}`)
-			await host.dispose()
+			await host.close()
 			await expect(handle.readFile()).rejects.toMatchObject({ code: 'EBADF' })
 		}
 		expect({ contexts: boundContexts.size, caches: caches.size }).toEqual(before)

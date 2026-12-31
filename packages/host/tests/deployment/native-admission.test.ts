@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
 import { expect, it } from 'vitest'
 import { runNodeModule } from '../support/node'
 import { createWorkspace, hostPackage, linkPluxelPackages } from '../support/workspace'
@@ -22,7 +23,7 @@ it('reuses successful namespace ownership admission, observes late imports and r
 		await writeFile(resolve(owner, 'package.json'), manifest)
 		await writeFile(resolve(root, 'conflict/package.json'), manifest)
 		const lowered = (name: string) =>
-			`import {BasePlugin,Plugin} from '@pluxel/core';import {__setPluginDefinition} from '@pluxel/core/toolchain';class ${name} extends BasePlugin{};Plugin()(${name});__setPluginDefinition(${name},{abiVersion:3,kind:'plugin',definition:${JSON.stringify({ entry: { kind: 'package-root', packageName: 'native-cost-owner' }, exportName: name })}});export {${name}};`
+			`import {BasePlugin,Plugin} from '@pluxel/core';import {__setPluginDefinition} from '@pluxel/core/toolchain';class ${name} extends BasePlugin{};Plugin()(${name});__setPluginDefinition(${name},{abiVersion:${PLUGIN_LOWERING_ABI_VERSION},kind:'plugin',definition:${JSON.stringify({ entry: { kind: 'package-root', packageName: 'native-cost-owner' }, exportName: name })}});export {${name}};`
 		await Promise.all(
 			Array.from({ length: count }, (_, index) =>
 				writeFile(
@@ -34,7 +35,7 @@ it('reuses successful namespace ownership admission, observes late imports and r
 		await writeFile(resolve(owner, 'late.mjs'), lowered('Late'))
 		await writeFile(
 			resolve(root, 'app.mjs'),
-			"export default async startup=>{startup.bindings.capture?.();await import('./owner/late.mjs');return{plugins:[],sources:[{directory:'owner',include:['entry-*.mjs']}],document: false}}",
+			"export default async startup=>{startup.bindings.capture?.();await import('./owner/late.mjs');return{plugins:[],sources:[{directory:'owner',include:['entry-*.mjs']}],document:'session'}}",
 		)
 		await writeFile(
 			resolve(root, 'conflict/wrapper.mjs'),
@@ -42,7 +43,7 @@ it('reuses successful namespace ownership admission, observes late imports and r
 		)
 		await writeFile(
 			resolve(root, 'conflict-app.mjs'),
-			"import {plugin} from '@pluxel/host';import {Native0} from './owner/entry-0.mjs';export default()=>({plugins:[plugin(Native0)],sources:[{file:'conflict/wrapper.mjs'}],document: false})",
+			"import {plugin} from '@pluxel/host';import {Native0} from './owner/entry-0.mjs';export default()=>({plugins:[plugin(Native0)],sources:[{file:'conflict/wrapper.mjs'}],document:'session'})",
 		)
 		const hostEntry = JSON.stringify(new URL('dist/index.mjs', hostPackage).href)
 		const internalEntry = JSON.stringify(new URL('dist/internal.mjs', hostPackage).href)
@@ -54,13 +55,13 @@ const original=filesystem.readFileSync;let reads=0,host;const captures=[];
 filesystem.readFileSync=(...args)=>{if(String(args[0])===manifest)reads++;return original(...args)};syncBuiltinESMExports();
 const options={startup:{root,mode:'production',env:{},bindings:{capture:()=>captures.push(reads)}}};
 try{
- host=await runHostApplication('app.mjs',options);
+ host=await runHostApplication({entry:'app.mjs',...options});
  assert.equal(host.catalog().entries.length,${count + 1});
  assert(reads>=${count},'owner validation was skipped');assert(reads<=${4 * (count + 1) + 4},'repeated full closure owner reads: '+reads);
  const {Late}=await import(${JSON.stringify(pathToFileURL(resolve(owner, 'late.mjs')).href)});
  assert.equal(readLoadedPluginModule(Late)?.package.root,owner);
  await host.close();reads=0;
- host=await runHostApplication('app.mjs',options);
+ host=await runHostApplication({entry:'app.mjs',...options});
  assert.equal(host.catalog().entries.length,${count + 1});
  assert.deepEqual(captures,[0,0],'cached application prefix must exclude later source namespaces');
  console.log('NATIVE_OWNER_ADMISSION_REUSE_OK');
@@ -69,7 +70,7 @@ try{
 		expect(positive.stdout.trim()).toBe('NATIVE_OWNER_ADMISSION_REUSE_OK')
 		const negative = await runNodeModule(`
 import assert from 'node:assert/strict';const {runHostApplication}=await import(${hostEntry});
-await assert.rejects(runHostApplication('conflict-app.mjs',{startup:{root:${JSON.stringify(root)},mode:'production',env:{},bindings:{}}}),/loaded Plugin has conflicting physical package owners/);
+await assert.rejects(runHostApplication({entry:'conflict-app.mjs',startup:{root:${JSON.stringify(root)},mode:'production',env:{},bindings:{}}}),/loaded Plugin has conflicting physical package owners/);
 console.log('NATIVE_OWNER_CONFLICT_OK');
 `)
 		expect(negative.stdout.trim()).toBe('NATIVE_OWNER_CONFLICT_OK')
@@ -89,21 +90,21 @@ it('admits only lowered native ESM and checks shared installation facts without 
 			entry: { kind: 'package-root', packageName: 'native-admission' },
 			exportName: 'Native',
 		}
-		const lowered = `import {BasePlugin,Plugin} from '@pluxel/core'; import {__setPluginDefinition} from '@pluxel/core/toolchain'; class Native extends BasePlugin {}; Plugin()(Native); __setPluginDefinition(Native,{abiVersion:3,kind:'plugin',definition:${JSON.stringify(definition)}}); export {Native};`
+		const lowered = `import {BasePlugin,Plugin} from '@pluxel/core'; import {__setPluginDefinition} from '@pluxel/core/toolchain'; class Native extends BasePlugin {}; Plugin()(Native); __setPluginDefinition(Native,{abiVersion:${PLUGIN_LOWERING_ABI_VERSION},kind:'plugin',definition:${JSON.stringify(definition)}}); export {Native};`
 		await put('never.mjs', "throw new Error('SOURCE_PRELOAD')")
 		await put('entry.mjs', lowered + "\nexport const location=import.meta.resolve('./never.mjs')")
 		const run = async (entry = 'entry.mjs') => {
 			await put(
 				'app.mjs',
-				`export default () => ({plugins:[],sources:[{file:${JSON.stringify(entry)}}],document: false})`,
+				`export default () => ({plugins:[],sources:[{file:${JSON.stringify(entry)}}],document:'session'})`,
 			)
 			return runNodeModule(`
 import {registerHooks} from 'node:module'; import assert from 'node:assert/strict';
 registerHooks({resolve(id,context,next){if(/^(?:vite|@pluxel\\/host-vite|@pluxel\\/rolldown|rolldown|oxc-parser|oxc-resolver|tsdown|tsx|typescript|chokidar)(?:$|\\/)/.test(id))throw new Error('NATIVE_LOADED_TOOL:'+id);return next(id,context)}});
 const {runHostApplication}=await import(${JSON.stringify(new URL('dist/index.mjs', hostPackage).href)});
-const host=await runHostApplication('app.mjs',{startup:{root:${JSON.stringify(root)},mode:'production',env:{},bindings:{}}});
+const host=await runHostApplication({entry:'app.mjs',startup:{root:${JSON.stringify(root)},mode:'production',env:{},bindings:{}}});
 try { if(host.catalog().entries.length!==1)throw new Error('MISSING_NATIVE'); console.log('NATIVE_ONLY_OK') } finally { await host.close() }
-await assert.rejects(runHostApplication('app.mjs',{startup:{root:${JSON.stringify(root)},mode:'production',env:{},bindings:{}},sharedPackages:['private-extra']}),{code:'plugin_shared_binding_conflict'});
+await assert.rejects(runHostApplication({entry:'app.mjs',startup:{root:${JSON.stringify(root)},mode:'production',env:{},bindings:{}},sharedPackages:['private-extra']}),{code:'plugin_shared_binding_conflict'});
 `)
 		}
 		const admitted = await run()
@@ -117,7 +118,10 @@ await assert.rejects(runHostApplication('app.mjs',{startup:{root:${JSON.stringif
 		await put('cjs/package.json', JSON.stringify({ type: 'commonjs' }))
 		await put('cjs/entry.js', "throw new Error('CJS_EXECUTED')")
 		await expect(run('cjs/entry.js')).rejects.toThrow('must be precompiled ESM')
-		await put('entry.mjs', lowered.replace('abiVersion:3', 'abiVersion:999'))
+		await put(
+			'entry.mjs',
+			lowered.replace(`abiVersion:${PLUGIN_LOWERING_ABI_VERSION}`, 'abiVersion:999'),
+		)
 		await expect(run()).rejects.toThrow(/ABI|abi/)
 		await put('raw.ts', 'export const value: number = 1')
 		await put('entry.mjs', "import './raw.ts';\n" + lowered)
@@ -208,7 +212,7 @@ it('snapshots startup before loading, rejects invalid inputs before evaluation a
 	const { root } = workspace
 	await writeFile(resolve(root, 'never.mjs'), "throw new Error('UNUSED_MODULE_EXECUTED')")
 	await writeFile(resolve(root, 'invalid.mjs'), "throw new Error('INVALID_INPUT_EXECUTED')")
-	const application = `export const unused=import.meta.resolve('./never.mjs'); export default startup=>({plugins:[],document: false,prepare(){startup.bindings.capture({root:startup.root,value:startup.env.VALUE})}})`
+	const application = `export const unused=import.meta.resolve('./never.mjs'); export default startup=>({plugins:[],document:'session',prepare(){startup.bindings.capture({root:startup.root,value:startup.env.VALUE})}})`
 	await writeFile(resolve(root, 'first.mjs'), application)
 	await writeFile(resolve(root, 'second.mjs'), application)
 	await writeFile(resolve(root, 'preloaded.mjs'), 'export default ()=>({plugins:[]})')
@@ -218,19 +222,19 @@ import assert from 'node:assert/strict';
 const {runHostApplication}=await import(${JSON.stringify(new URL('dist/index.mjs', hostPackage).href)});
 const root=${JSON.stringify(root)},seen=[];
 const startup={root,mode:'production',env:{VALUE:'initial'},bindings:{capture:value=>seen.push(value)}};
-for(const [input,message] of [[null,/startup must be an object/],[{...startup,root:'relative'},/root must be absolute/],[{...startup,mode:'unknown'},/startup.mode/],[{...startup,env:{SECRET:42}},/startup.env.SECRET/],[{...startup,bindings:[]},/startup.bindings/],[{...startup,deployment:undefined},/cannot declare a frozen deployment/]])await assert.rejects(runHostApplication('invalid.mjs',{startup:input}),message);
-await assert.rejects(runHostApplication('invalid.mjs',{startup,sharedPackages:'wrong'}),/sharedPackages must be an array/);
-await assert.rejects(runHostApplication(()=>({plugins:[]}),{startup}),/entry must be a module path/);
-await assert.rejects(runHostApplication('invalid.mjs',{startup,typo:true}),/unsupported typo/);
+for(const [input,message] of [[null,/startup must be an object/],[{...startup,root:'relative'},/root must be absolute/],[{...startup,mode:'unknown'},/startup.mode/],[{...startup,env:{SECRET:42}},/startup.env.SECRET/],[{...startup,bindings:[]},/startup.bindings/],[{...startup,deployment:undefined},/cannot declare a frozen deployment/]])await assert.rejects(runHostApplication({entry:'invalid.mjs',startup:input}),message);
+await assert.rejects(runHostApplication({entry:'invalid.mjs',startup,sharedPackages:'wrong'}),/sharedPackages must be an array/);
+await assert.rejects(runHostApplication({entry:()=>({plugins:[]}),startup}),/entry must be a module path/);
+await assert.rejects(runHostApplication({entry:'invalid.mjs',startup,typo:true}),/unsupported typo/);
 const sharedPackages=[];
-const pending=runHostApplication('first.mjs',{startup,sharedPackages});
+const pending=runHostApplication({entry:'first.mjs',startup,sharedPackages});
 startup.root='/changed';startup.env.VALUE='changed';sharedPackages.push('private-extra');
 const first=await pending;await first.close();
 assert.deepEqual(seen,[{root,value:'initial'}]);
-const second=await runHostApplication('second.mjs',{startup:{...startup,root},sharedPackages:['private-extra']});await second.close();
+const second=await runHostApplication({entry:'second.mjs',startup:{...startup,root},sharedPackages:['private-extra']});await second.close();
 await import(${JSON.stringify(pathToFileURL(resolve(root, 'preloaded.mjs')).href)});
-await assert.rejects(runHostApplication('preloaded.mjs',{startup:{...startup,root}}),{code:'plugin_shared_binding_conflict'});
-await assert.rejects(runHostApplication('no-factory.mjs',{startup:{...startup,root}}),/must export a default factory/);
+await assert.rejects(runHostApplication({entry:'preloaded.mjs',startup:{...startup,root}}),{code:'plugin_shared_binding_conflict'});
+await assert.rejects(runHostApplication({entry:'no-factory.mjs',startup:{...startup,root}}),/must export a default factory/);
 console.log('NATIVE_STARTUP_BOUNDARY_OK');
 `)
 	expect(result.stdout.trim()).toBe('NATIVE_STARTUP_BOUNDARY_OK')

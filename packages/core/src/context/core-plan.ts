@@ -22,6 +22,15 @@ import { createContextPlan, createRootContext } from '@pluxel/context/internal'
 import { type Context, type RootContext } from './Context'
 import { initializeCoreRootContext, requireCoreFilesystem, type CoreRuntime } from './core-context'
 import { createGenerationContext, createOwnerContext } from './context-factory'
+import { DEFAULT_HOST_RUNTIME, parseHostRuntime, type HostRuntime } from '../plugin-targets'
+import {
+	createPrebuildReader,
+	snapshotPrebuildEntries,
+	snapshotRawPrebuildRecord,
+	type PrebuildEntry,
+	type PrebuildRawSource,
+	type PrebuildReader,
+} from '../internal/prebuild'
 
 /** Cache one fixed facility without moving it into the extension service registry. */
 function lazy<T>(name: string, factory: () => T): () => T {
@@ -47,6 +56,10 @@ function lazy<T>(name: string, factory: () => T): () => T {
 
 export type CoreContextPlanConfig = Readonly<{
 	name?: string
+	runtime?: HostRuntime
+	prebuild?: readonly PrebuildEntry[]
+	/** @internal Compiler-emitted raw prebuild map merged beneath explicit prebuild entries. */
+	rawPrebuild?: PrebuildRawSource
 	execution?: CoreExecutionConfig
 	/** One-time Host preparation seam, fixed before Plugin admission. */
 	executionBinding?: CorePluginExecutionBinding
@@ -57,6 +70,9 @@ export type CoreContextPlanConfig = Readonly<{
 
 const planFields = new Set([
 	'name',
+	'runtime',
+	'prebuild',
+	'rawPrebuild',
 	'execution',
 	'executionBinding',
 	'createConfigService',
@@ -74,9 +90,12 @@ function createCoreRuntime(
 		events: eventsConfig,
 		logtape,
 	}: PreparedCoreFacilities,
-	config: CoreContextPlanConfig,
+	config: Pick<CoreContextPlanConfig, 'createConfigService' | 'createLifecycleHooks'>,
 	execution: CorePluginExecutionBinding,
+	hostRuntime: HostRuntime,
+	createRootPrebuild: () => PrebuildReader,
 ): CoreRuntime {
+	const prebuild = createRootPrebuild()
 	const storage = lazy('storage', () => createStorage(root))
 	const published = new WeakSet<Context>()
 	let stateRuntime: StateRuntime | undefined
@@ -116,6 +135,8 @@ function createCoreRuntime(
 		})
 	})
 	return {
+		hostRuntime,
+		prebuild,
 		get storage() {
 			return storage()
 		},
@@ -154,6 +175,9 @@ export function createCoreContextHostWithFacilities(
 	}
 	const {
 		name = 'root',
+		runtime: configuredRuntime,
+		prebuild: configuredPrebuild,
+		rawPrebuild: configuredRawPrebuild,
 		execution: configuredExecution,
 		executionBinding,
 		createConfigService,
@@ -164,6 +188,12 @@ export function createCoreContextHostWithFacilities(
 		throw new TypeError('[core] name must be a non-empty string')
 	if (executionBinding !== undefined && configuredExecution !== undefined)
 		throw new TypeError('[core] executionBinding and execution cannot be supplied together')
+	const hostRuntime =
+		configuredRuntime === undefined
+			? DEFAULT_HOST_RUNTIME
+			: parseHostRuntime(configuredRuntime, '[core] runtime')
+	const validatedEntries = snapshotPrebuildEntries(configuredPrebuild, '[core] prebuild')
+	const validatedRaw = snapshotRawPrebuildRecord(configuredRawPrebuild, '[core] rawPrebuild')
 	const execution =
 		executionBinding === undefined ? createCorePluginExecutionBinding() : executionBinding
 	assertCorePluginExecutionBinding(execution)
@@ -179,7 +209,12 @@ export function createCoreContextHostWithFacilities(
 		name,
 		createRoot(rootName = name) {
 			const root = createRootContext(plan, rootName) as RootContext
-			initializeCoreRootContext(root, createCoreRuntime(root, inputs, factories, execution))
+			initializeCoreRootContext(
+				root,
+				createCoreRuntime(root, inputs, factories, execution, hostRuntime, () =>
+					createPrebuildReader(validatedRaw, validatedEntries),
+				),
+			)
 			roots.add(root)
 			return Object.preventExtensions(root)
 		},
