@@ -1,6 +1,6 @@
 ---
-title: 查询插件源码
-description: 通过 @pluxel/agent-sdk 发现插件，定位声明、Workbench 入口、Part、Schema、依赖和应用输入。
+title: 查询插件与源码
+description: 通过 @pluxel/agent-sdk 列出工作区包、跨包解析任意 import 与导出符号，或发现插件声明、Workbench 入口、Part、Schema、依赖和应用输入。
 ---
 
 `vp exec pluxel agent find-plugin-sources @example/todo-plugin` 会列出已安装源码中的插件、声明文件和地址。Node 脚本从 `@pluxel/agent-sdk` 导入等价的 `findPluginSources`，将发现的条目传给 `inspectPlugin` 查源码，或用条目的 `definition` 找到对应部署节点。安装依赖后即可离线执行。 [从包名或目录找到插件](./agent-sdk.md#从包名或目录找到插件)
@@ -51,15 +51,52 @@ vp run pluxel agent find-plugin-sources --root projects/plugin-host ./src/showca
 
 仓库已有可运行示例：`node projects/plugin-host/dev/source.mjs`。生成项目使用 `node dev/inspect.mjs`。
 
+## 跨包跳转与包清单
+
+在多包工作区里，除了定位 `@Plugin()` 声明，更常需要直接从一条 `import` 语句跳到共享库、子路径导出、`#imports` 或上游 `@pluxel/*` 的作者源码。
+
+```sh
+# 列出工作区全部包名、目录与 package.json 导出子路径
+vp exec pluxel agent list-packages
+vp exec pluxel agent list-packages --filter protocol --json
+
+# 解析任意包/子路径到源码文件，或用 #Symbol 沿静态 re-export 链直达符号定义
+vp exec pluxel agent resolve-import @example/protocol/cards @example/cards#resolveCardReply
+vp exec pluxel agent resolve-import --from host/src/app.ts ./local-helper @pluxel/core#BasePlugin
+vp exec pluxel agent resolve-import --exports @example/protocol/cards
+```
+
+- 默认使用 Pluxel 作者源码条件（`@pluxel/hmr`、`@pluxel/source`、`development`、`types`、`import`、`module`、`default`）并配合原生 OXC 解析器，不会执行模块代码。
+- 指定 `--from <file>` 时，严格从该文件所在目录解析相对路径、`#imports`、`tsconfig` 与 `node_modules`；省略 `--from` 时从 `--root` 解析，并在包名命中 `pnpm-workspace.yaml` 成员时直接解析该工作区包的公开 `exports`。
+- 传入 `<specifier>#<Symbol>`（或单目标 `--symbol <Symbol>`）时，使用 `oxc-parser` 静态追踪本地声明、`export { a as b }`、`import …; export { … }`、`export { … } from`、`export * as ns from` 与带环保护的 `export * from` 链，返回精确的 `file:line:column`、`kind` 与经过的中间文件 `via`。未静态命中时明确返回 `status: 'not-found'` 与 `gaps`，不伪造位置。
+- 传入 `--exports` 可列出目标模块的静态导出清单（自动展开有界 `export *`）。
+
+等价的 Node SDK 入口为 `@pluxel/agent-sdk` 的 `resolveImports` 与 `listWorkspacePackages`：
+
+```js
+import { listWorkspacePackages, resolveImports } from '@pluxel/agent-sdk'
+
+const packages = await listWorkspacePackages({ root: process.cwd(), pluginsOnly: true })
+const [resolved] = await resolveImports(
+	[{ specifier: '@example/cards', symbol: 'resolveCardReply' }],
+	{ root: process.cwd(), includeExports: true },
+)
+if (resolved?.status === 'resolved' && resolved.symbol?.status === 'found') {
+	console.log(resolved.symbol.declaration, resolved.symbol.via)
+}
+```
+
 ## 发现与文件反查
 
-| 函数                                  | 用途                                       |
-| ------------------------------------- | ------------------------------------------ |
-| `findPluginSources(targets, options)` | 一次取得指定包和目录中的插件地址与声明位置 |
-| `inspectPlugin(target, options)`      | 定位声明，按需取得结构和应用绑定           |
-| `listPlugins(options)`                | 分页发现插件，返回可直接继续查询的条目     |
-| `inspectFile(path, options)`          | 反查文件所属的 Plugin、Part 和 Schema      |
-| `inspectProject(options)`             | 列出工作区 package 及根 package 的 scripts |
+| 函数                                  | 用途                                               |
+| ------------------------------------- | -------------------------------------------------- |
+| `resolveImports(requests, options)`   | 解析任意模块与导出符号到作者源码位置，可选枚举导出 |
+| `listWorkspacePackages(options)`      | 列出工作区包、相对目录、插件标识与导出子路径       |
+| `findPluginSources(targets, options)` | 一次取得指定包和目录中的插件地址与声明位置         |
+| `inspectPlugin(target, options)`      | 定位声明，按需取得结构和应用绑定                   |
+| `listPlugins(options)`                | 分页发现插件，返回可直接继续查询的条目             |
+| `inspectFile(path, options)`          | 反查文件所属的 Plugin、Part 和 Schema              |
+| `inspectProject(options)`             | 列出工作区 package 及根 package 的 scripts         |
 
 `listPlugins`、`inspectFile` 和 `inspectProject` 要求显式指定 `root`，默认每页 50，最多 200。把非空 `nextCursor` 交给相同查询的 `cursor` 参数。查询输入或观察到的源码变化后返回 `cursor_stale`，从第一页重新查询。
 

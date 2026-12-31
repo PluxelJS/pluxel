@@ -15,9 +15,11 @@ description: 开发、修改或排查 Pluxel 应用与插件；选择源码查�
 - 验证插件依赖、配置与生命周期用真实 lowering 的 `@pluxel/test`，显式安装所需服务并释放 test host。见 `plugin-development/testing.md`。普通函数可直接测试。
 - 工具与服务见 `development/workspace-toolchain.md`，源码联调与归档 CI 见 `development/source-workspaces.md`。修改框架实现时按仓库 `AGENTS.md` 选择工程文档。
 
-## 查声明与部署配置
+## 查包、跳转源码与部署配置
 
-单次定位用 `pluxel agent find-plugin-sources <包名或 ./目录>…`。筛选、对照或批改时，在 Node 脚本中从 `@pluxel/agent-sdk` 调用 `findPluginSources(targets, { root })`，把选中的条目直接传给 `inspectPlugin` 查 schema、Part、绑定或 Workbench 声明。见 `development/agent-sdk.md` 和 `development/inspection.md`。
+- **列出工作区包与子路径导出**：`pluxel agent list-packages [--filter <关键词>] [--plugins] [--json]`（SDK：`listWorkspacePackages`）。
+- **跨包跳转任意 import 与导出符号**：`pluxel agent resolve-import [--from <文件>] [--exports] <specifier[#Symbol]>…`（SDK：`resolveImports`）。按 `@pluxel/hmr` / `@pluxel/source` / `development` 条件直接落位到作者源码（覆盖共享库、插件、子路径导出、`#imports` 与上游 `@pluxel/*` 源码），并可沿 `export *` / `export { a as b } from` 链直达符号定义位置。
+- **定位插件声明与元信息**：单次定位用 `pluxel agent find-plugin-sources <包名或 ./目录>…`。筛选、对照或批改时，在 Node 脚本中从 `@pluxel/agent-sdk` 调用 `findPluginSources(targets, { root })`，把选中的条目直接传给 `inspectPlugin` 查 schema、Part、绑定或 Workbench 声明。见 `development/agent-sdk.md` 和 `development/inspection.md`。
 
 编辑默认节点用插件的 `nodeAddress`，已有 fork 从 `file.nodesFor(plugin.definition)` 取 `node.address`。反查 YAML 字段时在 `file.nodes` 上调用 `node.locate(path)`。把地址交给 `patchDeploymentConfig`，预览 diff、校验后用 `writeDeploymentFile` 一次保存。
 

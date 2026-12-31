@@ -13,6 +13,7 @@ import {
 	lintCommandDefinition,
 	newCommandDefinition,
 	findPluginSourcesDefinition,
+	resolveImportDefinition,
 	publishCommandDefinition,
 	sourceCommandDefinition,
 	workspaceCommandDefinition,
@@ -127,7 +128,8 @@ async function main() {
 					group === 'lint' ||
 					(group === 'agent' &&
 						!isHostAgentCommand(ctx.commandPath) &&
-						command !== findPluginSourcesDefinition.name)
+						command !== findPluginSourcesDefinition.name &&
+						command !== resolveImportDefinition.name)
 				if (
 					acceptsNoOperands &&
 					(ctx.positionals.length > ctx.commandPath.length || ctx.rest.length > 0)

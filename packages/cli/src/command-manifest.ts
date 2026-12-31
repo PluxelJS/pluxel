@@ -56,6 +56,53 @@ export const findPluginSourcesDefinition = {
 	},
 } as const
 
+export const resolveImportDefinition = {
+	name: 'resolve-import',
+	description: 'Resolve module specifiers and exported symbols to author source files',
+	args: {
+		specifiers: {
+			type: 'positional',
+			multiple: true,
+			description:
+				'One or more import specifiers, optionally with #Symbol (e.g. @scope/pkg/sub#foo)',
+		},
+		root: { type: 'string', description: 'Workspace or package root (default: cwd)' },
+		from: { type: 'string', description: 'Importing file path relative to --root (or absolute)' },
+		symbol: {
+			type: 'string',
+			description: 'Exported symbol name to trace when resolving a single specifier',
+		},
+		exports: {
+			type: 'boolean',
+			description: 'List static exports of each resolved module',
+		},
+		json: {
+			type: 'boolean',
+			description: 'Print structured resolution results as JSON',
+		},
+	},
+} as const
+
+export const listPackagesDefinition = {
+	name: 'list-packages',
+	description: 'List declared workspace packages, directories and export subpaths',
+	args: {
+		root: { type: 'string', description: 'Workspace root (default: cwd)' },
+		filter: {
+			type: 'string',
+			description: 'Case-insensitive substring matching package name or relative path',
+		},
+		plugins: {
+			type: 'boolean',
+			description: 'Only show packages declaring Pluxel plugin source entries',
+		},
+		json: {
+			type: 'boolean',
+			description: 'Print full workspace package entries as JSON',
+		},
+	},
+} as const
+
 export const newCommandArgs = {
 	dest: {
 		type: 'positional',
@@ -730,6 +777,20 @@ const agentCommands = new Map<string, SubCommandable>([
 		lazy(
 			() => import('./commands/plugins').then((module) => module.findPluginSourcesCommand),
 			findPluginSourcesDefinition,
+		),
+	],
+	[
+		resolveImportDefinition.name,
+		lazy(
+			() => import('./commands/source-resolve').then((module) => module.resolveImportCommand),
+			resolveImportDefinition,
+		),
+	],
+	[
+		listPackagesDefinition.name,
+		lazy(
+			() => import('./commands/source-resolve').then((module) => module.listPackagesCommand),
+			listPackagesDefinition,
 		),
 	],
 	[

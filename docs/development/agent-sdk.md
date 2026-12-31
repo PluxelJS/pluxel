@@ -125,24 +125,27 @@ node projects/plugin-host/dev/patch-config.ts ./pluxel.yaml @pluxel/plugin-redis
 
 ## 查询源码
 
-`findPluginSources` 适合给定一组包或目录，一次取得去重、排序后的全部匹配项。需要按页浏览整个工作区或应用源码图时，使用 `listPlugins`。`inspectFile` 可以从文件反查插件、Part 或 schema，`inspectProject` 可以列出工作区的包和脚本。本地构建材料可用 `openControl(directory)` 打开。从 Host 同步时，直接 `using catalog = await openControl(result.snapshotRoot)` 打开这次同步的快照，再按成员名筛选或查签名。 [源码查询](./inspection.md) · [按需浏览业务接口](./plugin-control.md#按需浏览业务接口)
+- 跨包定位任意模块或导出符号（不限于 Plugin）时，使用 `resolveImports`（终端 `pluxel agent resolve-import`）；列出工作区包、目录与导出子路径使用 `listWorkspacePackages`（终端 `pluxel agent list-packages`）。
+- `findPluginSources` 适合给定一组包或目录，一次取得去重、排序后的全部插件匹配项。需要按页浏览整个工作区或应用源码图时，使用 `listPlugins`。`inspectFile` 可以从文件反查插件、Part 或 schema，`inspectProject` 可以列出工作区的包和脚本。本地构建材料可用 `openControl(directory)` 打开。从 Host 同步时，直接 `using catalog = await openControl(result.snapshotRoot)` 打开这次同步的快照，再按成员名筛选或查签名。 [源码查询](./inspection.md) · [按需浏览业务接口](./plugin-control.md#按需浏览业务接口)
 
 ## 终端命令
 
 在消费项目执行 `vp exec pluxel agent --help`，在 Pluxel 源码仓库执行 `vp run pluxel agent --help`。下表列出 `agent` 后的操作名。给任一操作追加 `--help` 可查看参数。
 
-| 要完成的任务                 | 操作                            | Node SDK 或用法                                                                                                        |
-| ---------------------------- | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| 查包或目录中的插件文件和地址 | `find-plugin-sources TARGET...` | `findPluginSources`。[源码查询](./inspection.md)                                                                       |
-| 校验部署 YAML                | `validate-config`               | `validateDeploymentFile`。CI 可用 `--strict` 要求完整预检。[部署预检](../host/configuration.md#离线部署文件与在线采用) |
-| 预检节点的有效配置与覆盖来源 | `show-effective-config`         | `validateDeploymentFile`，指定 `node` 和 `includeEffective: true`                                                      |
-| 取得节点配置的 JSON Schema   | `show-config-schema`            | `readDeploymentConfigSchema`                                                                                           |
-| 查看开发实例与应用状态       | `show-dev-status`               | `listHosts` 返回匹配的 `instances` 和各自的 `instanceId`。[开发控制台](./dev-console.md)                               |
-| 控制源码更新批次             | `control-hmr ACTION`            | `controlHmr`，动作可选 `pause`、`apply` 或 `resume`。[HMR 批次](./dev-console.md#hmr-批次控制)                         |
-| 同步控制材料                 | `sync-control`                  | `syncControl`。默认选本地实例，远端传 `--endpoint`。[控制材料](./plugin-control.md#取得控制入口)                       |
-| 向现有实例提交脚本           | `run-script FILE`               | `runScript`。[自动化脚本](./scripts.md)                                                                                |
-| 查询已有运行                 | `get-script-result`             | `getScriptResult`。[保存和恢复 receipt](./scripts.md#保存和恢复-receipt)                                               |
-| 取消已有运行                 | `cancel-script`                 | `cancelScript`，使用原 receipt                                                                                         |
+| 要完成的任务                 | 操作                            | Node SDK 或用法                                                                                                                            |
+| ---------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| 列出工作区包与导出子路径     | `list-packages`                 | `listWorkspacePackages`，支持 `--filter`、`--plugins`、`--json`。[跨包跳转与包清单](./inspection.md#跨包跳转与包清单)                      |
+| 解析任意 import 与导出符号   | `resolve-import SPECIFIER...`   | `resolveImports`，支持 `pkg/sub#Symbol`、`--from`、`--symbol`、`--exports`、`--json`。[跨包跳转与包清单](./inspection.md#跨包跳转与包清单) |
+| 查包或目录中的插件文件和地址 | `find-plugin-sources TARGET...` | `findPluginSources`。[源码查询](./inspection.md)                                                                                           |
+| 校验部署 YAML                | `validate-config`               | `validateDeploymentFile`。CI 可用 `--strict` 要求完整预检。[部署预检](../host/configuration.md#离线部署文件与在线采用)                     |
+| 预检节点的有效配置与覆盖来源 | `show-effective-config`         | `validateDeploymentFile`，指定 `node` 和 `includeEffective: true`                                                                          |
+| 取得节点配置的 JSON Schema   | `show-config-schema`            | `readDeploymentConfigSchema`                                                                                                               |
+| 查看开发实例与应用状态       | `show-dev-status`               | `listHosts` 返回匹配的 `instances` 和各自的 `instanceId`。[开发控制台](./dev-console.md)                                                   |
+| 控制源码更新批次             | `control-hmr ACTION`            | `controlHmr`，动作可选 `pause`、`apply` 或 `resume`。[HMR 批次](./dev-console.md#hmr-批次控制)                                             |
+| 同步控制材料                 | `sync-control`                  | `syncControl`。默认选本地实例，远端传 `--endpoint`。[控制材料](./plugin-control.md#取得控制入口)                                           |
+| 向现有实例提交脚本           | `run-script FILE`               | `runScript`。[自动化脚本](./scripts.md)                                                                                                    |
+| 查询已有运行                 | `get-script-result`             | `getScriptResult`。[保存和恢复 receipt](./scripts.md#保存和恢复-receipt)                                                                   |
+| 取消已有运行                 | `cancel-script`                 | `cancelScript`，使用原 receipt                                                                                                             |
 
 启动开发服务直接运行项目脚本（如 `vp run dev` 或 `vp run dev:local`），`pluxel agent` 仅连接并操作正在运行的实例。
 

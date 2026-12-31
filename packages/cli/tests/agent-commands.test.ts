@@ -375,6 +375,8 @@ registerHooks({resolve(specifier, context, next) {
 		...[
 			[],
 			['agent', 'find-plugin-sources'],
+			['agent', 'resolve-import'],
+			['agent', 'list-packages'],
 			['agent', 'sync-control'],
 			['agent', 'run-script'],
 			['agent', 'validate-config'],
@@ -389,6 +391,8 @@ registerHooks({resolve(specifier, context, next) {
 	expect(agentHelp.stdout).toContain('@pluxel/agent-sdk/host')
 	for (const name of [
 		'find-plugin-sources',
+		'resolve-import',
+		'list-packages',
 		'validate-config',
 		'show-effective-config',
 		'show-config-schema',
@@ -404,4 +408,81 @@ registerHooks({resolve(specifier, context, next) {
 		expect({ code: result.code, stderr: result.stderr }).toEqual({ code: 0, stderr: '' })
 		expect(result.stdout).toContain('USAGE:')
 	}
+}, 30_000)
+
+it('resolves imports, traces re-exported symbols and lists workspace packages from the CLI', async () => {
+	const root = await mkdtemp(join(tmpdir(), 'pluxel-cli-resolve-'))
+	cleanup.push(() => rm(root, { recursive: true, force: true }))
+	await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'ws-root', private: true }))
+	await writeFile(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n  - plugins/*\n')
+
+	const libDir = join(root, 'packages/shared')
+	await mkdir(join(libDir, 'src'), { recursive: true })
+	await writeFile(
+		join(libDir, 'package.json'),
+		JSON.stringify({
+			name: '@demo/shared',
+			type: 'module',
+			private: true,
+			exports: {
+				'.': { development: './src/index.ts', default: './dist/index.mjs' },
+				'./cards': { development: './src/cards.ts', default: './dist/cards.mjs' },
+			},
+		}),
+	)
+	await writeFile(
+		join(libDir, 'src/impl.ts'),
+		'export function buildCard(id: string) {\n  return { id }\n}\n',
+	)
+	await writeFile(join(libDir, 'src/cards.ts'), "export { buildCard } from './impl'\n")
+	await writeFile(join(libDir, 'src/index.ts'), "export * from './cards'\n")
+
+	const pluginDir = join(root, 'plugins/demo')
+	await mkdir(join(pluginDir, 'src'), { recursive: true })
+	await writeFile(
+		join(pluginDir, 'package.json'),
+		JSON.stringify({
+			name: '@demo/plugin',
+			type: 'module',
+			private: true,
+			exports: { '.': { '@pluxel/hmr': './src/index.ts', default: './dist/index.mjs' } },
+		}),
+	)
+	await writeFile(join(pluginDir, 'src/index.ts'), 'export class DemoPlugin {}\n')
+
+	const listed = await run(root, ['agent', 'list-packages'])
+	expect(listed.code).toBe(0)
+	expect(listed.stdout).toContain('@demo/shared')
+	expect(listed.stdout).toContain('packages/shared')
+	expect(listed.stdout).toContain('[., ./cards]')
+	expect(listed.stdout).toContain('@demo/plugin')
+	expect(listed.stdout).toContain('(plugin)')
+
+	const pluginsOnly = await run(root, ['agent', 'list-packages', '--plugins', '--json'])
+	expect(pluginsOnly.code).toBe(0)
+	expect(JSON.parse(pluginsOnly.stdout)).toMatchObject([{ name: '@demo/plugin', isPlugin: true }])
+
+	const resolved = await run(root, [
+		'agent',
+		'resolve-import',
+		'@demo/shared/cards',
+		'@demo/shared#buildCard',
+	])
+	expect(resolved.code).toBe(0)
+	expect(resolved.stdout).toContain('@demo/shared/cards -> packages/shared/src/cards.ts')
+	expect(resolved.stdout).toContain(
+		'@demo/shared#buildCard -> packages/shared/src/impl.ts:1:8  function  via packages/shared/src/index.ts -> packages/shared/src/cards.ts',
+	)
+
+	const missing = await run(root, [
+		'agent',
+		'resolve-import',
+		'@demo/shared#doesNotExist',
+		'--json',
+	])
+	expect(missing.code).toBe(1)
+	expect(JSON.parse(missing.stdout)[0]).toMatchObject({
+		status: 'resolved',
+		symbol: { status: 'not-found', name: 'doesNotExist' },
+	})
 }, 30_000)

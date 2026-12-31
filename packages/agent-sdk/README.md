@@ -1,6 +1,6 @@
 # @pluxel/agent-sdk
 
-在终端用 `vp exec pluxel agent find-plugin-sources @example/mail` 逐行查看插件文件、行列、类型和地址。追加 `--json` 可取得完整条目。在普通 Node 26+ 脚本中，从包根导入 `findPluginSources`，传入相同包名或目录即可直接使用条目。 [从包名或目录找到插件](../../docs/development/agent-sdk.md#从包名或目录找到插件)
+在终端用 `vp exec pluxel agent list-packages` 列出工作区包与导出子路径，用 `vp exec pluxel agent resolve-import @example/shared/cards#resolveCard` 跨包跳到任意模块与导出符号源码，用 `vp exec pluxel agent find-plugin-sources @example/mail` 逐行查看插件文件、行列、类型和地址。追加 `--json` 可取得完整条目。在普通 Node 26+ 脚本中，从包根导入 `listWorkspacePackages`、`resolveImports` 或 `findPluginSources`，传入相同参数即可直接使用条目。 [源码查询](../../docs/development/inspection.md) · [从包名或目录找到插件](../../docs/development/agent-sdk.md#从包名或目录找到插件)
 
 ```js
 import { findPluginSources, inspectPlugin, readDeploymentFile } from '@pluxel/agent-sdk'
