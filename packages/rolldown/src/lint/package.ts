@@ -44,6 +44,12 @@ import {
 import { loadWorkspaceInfo } from '../workspace/info'
 import { readRawManifest } from '../workspace/manifest'
 import type { WorkspacePackageJson } from '../workspace/package-json'
+import {
+	analyzeWorkbenchDefinitionIcons,
+	mayDefineWorkbench,
+	offsetToLineColumn,
+	WorkbenchIconLoweringError,
+} from '../workbench/icon-lowering'
 import { formatLintDiagnostic, lintSource, sourceLocation } from './checker'
 import { applyTextEditGroups, fixSource } from './fixer'
 import { resolveLintGroups } from './manifest'
@@ -133,6 +139,25 @@ async function checkSources({
 			continue
 		}
 		verifiedSources.set(resolve(file), code)
+		if (mayDefineWorkbench(code)) {
+			try {
+				await analyzeWorkbenchDefinitionIcons({
+					id: resolve(file),
+					code,
+					ast: parsed.program,
+				})
+			} catch (error) {
+				if (error instanceof WorkbenchIconLoweringError) {
+					const diagFile = error.diagnostic.file
+					const diagCode =
+						diagFile === resolve(file) ? code : await readFile(diagFile, 'utf8').catch(() => code)
+					const { line, column } = offsetToLineColumn(diagCode, error.diagnostic.offset)
+					diagnostics.push(`${diagFile}:${line}:${column} ${error.diagnostic.message}`)
+					continue
+				}
+				throw error
+			}
+		}
 		if (!inspectPluginFacts) continue
 		if (code.includes('#i18n') || code.includes('\\')) {
 			for (const specifier of collectI18nImports(parsed.program)) {

@@ -33,6 +33,7 @@ export const BotWorkspaceWorkbench = workbench.define({
 				kind: 'route',
 				path: '/bot-lab',
 				title: '机器人工作区',
+				icon: 'robot',
 				navigation: { label: '机器人工作区（模拟）' },
 				order: 2,
 			},
@@ -48,21 +49,26 @@ export const BotWorkspaceWorkbench = workbench.define({
 		}),
 		bot: workbench.view<BotDetailApi>({
 			renderer: './ui/bot.tsx',
-			placement: { kind: 'route', path: '/bot-lab/:source/:bot', title: '机器人' },
+			placement: {
+				kind: 'route',
+				path: '/bot-lab/:source/:bot',
+				title: '机器人',
+				icon: 'robot-face',
+			},
 		}),
 		sources: workbench.content({
 			document: './sources.md',
 			slots: {
 				sources: workbench.data(Sources),
 			},
-			placement: { kind: 'panel', region: 'right', label: '数据来源' },
+			placement: { kind: 'panel', region: 'right', label: '数据来源', icon: 'plug-connected' },
 		}),
 		events: workbench.content({
 			document: './events.md',
 			slots: {
 				events: workbench.data(Events),
 			},
-			placement: { kind: 'panel', region: 'bottom', label: '工作区事件' },
+			placement: { kind: 'panel', region: 'bottom', label: '工作区事件', icon: 'timeline-event' },
 		}),
 	},
 })

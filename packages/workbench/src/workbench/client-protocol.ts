@@ -9,7 +9,10 @@ import type { RpcTarget } from 'capnweb'
 import type { RuntimeJsonObject } from '@pluxel/services/management/protocol'
 import type { FieldNode } from 'valibot-form'
 import type { WorkbenchEntryLink, WorkbenchPlacement } from './definition.ts'
+import type { WorkbenchIconGlyphMap } from './icon-glyph.ts'
 import type { WorkbenchPortableValue } from './portable-value.ts'
+
+export type { WorkbenchIconGlyph, WorkbenchIconGlyphMap, WorkbenchIconPath } from './icon-glyph.ts'
 
 export type WorkbenchFederatedViewRef = Readonly<{
 	profile: 1
@@ -79,6 +82,7 @@ export type WorkbenchLayout = Readonly<{
 	revision: number
 	target: WorkbenchLayoutTarget | null
 	entries: readonly WorkbenchLayoutEntry[]
+	icons?: WorkbenchIconGlyphMap
 	initialShortcuts?: readonly WorkbenchEntryLink[]
 }>
 

@@ -8,6 +8,7 @@ import { parseStandaloneWithLang } from '../compiler/ast'
 import { configSchemaPlugin } from '../compiler/config-schema'
 import { createSemanticsPlugin } from '../compiler/semantics'
 import { sourceLintPlugin } from '../compiler/source-lint'
+import { workbenchIconsPlugin } from '../workbench/icon-lowering'
 import { controlPlugin } from '../control/plugin'
 import { i18nRolldownPlugin } from '../i18n/rolldown-plugin'
 import type { PluxelLintGroups } from '../lint/lint-groups'
@@ -87,6 +88,7 @@ export function createPipeline(
 				isVerified: isSourceLintVerified,
 			}),
 			semantics.plugin,
+			workbenchIconsPlugin(),
 			configSchemaPlugin(),
 			controlPlugin({
 				root: options.root,

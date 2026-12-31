@@ -37,11 +37,11 @@ export const PluginWithUIWorkbench = workbench.define({
 	entries: {
 		overview: workbench.view<PluginWithUIApi>({
 			renderer: './PluginWithUI/ui/overview.tsx',
-			placement: { kind: 'tab', label: '概览', order: 10 },
+			placement: { kind: 'tab', label: '概览', icon: 'layout-dashboard', order: 10 },
 		}),
 		events: workbench.view<PluginWithUIApi>({
 			renderer: './PluginWithUI/ui/events.tsx',
-			placement: { kind: 'tab', label: '事件', order: 20 },
+			placement: { kind: 'tab', label: '事件', icon: 'timeline-event', order: 20 },
 		}),
 		dashboard: workbench.view<PluginWithUIApi>({
 			renderer: './PluginWithUI/ui/dashboard.tsx',
@@ -49,6 +49,7 @@ export const PluginWithUIWorkbench = workbench.define({
 				kind: 'route',
 				path: '/dashboard',
 				title: 'PluginWithUI Dashboard',
+				icon: 'dashboard',
 				navigation: { label: 'UI Demo' },
 				order: 30,
 			},

@@ -146,6 +146,8 @@ export default defineConfig({
 						'packages/host/src/native-import.ts',
 						'packages/workbench/src/workbench/shared-transport.ts',
 						'packages/workbench/src/workbench/entry-options.ts',
+						'packages/workbench/src/workbench/icon-glyph.ts',
+						'packages/workbench/src/workbench/icon-names.ts',
 						'!packages/rolldown/dist/**',
 					].map((pattern) => ({ pattern, base: 'workspace' as const })),
 					output: ['dist/**'],

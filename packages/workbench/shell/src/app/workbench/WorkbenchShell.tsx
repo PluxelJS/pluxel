@@ -148,6 +148,7 @@ export function WorkbenchShell() {
 		session.getContentRevision,
 	)
 	const owner = activeDocumentId ? session.documents.get(activeDocumentId)?.plugin : undefined
+	const globalSnapshot = useWorkbenchTargetSnapshot(null)
 	const ownerSnapshot = useWorkbenchTargetSnapshot(owner ?? null)
 	useEffect(() => {
 		if (lifecycle !== 'running') return
@@ -158,7 +159,7 @@ export function WorkbenchShell() {
 	const storageError = useSyncExternalStore(session.storage.subscribe, session.storage.getSnapshot)
 	useEffect(() => {
 		layoutRef.current?.redraw()
-	}, [contentRevision, locale])
+	}, [contentRevision, globalSnapshot.layout, locale, ownerSnapshot.layout])
 
 	const showNavigation = useCallback(() => {
 		void session
@@ -254,12 +255,18 @@ export function WorkbenchShell() {
 				values: Parameters<NonNullable<NonNullable<WorkbenchProps['native']>['onRenderTab']>>[1],
 			) => {
 				const document = session.workbench.getDocument(node.getId())
+				const panel = (
+					node.getConfig() as
+						| { pluginPanel?: { owner: string; key: string; region: 'left' | 'right' | 'bottom' } }
+						| undefined
+				)?.pluginPanel
 				const presentation = resolveDocumentTabPresentation(
 					node.getId(),
 					document?.href,
 					node.getName(),
 					session.basepath,
 					locale,
+					{ globalSnapshot, ownerSnapshot, panel },
 				)
 				values.leading = presentation.icon
 				const dirty = session.documents.get(node.getId())?.isDirty()
@@ -283,7 +290,7 @@ export function WorkbenchShell() {
 				)
 			},
 		}),
-		[menu.native, session, previewLabel, unsavedLabel, locale],
+		[menu.native, session, previewLabel, unsavedLabel, locale, globalSnapshot, ownerSnapshot],
 	)
 	const closeDocuments = () =>
 		openConfirmModal({

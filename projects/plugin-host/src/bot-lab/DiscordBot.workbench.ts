@@ -26,7 +26,12 @@ export const DiscordBotWorkbench = workbench.define({
 	entries: {
 		editor: workbench.stateView<DiscordChannelState, DiscordChannelApi>({
 			renderer: './ui/discord-channel.tsx',
-			placement: { kind: 'route', path: '/discord/bots/:bot', title: 'Discord 通知频道' },
+			placement: {
+				kind: 'route',
+				path: '/discord/bots/:bot',
+				title: 'Discord 通知频道',
+				icon: 'brand-discord',
+			},
 		}),
 	},
 })

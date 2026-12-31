@@ -27,6 +27,8 @@ Plugin 在 `init()` 窗口内最多 publish 一次（`WorkbenchRegistry.publish(
 
 声明与编译器共用 placement 校验。面板声明为 `{ kind: 'panel', region, label, icon?, order? }`，region 限定为 left/right/bottom。它沿用 publication/openEntry，以 target node、entry key 和当前 layout revision 接纳；Panel 不进入 route directory。
 
+`placement.icon` 与 `group.icon` 在作者面与协议中保持纯字符串，类型 `WorkbenchIcon` 覆盖 Tabler outline 规范集（排除 `-filled` 与别名）。运行时 `parseWorkbenchPlacement` 仅做 kebab-case 语法与非 `-filled` 校验，不携带图标字典；构建期由 `@pluxel/rolldown` 提取各定义实际引用的紧凑 `WorkbenchIconGlyph` 路径表（严格锁定 24×24，仅含 `{ paths }`，不允许自定义 `viewBox`），通过零平台依赖的内部通道 `@pluxel/workbench/internal/toolchain`（`__attachWorkbenchIcons`）附着到 `WorkbenchDefinition`。`WorkbenchRegistry.getLayout()` 按输出条目确定性聚合、去重并下发顶层可选字段 `WorkbenchLayout.icons`（全局布局不泄漏 panel 专属图标，无已降级字形时省略该字段）；`@pluxel/workbench/client` 在 `parseWorkbenchLayout` 中复核严格 `{ paths }` 字段、路径数（<= 32）、UTF-8 字节上限（<= 4096）、`d` 字符集、属性白名单（`fill: 'currentColor'`、`stroke: 'none'`、`opacity ∈ (0, 1]`）以及键集合为当前 `entries` 引用图标子集的不变量。
+
 每次 View/Attachment open 创建 fresh roots，interactive Content 使用框架创建的 per-open root。Factory 取得已认证 principal、服务端重新匹配的 frozen params 和 lifetime signal；领域 observer、任务与缓存随 signal/disposer 释放。Factory 不取得 raw request、consumer Context 或 service locator。Attachment provider 只取得 exact consumer node address，可选 consumer root 保持自己的 owner、授权与 cleanup。
 
 View/Attachment 的 `RpcTarget` 必须与 Host 使用同一 `capnweb` identity。准入先验证版本，再绑定 Host 选择的安装：
@@ -137,13 +139,13 @@ Host facade 提供 appearance、feedback、受限 relative navigation、document
 
 ## 实现与验证入口
 
-| 边界                                   | 源码                                                                                |
-| -------------------------------------- | ----------------------------------------------------------------------------------- |
-| Definition / protocol / client         | `packages/workbench/src/workbench/definition.ts`、`client-protocol.ts`、`client.ts` |
-| Portable value / renderer owner        | 同目录 `portable-value.ts`、`renderer-scope.tsx`、`react-internal.tsx`              |
-| Registry / admission / Content         | `packages/workbench/src/services/workbench/`                                        |
-| Session auth / transport               | `packages/services/src/management/web/session/`                                     |
-| Lowering / Content compiler / MF build | `packages/rolldown/src/workbench/`                                                  |
-| Shell activation / Content UI          | `packages/workbench/shell/src/app/workbench/`                                       |
+| 边界                                   | 源码                                                                                                                 |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Definition / protocol / client         | `packages/workbench/src/workbench/definition.ts`、`icon-glyph.ts`、`toolchain.ts`、`client-protocol.ts`、`client.ts` |
+| Portable value / renderer owner        | 同目录 `portable-value.ts`、`renderer-scope.tsx`、`react-internal.tsx`                                               |
+| Registry / admission / Content         | `packages/workbench/src/services/workbench/`                                                                         |
+| Session auth / transport               | `packages/services/src/management/web/session/`                                                                      |
+| Lowering / Content compiler / MF build | `packages/rolldown/src/workbench/`                                                                                   |
+| Shell activation / Content UI          | `packages/workbench/shell/src/app/workbench/`                                                                        |
 
 相关测试覆盖 exact identity、静态 Content 零 retained resource、fresh roots 与并行隔离、portable consumption/late results、Attachment 双 owner、Mixed artifact 原子提交、释放顺序和 disabled 零初始化。Socket、MF/browser 与发行制品的检查方法见 [Workbench 验收](WORKBENCH_FLEXLAYOUT_VALIDATION.md)。

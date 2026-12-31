@@ -18,6 +18,7 @@ import {
 import { ActionIcon, Button, Group, Stack, Text, Title, Tooltip } from '@mantine/core'
 import { formatPluginNodeRoute } from '@pluxel/core'
 import type { WorkbenchEntryLink } from '@pluxel/workbench'
+import type { WorkbenchIconGlyphMap } from '@pluxel/workbench/client'
 import { IconExternalLink, IconGripVertical, IconTrash } from '@tabler/icons-react'
 import { useWorkbenchState } from '@worksplit/react'
 import { useWorkbenchTargetSnapshot } from '../../workbench/runtime'
@@ -139,6 +140,7 @@ export function PinnedApplications() {
 									<SortableShortcut
 										key={row.id}
 										row={row}
+										icons={snapshot.layout?.icons}
 										canReorder={rows.length > 1}
 										onRemove={() =>
 											void session
@@ -158,10 +160,12 @@ export function PinnedApplications() {
 
 function SortableShortcut({
 	row: { id, shortcut, resolved, pluginLabel, statusTone },
+	icons,
 	canReorder,
 	onRemove,
 }: {
 	row: ShortcutRow
+	icons?: WorkbenchIconGlyphMap
 	canReorder: boolean
 	onRemove(): void
 }) {
@@ -231,7 +235,7 @@ function SortableShortcut({
 								aria-hidden
 							/>
 						) : null}
-						<WorkbenchEntryIcon icon={icon} />
+						<WorkbenchEntryIcon icon={icon} icons={icons} />
 					</Group>
 				}
 				title={[label, source, unavailable].filter(Boolean).join('\n')}

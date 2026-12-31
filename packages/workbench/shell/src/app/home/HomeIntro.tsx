@@ -353,7 +353,7 @@ function PinnedAppsQuickStrip() {
 						to={resolved.href}
 						size="compact-xs"
 						variant="default"
-						leftSection={<WorkbenchEntryIcon icon={resolved.icon} />}
+						leftSection={<WorkbenchEntryIcon icon={resolved.icon} icons={snapshot.layout?.icons} />}
 					>
 						{resolved.label}
 					</Button>

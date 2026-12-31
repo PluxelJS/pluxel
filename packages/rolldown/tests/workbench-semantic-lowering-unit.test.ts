@@ -72,7 +72,15 @@ class SemanticPlugin {
 		["{ kind: 'panel', region: 'left', label: '' }", 'label'],
 		[
 			"{ kind: 'panel', region: 'right', label: 'Tool', icon: 'arbitrary-icon' }",
-			'fixed Workbench icon set',
+			'Unknown Tabler outline icon "arbitrary-icon"',
+		],
+		[
+			"{ kind: 'panel', region: 'right', label: 'Tool', icon: 'settings-filled' }",
+			'filled variant',
+		],
+		[
+			"{ kind: 'panel', region: 'right', label: 'Tool', icon: '2fa' }",
+			'Tabler alias for "auth-2fa"',
 		],
 		["{ kind: 'panel', region: 'bottom', label: 'Tool', scope: 'global' }", 'unsupported option'],
 	])('rejects invalid static panel declaration %s', async (placement, error) => {

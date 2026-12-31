@@ -32,6 +32,14 @@ Workbench 是 Pluxel 内置的可视化管理工作台。它为开发者和运�
 
 位置独立于内容。使用 `{ kind: 'tab', label, default? }` 添加插件选项卡（最多一个选项卡可设置 `default: true`，它会排在内置「配置」之前并在打开插件时默认选中；插件未运行时仍落回「配置」），使用 `{ kind: 'route', path, title }` 声明可导航的页面，使用 `{ kind: 'panel', region, label }` 添加左侧、右侧或底部面板。路由需要在应用导航中展示时提供 `navigation: { label }`。 [上下文面板](./panels.md)
 
+### 入口图标（`placement.icon` 与 `group.icon`）
+
+`tab`、`route`、`panel` 的 `icon` 字段以及 `group.icon` 统一接受 **Tabler outline 规范图标名**（纯 kebab-case 字符串，如 `'radar'`、`'database'`、`'shield-lock'`、`'typography'`），由 `WorkbenchIcon` 联合类型提供完整补全与静态校验：
+
+- **仅允许 outline 规范名：** 禁止 `-filled` 实心变体（如 `'shield-lock-filled'`）与 Tabler 别名（如 `'2fa'`，应写 `'auth-2fa'`），也不接受 raw `<svg>` 或外链 URL。
+- **编译期按需裁剪：** `@pluxel/rolldown` 在构建与开发转换期间静态提取各定义实际引用的紧凑 SVG 路径数据并随定义附着，Shell 仅渲染已下发的路径，不内置全量图标字典；`pluxel lint` 会对拼写错误、别名与动态图标表达式给出文件位置与候选名提示。
+- **自定义彩色视觉：** 若业务页面需要平台彩色 Logo 或自定义图形，请在插件自身的 React renderer 页面内渲染，壳层入口统一保持 1.7px 单色线框风格。
+
 如果一个中心页面要列出其他插件管理的对象，来源插件可以随业务数据提供 `WorkbenchEntryLink`，让用户从列表或详情进入该插件自己的编辑器。 [向中心插件注册来源](./composition.md#向中心插件注册来源)
 
 ## 发布一个 Markdown 入口

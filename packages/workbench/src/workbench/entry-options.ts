@@ -1,30 +1,11 @@
+import { parseWorkbenchIconName } from './icon-glyph.ts'
+import type { WorkbenchIcon } from './icon-names.ts'
+
+export type { WorkbenchIcon } from './icon-names.ts'
+
 const GROUP_ID = /^[A-Za-z][A-Za-z0-9._-]{0,63}$/
 const ROUTE_PARAMETER = /^[A-Za-z][A-Za-z0-9_]*$/
 const ROUTE_LITERAL_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._~-]*$/
-
-const WORKBENCH_ICONS = [
-	'api',
-	'brand-discord',
-	'brand-telegram',
-	'building',
-	'chart-bar',
-	'cloud-upload',
-	'history',
-	'message-chatbot',
-	'plug-connected',
-	'receipt',
-	'search',
-	'settings',
-	'shield-lock',
-	'test-pipe',
-	'text-recognition',
-	'typography',
-	'users',
-] as const
-
-export type WorkbenchIcon = (typeof WORKBENCH_ICONS)[number]
-
-const WORKBENCH_ICON_VALUES = new Set<string>(WORKBENCH_ICONS)
 
 export type WorkbenchGroup = Readonly<{
 	id: string
@@ -229,10 +210,7 @@ function requiredGroupId(api: string, value: unknown): string {
 }
 
 function readWorkbenchIcon(value: unknown): WorkbenchIcon {
-	if (typeof value !== 'string' || !WORKBENCH_ICON_VALUES.has(value)) {
-		throw new TypeError('[workbench] icon is not part of the fixed Workbench icon set')
-	}
-	return value as WorkbenchIcon
+	return parseWorkbenchIconName(value)
 }
 
 function requiredText(api: string, field: string, value: unknown, max: number): string {

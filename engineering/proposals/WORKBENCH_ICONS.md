@@ -1,5 +1,7 @@
 # Workbench 入口图标统一与编译期裁剪
 
+> **状态：已落地实施。** 公开用法见 [Workbench 入口图标](../../docs/workbench/index.md#入口图标placementicon-与-groupicon)，运行与构建边界见 [Workbench 架构](../WORKBENCH.md)、[Frontend](../FRONTEND.md) 与 [Artifact Build](../ARTIFACT_BUILD.md)。
+
 本提案讨论如何重构 `placement.icon` 的图标体系与交付链路，在保持 Workbench 壳层视觉统一与零冗余体积的前提下，彻底解决当前固定 17 项枚举过小、上游耦合业务品牌的问题。相关边界见 [Workbench 架构](../WORKBENCH.md)、[Frontend](../FRONTEND.md)、[交互设计](../WORKBENCH_DESIGN.md) 与 [Toolchain](../TOOLCHAIN.md)。
 
 ## 现状与问题
@@ -91,7 +93,6 @@ export type WorkbenchIconPath = Readonly<{
 }>
 
 export type WorkbenchIconGlyph = Readonly<{
-	viewBox?: string // 省略时默认 "0 0 24 24"
 	paths: readonly WorkbenchIconPath[]
 }>
 ```
@@ -140,7 +141,7 @@ export type WorkbenchIconGlyph = Readonly<{
 - [WorkbenchEntryIcon.tsx](../../packages/workbench/shell/src/app/workbench/WorkbenchEntryIcon.tsx) 删除 17 项 `@tabler/icons-react` 静态映射表，仅保留 fallback `IconApps`。
 - Shell 顶层通过轻量 Context 提供当前 `snapshot.layout?.icons`。
 - `WorkbenchEntryIcon` 按字符串查找 `glyph`：
-  - 命中时用 React 原生 `<svg viewBox={glyph.viewBox ?? '0 0 24 24'} width={size} height={size} fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden>` 逐条渲染 `<path>`（零 `dangerouslySetInnerHTML`）；
+  - 命中时用 React 原生 `<svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden>` 逐条渲染 `<path>`（零 `dangerouslySetInnerHTML`）；
   - 未提供 `icon` 或未命中 `glyph`（例如未经 lowering 的测试夹具）时回退至 `IconApps`。
 - `ActivityRail` 中插件已停止（`unavailable && !resolved.icon`）的 `IconPlugConnectedX` 逻辑保持不变；插件已运行但 MF2 producer 处于 `building` / `failed` 时，由于字形来自 lowered 定义而非 MF2，侧栏仍 0ms 显示正确图标叠加不可用提示点。
 
@@ -166,9 +167,9 @@ export type WorkbenchIconGlyph = Readonly<{
 | 4    | `packages/workbench/shell`（`WorkbenchEntryIcon.tsx` 及 layout Context 接线）                                         | 移除 17 项写死映射，改为从 `layout.icons` 渲染原生 `<svg><path>` 并保留 `IconApps` 回退                                 |
 | 5    | 测试、类型与文档（`docs/workbench/`、`engineering/WORKBENCH.md`、`engineering/FRONTEND.md`）                          | 补充编译期错误/跨模块 helper/Content-only/Attachment-placement/客户端预算拒绝测试；同步公开与工程文档并清理下游占位图标 |
 
-## 待确认与验证项
+## 已确认决策与实测结论
 
-1. **TypeScript 类型提示形态与耗时基准：** 从 `@iconify-json/tabler` 生成 ~5,680 项纯类型 `WorkbenchIcon` 字符串字面量联合类型（零运行时字节），在 `tsrs`（TypeScript 7.1）与 IDE 自动补全中实测类型检查和补全延迟；若耗时显著增加，再评估改为提示型字符串 + 编译期/`pluxel lint` 精确诊断。
-2. **70 个 Tabler 官方别名的处理口径：** 遵循[工程不变量](../DESIGN_PRINCIPLES.md#首要目标契约可读行为可观测修复可审查)中“权威输入唯一”原则，倾向在编译期拒绝别名（如 `123`）并直接提示规范名（`number-123`）；确认是否需要兼容别名解析。
-3. **非 lowering 路径边界核对：** 核对 `@pluxel/host-vite` 开发服务、`definePluxelVitestConfig` 与纯 Node 单测是否全部经过同一 lowering 入口；确认纯未降级测试仅需回退 `IconApps`，不额外引入 Host 运行时磁盘回退读取器。
-4. **其余壳层入口是否顺带接入：** 确认首期仅替换既有 4 处 `WorkbenchEntryIcon` 消费点，还是同步评估 `panel.icon`、`group.icon` 在 `WorkspaceNavigation` 与面板标题栏的展示规范。
+1. **TypeScript 类型提示形态与耗时基准：** 基于 `@iconify-json/tabler@1.2.56`（Tabler Icons 3.65.0）生成 5,738 项纯类型 `WorkbenchIcon` 字符串字面量联合（`packages/workbench/src/workbench/icon-names.ts`，零运行时字节，由 `scripts/sync-workbench-icons.mjs` 维护并由测试防漂移）。实测 50 个消费点下 `tsrs` 7.1 中位数 172.3ms（基线 157.9ms，+14.4ms），`tsc` 270.5ms（基线 275.6ms），开销可忽略且提供完整 IDE 补全与即时拼写报错，采用精确联合类型。
+2. **Tabler 官方别名与 `<defs>/<use>` 处理口径：** 严格遵循“权威输入唯一”原则，编译期、`pluxel lint` 与类型均拒绝 199 个 Tabler 官方别名并直接提示对应规范名（例如 `2fa` → `auth-2fa`、`123` → `number-123`）；同时过滤 50 个上游 `hidden` 废弃项与全部 `-filled` 变体。`@iconify-json/tabler` 中 SVGO 产出的 3 个 `<defs><path id="..."/>` + `<use href="#..."/>` 图标（`brand-livewire`、`brand-mailgun`、`file-isr`）在编译期展开为纯 `<path>` 列表，全量 5,738 个规范 outline 图标均通过严格客户端 `parseWorkbenchIconGlyph` 校验（最大路径数 7 <= 32，最大单路径 947B << 4096B）。
+3. **全路径 lowering 与内部通道边界：** 新增零平台依赖、零 Node/Services/React 依赖的 `@pluxel/workbench/internal/toolchain`（`__attachWorkbenchIcons`）入口，与 `@pluxel/core/toolchain` 对齐，保持插件在 Node、Cloudflare 与浏览器 Host 中目标中立且关闭 Workbench 时零服务开销。`workbenchIconsPlugin` 同时挂载于 `tsdown/pipeline.ts` 与 `vite/pluxel.ts`，统一覆盖 `vp pack`、`standalone`、`modules`、`@pluxel/host-vite` 与 `definePluxelVitestConfig`；`pluxel lint`（插件包与应用包）同步复用同一静态分析器；未经 lowering 的纯 Node 单测安全省略 `layout.icons` 并在 Shell 回退 `IconApps`。
+4. **壳层消费范围与零客制化约束：** 协议层移除 `viewBox` 字段，严格锁定 `WorkbenchIconGlyph = { paths }` 与 24×24 Tabler outline 渲染，不开放任何自定义 `viewBox` 或非 Tabler 图标入口。同时已完整接入全部壳层消费点：`ActivityRail`、`PinnedApplications`、`HomeIntro`、`RightPane`（标签页与路由快捷入口）、`WorkspaceNavigation`（`/apps` 目录、分组头 `group.icon`、命令面板入口与扩展面板）、`PluginPanelDirectory`、`LeftPanelHeader` 以及 `tabPresentation`（插件路由、标签与面板文档头）。

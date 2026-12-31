@@ -177,6 +177,7 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 				{
 					key: route.entry.descriptor.key,
 					label: p.navigation?.label ?? p.title ?? p.path,
+					icon: p.icon,
 					to: p.path,
 				},
 			]
@@ -203,7 +204,7 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 				: entry.descriptor.key,
 		icon:
 			entry.placement.kind === 'tab' && entry.placement.icon ? (
-				<WorkbenchEntryIcon icon={entry.placement.icon} size={14} />
+				<WorkbenchEntryIcon icon={entry.placement.icon} icons={snapshot.layout?.icons} size={14} />
 			) : undefined,
 		to: detailHref,
 		...(isDefaultTab ? {} : { search: { entry: entry.descriptor.key } }),
@@ -290,6 +291,15 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 							variant="light"
 							component={RouterLinkAdapter}
 							to={publishedRoutes[0]!.to}
+							leftSection={
+								publishedRoutes[0]!.icon ? (
+									<WorkbenchEntryIcon
+										icon={publishedRoutes[0]!.icon}
+										icons={snapshot.layout?.icons}
+										size={14}
+									/>
+								) : undefined
+							}
 							rightSection={<IconExternalLink size={13} aria-hidden />}
 						>
 							{m['plugin.openRoutePage']({ label: publishedRoutes[0]!.label }, opts)}
@@ -308,7 +318,20 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 							</Menu.Target>
 							<Menu.Dropdown>
 								{publishedRoutes.map((route) => (
-									<Menu.Item key={route.key} component={RouterLinkAdapter} to={route.to}>
+									<Menu.Item
+										key={route.key}
+										component={RouterLinkAdapter}
+										to={route.to}
+										leftSection={
+											route.icon ? (
+												<WorkbenchEntryIcon
+													icon={route.icon}
+													icons={snapshot.layout?.icons}
+													size={14}
+												/>
+											) : undefined
+										}
+									>
 										{route.label}
 									</Menu.Item>
 								))}

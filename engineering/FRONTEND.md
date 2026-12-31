@@ -100,7 +100,7 @@ Remote 使用 CSS Flex/Grid、Mantine 和容器响应式布局，独立页面通
 
 ### 导航和目录
 
-ActivityRail 独立于可收起工具区，展示 `navigationItems.ts` 按当前 `locale` 解析的内置入口（插件入口实时显示需关注数量角标）与用户固定的 publication 页面。`border_left.config.shortcuts` 是唯一偏好存储，`initialShortcuts` 仅在缺失时初始化，`[]` 保持为空。名称、图标、frame 和可用性从当前 layout 解析，失效 target/entry 保留移除入口。
+ActivityRail 独立于可收起工具区，展示 `navigationItems.ts` 按当前 `locale` 解析的内置入口（插件入口实时显示需关注数量角标）与用户固定的 publication 页面。`border_left.config.shortcuts` 是唯一偏好存储，`initialShortcuts` 仅在缺失时初始化，`[]` 保持为空。名称、图标、frame 和可用性从当前 layout 解析，失效 target/entry 保留移除入口。`SessionSurface` 通过 `WorkbenchIconsProvider` 下发全局 `snapshot.layout?.icons`，`WorkbenchEntryIcon` 覆盖全部壳层入口（`ActivityRail`、`PinnedApplications`、`HomeIntro`、`WorkspaceNavigation` 目录/分组/命令面板、`PluginPanelDirectory`、`LeftPanelHeader`、`RightPane` 标签页与路由快捷入口，以及 `tabPresentation` 的插件路由/标签/面板文档头），统一用原生 `<svg viewBox="0 0 24 24"><path>` 以 `strokeWidth={1.7}` 渲染已下发 Tabler outline 字形，Shell 产物不内置图标字典、不开放自定义 `viewBox`；未声明图标或缺少字形（如未经编译降级的测试夹具）时回退至 `IconApps`。
 
 点击插件传来的 entry link 时，`workbench/entry-link.ts` 核对链接中的入口键。文档恢复沿用保存的 URL 与当前路由表；同一节点若在新版本把同一路径分配给另一入口，恢复时显示新路由。
 

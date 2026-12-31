@@ -22,6 +22,7 @@ import { normalizePatterns } from '../compiler/ast.ts'
 import { sourceLintPlugin } from '../compiler/source-lint.ts'
 import { mayUseConfigs } from '../compiler/config-declarations.ts'
 import { configSchemaPlugin } from '../compiler/config-schema.ts'
+import { mayDefineWorkbench, workbenchIconsPlugin } from '../workbench/icon-lowering.ts'
 import {
 	createSemanticsPlugin,
 	semanticHint,
@@ -383,7 +384,8 @@ function createSourcePipeline(options: PluxelViteOptions, host?: HostSourceOptio
 							pluxelLocalTransform:
 								!semanticHint(code) &&
 								!code.includes('__setPluginDefinition') &&
-								!mayUseConfigs(code),
+								!mayUseConfigs(code) &&
+								!mayDefineWorkbench(code),
 						},
 					}
 				},
@@ -391,6 +393,7 @@ function createSourcePipeline(options: PluxelViteOptions, host?: HostSourceOptio
 		}
 		// Control declarations use the preprocessed source, without generated migration arguments.
 		plugins.push(semantics.plugin as Plugin)
+		plugins.push(workbenchIconsPlugin({ include, exclude }) as Plugin)
 		if (options.database) {
 			const { databaseMigrationsPlugin } = await import('../database/vite-plugin.ts')
 			plugins.push(databaseMigrationsPlugin({ root }))

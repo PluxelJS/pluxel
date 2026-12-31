@@ -18,6 +18,11 @@ import {
 	type WorkbenchPlacement,
 	type WorkbenchPlacementInput,
 } from './entry-options.ts'
+import {
+	collectPlacementIcons,
+	parseWorkbenchIconGlyphMap,
+	type WorkbenchIconGlyphMap,
+} from './icon-glyph.ts'
 export type {
 	WorkbenchGroup,
 	WorkbenchIcon,
@@ -30,6 +35,7 @@ export type {
 } from './entry-options.ts'
 
 const definitions = new WeakMap<object, WorkbenchDefinitionMetadata>()
+const definitionIcons = new WeakMap<object, WorkbenchIconGlyphMap>()
 const descriptors = new WeakMap<object, 'unbound' | WorkbenchDescriptorMetadata>()
 const DATA_SLOT: unique symbol = Symbol('pluxel.workbench.content-data')
 const ACTION_SLOT: unique symbol = Symbol('pluxel.workbench.content-action')
@@ -772,6 +778,34 @@ export function readWorkbenchDefinition(
 	const metadata = definitions.get(definition)
 	if (!metadata) throw new TypeError('[workbench] invalid Workbench definition')
 	return metadata
+}
+
+/** @internal Compiler-only attachment of lowered icon glyphs onto a Workbench definition. */
+export function attachWorkbenchDefinitionIcons<Definition extends AnyWorkbenchDefinition>(
+	definition: Definition,
+	icons: WorkbenchIconGlyphMap,
+): Definition {
+	const metadata = readWorkbenchDefinition(definition)
+	if (definitionIcons.has(definition)) {
+		throw new TypeError('[workbench] definition icons have already been attached')
+	}
+	const referenced = new Set<string>()
+	for (const entry of metadata.entries) {
+		if (entry.kind !== 'attachment') collectPlacementIcons(entry.placement, referenced)
+	}
+	const validated = parseWorkbenchIconGlyphMap(icons, referenced, 'definition icons')
+	if (Object.keys(validated).length > 0) {
+		definitionIcons.set(definition, validated)
+	}
+	return definition
+}
+
+/** @internal Server layout aggregation only. */
+export function readWorkbenchDefinitionIcons(
+	definition: AnyWorkbenchDefinition,
+): WorkbenchIconGlyphMap | undefined {
+	readWorkbenchDefinition(definition)
+	return definitionIcons.get(definition)
 }
 
 /** @internal Toolchain/server lowering only. */

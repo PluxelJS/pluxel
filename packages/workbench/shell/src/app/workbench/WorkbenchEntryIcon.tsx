@@ -1,46 +1,55 @@
-import {
-	IconApi,
-	IconApps,
-	IconBrandDiscord,
-	IconBrandTelegram,
-	IconBuilding,
-	IconChartBar,
-	IconCloudUpload,
-	IconHistory,
-	IconMessageChatbot,
-	IconPlugConnected,
-	IconReceipt,
-	IconSearch,
-	IconSettings,
-	IconShieldLock,
-	IconTestPipe,
-	IconTextRecognition,
-	IconTypography,
-	IconUsers,
-} from '@tabler/icons-react'
+import { IconApps } from '@tabler/icons-react'
 import type { WorkbenchIcon } from '@pluxel/workbench'
+import type { WorkbenchIconGlyphMap } from '@pluxel/workbench/client'
+import { createContext, useContext, type ReactNode } from 'react'
 
-const icons = {
-	api: IconApi,
-	'brand-discord': IconBrandDiscord,
-	'brand-telegram': IconBrandTelegram,
-	building: IconBuilding,
-	'chart-bar': IconChartBar,
-	'cloud-upload': IconCloudUpload,
-	history: IconHistory,
-	'message-chatbot': IconMessageChatbot,
-	'plug-connected': IconPlugConnected,
-	receipt: IconReceipt,
-	search: IconSearch,
-	settings: IconSettings,
-	'shield-lock': IconShieldLock,
-	'test-pipe': IconTestPipe,
-	'text-recognition': IconTextRecognition,
-	typography: IconTypography,
-	users: IconUsers,
-} satisfies Record<WorkbenchIcon, typeof IconApps>
+const TABLER_VIEWBOX = '0 0 24 24'
 
-export function WorkbenchEntryIcon({ icon, size = 20 }: { icon?: WorkbenchIcon; size?: number }) {
-	const Icon = icon ? icons[icon] : IconApps
-	return <Icon size={size} stroke={1.7} aria-hidden />
+const WorkbenchIconsContext = createContext<WorkbenchIconGlyphMap | undefined>(undefined)
+
+export function WorkbenchIconsProvider({
+	icons,
+	children,
+}: {
+	icons: WorkbenchIconGlyphMap | undefined
+	children: ReactNode
+}) {
+	return <WorkbenchIconsContext.Provider value={icons}>{children}</WorkbenchIconsContext.Provider>
+}
+
+export function WorkbenchEntryIcon({
+	icon,
+	icons,
+	size = 20,
+}: {
+	icon?: WorkbenchIcon
+	icons?: WorkbenchIconGlyphMap
+	size?: number
+}) {
+	const contextIcons = useContext(WorkbenchIconsContext)
+	const glyph = icon
+		? ((icons && Object.hasOwn(icons, icon) ? icons[icon] : undefined) ??
+			(contextIcons && Object.hasOwn(contextIcons, icon) ? contextIcons[icon] : undefined))
+		: undefined
+	if (!glyph) {
+		return <IconApps size={size} stroke={1.7} aria-hidden />
+	}
+	return (
+		<svg
+			xmlns="http://www.w3.org/2000/svg"
+			viewBox={TABLER_VIEWBOX}
+			width={size}
+			height={size}
+			fill="none"
+			stroke="currentColor"
+			strokeWidth={1.7}
+			strokeLinecap="round"
+			strokeLinejoin="round"
+			aria-hidden="true"
+		>
+			{glyph.paths.map((path, index) => (
+				<path key={index} d={path.d} fill={path.fill} stroke={path.stroke} opacity={path.opacity} />
+			))}
+		</svg>
+	)
 }

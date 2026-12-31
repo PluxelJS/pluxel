@@ -42,6 +42,10 @@
 			"@pluxel/source": "./src/internal-test.ts",
 			"default": "./dist/internal/test.mjs"
 		},
+		"./internal/toolchain": {
+			"@pluxel/source": "./src/workbench/toolchain.ts",
+			"default": "./dist/internal/toolchain.mjs"
+		},
 		"./internal/transport": {
 			"@pluxel/source": "./src/workbench/shared-transport.ts",
 			"default": "./dist/internal/transport.mjs"
@@ -89,6 +93,7 @@
 			"./internal": "./dist/internal.mjs",
 			"./internal/react": "./dist/internal/react.mjs",
 			"./internal/test": "./dist/internal/test.mjs",
+			"./internal/toolchain": "./dist/internal/toolchain.mjs",
 			"./internal/transport": "./dist/internal/transport.mjs",
 			"./mantine": "./dist/mantine.mjs",
 			"./react": "./dist/react.mjs",

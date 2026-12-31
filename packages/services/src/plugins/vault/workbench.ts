@@ -20,7 +20,7 @@ export const VaultWorkbench: WorkbenchDefinition<
 				kind: 'route',
 				path: '/vault',
 				title: 'Vault',
-				icon: 'shield-lock',
+				icon: 'vault',
 				navigation: { label: 'Vault' },
 				order: 20,
 			},

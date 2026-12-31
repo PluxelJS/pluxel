@@ -696,6 +696,9 @@ catalogs:
       specifier: 13.6.33
       version: 13.6.33
   icons:
+    '@iconify-json/tabler':
+      specifier: ^1.2.56
+      version: 1.2.56
     '@tabler/icons-react':
       specifier: ^3.62.0
       version: 3.62.0
@@ -1549,6 +1552,9 @@ importers:
 
   packages/rolldown:
     dependencies:
+      '@iconify-json/tabler':
+        specifier: catalog:icons
+        version: 1.2.56
       '@inlang/paraglide-js':
         specifier: catalog:prod
         version: 3.5.1(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(sass-embedded@1.109.0)(sass@1.109.0)(sugarss@5.0.2(postcss@8.5.35))(terser@5.50.0)(tsx@4.23.16)(typescript@7.1.2)(unrun@0.3.1)(yaml@2.9.1))(typescript@7.1.2)
@@ -2503,6 +2509,9 @@ importers:
       '@pluxel/workbench':
         specifier: workspace:*
         version: link:../../packages/workbench
+      '@tabler/icons-react':
+        specifier: catalog:icons
+        version: 3.62.0(react@19.3.1)
       '@types/node':
         specifier: catalog:types
         version: 26.6.12
@@ -5016,6 +5025,12 @@ packages:
     engines: {node: '>=20'}
     peerDependencies:
       hono: ^4 || ^5.0.0-0
+
+  '@iconify-json/tabler@1.2.56':
+    resolution: {integrity: sha512-E0RIJIX1f7TuKeRgKUSqG9M5hKB6nVuF6EIwscz06O6dyI3RKYgR22jnKKC8jlXMbcy0ZsLSLZPDYQ568oQuKQ==}
+
+  '@iconify/types@2.0.0':
+    resolution: {integrity: sha512-+wluvCrRhXrhyOmRDJ3q8mux9JkKy5SJ/v8ol2tu4FVjyYvtEzkc/3pK15ET6RKg4b4w4BmTk1+gsCUhf21Ykg==}
 
   '@img/colour@1.1.0':
     resolution: {integrity: sha512-Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ==}
@@ -12516,6 +12531,12 @@ snapshots:
   '@hono/node-server@2.1.13(hono@4.13.27)':
     dependencies:
       hono: 4.13.27
+
+  '@iconify-json/tabler@1.2.56':
+    dependencies:
+      '@iconify/types': 2.0.0
+
+  '@iconify/types@2.0.0': {}
 
   '@img/colour@1.1.0': {}
 

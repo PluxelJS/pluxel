@@ -14,6 +14,7 @@ import { BasePlugin, Plugin } from '@pluxel/core/internal/test'
 import { describe, expect, it, vi } from 'vitest'
 import * as v from 'valibot'
 import { WorkbenchHost } from '@pluxel/workbench/server'
+import { __attachWorkbenchIcons } from '../src/workbench/toolchain'
 import {
 	WorkbenchBackend,
 	WorkbenchContentTarget,
@@ -34,6 +35,8 @@ const ProviderRef = definePluginRef<ProviderPlugin>()
 const AttachmentBindingConsumerRef = definePluginRef<AttachmentBindingConsumer>()
 const PanelRef = definePluginRef<PanelPlugin>()
 const FailingRef = definePluginRef<FailingAfterPublishPlugin>()
+const IconAlphaRef = definePluginRef<IconAlphaPlugin>()
+const IconBetaRef = definePluginRef<IconBetaPlugin>()
 interface SettingsApi extends RpcTarget {
 	snapshot(): Readonly<{ enabled: boolean }>
 }
@@ -1144,7 +1147,123 @@ describe('Workbench publication', () => {
 		}
 		expect(disposedTargets.filter((candidate) => candidate === resolvedTarget)).toHaveLength(1)
 	})
+
+	it('aggregates and deduplicates lowered icon glyphs across global and target layouts while isolating panels', async () => {
+		await using host = await createServiceInternalTestHarness({ workbench: true })
+		host.add([IconAlphaPlugin, IconBetaPlugin, LocalPlugin])
+		host.start(IconAlphaPlugin)
+		host.start(IconBetaPlugin)
+		host.start(LocalPlugin)
+		await host.commit()
+
+		const backend = host.ctx.service(WorkbenchHost)
+		const session = backend.createSession(localPrincipal, () => {})
+
+		// Global layout includes route/tab/group icons from Alpha & Beta, deduplicates shared "radar",
+		// and omits Alpha's panel-only "terminal-2" icon.
+		const globalLayout = session.target.layoutDto({ target: null })
+		expect(Object.keys(globalLayout.icons ?? {}).sort()).toEqual(['cpu', 'database', 'radar'])
+		expect(globalLayout.icons?.radar).toEqual(RADAR_GLYPH)
+		expect(globalLayout.icons?.cpu).toEqual(CPU_GLYPH)
+		expect(globalLayout.icons?.database).toEqual(DATABASE_GLYPH)
+		expect(globalLayout.icons?.['terminal-2']).toBeUndefined()
+
+		// Target layout for Alpha includes Alpha's route, route group, AND panel icon "terminal-2",
+		// while omitting Beta's "database" icon.
+		const alphaLayout = session.target.layoutDto({ target: IconAlphaPlugin.nodeAddress() })
+		expect(Object.keys(alphaLayout.icons ?? {}).sort()).toEqual(['cpu', 'radar', 'terminal-2'])
+		expect(alphaLayout.icons?.['terminal-2']).toEqual(TERMINAL_GLYPH)
+
+		// Unlowered / iconless LocalPlugin omits layout.icons completely.
+		const localLayout = session.target.layoutDto({ target: LocalPlugin.nodeAddress() })
+		expect(localLayout.icons).toBeUndefined()
+
+		session.dispose()
+	})
 })
+
+const RADAR_GLYPH = Object.freeze({
+	paths: Object.freeze([Object.freeze({ d: 'M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0 -18 0' })]),
+})
+const CPU_GLYPH = Object.freeze({
+	paths: Object.freeze([Object.freeze({ d: 'M5 5h14v14h-14z' })]),
+})
+const DATABASE_GLYPH = Object.freeze({
+	paths: Object.freeze([Object.freeze({ d: 'M4 6a8 3 0 1 0 16 0a8 3 0 1 0 -16 0' })]),
+})
+const TERMINAL_GLYPH = Object.freeze({
+	paths: Object.freeze([Object.freeze({ d: 'M5 7l5 5l-5 5' })]),
+})
+
+const IconAlphaWorkbench = __attachWorkbenchIcons(
+	workbench.define({
+		owner: IconAlphaRef,
+		moduleUrl: import.meta.url,
+		entries: {
+			route: workbench.view<SettingsApi>({
+				renderer,
+				placement: {
+					kind: 'route',
+					path: '/alpha',
+					title: 'Alpha',
+					icon: 'radar',
+					navigation: {
+						label: 'Alpha',
+						group: { id: 'infra', label: 'Infra', icon: 'cpu' },
+					},
+				},
+			}),
+			panel: workbench.view<SettingsApi>({
+				renderer,
+				placement: {
+					kind: 'panel',
+					region: 'bottom',
+					label: 'Console',
+					icon: 'terminal-2',
+				},
+			}),
+		},
+	}),
+	{ radar: RADAR_GLYPH, cpu: CPU_GLYPH, 'terminal-2': TERMINAL_GLYPH },
+)
+
+const IconBetaWorkbench = __attachWorkbenchIcons(
+	workbench.define({
+		owner: IconBetaRef,
+		moduleUrl: import.meta.url,
+		entries: {
+			tab: workbench.view<SettingsApi>({
+				renderer,
+				placement: {
+					kind: 'tab',
+					label: 'Beta',
+					icon: 'radar',
+					group: { id: 'data', label: 'Data', icon: 'database' },
+				},
+			}),
+		},
+	}),
+	{ radar: RADAR_GLYPH, database: DATABASE_GLYPH },
+)
+
+@Plugin({ displayName: 'Icon Alpha' })
+class IconAlphaPlugin extends BasePlugin {
+	protected override init(): void {
+		this.ctx.service(WorkbenchRef)?.publish(IconAlphaWorkbench, {
+			route: ({ signal }) => new SettingsTarget(signal),
+			panel: ({ signal }) => new SettingsTarget(signal),
+		})
+	}
+}
+
+@Plugin({ displayName: 'Icon Beta' })
+class IconBetaPlugin extends BasePlugin {
+	protected override init(): void {
+		this.ctx.service(WorkbenchRef)?.publish(IconBetaWorkbench, {
+			tab: ({ signal }) => new SettingsTarget(signal),
+		})
+	}
+}
 
 const localPrincipal = Object.freeze({ provider: 'local', subject: 'local' })
 

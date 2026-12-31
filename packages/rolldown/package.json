@@ -144,6 +144,7 @@
 		"typecheck": "vp run check-types"
 	},
 	"dependencies": {
+		"@iconify-json/tabler": "catalog:icons",
 		"@inlang/paraglide-js": "catalog:prod",
 		"@inlang/sdk": "catalog:prod",
 		"@module-federation/bridge-react": "catalog:frontend",

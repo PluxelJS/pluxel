@@ -11,6 +11,7 @@ import {
 import { pluginDefinitionIndexKey, type PluginDefinitionAddress } from '@pluxel/core'
 import type { WorkbenchContentSet } from '@pluxel/core/internal'
 import {
+	collectPlacementIcons,
 	parseWorkbenchPlacement,
 	parseWorkbenchSourcePath,
 	type WorkbenchPlacement,
@@ -35,6 +36,7 @@ import { readModuleImports, type CollectedImportSpecifier } from '../compiler/im
 import { parseStandaloneWithLang, walkAst } from '../compiler/ast.ts'
 import { findNearestTsconfig, loadEffectiveTsconfig } from '../typescript/tsconfig.ts'
 import { resolveWorkbenchFederationShared } from './build-contract.ts'
+import { assertWorkbenchIconGlyph } from './icons.ts'
 
 type Node = {
 	type?: unknown
@@ -3375,7 +3377,11 @@ function plainStaticValue(value: SemanticValue | undefined): unknown {
 
 function placement(moduleId: string, value: SemanticValue | undefined): WorkbenchPlacement {
 	try {
-		return parseWorkbenchPlacement(plainStaticValue(value))
+		const parsed = parseWorkbenchPlacement(plainStaticValue(value))
+		for (const icon of collectPlacementIcons(parsed)) {
+			assertWorkbenchIconGlyph(icon)
+		}
+		return parsed
 	} catch (cause) {
 		throw semanticError(moduleId, cause instanceof Error ? cause.message : String(cause))
 	}

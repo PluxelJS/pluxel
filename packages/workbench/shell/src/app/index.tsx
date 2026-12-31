@@ -26,6 +26,7 @@ import { ManagementQueryProvider } from './managementQuery'
 import { RuntimeUpdatesProvider } from './runtimeUpdates'
 import { AppProviders } from './frames/AppProviders'
 import { WorkbenchNavigationProvider } from './workbench/context'
+import { WorkbenchIconsProvider } from './workbench/WorkbenchEntryIcon'
 import { GatePanel } from '../sessionGate'
 
 export interface AppProps {
@@ -240,16 +241,18 @@ function SessionSurface({ bootstrap, workspace: supplied, history, standalone }:
 			</GatePanel>
 		)
 	return (
-		<WorkbenchNavigationProvider value={navigation}>
-			{'router' in surface ? (
-				<RouterProvider router={surface.router} />
-			) : (
-				<WorkspaceSessionProvider value={surface.workspace}>
-					<WorkspacePersistence />
-					<WorkbenchShell />
-				</WorkspaceSessionProvider>
-			)}
-		</WorkbenchNavigationProvider>
+		<WorkbenchIconsProvider icons={snapshot.layout?.icons}>
+			<WorkbenchNavigationProvider value={navigation}>
+				{'router' in surface ? (
+					<RouterProvider router={surface.router} />
+				) : (
+					<WorkspaceSessionProvider value={surface.workspace}>
+						<WorkspacePersistence />
+						<WorkbenchShell />
+					</WorkspaceSessionProvider>
+				)}
+			</WorkbenchNavigationProvider>
+		</WorkbenchIconsProvider>
 	)
 }
 

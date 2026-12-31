@@ -30,6 +30,7 @@ export default defineConfig({
 			mantine: 'src/mantine/index.ts',
 			federation: 'src/workbench/federation.ts',
 			'internal/transport': 'src/workbench/shared-transport.ts',
+			'internal/toolchain': 'src/workbench/toolchain.ts',
 			'internal/react': 'src/workbench/react-internal.tsx',
 			vite: 'src/vite.ts',
 		},

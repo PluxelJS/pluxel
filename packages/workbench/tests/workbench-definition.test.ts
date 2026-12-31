@@ -6,7 +6,12 @@ import {
 	type PluginRef,
 } from '@pluxel/core'
 import { parseWorkbenchPlacement } from '../src/workbench/entry-options'
-import { readWorkbenchDefinition, readWorkbenchDescriptor } from '../src/workbench/definition'
+import {
+	readWorkbenchDefinition,
+	readWorkbenchDefinitionIcons,
+	readWorkbenchDescriptor,
+} from '../src/workbench/definition'
+import { __attachWorkbenchIcons } from '../src/workbench/toolchain'
 import type { RpcTarget } from 'capnweb'
 import { workbench } from '@pluxel/workbench'
 import * as v from 'valibot'
@@ -257,8 +262,18 @@ describe('Workbench definitions', () => {
 		expect(() => parseWorkbenchPlacement({ ...input, path: '/reports/' })).toThrow(
 			'path must be canonical',
 		)
-		expect(() => parseWorkbenchPlacement({ ...tab, icon: 'unknown' })).toThrow(
-			'fixed Workbench icon set',
+		expect(parseWorkbenchPlacement({ ...tab, icon: 'radar' })).toMatchObject({ icon: 'radar' })
+		expect(() => parseWorkbenchPlacement({ ...tab, icon: 'Radar' })).toThrow(
+			'canonical kebab-case Tabler outline icon name',
+		)
+		expect(() => parseWorkbenchPlacement({ ...tab, icon: 'bad icon' })).toThrow(
+			'canonical kebab-case Tabler outline icon name',
+		)
+		expect(() => parseWorkbenchPlacement({ ...tab, icon: 'heart-filled' })).toThrow(
+			'filled variants are not supported',
+		)
+		expect(() => parseWorkbenchPlacement({ ...tab, icon: 'a'.repeat(65) })).toThrow(
+			'canonical kebab-case Tabler outline icon name',
 		)
 		expect(() =>
 			parseWorkbenchPlacement({ ...tab, group: { id: 'invalid group', label: 'Invalid' } }),
@@ -322,5 +337,66 @@ describe('Workbench definitions', () => {
 				},
 			}),
 		).toThrow('at most one tab may set default: true')
+	})
+
+	it('attaches and validates lowered icon glyphs through the internal toolchain channel', () => {
+		const radarGlyph = { paths: [{ d: 'M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0 -18 0' }] } as const
+		const cpuGlyph = {
+			paths: [
+				{ d: 'M5 5h14v14h-14z' },
+				{ d: 'M9 9h6v6h-6z', fill: 'currentColor' as const, opacity: 0.5 },
+			],
+		} as const
+		const definition = workbench.define({
+			owner: testOwner,
+			moduleUrl: import.meta.url,
+			entries: {
+				overview: workbench.view<SettingsApi>({
+					renderer: './overview.tsx',
+					placement: {
+						kind: 'route',
+						path: '/radar',
+						title: 'Radar',
+						icon: 'radar',
+						navigation: {
+							label: 'Radar',
+							group: { id: 'ops', label: 'Operations', icon: 'cpu' },
+						},
+					},
+				}),
+			},
+		})
+		expect(readWorkbenchDefinitionIcons(definition)).toBeUndefined()
+
+		const returned = __attachWorkbenchIcons(definition, { radar: radarGlyph, cpu: cpuGlyph })
+		expect(returned).toBe(definition)
+		const attached = readWorkbenchDefinitionIcons(definition)
+		expect(attached).toEqual({ radar: radarGlyph, cpu: cpuGlyph })
+		expect(Object.isFrozen(attached)).toBe(true)
+
+		// Rejects double attachment on the same definition
+		expect(() => __attachWorkbenchIcons(definition, { radar: radarGlyph })).toThrow(
+			'already been attached',
+		)
+
+		// Rejects unreferenced icon keys not declared on this definition
+		const other = workbench.define({
+			owner: testOwner,
+			moduleUrl: import.meta.url,
+			entries: {
+				onlyRadar: workbench.view<SettingsApi>({
+					renderer: './only-radar.tsx',
+					placement: { kind: 'tab', label: 'Only Radar', icon: 'radar' },
+				}),
+			},
+		})
+		expect(() => __attachWorkbenchIcons(other, { radar: radarGlyph, cpu: cpuGlyph })).toThrow(
+			'unreferenced icon "cpu"',
+		)
+
+		// Rejects non-definition objects
+		expect(() => __attachWorkbenchIcons({} as never, { radar: radarGlyph })).toThrow(
+			'invalid Workbench definition',
+		)
 	})
 })

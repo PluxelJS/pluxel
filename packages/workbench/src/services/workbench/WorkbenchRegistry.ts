@@ -32,6 +32,7 @@ import {
 import { RpcTarget } from 'capnweb'
 import {
 	readWorkbenchDefinition,
+	readWorkbenchDefinitionIcons,
 	readWorkbenchDescriptor,
 	type AnyWorkbenchDefinition,
 	type WorkbenchAttachmentOpenContext,
@@ -53,6 +54,11 @@ import {
 	workbenchRoutesOverlap,
 	type CompiledWorkbenchRoute,
 } from '../../workbench/routes.ts'
+import {
+	collectPlacementIcons,
+	type WorkbenchIconGlyph,
+	type WorkbenchIconGlyphMap,
+} from '../../workbench/icon-glyph.ts'
 import { readWorkbenchEntryLink } from '../../workbench/shortcuts.ts'
 import type {
 	WorkbenchFederatedViewRef,
@@ -135,6 +141,7 @@ type PublishedTarget = Readonly<{
 	lifetime: AbortController
 	definition: AnyWorkbenchDefinition
 	metadata: WorkbenchDefinitionMetadata
+	icons?: WorkbenchIconGlyphMap
 	entries: ReadonlyMap<string, PublishedEntry>
 	routes: readonly { key: string; compiled: CompiledWorkbenchRoute }[]
 }>
@@ -282,11 +289,15 @@ export class WorkbenchRegistry {
 					),
 				)
 			: []
+		const icons = publication
+			? collectLayoutIcons(entries.map((layoutEntry) => ({ layoutEntry, publication })))
+			: undefined
 		return Object.freeze({
 			profile: PROFILE_VERSION,
 			revision: this.revisionValue,
 			target,
 			entries: Object.freeze(entries),
+			...(icons === undefined ? {} : { icons }),
 		})
 	}
 
@@ -652,12 +663,14 @@ export class WorkbenchRegistry {
 			}
 		}
 
+		const icons = readWorkbenchDefinitionIcons(definition)
 		return Object.freeze({
 			owner,
 			ownerSlot: owner.pluginInfo.nodeSlot,
 			lifetime: new AbortController(),
 			definition,
 			metadata,
+			...(icons === undefined ? {} : { icons }),
 			entries,
 			routes: compilePublishedRoutes(owner.pluginInfo.nodeAddress, entries),
 		})
@@ -815,22 +828,25 @@ export class WorkbenchRegistry {
 	}
 
 	private getGlobalLayout(): WorkbenchLayout {
-		const entries: WorkbenchLayoutEntry[] = []
+		const pairs: Array<{ layoutEntry: WorkbenchLayoutEntry; publication: PublishedTarget }> = []
 		for (const publication of this.activeBySlot.values()) {
 			for (const entry of publication.entries.values()) {
 				if (entry.kind === 'attachment') continue
 				const placement = entry.metadata.placement
 				if (placement.kind === 'panel') continue
 				const layoutEntry = this.layoutEntry(publication, entry)
-				if (layoutEntry) entries.push(layoutEntry)
+				if (layoutEntry) pairs.push({ layoutEntry, publication })
 			}
 		}
-		entries.sort(compareLayoutEntries)
+		pairs.sort((left, right) => compareLayoutEntries(left.layoutEntry, right.layoutEntry))
+		const entries = pairs.map(({ layoutEntry }) => layoutEntry)
+		const icons = collectLayoutIcons(pairs)
 		return Object.freeze({
 			profile: PROFILE_VERSION,
 			revision: this.revisionValue,
 			target: null,
 			entries: Object.freeze(entries),
+			...(icons === undefined ? {} : { icons }),
 		})
 	}
 
@@ -1365,4 +1381,28 @@ function invokeDisposer(dispose: (() => void) | undefined): void {
 	} catch {
 		// Cleanup remains idempotent even when a Plugin disposer is faulty.
 	}
+}
+
+function collectLayoutIcons(
+	pairs: readonly { layoutEntry: WorkbenchLayoutEntry; publication: PublishedTarget }[],
+): WorkbenchIconGlyphMap | undefined {
+	const icons: Record<string, WorkbenchIconGlyph> = {}
+	let count = 0
+	for (const { layoutEntry, publication } of pairs) {
+		const lowered = publication.icons
+		if (!lowered) continue
+		for (const name of collectPlacementIcons(layoutEntry.placement)) {
+			if (Object.hasOwn(icons, name)) continue
+			const glyph = Object.hasOwn(lowered, name) ? lowered[name] : undefined
+			if (!glyph) continue
+			Object.defineProperty(icons, name, {
+				value: glyph,
+				enumerable: true,
+				configurable: false,
+				writable: false,
+			})
+			count += 1
+		}
+	}
+	return count > 0 ? Object.freeze(icons) : undefined
 }

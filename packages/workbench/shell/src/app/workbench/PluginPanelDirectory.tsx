@@ -10,6 +10,7 @@ import { useWorkbenchRuntime, useWorkbenchTargetSnapshot } from '../../workbench
 import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
 import type { WorkspaceSession } from './session'
 import { useOptionalWorkspaceSession } from './workspaceContext'
+import { WorkbenchEntryIcon } from './WorkbenchEntryIcon'
 
 export type PluginPanelEntry = WorkbenchLayoutEntry & {
 	placement: Extract<WorkbenchLayoutEntry['placement'], { kind: 'panel' }>
@@ -120,7 +121,17 @@ function ConnectedDirectory({ session }: { session: WorkspaceSession }) {
 											radius="sm"
 											variant={opened ? 'light' : 'default'}
 											color={opened ? 'brand' : 'gray'}
-											leftSection={regionIcon(entry.placement.region)}
+											leftSection={
+												entry.placement.icon ? (
+													<WorkbenchEntryIcon
+														icon={entry.placement.icon}
+														icons={snapshot.layout?.icons}
+														size={13}
+													/>
+												) : (
+													regionIcon(entry.placement.region)
+												)
+											}
 											disabled={!!unavailable}
 											aria-pressed={opened}
 											aria-label={`${actionLabel} ${entry.placement.label}`}
